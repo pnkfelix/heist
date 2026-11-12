@@ -8,7 +8,19 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at dd5a6665 (2026-11-11), pulled from GitHub: `fixpt
+- Fixpt `main` at 4e130166 (2026-11-12), pulled from GitHub: a
+  session's front end native by default, with no Scheme engine made
+  unless lowered code runs; primitives that run code rooted across by
+  every machine (a latent soundness bug); procedural macros' transformers
+  compiled; globals and symbols in chunked tables, an image's in a
+  generation of their own; faster tests and prewarm. Heist needed no
+  change. `fixpt/` is Fixpt's tree exactly. After `fixpt prewarm` and
+  `bin/heist-compile --force all`, all 209 tests pass, with dumps (9.8 s)
+  and without (19.6 s, from 20.9); ratfink's corpus 123 of 124 (once, of
+  three runs, p006's SMT log differed too, its report the same; alone
+  three times, the same), playback 12 of 12, its FX-26 tests' reports
+  unchanged.
+- Before: Fixpt `main` at dd5a6665 (2026-11-11), pulled from GitHub: `fixpt
   prewarm` also caches the bootstrap program as the native compilers'
   tests compile it. Heist needed no change. `fixpt/` is Fixpt's tree
   exactly. After `fixpt prewarm` and `bin/heist-compile --force all`, all
