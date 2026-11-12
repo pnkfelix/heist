@@ -138,15 +138,16 @@ fn show(session: &Fx26Session, out: &Outcome, show_code: bool) {
 
 fn start(backend: Backend) -> Result<Fx26Session, i32> {
     // The front end native wherever native code runs, whatever the
-    // program's convention, but where the compiler written in FX-26 makes
-    // each procedure's code (below): its cache, the front end as its first
-    // run left it, read into the heap first, before the runtime and the
-    // prelude intern anything (`TODO.md` §161). The cellular front end's
-    // cache is of it before its run, which every process then makes again,
-    // its register words assembled again (`TODO.md` §168): some 4 s of a
-    // debug build's start, 0.6 s natively.
+    // program's convention: its cache, the front end as its first run left
+    // it, read into the heap first, before the runtime and the prelude
+    // intern anything (`TODO.md` §161). The cellular front end's cache is of
+    // it before its run, which every process then makes again, its register
+    // words assembled again (`TODO.md` §168): some 4 s of a debug build's
+    // start, 0.6 s natively; 7.3 s where the compiler written in FX-26 makes
+    // each procedure's code, which read it back too (`TODO.md` §252), but
+    // makes no native front end and compiles nothing at `adapt` (below).
     let by_fx26 = crate::NATIVE_BY_FX26.get().copied().unwrap_or(false);
-    let native_front_end = fixpt_native::NATIVE_CONVENTION_AVAILABLE && !by_fx26 && std::env::var_os("FIXPT_FRONT_END_CELLULAR").is_none();
+    let native_front_end = fixpt_fx26::session::native_front_end_default();
     // Read in first only where the program will run on it: lowered, the
     // Rust checker checks, and a session may not load the front end at
     // all (read in when it does).
@@ -199,15 +200,25 @@ fn start(backend: Backend) -> Result<Fx26Session, i32> {
         // What cellular code makes, compiled natively where it can be, on
         // the machine `run_native` runs on: by the compiler written in
         // Rust, so not where the one written in FX-26 makes each
-        // procedure's code (`TODO.md` §121).
-        fixpt_native::direct::compile_when_adapting(true);
+        // procedure's code, whose program's code is all its own, as its
+        // oracle compares it (`TODO.md` §121).
+        if !by_fx26 {
+            fixpt_native::direct::compile_when_adapting(true);
+        }
         // The front end native: about 3% of loading kayak's compiler
         // (`TODO.md` §126), its native code kept in the cache after its
         // first run, and read back.
         s.front_end_native = true;
         s.native_keeping = Some(NATIVE_KEEPING);
+        // Made here, if its cache has none, only where `adapt` compiles
+        // natively; elsewhere read back or not taken (the cellular one).
+        s.makes_native_front_end = !by_fx26;
+    } else {
+        // Not the library's default here: the cellular front end.
+        s.front_end_native = false;
+        s.native_keeping = None;
     }
-    crate::apply_gc_policy(&mut s.scheme);
+    crate::apply_heap_policy(&mut s.scheme);
     if let Some(l) = crate::STEP_LIMIT.get() {
         s.set_step_limit(*l);
     }
@@ -223,8 +234,7 @@ fn start(backend: Backend) -> Result<Fx26Session, i32> {
 }
 
 /// How the native front end's cache is read back (`TODO.md` §126).
-const NATIVE_KEEPING: fixpt_fx26::session::NativeKeeping =
-    fixpt_fx26::session::NativeKeeping { adapter_code: fixpt_native::direct::native_adapter_code, note_code: fixpt_native::direct::note_cached_code };
+const NATIVE_KEEPING: fixpt_fx26::session::NativeKeeping = fixpt_fx26::session::NATIVE_KEEPING;
 
 pub fn repl(backend: Backend) -> i32 {
     let mut session = match start(backend) {
@@ -254,16 +264,10 @@ pub fn repl(backend: Backend) -> i32 {
         _ => println!(" `,help` for commands, `,code` to show the lowering to Scheme, which is not what runs. ^D leaves.)"),
     }
 
-    // FX-26 code reads FX-26 input: the eager reader written in FX-26, once
-    // its licence is checked. Without it, the Rust reader.
-    let mut eager = match session.load_own_reader().map_err(|e| String::from(e.message)).and_then(|()| {
-        fixpt_scheme::eager::EagerReader::attach_starting(
-            &mut session.scheme,
-            fixpt_fx26::session::READER_PREFIX,
-            "eager-start-fx26",
-        )
-        .map_err(|e| e.to_string())
-    }) {
+    // FX-26 code reads FX-26 input: the eager reader written in FX-26, run
+    // compiled with the front end once its licence is checked
+    // (`fixpt_fx26::eager`). Without it, the Rust reader.
+    let mut eager = match fixpt_fx26::eager::Eager::start(&mut session) {
         Ok(r) => {
             println!("(read as you type by the eager reader written in FX-26; its licence checked)");
             Some(r)
@@ -1753,7 +1757,7 @@ fn answer_hole(c: &mut Checker, form: &Syntax) -> Option<Vec<String>> {
 struct Oracle<'a> {
     session: &'a mut Fx26Session,
     /// The eager reader written in FX-26, deciding what `Enter` does.
-    reader: Option<&'a mut fixpt_scheme::eager::EagerReader>,
+    reader: Option<&'a mut fixpt_fx26::eager::Eager>,
 }
 
 impl crate::lineedit::Oracle for Oracle<'_> {
@@ -1761,7 +1765,18 @@ impl crate::lineedit::Oracle for Oracle<'_> {
         match self.reader.as_deref_mut() {
             // A `,help` hole in FX-26 is answered once the form is entered,
             // so a hole mid-form is just an unfinished form.
-            Some(r) => crate::eager_status(r, &mut self.session.scheme, text, at_enter, SyntaxProfile::FX26, false),
+            Some(r) => {
+                use crate::lineedit::Status;
+                use fixpt_fx26::eager::Status as Eager;
+                match r.status(&mut self.session.scheme, text, at_enter) {
+                    Ok(Eager::Complete) => Status::Complete,
+                    Ok(Eager::Incomplete | Eager::Hole { .. }) => Status::Incomplete,
+                    Ok(Eager::Invalid { at, message }) => Status::Invalid { at, message },
+                    // The eager reader failing is a bug in it, not the
+                    // user's problem: the Rust reader answers instead.
+                    Err(_) => crate::lineedit::Reread(SyntaxProfile::FX26).status(text, at_enter),
+                }
+            }
             None => crate::lineedit::Reread(SyntaxProfile::FX26).status(text, at_enter),
         }
     }
@@ -2208,7 +2223,7 @@ thread_local! {
 /// (so that the call-outs are numbered alike), and the two compiles
 /// compared (`fixpt_native::direct::describe`): what differs is said on
 /// stderr, after `fx-native oracle:`.
-pub(crate) fn compile_by_fx26(s: &mut fixpt_scheme::Session, closure: fixpt_scheme::Handle) -> Result<fixpt_scheme::Handle, String> {
+pub(crate) fn compile_by_fx26(s: &mut fixpt_fx26::front::Front, closure: fixpt_scheme::Handle) -> Result<fixpt_scheme::Handle, String> {
     let oracle = std::env::var_os("FIXPT_FX_NATIVE_ORACLE").is_some();
     let want = oracle.then(|| oracle_compile(s, closure));
     let mut got = Vec::new();
@@ -2244,12 +2259,12 @@ pub(crate) fn compile_by_fx26(s: &mut fixpt_scheme::Session, closure: fixpt_sche
 /// closure (`#f` but for the first).
 type Held = Vec<(String, fixpt_scheme::Handle, usize, fixpt_scheme::Handle)>;
 
-fn hold(s: &mut fixpt_scheme::Session, procs: &[(String, fixpt_native::direct::Compiled)]) -> Held {
+fn hold(s: &mut fixpt_fx26::front::Front, procs: &[(String, fixpt_native::direct::Compiled)]) -> Held {
     procs.iter().map(|(n, c)| (n.clone(), s.make(|_| c.code), c.len, s.make(|_| c.closure))).collect()
 }
 
 /// What `fixpt_native::direct::describe` says of held procedures.
-fn describe_held(s: &mut fixpt_scheme::Session, held: &Held) -> Vec<String> {
+fn describe_held(s: &mut fixpt_fx26::front::Front, held: &Held) -> Vec<String> {
     let mut out = Vec::new();
     s.make(|m| {
         let procs: Vec<(String, fixpt_native::direct::Compiled)> = held
@@ -2269,7 +2284,7 @@ thread_local! {
 
 /// `closure` compiled by the Rust compiler on the oracle's machine: its
 /// procedures, held, and the machine's call-outs after it.
-fn oracle_compile(s: &mut fixpt_scheme::Session, closure: fixpt_scheme::Handle) -> Result<(Held, Vec<i64>), String> {
+fn oracle_compile(s: &mut fixpt_fx26::front::Front, closure: fixpt_scheme::Handle) -> Result<(Held, Vec<i64>), String> {
     let mut r = Err(String::new());
     s.make(|m| {
         let v = m.get(closure);
@@ -2296,7 +2311,7 @@ fn oracle_compile(s: &mut fixpt_scheme::Session, closure: fixpt_scheme::Handle) 
 const DIRECT_FX: (&str, &str) =
     if cfg!(target_arch = "x86_64") { ("native-direct-x64.fx", "native-compile-x64-proc") } else { ("native-direct-arm64.fx", "native-compile-arm64-proc") };
 
-fn compile_by_fx26_in(s: &mut fixpt_scheme::Session, closure: fixpt_scheme::Handle, described: Option<&mut Held>) -> Result<fixpt_scheme::Handle, String> {
+fn compile_by_fx26_in(s: &mut fixpt_fx26::front::Front, closure: fixpt_scheme::Handle, described: Option<&mut Held>) -> Result<fixpt_scheme::Handle, String> {
     use fixpt_native::direct::{fx_begin, fx_emitted, fx_finish, fx_next, fx_park, fx_unpark, DirectMachine, FxEmitted};
     let mut begun = None;
     let mut native = false;
@@ -2314,7 +2329,7 @@ fn compile_by_fx26_in(s: &mut fixpt_scheme::Session, closure: fixpt_scheme::Hand
         return Ok(closure);
     }
     let mut c = begun.expect("begun")?;
-    let abandon = |s: &mut fixpt_scheme::Session, c: fixpt_native::direct::FxCompile| {
+    let abandon = |s: &mut fixpt_fx26::front::Front, c: fixpt_native::direct::FxCompile| {
         s.make(|m| {
             fixpt_native::direct::fx_abandon(m.heap(), c);
             fixpt_heap::Value::NULL
@@ -2359,7 +2374,7 @@ fn compile_by_fx26_in(s: &mut fixpt_scheme::Session, closure: fixpt_scheme::Hand
             fx_park(heap, &mut c);
             fixpt_heap::Value::NULL
         });
-        let made = s.call_global(&format!("{}{}", fixpt_fx26::session::READER_PREFIX, DIRECT_FX.1), &[name, lists, errors]);
+        let made = fixpt_fx26::entries::call(s, DIRECT_FX.1, &[name, lists, errors]);
         s.make(|m| {
             let heap = m.heap();
             fx_unpark(heap, &mut c);

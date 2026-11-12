@@ -175,7 +175,7 @@ fn runs_as_lowered(subs: &[&str], gc_every: Option<u64>, shard: Option<usize>) -
             let tops: Result<Vec<Vec<_>>, _> = forms.iter().zip(done).filter(|(_, d)| !d).map(|(f, _)| c.top_all(f)).collect();
             let tops = tops.map(|t| t.concat());
             let Ok(tops) = tops else { continue };
-            let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
+            let mut s = Fx26Session::lowering(Backend::Bytecode).expect("starts");
             let Ok(Ok(lowered)) = s.run_program(&text).map(|v| v.map_err(|e| e.to_string())) else { continue };
             let got = s.scheme.scope(|sc| {
                 let w = sc.make(|m| {
@@ -188,7 +188,7 @@ fn runs_as_lowered(subs: &[&str], gc_every: Option<u64>, shard: Option<usize>) -
                     sc.set_gc_every(n);
                 }
                 let none = sc.make(|_| Value::NULL);
-                match sc.call_global("%run-word", &[w, none]) {
+                match sc.run_word_on(w, none) {
                     Ok(v) => sc.write(v),
                     Err(e) => format!("!! {e}"),
                 }
@@ -237,7 +237,7 @@ fn run_text_in_registers_counting(text: &str, gc_every: Option<u64>) -> (String,
             sc.set_gc_every(n);
         }
         let none = sc.make(|_| Value::NULL);
-        let got = sc.call_global("%run-word", &[w, none]).map(|v| sc.write(v)).unwrap_or_else(|e| format!("!! {e}"));
+        let got = sc.run_word_on(w, none).map(|v| sc.write(v)).unwrap_or_else(|e| format!("!! {e}"));
         let h = &sc.runtime_unrooted().heap;
         (got, h.region_words(), h.live_regions(), h.gc_count)
     })

@@ -31,7 +31,10 @@ mod code;
 mod intern;
 mod regions;
 mod splice;
+mod tables;
 mod young;
+
+use tables::Which;
 pub use code::CodePart;
 pub use regions::REGION_SLOTS;
 
@@ -234,17 +237,25 @@ const NURSERY_MAX: usize = 1 << 30;
 /// there never moves, nor is copied, and lives as long as the heap. Two
 /// halves: the immutable, whose objects refer only to what never moves (the
 /// static area and the code area), which no collection scans; then the
-/// mutable, whose objects are roots, scanned whole by a major collection
-/// and by their dirty cards by a minor one. Before the code area, not past
+/// mutable, whose objects are roots, scanned by their dirty cards: of the
+/// card table by a minor collection, and of it and the half's own second
+/// table by a major one, a card that still refers to what moves or may be
+/// freed left marked in the second, its remembered set
+/// (`young::scan_dirty_cards`). Before the code area, not past
 /// it: a closure whose code field is at or past the code area's native part
 /// is taken for native code.
 const STATIC_BASE: usize = NURSERY_BASE + NURSERY_MAX;
 const STATIC_WORDS: usize = 1 << 30;
 const STATIC_MUTABLE_BASE: usize = STATIC_BASE + STATIC_WORDS / 2;
+/// Past the static area, the tables area (`tables`, `TODO.md` §264): the
+/// globals' cells and the interned symbols an image brought, chunks that
+/// never move nor are freed, a generation of their own.
+const TABLES_BASE: usize = STATIC_BASE + STATIC_WORDS;
+const TABLES_WORDS: usize = 1 << 27;
 /// Last, the code area (`code`): bloblets that never move, collected by
 /// marking and sweeping. Last, since native code takes a callee whose code
 /// is at or past the code area's start to be native code.
-const CODE_BASE: usize = STATIC_BASE + STATIC_WORDS;
+const CODE_BASE: usize = TABLES_BASE + TABLES_WORDS;
 /// The nursery's range ends with the native convention's stack
 /// (`fixpt-native`'s stack cache, `docs/research/deep-recursion.md`), which
 /// the nursery never allocates into: so that frames flushed where they are
@@ -261,19 +272,25 @@ const MEM_WORDS: usize = CODE_BASE + CODE_WORDS;
 /// flags differ is a chunk's, which the build checks below.
 pub(crate) const GEN_SHIFT: u32 = 27;
 const GEN_CHUNKS: usize = MEM_WORDS >> GEN_SHIFT;
-/// A chunk's generation, in a byte's low seven bits: the nursery's, the old
-/// space's (the arenas' and reaps' too), and what never moves (the static
-/// area, the code area); its top bit, that it is the static area's
-/// immutable half, where nothing that may move may be stored.
+/// A chunk's generation, in a byte's low seven bits, by how rarely its
+/// objects are collected (static ≫ code ≫ tables ≫ old ≫ nursery): the
+/// nursery's, the old space's (the arenas' and reaps' too), the tables
+/// area's (whose chunks never move nor are freed, but are scanned whole by
+/// a code collection), the code area's (whose objects never move, but a
+/// code collection may free), and the static area's (never collected); its
+/// top bit, that it is the static area's immutable half, where nothing that
+/// may move or be freed may be stored.
 pub(crate) const GEN_YOUNG: u8 = 0;
 pub(crate) const GEN_OLD: u8 = 1;
+pub(crate) const GEN_TABLES: u8 = 2;
+pub(crate) const GEN_CODE: u8 = 3;
 pub(crate) const GEN_STILL: u8 = 0x7f;
 pub(crate) const GEN_MASK: u8 = 0x7f;
 pub(crate) const GEN_IMMUTABLE: u8 = 0x80;
 
 const _: () = {
     let chunk = 1 << GEN_SHIFT;
-    let bounds = [MAX_SEMI_WORDS, ARENA_BASE, REAP_BASE, NURSERY_BASE, STATIC_BASE, STATIC_MUTABLE_BASE, CODE_BASE, MEM_WORDS];
+    let bounds = [MAX_SEMI_WORDS, ARENA_BASE, REAP_BASE, NURSERY_BASE, STATIC_BASE, STATIC_MUTABLE_BASE, TABLES_BASE, CODE_BASE, MEM_WORDS];
     let mut i = 0;
     while i < bounds.len() {
         assert!(bounds[i] % chunk == 0, "an area's boundary inside a chunk of the generation table");
@@ -292,6 +309,10 @@ static GEN: [u8; GEN_CHUNKS] = {
             GEN_YOUNG
         } else if at >= STATIC_BASE && at < STATIC_MUTABLE_BASE {
             GEN_STILL | GEN_IMMUTABLE
+        } else if at >= CODE_BASE {
+            GEN_CODE
+        } else if at >= TABLES_BASE {
+            GEN_TABLES
         } else if at >= STATIC_MUTABLE_BASE {
             GEN_STILL
         } else {
@@ -327,11 +348,12 @@ fn past_threshold(words: usize, semi: usize) -> bool {
 }
 /// The heap is kept at least this many times the peak of what is live
 /// after a major collection, counting every space a major collection
-/// reclaims: the old space, the code area, and code a machine keeps outside
-/// the heap for it ([`Heap::note_outside_code`]). So a major collection
-/// comes after `LIVE_RATIO - 1` times that is allocated across them
+/// reclaims: the old space, and code a machine keeps outside the heap for
+/// it ([`Heap::note_outside_code`]). So a major collection comes after
+/// `LIVE_RATIO - 1` times that is allocated across them
 /// ([`Heap::major_due`]), and marking and copying cost at most half a word
-/// per word allocated.
+/// per word allocated. The code area, which a code collection alone
+/// reclaims, so too by its own count ([`Heap::code_due`]).
 pub const LIVE_RATIO: usize = 3;
 /// The least a major collection waits for, in words allocated across those
 /// spaces: 32 MB, while little is live (a session's start, loading the
@@ -389,11 +411,14 @@ pub struct Heap {
     /// transformer while its half-built program holds constants. Growing
     /// never moves anything, so those `Value`s stay valid.
     inhibited: u32,
-    /// Global variable slots, indexed by a symbol's global-slot field.
-    globals: Vec<Value>,
-    /// Interned symbols. Position is the symbol's identity; the `Value`s here
-    /// are ordinary roots and get forwarded like any other.
-    symbols: Vec<Value>,
+    /// Global variable slots, indexed by a symbol's global-slot field: a
+    /// table of chunks (`tables`, `TODO.md` §264).
+    globals: tables::Table,
+    /// Interned symbols, a table of chunks too. Position is the symbol's
+    /// identity.
+    symbols: tables::Table,
+    /// Where an image's chunks of the two tables are (`tables`).
+    tables: tables::Area,
     /// Rust-side name lookup. Keys are plain `String`s, so a collection cannot
     /// invalidate them.
     symbol_index: HashMap<String, u32, std::hash::BuildHasherDefault<WordHasher>>,
@@ -417,11 +442,16 @@ pub struct Heap {
     planned_writes: HashMap<String, i64>,
 
     pub gc_count: u64,
-    /// Collect at every `gc_every`th safepoint whatever the heap's fill, as
-    /// well as when it is full: a policy for finding rooting bugs, swept
-    /// over many values so that a collection lands in every window. 0 is
-    /// off; the `gc-stress` feature makes it 1 from the start.
+    /// The stress policy, for finding rooting bugs, swept over many values
+    /// so that a collection lands in every window: as well as when one is
+    /// due, a collection at every `gc_every`th safepoint (a minor one, in a
+    /// heap with a nursery), a major one at every `gc_major_every`th, and a
+    /// code collection at every `gc_code_every`th; at a safepoint where more
+    /// than one is, the one that collects most. Each a count of safepoints,
+    /// 0 for none; the `gc-stress` feature starts them at 1, 4 and 16.
     pub gc_every: u64,
+    pub gc_major_every: u64,
+    pub gc_code_every: u64,
     safepoints: u64,
     pub words_copied: u64,
     /// Time spent collecting, in nanoseconds; and the words allocated
@@ -446,7 +476,29 @@ pub struct Heap {
     nursery_words: usize,
     /// One byte per card of 64 words of `mem`: 1 where a store may have put
     /// a young reference since the last collection (the remembered set).
+    /// Native code marks it at every store, whatever it stores.
     cards: fixpt_memmgmt::Words,
+    /// The second card table, of the areas older than the old space (the
+    /// static area's mutable half, then the code area), one byte per card
+    /// from `STATIC_MUTABLE_BASE`: 1 where a card may refer to the old space
+    /// (`young::Remembered`), for a major collection; so that a minor one,
+    /// which scans `cards` alone, does not scan the cards that only a major
+    /// one needs.
+    old_cards: fixpt_memmgmt::Words,
+    /// Each field of the static area's mutable half that a store or a scan
+    /// found holding code that may be freed (`young::Held::Code`): a code
+    /// collection marks what each still holds, and keeps those that do; a
+    /// major one keeps them, and its scan of the cards adds to them. In
+    /// order, without repeats, up to `static_code_sorted`; what the barrier
+    /// and the scans add since, after it, as they come.
+    static_code_slots: Vec<usize>,
+    static_code_sorted: usize,
+    /// Words in the code area found live by the last code collection: what
+    /// the next one's budget is from (`code_due`).
+    code_live: usize,
+    /// Whether the collection a safepoint found due collects the code area
+    /// too (`collection_due`).
+    due_code: bool,
     /// For each card of the semispaces, where the first object starting in
     /// it starts, plus one; 0 for none.
     crossing: fixpt_memmgmt::Words,
@@ -462,7 +514,6 @@ pub struct Heap {
     pub minor_words_copied: u64,
     pub minor_nanos: u64,
     due_major: bool,
-    policy_count: u64,
     /// Telemetry (`docs/research/telemetry.md`, stage 1): the longest pause
     /// of each kind, in nanoseconds; the most words in use, sampled as each
     /// collection starts, which is when the heap is fullest; and whether to
@@ -470,10 +521,18 @@ pub struct Heap {
     pub max_major_nanos: u64,
     pub max_minor_nanos: u64,
     pub peak_words: u64,
+    /// A line on stderr for each collection (`traced`): from the start
+    /// where `FIXPT_GC_TRACE` is set, for any heap, a test's too.
     pub trace: bool,
     /// Check, before each minor collection, that every young reference in
     /// the old space is on a dirty card: for tests.
     pub verify_barrier: bool,
+    /// How many leaf primitives (`PrimKind::Simple`) are running, in a build
+    /// with debug assertions: while one is, what runs code and a collection
+    /// fail loudly (`assert_not_in_leaf`), since a leaf is called with its
+    /// caller's values where they lie (`TODO.md` §261).
+    #[cfg(debug_assertions)]
+    leaf_primitives: u32,
 }
 
 impl Default for Heap {
@@ -526,8 +585,9 @@ impl Heap {
                 s
             },
             inhibited: 0,
-            globals: Vec::new(),
-            symbols: Vec::new(),
+            globals: tables::Table::default(),
+            symbols: tables::Table::default(),
+            tables: tables::Area::default(),
             symbol_index: HashMap::default(),
             name_buf: String::new(),
             static_symbols: Vec::new(),
@@ -536,6 +596,8 @@ impl Heap {
             planned_writes: HashMap::new(),
             gc_count: 0,
             gc_every: if cfg!(feature = "gc-stress") { 1 } else { 0 },
+            gc_major_every: if cfg!(feature = "gc-stress") { 4 } else { 0 },
+            gc_code_every: if cfg!(feature = "gc-stress") { 16 } else { 0 },
             safepoints: 0,
             words_copied: 0,
             gc_nanos: 0,
@@ -549,6 +611,11 @@ impl Heap {
             nursery_top: NURSERY_BASE,
             nursery_words: nursery_words.max(1024),
             cards: fixpt_memmgmt::Words::new(young::CARDS / 8).expect("address space for the card table"),
+            old_cards: fixpt_memmgmt::Words::new(young::OLDER_CARDS / 8).expect("address space for the second card table"),
+            static_code_slots: Vec::new(),
+            static_code_sorted: 0,
+            code_live: 0,
+            due_code: false,
             crossing: fixpt_memmgmt::Words::new(young::CARDS / 8).expect("address space for the crossing map"),
             minor_count: 0,
             provenance: crate::provenance::Provenance::default(),
@@ -557,10 +624,11 @@ impl Heap {
             max_major_nanos: 0,
             max_minor_nanos: 0,
             peak_words: 0,
-            trace: false,
+            trace: std::env::var_os("FIXPT_GC_TRACE").is_some(),
             due_major: false,
-            policy_count: 0,
             verify_barrier: std::env::var("FIXPT_VERIFY_BARRIER").is_ok_and(|v| v == "1"),
+            #[cfg(debug_assertions)]
+            leaf_primitives: 0,
         }
     }
 
@@ -589,14 +657,14 @@ impl Heap {
     }
 
     /// That nothing in the static area's immutable half refers to what may
-    /// move (`TODO.md` §161): what a collection relies on, never scanning
-    /// it. For `verify`, and for barrier verification, which a store of
-    /// native code's (which marks cards only) could break.
+    /// move or be freed (`TODO.md` §161): what a collection relies on, never
+    /// scanning it. For `verify`, and for barrier verification, which a
+    /// store of native code's (which marks cards only) could break.
     pub fn verify_immutable(&self) -> Result<(), String> {
-        let mut found = None;
+        let (mut found, r) = (None, self.remembered());
         each_field(&self.mem.words()[STATIC_BASE..self.immutable_top], STATIC_BASE, |at, v| {
-            if found.is_none() && self.moves(v) {
-                found = Some(format!("word {at}, in the static area's immutable half, refers to {v:?}, which may move"));
+            if found.is_none() && r.holds(self.base, v) {
+                found = Some(format!("word {at}, in the static area's immutable half, refers to {v:?}, which may move or be freed"));
             }
         });
         found.map_or(Ok(()), Err)
@@ -607,11 +675,11 @@ impl Heap {
     }
     #[inline]
     pub fn symbol_count(&self) -> usize {
-        self.symbols.len()
+        self.symbols.len
     }
     #[inline]
     pub fn global_count(&self) -> usize {
-        self.globals.len()
+        self.globals.len
     }
 
     // ------------------------------------------------------------ raw word I/O
@@ -628,8 +696,8 @@ impl Heap {
         Value(self.word(rel))
     }
     /// A value stored into word `rel` of an object: the write barrier
-    /// marks its card when it puts a young reference into the old space or
-    /// the code area.
+    /// marks its card when it puts into an area what is in an area
+    /// collected more often (`older_to_younger`).
     #[inline]
     pub fn set_slot(&mut self, rel: usize, v: Value) {
         self.set_word(rel, v.raw());
@@ -649,17 +717,26 @@ impl Heap {
     /// `rel`, of the older generation `to`: what the barrier does then.
     #[inline]
     fn older_to_younger(&mut self, rel: usize, to: u8, from: u8, v: Value) {
-        // What is immutable and static refers only to what never moves.
+        // What is immutable and static refers only to what never moves and
+        // is never freed: the static area, and code an image brought.
         if to & GEN_IMMUTABLE != 0 {
-            moving_into_immutable(rel, v);
+            if self.remembered().holds(self.base, v) {
+                moving_into_immutable(rel, v);
+            }
+            return;
         }
         // A young object referred to from older: its card, for a minor
-        // collection. (Something of the old space referred to from what
-        // never moves is what the static area's remembered set will be
-        // for, `TODO.md` §161 step 5; its mutable half is scanned whole by
-        // a major collection meanwhile, and the code area is marked.)
-        if from & GEN_MASK == GEN_YOUNG && self.generational {
-            self.mark_card(rel);
+        // collection. Code referred to from the static area's mutable half:
+        // the field, among the slots, for a code collection. Anything else
+        // (of the old space, from the static area or the code area): its
+        // card in the second table, for a major one (`TODO.md` §161 step
+        // 5). (No mark for a young object in a heap with no nursery: none
+        // is there.)
+        match from & GEN_MASK {
+            GEN_YOUNG if self.generational => self.mark_card(rel),
+            GEN_YOUNG => {}
+            GEN_CODE => self.remember_static_code(rel),
+            _ => self.mark_old_card(rel),
         }
     }
 
@@ -678,7 +755,7 @@ impl Heap {
         if !v.is_ref() {
             return false;
         }
-        gen_of(self.ref_ix(v)) & GEN_MASK != GEN_STILL
+        gen_of(self.ref_ix(v)) & GEN_MASK <= GEN_OLD
     }
 
     /// Where the heap's memory starts: word `i` of it, as the heap counts
@@ -740,7 +817,7 @@ impl Heap {
     /// budget and a nursery's promotion before its threshold, so that the
     /// threshold, a backstop, does not come first.
     fn budget_from(&mut self, old: usize) {
-        self.peak_live = self.peak_live.max(old + self.code.used() + self.outside_code);
+        self.peak_live = self.peak_live.max(old + self.outside_code);
         self.top_after_major = self.top;
         let nursery = if self.generational { self.nursery_words } else { 0 };
         let need = old + self.major_budget() + nursery;
@@ -2099,7 +2176,7 @@ impl Heap {
     // ----------------------------------------------------------------- symbols
     /// The symbol `name`, if it has been interned; making none.
     pub fn interned(&self, name: &str) -> Option<Value> {
-        self.symbol_number(name).map(|i| self.symbols[i as usize])
+        self.symbol_number(name).map(|i| self.table_get(Which::Symbols, i as usize))
     }
 
     /// Where `name`'s symbol is in `symbols`, if it is interned: in
@@ -2121,7 +2198,7 @@ impl Heap {
             .iter()
             .take_while(|&&(k, _)| k == h)
             .map(|&(_, i)| i)
-            .find(|&i| self.string_is(self.obj_ref(self.symbols[i as usize], 0), name))
+            .find(|&i| self.string_is(self.obj_ref(self.table_get(Which::Symbols, i as usize), 0), name))
     }
 
     /// Whether string `o` holds `text`, compared in place.
@@ -2143,7 +2220,7 @@ impl Heap {
     pub fn intern_static(&mut self, name: &'static str) -> Value {
         let key = name.as_ptr() as usize ^ name.len() << 48;
         if let Some(&(_, i)) = self.static_symbols.iter().find(|(k, _)| *k == key) {
-            return self.symbols[i as usize];
+            return self.table_get(Which::Symbols, i as usize);
         }
         let v = self.intern(name);
         let i = self.symbol_number(name).expect("interned just now");
@@ -2166,22 +2243,23 @@ impl Heap {
 
     pub fn intern(&mut self, name: &str) -> Value {
         if let Some(&i) = self.symbol_index.get(name) {
-            return self.symbols[i as usize];
+            return self.table_get(Which::Symbols, i as usize);
         }
         // An image's, asked for the first time: kept where it is found next.
         if let Some(i) = self.image_symbol(name) {
             self.symbol_index.insert(name.to_string(), i);
-            return self.symbols[i as usize];
+            return self.table_get(Which::Symbols, i as usize);
         }
+        // As long as the heap lives: not in a region, which may end.
+        let region = self.regions.target.take();
         let s = self.make_string(name);
         let sym = self.alloc(ObjType::Symbol, 3, Value::fixnum(0));
+        self.regions.target = region;
         self.obj_set(sym, 0, s);
         self.obj_set(sym, 1, Value::fixnum(symbol_hash_of(name)));
-        let slot = self.globals.len();
-        self.globals.push(Value::UNBOUND);
+        let slot = self.table_push(Which::Globals, Value::UNBOUND, false);
         self.obj_set(sym, 2, Value::fixnum(slot as i64));
-        let idx = self.symbols.len() as u32;
-        self.symbols.push(sym);
+        let idx = self.table_push(Which::Symbols, sym, false) as u32;
         self.symbol_index.insert(name.to_string(), idx);
         sym
     }
@@ -2235,7 +2313,7 @@ impl Heap {
     /// (`fixpt-native`'s `adapt`), once made: a code bloblet, which never
     /// moves, held in a global of its own, so that it lives as the heap does.
     pub fn adapter_code(&self) -> Option<Value> {
-        self.adapter_slot.map(|s| self.globals[s])
+        self.adapter_slot.map(|s| self.table_get(Which::Globals, s))
     }
     /// The next cell made for global `name` starts its count of writes at
     /// `n` (`layout::cellular::GLOBAL_WRITES`), not 0: a session's plan for
@@ -2256,7 +2334,7 @@ impl Heap {
     pub fn set_adapter_code(&mut self, code: Value) {
         let sym = self.intern("%fx26-adapter-code");
         let slot = self.symbol_global_slot(sym);
-        self.globals[slot] = code;
+        self.table_set(Which::Globals, slot, code);
         self.adapter_slot = Some(slot);
     }
 
@@ -2287,11 +2365,11 @@ impl Heap {
 
     #[inline]
     pub fn global(&self, slot: usize) -> Value {
-        self.globals[slot]
+        self.table_get(Which::Globals, slot)
     }
     #[inline]
     pub fn set_global(&mut self, slot: usize, v: Value) {
-        self.globals[slot] = v;
+        self.table_set(Which::Globals, slot, v);
     }
 
     /// Hold off collection until the matching [`allow_collection`].
@@ -2312,7 +2390,7 @@ impl Heap {
 
     /// Every Value the heap itself roots, for `sro`.
     pub(crate) fn roots_for_sro(&self) -> Vec<Value> {
-        self.roots.iter().chain(&self.globals).chain(&self.symbols).copied().collect()
+        self.roots.iter().copied().chain(self.table_values(Which::Globals)).chain(self.table_values(Which::Symbols)).collect()
     }
 
     // ------------------------------------------------------------ native roots
@@ -2346,12 +2424,14 @@ impl Heap {
     }
 
     /// The collection [`collection_due`](Heap::collection_due) said is due:
-    /// of the nursery alone, or of everything.
+    /// of the nursery alone, of the old space too, or of the code area too.
     pub fn collect_due(&mut self, extra_roots: &mut [&mut [Value]]) {
-        if self.generational && !self.due_major {
+        if self.due_code {
+            self.collect(extra_roots);
+        } else if self.generational && !self.due_major {
             self.collect_minor(extra_roots);
         } else {
-            self.collect(extra_roots);
+            self.collect_old(extra_roots);
         }
     }
 
@@ -2365,15 +2445,63 @@ impl Heap {
         }
         let full = self.major_due();
         self.safepoints += 1;
-        let policy = self.gc_every > 0 && self.safepoints.is_multiple_of(self.gc_every);
+        // The stress policy's (`gc_every`): each period, of safepoints.
+        let every = |n: u64| n > 0 && self.safepoints.is_multiple_of(n);
+        let (forced, forced_major, forced_code) = (every(self.gc_every), every(self.gc_major_every), every(self.gc_code_every));
         let nursery_full = self.generational && self.nursery_top - NURSERY_BASE >= self.nursery_words;
-        // Under the stress policy, a generational heap's policy collections
-        // are minor ones, but every fourth, which is major.
-        if policy {
-            self.policy_count += 1;
+        self.due_code = self.code_due() || forced_code;
+        self.due_major = full || self.due_code || forced_major || (forced && !self.generational);
+        self.due_major || forced || nursery_full
+    }
+
+    /// Whether the stress policy is on (`gc_every`), of any period.
+    pub fn stressed(&self) -> bool {
+        self.gc_every > 0 || self.gc_major_every > 0 || self.gc_code_every > 0
+    }
+
+    /// A leaf primitive's call begun (`fixpt_runtime::prim::call_leaf`);
+    /// nothing in a build without debug assertions.
+    #[inline(always)]
+    pub fn leaf_enter(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.leaf_primitives += 1;
         }
-        self.due_major = full || (policy && (!self.generational || self.policy_count.is_multiple_of(4)));
-        full || policy || nursery_full
+    }
+
+    /// And ended.
+    #[inline(always)]
+    pub fn leaf_leave(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.leaf_primitives -= 1;
+        }
+    }
+
+    /// That no leaf primitive is running, which `what` (what runs code, or a
+    /// collection) asks before it starts: one that does either is to be
+    /// `PrimKind::Reenters` (`TODO.md` §261). Nothing in a build without
+    /// debug assertions.
+    #[inline(always)]
+    #[track_caller]
+    pub fn assert_not_in_leaf(&self, what: &str) {
+        #[cfg(debug_assertions)]
+        assert!(
+            self.leaf_primitives == 0,
+            "{what} inside a primitive declared `PrimKind::Simple`: one that runs code or collects is `Reenters` (`TODO.md` §261)"
+        );
+        let _ = what;
+    }
+
+    /// Whether a code collection is due: code allocated since the last
+    /// (`LIVE_RATIO - 1` times what it found live, or `MIN_MAJOR_BUDGET`);
+    /// or, as a backstop, either of the code area's parts walkable past
+    /// `COLLECT_THRESHOLD` of its room, since one full fails its next
+    /// allocation. The code area is collected only so, never by a major
+    /// collection alone (`collect_old`), whose budget does not count it.
+    pub fn code_due(&self) -> bool {
+        self.code.taken >= ((LIVE_RATIO - 1) * self.code_live).max(MIN_MAJOR_BUDGET)
+            || self.code.parts.iter().any(|p| past_threshold(p.top - p.base, p.limit() - p.base))
     }
 
     /// Words a major collection waits for, allocated across the spaces it
@@ -2384,11 +2512,12 @@ impl Heap {
     }
 
     /// Whether a major collection is due: the budget allocated since the
-    /// last, in the old space (promoted, or allocated there), the code area,
-    /// the reaps' chunks and code outside the heap; or, as a backstop, the
+    /// last, in the old space (promoted, or allocated there), the reaps'
+    /// chunks and code outside the heap (the code area's has a budget of its
+    /// own, `code_due`); or, as a backstop, the
     /// old space at `COLLECT_THRESHOLD` of its semispace (one made small).
     pub fn major_due(&self) -> bool {
-        let taken = (self.top - self.top_after_major) + self.code.taken + self.regions.reap_taken + self.outside_taken;
+        let taken = (self.top - self.top_after_major) + self.regions.reap_taken + self.outside_taken;
         taken >= self.major_budget() || past_threshold(self.top - self.active, self.semi)
     }
 
@@ -2490,15 +2619,40 @@ impl Heap {
         self.weak_free.push(i);
     }
 
-    /// Cheney semispace copy. Compacts, which is also what makes a dumped image
-    /// contiguous and relocation-free.
+    /// A full collection: the old space and the nursery, and the code area
+    /// too (a code collection, `collect_major`). What a caller asks for.
     pub fn collect(&mut self, extra_roots: &mut [&mut [Value]]) {
+        self.collect_major(extra_roots, true);
+    }
+
+    /// A major collection that leaves the code area be: none of its objects
+    /// freed, nor any traced; what they refer to in the old space found by
+    /// its cards, as the static area's is.
+    pub fn collect_old(&mut self, extra_roots: &mut [&mut [Value]]) {
+        self.collect_major(extra_roots, false);
+    }
+
+    /// Cheney semispace copy of the old space and the nursery, and, if
+    /// `code`, a mark and sweep of the code area. Compacts, which is also
+    /// what makes a dumped image contiguous and relocation-free.
+    fn collect_major(&mut self, extra_roots: &mut [&mut [Value]], code: bool) {
+        self.assert_not_in_leaf("a major collection");
         let started = std::time::Instant::now();
+        // The mutator's phase paused (`TODO.md` §252).
+        let phase = fixpt_memmgmt::phases::collection("gc:major");
+        if self.verify_barrier {
+            self.verify_remembered().unwrap_or_else(|e| panic!("the write barrier missed a store: {e}"));
+        }
         let before = self.used();
         self.peak_words = self.peak_words.max(before as u64);
         self.words_allocated += self.top.saturating_sub(self.top_after_gc) as u64 + (self.nursery_top - NURSERY_BASE) as u64;
         let from = self.active;
         let to = if self.active == 0 { MAX_SEMI_WORDS } else { 0 };
+        let (remembered, stressed) = (self.remembered(), self.stressed());
+        // A code collection scans the whole tables area: roots, all of them.
+        if code {
+            self.tables_all_dirty();
+        }
         let mem = self.mem.words_mut();
         let reaps = self.regions.live.len();
         let arenas: Vec<(usize, usize)> = self.regions.arena_ranges().collect();
@@ -2518,6 +2672,7 @@ impl Heap {
             weak_pairs: Vec::new(),
             regions: &mut self.regions,
             minor: false,
+            trace_code: code,
             crossing: &mut self.crossing,
             last_card: usize::MAX,
         };
@@ -2530,7 +2685,7 @@ impl Heap {
         // moves at every collection. Otherwise a copying collector tends to
         // put each object back where it was, and a stale Value someone held
         // across a collection still finds its object, and the bug hides.
-        if self.gc_every > 0 {
+        if stressed {
             let pad = 1 + (self.gc_count as usize % 7);
             if self.top - self.active + pad <= self.semi {
                 // A raw bloblet: a header, then a suffix the scan skips.
@@ -2560,25 +2715,101 @@ impl Heap {
         for i in 0..self.roots.len() {
             self.roots[i] = fwd!(self.roots[i]);
         }
-        for i in 0..self.globals.len() {
-            self.globals[i] = fwd!(self.globals[i]);
-        }
-        for i in 0..self.symbols.len() {
-            self.symbols[i] = fwd!(self.symbols[i]);
+        // The tables' chunks of the heap's own (`tables`), as roots; the
+        // tables area's are scanned below.
+        for chunk in self.globals.chunks.iter_mut().chain(self.symbols.chunks.iter_mut()) {
+            if !tables::in_tables(chunk.index() - c.base) {
+                *chunk = fwd!(*chunk);
+            }
         }
         for slice in extra_roots.iter_mut() {
             for v in slice.iter_mut() {
                 *v = fwd!(*v);
             }
         }
-        // What the arenas and the static area hold is live, and stays where
-        // it is.
-        for (lo, hi) in arenas.into_iter().chain([(STATIC_MUTABLE_BASE, self.static_top)]) {
+        // What the arenas hold is live, and stays where it is.
+        for (lo, hi) in arenas {
             let mut at = lo;
             while at < hi {
                 at += Self::scan_one(mem, at, &mut c);
             }
         }
+        // Each field of the static area that held code that may be freed:
+        // in a code collection, what it holds marked, and the field kept if
+        // it still does; else kept as it is.
+        let mut slots = std::mem::take(&mut self.static_code_slots);
+        let mut sorted = self.static_code_sorted;
+        if code {
+            let mut k = 0;
+            slots.retain(|&f| {
+                k += 1;
+                let v = Value(mem[f]);
+                let held = remembered.kind(c.base, v) == Some(young::Held::Code);
+                if held {
+                    Self::copy_out(mem, &mut c, v);
+                } else if k <= self.static_code_sorted {
+                    sorted -= 1;
+                }
+                held
+            });
+        }
+        // What the static area's mutable half holds is live too, and stays
+        // where it is: only the cards that may refer to what moves (or to
+        // code that may be freed), by either table, its remembered set
+        // (each left in the second if it still does). So is what the code
+        // area holds, by its cards, in a major collection that does not
+        // collect it; one that does finds what is live there by tracing
+        // from everything else, its cards no roots (a dead bloblet's card
+        // would keep alive what it refers to, and so, round a cycle, the
+        // bloblet).
+        let older = young::OlderScan { table: &mut self.old_cards, remembered, major: true, slots: Some(&mut slots) };
+        young::scan_dirty_cards(&mut self.cards, mem, &mut c, STATIC_MUTABLE_BASE, self.static_top, Some(older));
+        // Those added since put in order: alone, then merged.
+        let mut added = slots.split_off(sorted);
+        if !added.is_empty() {
+            added.sort_unstable();
+            added.dedup();
+            let old = std::mem::take(&mut slots);
+            slots.reserve(old.len() + added.len());
+            let (mut i, mut j) = (0, 0);
+            while i < old.len() || j < added.len() {
+                let next = if j == added.len() || (i < old.len() && old[i] <= added[j]) {
+                    i += 1;
+                    old[i - 1]
+                } else {
+                    j += 1;
+                    added[j - 1]
+                };
+                if slots.last() != Some(&next) {
+                    slots.push(next);
+                }
+            }
+        }
+        self.static_code_sorted = slots.len();
+        self.static_code_slots = slots;
+        if code {
+            // What an image brought there is never freed (`code::Part::
+            // fixed`): roots, as the static area's objects are, each traced
+            // whole, so that what it refers to in the old space or the code
+            // area is found though nothing else refers to it.
+            for part in &self.code.parts {
+                for &at in part.starts.iter().take_while(|&&at| at < part.fixed) {
+                    if c.code_marks.insert(at) {
+                        c.code_gray.push(at);
+                    }
+                }
+            }
+        } else {
+            for part in &self.code.parts {
+                let older = young::OlderScan { table: &mut self.old_cards, remembered: young::Remembered::NONE, major: true, slots: None };
+                young::scan_code_cards(&mut self.cards, mem, &mut c, part.base, &part.starts, older);
+            }
+        }
+        // The tables area, by its cards of either table; in a code
+        // collection, all of them (`tables_all_dirty`, above), so that the
+        // code its slots hold is marked.
+        let older = young::OlderScan { table: &mut self.old_cards, remembered: young::Remembered::NONE, major: true, slots: None };
+        young::scan_code_cards(&mut self.cards, mem, &mut c, TABLES_BASE, &self.tables.starts, older);
 
         // Scan to-space linearly, and each reap's new chunks, until neither
         // has anything left to scan: each may copy into the other.
@@ -2620,9 +2851,11 @@ impl Heap {
         update_weak(mem, self.base, &mut self.weak, from, false);
         update_weak_pairs(mem, self.base, &c.weak_pairs, from, false);
         // The code area's bloblets never move, so the update above keeps a
-        // weak reference to one; one not found live is swept just below.
+        // weak reference to one; one not found live is swept just below (in
+        // a code collection: no other knows what is live there).
         for w in self.weak.iter_mut() {
-            if w.is_bloblet()
+            if code
+                && w.is_bloblet()
                 && !w.is_suffix_ref()
                 && code::in_code_area(w.index() - self.base)
                 && find_main(mem, w.index() - self.base).is_ok_and(|main| !c.code_marks.contains(&main))
@@ -2631,7 +2864,16 @@ impl Heap {
             }
         }
         let Copier { free, new, marked, large_marks, code_marks, .. } = c;
-        self.sweep_code(&code_marks);
+        if code {
+            self.sweep_code(&code_marks);
+            self.code_live = self.code.used();
+            // A live bloblet's fields were moved on as it was traced, each
+            // card of the second table still marked where they refer to the
+            // old space; one of the first, whose young referents are old
+            // now, moved to the second (the next scan of the cards sorts
+            // them).
+            self.code_cards_aged();
+        }
         self.provenance_swept();
         // Ended reaps' chunks no reference was found into may be reused;
         // the rest wait for a collection that finds none.
@@ -2680,11 +2922,11 @@ impl Heap {
         self.top = to + free;
         self.gc_count += 1;
         self.words_copied += free as u64;
+        phase.copied(free as u64);
         // The nursery emptied into the old space; no card of it dirty.
         self.nursery_top = NURSERY_BASE;
         self.clear_cards(to, to + free);
         self.clear_cards(STATIC_BASE, self.immutable_top);
-        self.clear_cards(STATIC_MUTABLE_BASE, self.static_top);
 
         // The next major collection after `major_budget` is allocated, in
         // proportion to the most found live across the spaces it reclaims
@@ -2728,10 +2970,10 @@ impl Heap {
     /// program, and runs compare. (Machine code needs no headroom, and could
     /// go to the end of the semispace; a program that allocates mostly
     /// inline would then collect less often, but at other points than the
-    /// Rust machine.) 0 while a policy collects at every safepoint, or
+    /// Rust machine.) 0 while the stress policy is on (`gc_every`), or
     /// collection is inhibited: then every allocation calls in.
     pub fn inline_limit(&self) -> usize {
-        if self.gc_every > 0 || self.inhibited > 0 {
+        if self.stressed() || self.inhibited > 0 {
             0
         } else if self.generational {
             NURSERY_BASE + self.nursery_words
@@ -2839,10 +3081,16 @@ impl Heap {
         } else if in_static(i) {
             // It never moves, and is scanned whole as a root.
             return v;
+        } else if tables::in_tables(i) {
+            // A chunk of the tables area: never moves, scanned by its cards.
+            return v;
         } else if code::in_code_area(i) {
-            // It never moves: marked, and scanned once.
+            // It never moves: marked, and scanned once, in a code
+            // collection; else live, what it refers to found by its cards.
             debug_assert!(v.tag() == TAG_BLOBLET, "only bloblets are in the code area");
-            code::mark_code(mem, i, &mut c.code_marks, &mut c.code_gray);
+            if c.trace_code {
+                code::mark_code(mem, i, &mut c.code_marks, &mut c.code_gray);
+            }
             return v;
         } else if i >= REAP_BASE {
             // A bloblet with no suffix is pointed at one past its fields,
@@ -2945,7 +3193,7 @@ impl Heap {
         words.extend_from_slice(&self.mem.words()[NURSERY_BASE..self.nursery_top]);
         map_refs(&mut words, &rebase);
         let all = |vs: &[Value]| vs.iter().map(|v| rebase(*v)).collect::<Vec<_>>();
-        (words, all(&self.globals), all(&self.symbols), all(&self.roots))
+        (words, all(&self.table_values(Which::Globals)), all(&self.table_values(Which::Symbols)), all(&self.roots))
     }
 
     /// The code area as an image carries it: each part's words, rebased as
@@ -3009,7 +3257,7 @@ impl Heap {
         // object by a reference to it, as `goes` finds it below.
         let mut first = vec![false; objects.len()];
         let object_of = |i: usize| objects.partition_point(|&(at, _, _)| at < i).checked_sub(1);
-        for &sym in &self.symbols {
+        for sym in self.table_values(Which::Symbols) {
             for v in [sym, self.obj_ref(sym, 0)] {
                 let i = v.index() - self.base;
                 if let Some(k) = object_of(i).filter(|&k| objects[k].2 == 0 && i <= objects[k].0 + objects[k].1) {
@@ -3064,7 +3312,7 @@ impl Heap {
             map_refs(&mut words, &rebase);
             (words, free)
         });
-        (halves, all(&self.globals), all(&self.symbols), all(&self.roots), code)
+        (halves, all(&self.table_values(Which::Globals)), all(&self.table_values(Which::Symbols)), all(&self.roots), code)
     }
 
     /// A reference, as an image has it: as though the active semispace
@@ -3109,9 +3357,7 @@ impl Heap {
     pub fn live_words(&self) -> &[u64] {
         &self.mem.words()[self.active..self.top]
     }
-    pub fn globals_slice(&self) -> &[Value] {
-        &self.globals
-    }
+
     /// Where the heap's memory starts, in words.
     pub fn base_word(&self) -> usize {
         self.base
@@ -3124,8 +3370,14 @@ impl Heap {
         FIXED_BASE / 8
     }
 
-    pub fn symbols_slice(&self) -> &[Value] {
-        &self.symbols
+    /// The interned symbols, in order: a symbol's number its index.
+    pub fn symbols(&self) -> Vec<Value> {
+        self.table_values(Which::Symbols)
+    }
+
+    /// Interned symbol number `i`.
+    pub fn symbol_at(&self, i: usize) -> Value {
+        self.table_get(Which::Symbols, i)
     }
 
     /// Rebuild a heap from a dumped image. `words` is the live region; the
@@ -3206,18 +3458,29 @@ impl Heap {
         heap.cross_all(0, n_words);
         heap.cross_all(STATIC_BASE, heap.immutable_top);
         heap.cross_all(STATIC_MUTABLE_BASE, heap.static_top);
-        heap.globals = globals.into_iter().map(relocate).collect();
-        heap.symbols = symbols.into_iter().map(relocate).collect();
+        heap.remember_moving(STATIC_MUTABLE_BASE, heap.static_top);
         heap.roots = roots.into_iter().map(relocate).collect();
-        heap.symbol_index = HashMap::with_capacity_and_hasher(heap.symbols.len(), Default::default());
-        for i in 0..heap.symbols.len() {
-            let name = heap.symbol_name(heap.symbols[i]);
-            heap.symbol_index.insert(name, i as u32);
-        }
         heap.code_from_image(code)?;
+        // What its code refers to that moves remembered, as by the barrier.
+        for (lo, hi) in heap.code.parts.each_ref().map(|p| (p.base, p.top)) {
+            heap.remember_moving(lo, hi);
+        }
         if heap.immutable_top > STATIC_BASE {
             heap.fix_code();
         }
+        // The tables, the image's: in the tables area.
+        for g in globals {
+            heap.table_push(Which::Globals, relocate(g), true);
+        }
+        for s in symbols {
+            heap.table_push(Which::Symbols, relocate(s), true);
+        }
+        heap.symbol_index = HashMap::with_capacity_and_hasher(heap.symbols.len, Default::default());
+        for i in 0..heap.symbols.len {
+            let name = heap.symbol_name(heap.table_get(Which::Symbols, i));
+            heap.symbol_index.insert(name, i as u32);
+        }
+        heap.code_stub_found();
         Ok(heap)
     }
 
@@ -3236,12 +3499,14 @@ impl Heap {
         for p in &self.code.parts {
             self.verify_range(p.base, p.top).map_err(|e| format!("in the code area: {e}"))?;
         }
-        for (i, g) in self.globals.iter().enumerate() {
-            self.check_ref(*g, i)
+        self.verify_tables()?;
+        self.verify_range(TABLES_BASE, self.tables.top).map_err(|e| format!("in the tables area: {e}"))?;
+        for (i, g) in self.table_values(Which::Globals).into_iter().enumerate() {
+            self.check_ref(g, i)
                 .map_err(|e| format!("global {i}: {e}"))?;
         }
-        for (i, s) in self.symbols.iter().enumerate() {
-            if !self.is_a(*s, ObjType::Symbol) {
+        for (i, s) in self.table_values(Which::Symbols).into_iter().enumerate() {
+            if !self.is_a(s, ObjType::Symbol) {
                 return Err(format!("symbol table entry {i} is not a symbol"));
             }
         }
@@ -3414,6 +3679,10 @@ struct Copier<'r> {
     /// Whether this is a minor collection, which copies the nursery's
     /// objects to the end of the old space and nothing else.
     minor: bool,
+    /// Whether a reference to the code area's object marks it, to be
+    /// scanned (`code_gray`): in a code collection, but while it scans the
+    /// code area's own cards.
+    trace_code: bool,
     /// The crossing map, kept as objects are copied into the old space; and
     /// the card the last one started in.
     crossing: &'r mut fixpt_memmgmt::Words,
@@ -3640,7 +3909,8 @@ mod gen_tests {
             (NURSERY_BASE, NURSERY_MAX, GEN_YOUNG),
             (STATIC_BASE, STATIC_WORDS / 2, GEN_STILL | GEN_IMMUTABLE),
             (STATIC_MUTABLE_BASE, STATIC_WORDS / 2, GEN_STILL),
-            (CODE_BASE, CODE_WORDS, GEN_STILL),
+            (TABLES_BASE, TABLES_WORDS, GEN_TABLES),
+            (CODE_BASE, CODE_WORDS, GEN_CODE),
         ];
         for (k, &(start, len, expected)) in areas.iter().enumerate() {
             assert_eq!(gen_of(start), expected, "area {k}'s first word");

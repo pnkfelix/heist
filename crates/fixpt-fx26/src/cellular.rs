@@ -142,7 +142,7 @@ pub struct Compiler<'a> {
     c: &'a Checker,
     /// Each expression's parent (`ids::parents`), made when first wanted:
     /// what lambdas are around one, for its certificate.
-    parents: std::cell::OnceCell<HashMap<ExpId, ExpId>>,
+    parents: std::cell::OnceCell<crate::ast::IdMap<ExpId, ExpId>>,
     /// The program's text, for naming each lambda by where its body starts,
     /// in characters, as the compiler written in FX-26 does.
     char_at: Vec<u32>,
@@ -3153,6 +3153,8 @@ impl<'a> Compiler<'a> {
     /// A checked program's forms, as the checker found them, to one word
     /// that runs it and leaves its last expression's value (unit if none).
     pub fn program(&mut self, tops: &[Top]) -> R<Value> {
+        // Its phase (`TODO.md` §252).
+        let _phase = fixpt_memmgmt::phases::enter("rust-compile");
         let mut code = Vec::new();
         let mut has_value = false;
         for t in tops {
