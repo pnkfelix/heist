@@ -31,13 +31,12 @@ pub struct Fx26Session {
     /// REPL entries of type definitions that name types not defined yet:
     /// held, unrun, until those are (`Fx26Session::consider`).
     pub pending: Vec<Pending>,
-    pub scheme: Session,
+    /// What it runs on: a host, and a Scheme session made on it only where
+    /// lowered code runs (`crate::front`).
+    pub scheme: crate::front::Front,
     pub globals: Globals,
     /// How checked forms run.
     pub strategy: Strategy,
-    /// Whether the prelude's data is still to be read
-    /// (`with_backend_preloaded_in`, `whole_prelude`).
-    prelude_data_pending: bool,
     /// Under `Strategy::Cellular`: whether the compiler written in FX-26
     /// makes each lambda's register code too, for a machine that runs it.
     pub register_code: bool,
@@ -53,6 +52,14 @@ pub struct Fx26Session {
     /// first run, and read back (`TODO.md` §126); without it, the front end
     /// is compiled and run natively in every session, its word kept.
     pub native_keeping: Option<NativeKeeping>,
+    /// Whether this session may make the native front end where its cache
+    /// has none: only where `adapt` compiles what it adapts
+    /// (`fixpt_native::direct::compile_when_adapting`, the CLI's). Elsewhere
+    /// (by default, a library's session, a test's) the native front end is
+    /// read back from its cache or not taken: without it the cellular one,
+    /// since made here its closures would be cellular code run through
+    /// adapters on the machine written in Rust, slower than either.
+    pub makes_native_front_end: bool,
     /// Whether the program's convention is native (a `nativecc` machine;
     /// set by [`set_native_convention`](Fx26Session::set_native_convention)).
     native_convention: bool,
@@ -279,6 +286,8 @@ pub fn compile_form_defining(checker: &mut Checker, globals: &mut Globals, form:
 /// A checked top-level form, lowered: a definition that assigns keeps the
 /// global its name has (`Globals::keep_next`).
 pub fn lower_top(checker: &Checker, globals: &mut Globals, top: &Top) -> Code {
+    // Its phase (`TODO.md` §252).
+    let _phase = fixpt_memmgmt::phases::enter("rust-compile");
     match top {
         Top::Define { name, assigns: true, .. } => globals.keep_next(*name),
         Top::DefineRec { bindings, assigns: true } => bindings.iter().for_each(|(n, _, _)| globals.keep_next(*n)),
@@ -359,9 +368,55 @@ pub fn load_eager_reader(scheme: &mut Session) -> Result<(), String> {
 /// needs. A tenth of the front end, and of its loading, which is most of a
 /// session's start (3.6 s for the whole, lowered, on x86_64).
 pub fn load_reader_alone(scheme: &mut Session) -> Result<(), String> {
+    load_lowered(scheme, &reader_text())
+}
+
+/// The reader and parser's text: the front end's files to `reader.fx`,
+/// the eager reader's among them.
+fn reader_text() -> String {
     let parser = crate::FRONT_END_FILES.iter().position(|(n, _)| *n == "reader.fx").expect("listed");
-    let text = crate::FRONT_END_FILES[..=parser].iter().map(|(_, t)| *t).collect::<Vec<_>>().join("\n");
-    load_lowered(scheme, &text)
+    crate::FRONT_END_FILES[..=parser].iter().map(|(_, t)| *t).collect::<Vec<_>>().join("\n")
+}
+
+/// The eager reader's licence (`Checker::reader_licence`), checked of the
+/// reader's text without lowering it, as the REPL runs the reader compiled
+/// with the rest of the front end (`crate::eager`): it runs on every
+/// keystroke, so nothing of it may run before the licence says it can.
+/// Once a build: a mark kept in the cache directory once it holds (none
+/// with `FIXPT_NO_CACHE`, when it is checked each time).
+pub fn reader_licensed() -> Result<(), String> {
+    use std::hash::{Hash, Hasher};
+    let text = reader_text();
+    let mark = (std::env::var_os("FIXPT_NO_CACHE").is_none())
+        .then(crate::fasl::cache_dir)
+        .flatten()
+        .map(|dir| {
+            let mut key = std::collections::hash_map::DefaultHasher::new();
+            (env!("FIXPT_BUILD_HASH"), &text).hash(&mut key);
+            dir.join(format!("reader-licensed-{:016x}", key.finish()))
+        });
+    if mark.as_ref().is_some_and(|m| m.exists()) {
+        return Ok(());
+    }
+    let mut c = Checker::new();
+    let at = |e: FxError| format!("the reader, {}: {}", crate::front_end_location(e.span.start as usize), e.message);
+    let forms = c.read_in(FileId(0), &text).map_err(at)?;
+    let done = c.declare_ahead(&forms).map_err(at)?;
+    for (f, done) in forms.iter().zip(done) {
+        if !done {
+            c.top_all(f).map_err(at)?;
+        }
+    }
+    c.reader_licence()?;
+    if let Some(m) = mark
+        && m.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+    {
+        let tmp = m.with_extension(format!("tmp{}", std::process::id()));
+        if std::fs::write(&tmp, b"licensed").is_ok() {
+            let _ = std::fs::rename(&tmp, &m);
+        }
+    }
+    Ok(())
 }
 
 /// Each of `entries`, called by `{prefix}{name}` from Scheme, run as the
@@ -419,7 +474,7 @@ fn lowered_cache(text: &str) -> Option<(std::path::PathBuf, u64)> {
     (text, READER_PREFIX, build).hash(&mut key);
     let key = key.finish();
     let dir = crate::fasl::cache_dir()?;
-    Some((dir.join(format!("front-end-reader-{key:016x}.code")), key))
+    Some((dir.join(format!("front-end-{build}-reader-{key:016x}.code")), key))
 }
 
 /// The lowering kept at `path`, if its file starts with `key` and the rest
@@ -478,12 +533,11 @@ fn front_end_cache(text: &str, native: bool) -> Option<(std::path::PathBuf, u64)
     // By the sources and the build (`build.rs`), not the executable: every
     // one built from them shares the cache, the CLI and each test binary.
     let build = env!("FIXPT_BUILD_HASH");
-    let mut name = std::collections::hash_map::DefaultHasher::new();
-    (build, native).hash(&mut name);
     let mut key = std::collections::hash_map::DefaultHasher::new();
     (text, build).hash(&mut key);
     let dir = crate::fasl::cache_dir()?;
-    Some((dir.join(format!("front-end-{:016x}.img", name.finish())), key.finish()))
+    let kind = if native { "native" } else { "cellular" };
+    Some((dir.join(format!("front-end-{build}-{kind}.img")), key.finish()))
 }
 
 /// The front end's compiled word `w`, copied out of `heap` into a heap of
@@ -570,6 +624,8 @@ fn load_native_front_end(k: &NativeKeeping, heap: &mut fixpt_heap::Heap, file: &
 /// The same, and what the image keeps after the standard environment (a
 /// dump's start, `dump_image`), or `#f`; spliced, not copied.
 fn load_native_front_end_keeping(k: &NativeKeeping, heap: &mut fixpt_heap::Heap, file: &fixpt_heap::Mapped) -> Option<(fixpt_heap::Value, fixpt_heap::Value)> {
+    // Its phase (`TODO.md` §252).
+    let _phase = fixpt_memmgmt::phases::enter("load:front-end");
     let bytes = file.get(CACHE_IMAGE_AT..)?;
     use fixpt_heap::Value;
     let img = fixpt_heap::image::parts(bytes, false).ok()?;
@@ -812,38 +868,52 @@ fn write_cache(path: &std::path::Path, bytes: &[u8]) {
 /// edit makes new ones and leaves the old to no one; a day keeps those of
 /// another branch or profile still in use.
 const CACHE_LIFE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-/// And at most this many front-end caches, the most recently used: two
-/// kinds and the reader's lowering (`lowered_cache`) for each of a few
-/// builds (debug, release, a second tree).
-const CACHE_MOST: usize = 12;
+/// And besides this build's, the front-end caches of at most this many
+/// other builds, the most recently used: the other profile's, a second
+/// tree's.
+const CACHE_BUILDS: usize = 4;
 
 /// The caches in `dir` let go: front-end caches and the `.fasl`s of the
 /// module files built in (`fasl::path_for_load`, made again by the next run
-/// that wants them) unused for `CACHE_LIFE`, and the front-end caches past
-/// the `CACHE_MOST` most recent. Done by whatever writes a front-end cache
-/// (a process of the CLI, a test's session, `fixpt prewarm`): that is when
-/// a build is new. Used is read or written, by the file's times (access
-/// times may lag by a day where the file system keeps them `relatime`).
+/// that wants them) unused for `CACHE_LIFE`, and the front-end caches of
+/// builds past the `CACHE_BUILDS` most recent other than this one. Done by
+/// whatever writes a front-end cache (a process of the CLI, a test's
+/// session, `fixpt prewarm`): that is when a build is new. Used is read or
+/// written, by the file's times (access times may lag by a day where the
+/// file system keeps them `relatime`, so a cache in use may look unused
+/// for hours: hence never this build's). A file being written (`.tmpPID`,
+/// `write_cache`) is no cache: not counted, and let go only once a day old,
+/// its writer gone.
 fn sweep_cache(dir: &std::path::Path) {
-    let mut front_ends = Vec::new();
+    let this = env!("FIXPT_BUILD_HASH");
+    let mut builds: std::collections::HashMap<String, (Option<std::time::SystemTime>, Vec<std::path::PathBuf>)> =
+        std::collections::HashMap::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(m) = e.metadata() else { continue };
         let used = [m.accessed().ok(), m.modified().ok()].into_iter().flatten().max();
         let old = used.and_then(|t| t.elapsed().ok()).is_some_and(|a| a > CACHE_LIFE);
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with("front-end-") {
+        if let Some(rest) = name.strip_prefix("front-end-") {
+            let finished = name.ends_with(".img") || name.ends_with(".code");
+            // `front-end-{build}-…`; a name of another form, its own.
+            let build = rest.split_once('-').map_or(rest, |(b, _)| b);
             if old {
                 let _ = std::fs::remove_file(e.path());
-            } else {
-                front_ends.push((used, e.path()));
+            } else if finished && build != this {
+                let b = builds.entry(build.to_string()).or_default();
+                b.0 = b.0.max(used);
+                b.1.push(e.path());
             }
         } else if old && name.starts_with("built-in-") {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    front_ends.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, p) in front_ends.into_iter().skip(CACHE_MOST) {
-        let _ = std::fs::remove_file(p);
+    let mut builds: Vec<_> = builds.into_values().collect();
+    builds.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, paths) in builds.into_iter().skip(CACHE_BUILDS) {
+        for p in paths {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 
@@ -886,14 +956,28 @@ impl Compiled {
     }
 }
 
-/// Lowered code `all` loaded into `scheme`, the runtime first if it is not.
+/// `scheme` made ready to run lowered code, as what it has bound says: the
+/// prelude's control (`%toplevel-run`) and data (`char=?`), and FX-26's
+/// run-time environment (`%fx26-unit`), each loaded if it is not. A
+/// session begins with none of them (`with_backend_preloaded_in`), so one
+/// that runs no lowered code evaluates no Scheme (`TODO.md` §252,
+/// `tests/scheme_free.rs`).
+pub(crate) fn scheme_ready(scheme: &mut Session) -> Result<(), String> {
+    let parts = [("%toplevel-run", "<prelude>", fixpt_scheme::PRELUDE_CONTROL), ("char=?", "<prelude>", fixpt_scheme::PRELUDE_DATA), ("%fx26-unit", "<fx26-runtime>", RUNTIME)];
+    for (marker, name, text) in parts {
+        if !scheme.is_bound(marker) {
+            scheme.eval_str(name, text).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Lowered code `all` loaded into `scheme`, made ready first (`scheme_ready`).
 /// All in one evaluation: each recompiles the whole of the session's
 /// program so far (`Prepared::update`), so one per form made loading the
 /// front end quadratic in its forms.
 fn load_code(scheme: &mut Session, all: &Code) -> Result<(), String> {
-    if !scheme.is_bound("%fx26-unit") {
-        scheme.eval_str("<fx26-runtime>", RUNTIME).map_err(|e| e.to_string())?;
-    }
+    scheme_ready(scheme)?;
     let forms = all.syntax(scheme.runtime_unrooted(), "<fx26>");
     scheme.eval_forms(&forms).map_err(|e| e.to_string())?;
     Ok(())
@@ -964,10 +1048,27 @@ pub type NativeRunner = fn(&mut fixpt_runtime::Runtime, fixpt_heap::Value, u64) 
 /// direct`'s `fx_begin` …) being the CLI's: a native closure of the same
 /// code over the same values, or why not. It runs FX-26, so it is given
 /// the Scheme session, and the closure rooted.
-pub type NativeFx = fn(&mut fixpt_scheme::Session, fixpt_scheme::Handle) -> Result<fixpt_scheme::Handle, String>;
+pub type NativeFx = fn(&mut crate::front::Front, fixpt_scheme::Handle) -> Result<fixpt_scheme::Handle, String>;
+
+/// How the native front end's cache is read back, by the native machine
+/// written in Rust (`TODO.md` §126): what a session's front end is, by
+/// default, wherever that machine runs (`native_front_end_default`).
+pub const NATIVE_KEEPING: NativeKeeping =
+    NativeKeeping { adapter_code: fixpt_native::direct::native_adapter_code, note_code: fixpt_native::direct::note_cached_code };
+
+/// Whether a session's front end is native by default: wherever the
+/// native convention runs, as the CLI's is, not where
+/// `FIXPT_FRONT_END_CELLULAR` asks for the cellular one. Its code is read
+/// back from the cache, made by its first run (`fixpt prewarm`), the first
+/// time the session wants it; the cellular front end's register code is
+/// assembled again by every process, a quarter of the debug suite's time
+/// (`TODO.md` §168, §252).
+pub fn native_front_end_default() -> bool {
+    fixpt_native::NATIVE_CONVENTION_AVAILABLE && std::env::var_os("FIXPT_FRONT_END_CELLULAR").is_none()
+}
 
 /// How the front end's native code is kept in the cache and read back
-/// (`TODO.md` §126). The CLI's are `fixpt_native::direct`'s.
+/// (`TODO.md` §126): [`NATIVE_KEEPING`], `fixpt_native::direct`'s.
 #[derive(Clone, Copy)]
 pub struct NativeKeeping {
     /// The heap's native adapter's code, shared.
@@ -1004,19 +1105,26 @@ pub struct Redefinition {
 /// How a checked form is run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum Strategy {
-    /// Lowered to annotated Scheme and run on the session's engine.
-    #[default]
+    /// Lowered to annotated Scheme and run on the session's engine: only
+    /// where asked for (`Fx26Session::lowering`), to compare with or test
+    /// the lowering (`TODO.md` §262).
     Lower,
     /// Run by the evaluator written in FX-26 (`eval-core.fx`).
     Evaluate,
     /// Compiled to a cellular word by the compiler written in FX-26
-    /// (`compile.fx`) and run on the cellular machine.
+    /// (`compile.fx`) and run on the cellular machine: the default.
+    #[default]
     Cellular,
 }
 
 impl Fx26Session {
+    /// A session on `backend`; where the native front end is the default
+    /// (`native_front_end_default`), its cache read in first, in place
+    /// (`with_backend_preloaded`): a compiled session wants it, and read
+    /// then it is mapped where it was made, not copied into a heap in use
+    /// (`TODO.md` §262).
     pub fn with_backend(backend: fixpt_engine::Backend) -> R<Fx26Session> {
-        Fx26Session::with_backend_preloaded(backend, None)
+        Fx26Session::with_backend_preloaded(backend, native_front_end_default().then_some(NATIVE_KEEPING))
     }
 
     /// [`with_backend`](Fx26Session::with_backend), and where `keeping`
@@ -1027,7 +1135,14 @@ impl Fx26Session {
     /// (`as_register_code`), with `front_end_native` and `native_keeping`
     /// set as the cache was made.
     pub fn with_backend_preloaded(backend: fixpt_engine::Backend, keeping: Option<NativeKeeping>) -> R<Fx26Session> {
-        Fx26Session::with_backend_preloaded_in(backend, keeping, false, Strategy::Lower)
+        Fx26Session::with_backend_preloaded_in(backend, keeping, false, Strategy::Cellular)
+    }
+
+    /// [`with_backend`](Fx26Session::with_backend), its forms lowered to
+    /// Scheme and run on `backend`'s engine (`Strategy::Lower`): for what
+    /// compares with the lowering, or tests it.
+    pub fn lowering(backend: fixpt_engine::Backend) -> R<Fx26Session> {
+        Fx26Session::with_backend_preloaded_in(backend, None, false, Strategy::Lower)
     }
 
     /// [`with_backend_preloaded`](Fx26Session::with_backend_preloaded), its
@@ -1035,9 +1150,9 @@ impl Fx26Session {
     /// made cellular and then again native
     /// ([`set_native_convention`](Fx26Session::set_native_convention)), each
     /// some 2 ms of a start (`TODO.md` §177); and its strategy `strategy`.
-    /// Its forms not lowered, the prelude's data (`PRELUDE_DATA`) is left
-    /// out, some 2 ms more, until the session lowers one
-    /// (`whole_prelude`).
+    /// No Scheme evaluated: the prelude and FX-26's runtime in Scheme are
+    /// loaded when lowered code first runs ([`lowered`](Self::lowered),
+    /// `scheme_ready`), so a session that runs none evaluates none.
     pub fn with_backend_preloaded_in(
         backend: fixpt_engine::Backend,
         keeping: Option<NativeKeeping>,
@@ -1066,13 +1181,14 @@ impl Fx26Session {
             }
             load_native_front_end(&k, heap, &b)
         };
-        let lowered = strategy == Strategy::Lower;
-        let prelude = if lowered { fixpt_scheme::PRELUDE } else { fixpt_scheme::PRELUDE_CONTROL };
-        let mut scheme = Session::with_prelude_preloaded(backend, prelude, preload);
-        scheme
-            .eval_str("<fx26-runtime>", RUNTIME)
-            .map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), format!("the FX-26 runtime failed to load: {e}")))?;
-        scheme.engine.set_step_limit(Some(DEFAULT_STEP_LIMIT));
+        // A host, no engine (`crate::front`): the primitives in their
+        // globals and the cellular machine written in Rust, as a Scheme
+        // session's are, but nothing evaluated.
+        let mut rt = fixpt_runtime::Runtime::new_preloaded(preload);
+        fixpt_scheme::session::install_primitives(&mut rt);
+        rt.run_word = Some(fixpt_engine::cellular::run_word);
+        let mut scheme = crate::front::Front::new(backend, fixpt_runtime::host::Host::new(rt));
+        scheme.set_step_limit(Some(DEFAULT_STEP_LIMIT));
         scheme.runtime_unrooted().type_at = Some(crate::typeat::type_at);
         scheme.runtime_unrooted().stage_lower = Some(crate::stage::lower_staged);
         scheme.runtime_unrooted().stage_check = Some(crate::stage::check_staged);
@@ -1088,16 +1204,24 @@ impl Fx26Session {
         } else {
             fixpt_engine::cellular::run_word
         });
+        // Native where the native convention runs (`native_front_end_default`):
+        // its entries native procedures, which cellular code calls, and
+        // conversions adapt.
+        let native_front_end = keeping.is_some() || native_front_end_default();
+        if native_front_end {
+            scheme.runtime_unrooted().call_native.get_or_insert(fixpt_native::direct::call_native);
+            scheme.runtime_unrooted().adapt.get_or_insert(fixpt_native::direct::adapt);
+        }
         Ok(Fx26Session {
             checker: if native { Checker::with_convention(crate::ast::Conv::Native) } else { Checker::new() },
             scheme,
             globals: Globals::default(),
             strategy,
-            prelude_data_pending: !lowered,
             register_code: false,
             front_end_compiled: true,
-            front_end_native: false,
-            native_keeping: None,
+            front_end_native: native_front_end,
+            native_keeping: native_front_end.then_some(keeping.unwrap_or(NATIVE_KEEPING)),
+            makes_native_front_end: false,
             native_convention: false,
             native_runner: None,
             native_compiler: None,
@@ -1137,7 +1261,7 @@ impl Fx26Session {
     /// start with), or `None` for no limit.
     pub fn set_step_limit(&mut self, limit: Option<u64>) {
         self.step_limit = limit;
-        self.scheme.engine.set_step_limit(limit);
+        self.scheme.set_step_limit(limit);
     }
 
     pub fn step_limit(&self) -> Option<u64> {
@@ -1173,14 +1297,14 @@ impl Fx26Session {
         if self.strategy != Strategy::Lower {
             return self.speculate_own(&fixpt_read::write_syntax(form, &self.checker.interner));
         }
-        self.whole_prelude();
-        self.scheme.engine.set_step_limit(self.speculation_limit);
-        let result = self.scheme.scope(|s| {
+        let limit = self.speculation_limit;
+        self.scheme.set_step_limit(limit);
+        let result = self.lowered().scope(|s| {
             let forms = Code::from(code).syntax(s.runtime_unrooted(), "<fx26-speculative>");
             let (_, result) = s.eval_forms_capturing(&forms);
             result.map(|v| s.write(v))
         });
-        self.scheme.engine.set_step_limit(self.step_limit);
+        self.scheme.set_step_limit(self.step_limit);
         match result {
             Ok(v) => Speculation::Value(v),
             Err(e) => Speculation::Failed(e.to_string()),
@@ -1255,7 +1379,7 @@ impl Fx26Session {
         self.step_limit = self.speculation_limit;
         let r = self.run_expression_own(text);
         self.step_limit = saved;
-        self.scheme.engine.set_step_limit(saved);
+        self.scheme.set_step_limit(saved);
         self.scheme.scope(|s| s.runtime_unrooted().heap.regions_exit_to(0));
         match r {
             Ok(Ok(v)) => Speculation::Value(v),
@@ -1544,7 +1668,7 @@ impl Fx26Session {
             let text = self.checker.interner.name(name).to_string();
             let mark = self.scheme.root_mark();
             let sym = self.scheme.make(|m| m.heap().intern(&text));
-            let r = self.scheme.call_global(&format!("{READER_PREFIX}compile-keep-global!"), &[sym]).map_err(fail);
+            let r = crate::entries::call(&mut self.scheme, "compile-keep-global!", &[sym]).map_err(fail);
             self.scheme.release_to(mark);
             r?;
         }
@@ -1594,7 +1718,7 @@ impl Fx26Session {
     fn definition_stamps(&mut self, top: &Top, form: &Syntax) -> Vec<(Sym, i64)> {
         // Only compiled code keeps guards, and only the compiler written in
         // FX-26 finds its cells (`run_checked` loads it first).
-        if self.strategy != Strategy::Cellular || !self.scheme.is_bound(&format!("{READER_PREFIX}compile-global-cell")) {
+        if self.strategy != Strategy::Cellular || !crate::entries::bound(&self.scheme, "compile-global-cell") {
             return Vec::new();
         }
         let defined: Vec<(Sym, crate::ast::TyId, Option<crate::ast::Effect>)> = match top {
@@ -1619,7 +1743,7 @@ impl Fx26Session {
     /// effect, none for a `define-rec`'s; none at all where no stamps are
     /// kept (each 0).
     fn stamped_effect(&self, top: &Top) -> Option<Option<crate::ast::Effect>> {
-        if self.strategy != Strategy::Cellular || !self.scheme.is_bound(&format!("{READER_PREFIX}compile-global-cell")) {
+        if self.strategy != Strategy::Cellular || !crate::entries::bound(&self.scheme, "compile-global-cell") {
             return None;
         }
         match top {
@@ -1699,7 +1823,7 @@ impl Fx26Session {
         // Its handles released at its end, as `native_define`'s are.
         let mark = self.scheme.root_mark();
         let v = self.scheme.make(|_| fixpt_heap::Value::boolean(on));
-        let r = self.scheme.call_global(&format!("{READER_PREFIX}check-hold-breaks!"), &[v]);
+        let r = crate::entries::call(&mut self.scheme, "check-hold-breaks!", &[v]);
         self.scheme.release_to(mark);
         r.map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e.to_string()))?;
         self.breaks_held = on;
@@ -1713,14 +1837,14 @@ impl Fx26Session {
         self.built_in_depth = if on { self.built_in_depth + 1 } else { self.built_in_depth.saturating_sub(1) };
         let mark = self.scheme.root_mark();
         let v = self.scheme.make(|_| fixpt_heap::Value::boolean(on));
-        let r = self.scheme.call_global(&format!("{READER_PREFIX}check-built-in!"), &[v]);
+        let r = crate::entries::call(&mut self.scheme, "check-built-in!", &[v]);
         self.scheme.release_to(mark);
         r.map(|_| ()).map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e.to_string()))
     }
 
     fn run_checked_in(&mut self, top: Top, form: &Syntax, again: bool) -> R<Outcome> {
         if self.strategy == Strategy::Lower {
-            self.whole_prelude();
+            self.lowered();
         }
         // What runs natively is typed so: a call typed `cellular` is made
         // with no look at its callee (`TODO.md` §97).
@@ -1909,9 +2033,10 @@ impl Fx26Session {
             return Ok(Outcome { top, code: Made::Nothing, printed: String::new(), value: Ok(None) });
         }
         let is_define = matches!(top, Top::Define { .. } | Top::DefineRec { .. });
-        let (printed, value) = self.scheme.scope(|s| {
+        let (printed, value) = self.lowered().scope(|s| {
             // The lowered Scheme's own compiling, quick, is counted as run.
             let start = std::time::Instant::now();
+            let _phase = fixpt_memmgmt::phases::enter("run:scheme-vm");
             s.bare_failures = true;
             let forms = code.syntax(s.runtime_unrooted(), "<fx26>");
             let (printed, result) = s.eval_forms_capturing(&forms);
@@ -2011,7 +2136,7 @@ impl Fx26Session {
         }
         let stamp = self.checker.shared_files.get(&name).map_or(0, |f| stamp_fixnum(f.stamp));
         let sym = self.scheme.make(|m| m.heap().intern(&shown));
-        let cell = self.scheme.call_global(&format!("{READER_PREFIX}compile-new-global"), &[sym]).map_err(|e| fail(e.to_string()))?;
+        let cell = crate::entries::call(&mut self.scheme, "compile-new-global", &[sym]).map_err(|e| fail(e.to_string()))?;
         // Its native code as it was kept: nothing compiled here. Of cellular
         // words alone, the closures that were native compiled natively, as
         // they are made when the file is (`crate::fasl::native_procedures`).
@@ -2076,7 +2201,7 @@ impl Fx26Session {
     fn global_cell(&mut self, name: &str) -> R<Option<fixpt_scheme::Handle>> {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
         let sym = self.scheme.make(|m| m.heap().intern(name));
-        let cells = self.scheme.call_global(&format!("{READER_PREFIX}compile-global-cell"), &[sym]).map_err(fail)?;
+        let cells = crate::entries::call(&mut self.scheme, "compile-global-cell", &[sym]).map_err(fail)?;
         let mut found = false;
         let g = self.scheme.make(|m| {
             let cells = m.get(cells);
@@ -2239,7 +2364,7 @@ impl Fx26Session {
             for n in names {
                 let shown = s.checker.interner.name(n).to_string();
                 let sym = s.scheme.make(|m| m.heap().intern(&shown));
-                s.scheme.call_global(&format!("{READER_PREFIX}compile-new-global"), &[sym]).map_err(fail)?;
+                crate::entries::call(&mut s.scheme, "compile-new-global", &[sym]).map_err(fail)?;
             }
             Ok(())
         })
@@ -2405,7 +2530,7 @@ impl Fx26Session {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
         self.released(|s| {
             let none = s.scheme.make(|_| fixpt_heap::Value::NULL);
-            s.scheme.call_global(&format!("{READER_PREFIX}compile-adopt-globals!"), &[none, none]).map_err(fail).map(|_| ())
+            crate::entries::call(&mut s.scheme, "compile-adopt-globals!", &[none, none]).map_err(fail).map(|_| ())
         })
     }
 
@@ -2415,7 +2540,7 @@ impl Fx26Session {
     fn adopt_broken(&mut self) -> R<bool> {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
         self.released(|s| {
-            let b = s.scheme.call_global(&format!("{READER_PREFIX}compile-adopt-broken?"), &[]).map_err(fail)?;
+            let b = crate::entries::call(&mut s.scheme, "compile-adopt-broken?", &[]).map_err(fail)?;
             Ok(s.scheme.view(|v| !v.get(b).is_false()))
         })
     }
@@ -2437,7 +2562,7 @@ impl Fx26Session {
         }
         let syms = |s: &mut Self, ns: Vec<&str>| s.scheme.make(|m| ns.iter().rev().fold(fixpt_heap::Value::NULL, |l, n| { let sym = m.heap().intern(n); m.heap().cons(sym, l) }));
         let (ns, watch) = (syms(self, ahead.iter().map(|n| n.as_str()).collect()), syms(self, here.iter().map(|(n, _)| n.as_str()).collect()));
-        let made = self.scheme.call_global(&format!("{READER_PREFIX}compile-adopt-globals!"), &[ns, watch]).map_err(sfail)?;
+        let made = crate::entries::call(&mut self.scheme, "compile-adopt-globals!", &[ns, watch]).map_err(sfail)?;
         let adapter = self.native_keeping.map(|k| k.adapter_code);
         let compile = self.native_compiler.filter(|_| self.native_convention);
         let mut why = None;
@@ -2681,7 +2806,7 @@ impl Fx26Session {
             let mut cells = Vec::new();
             for (d, _) in group {
                 let sym = s.scheme.make(|m| m.heap().intern(&d.name));
-                cells.push(s.scheme.call_global(&format!("{READER_PREFIX}compile-new-global"), &[sym]).map_err(sfail)?);
+                cells.push(crate::entries::call(&mut s.scheme, "compile-new-global", &[sym]).map_err(sfail)?);
             }
             // What the definition said where it was made, said again.
             let said = group.iter().flat_map(|(d, _)| d.said.iter()).map(|l| format!("{l}\n")).collect();
@@ -3076,9 +3201,9 @@ impl Fx26Session {
     /// is licensed code, and a text ends.
     pub fn read_with_own_reader(&mut self, text: &str) -> R<Vec<Syntax>> {
         self.load_own_reader()?;
-        self.scheme.engine.set_step_limit(None);
-        let forms = crate::syn::read_with_fx26_reader(&mut self.scheme, &mut self.checker.interner, FileId(0), text);
-        self.scheme.engine.set_step_limit(self.step_limit);
+        self.scheme.set_step_limit(None);
+        let forms = crate::syn::read_with_fx26_reader(self.scheme.lowered(), &mut self.checker.interner, FileId(0), text);
+        self.scheme.set_step_limit(self.step_limit);
         self.checker.expand_forms(forms?)
     }
 
@@ -3091,12 +3216,12 @@ impl Fx26Session {
     /// The same, and how many expressions the parser had walked before it
     /// (`syn::parse_with_fx26_parser_from`).
     pub fn parse_with_own_parser_from(&mut self, text: &str) -> R<(Vec<String>, i64)> {
-        if !self.scheme.is_bound(&format!("{READER_PREFIX}parse-program")) {
-            load_eager_reader(&mut self.scheme).map_err(crate::front_end_failure)?;
+        if !crate::entries::bound(&self.scheme, "parse-program") {
+            load_eager_reader(self.scheme.lowered()).map_err(crate::front_end_failure)?;
         }
-        self.scheme.engine.set_step_limit(None);
+        self.scheme.set_step_limit(None);
         let r = crate::syn::parse_with_fx26_parser_from(&mut self.scheme, FileId(0), text);
-        self.scheme.engine.set_step_limit(self.step_limit);
+        self.scheme.set_step_limit(self.step_limit);
         r
     }
 
@@ -3110,9 +3235,9 @@ impl Fx26Session {
         let standard = self.standard26()?;
         // A whole program: the checker begins again.
         self.own_begun = false;
-        self.scheme.engine.set_step_limit(None);
+        self.scheme.set_step_limit(None);
         let r = crate::syn::eval_with_fx26_evaluator(&mut self.scheme, standard, FileId(0), text);
-        self.scheme.engine.set_step_limit(self.step_limit);
+        self.scheme.set_step_limit(self.step_limit);
         r
     }
 
@@ -3130,21 +3255,27 @@ impl Fx26Session {
         }
         let base = self.eval_base;
         self.eval_base += text.chars().count() as i64 + 1;
-        self.scheme.engine.set_step_limit(None);
+        self.scheme.set_step_limit(None);
         let mut state = self.read_state(&standard);
         let r = crate::syn::eval_more_with_fx26_evaluator(&mut self.scheme, standard, FileId(0), text, base, &mut state);
         self.keep_state(state);
-        self.scheme.engine.set_step_limit(self.step_limit);
+        self.scheme.set_step_limit(self.step_limit);
         self.own_begun |= !matches!(&r, Ok(out) if out.starts_with("!! check:"));
         r
     }
 
     /// The prelude whole, for lowered code to call: what a session begun
     /// not lowering left out (`with_backend_preloaded_in`).
+    /// The Scheme session, made ready to run lowered code: the whole
+    /// prelude, and FX-26's run-time environment (`runtime.scm`), loaded
+    /// the first time. Every run of lowered code goes through here, so a
+    /// session that runs none loads neither (`tests/scheme_free.rs`).
+    pub fn lowered(&mut self) -> &mut Session {
+        self.scheme.lowered()
+    }
+
     pub fn whole_prelude(&mut self) {
-        if std::mem::take(&mut self.prelude_data_pending) {
-            self.scheme.eval_str("<prelude>", fixpt_scheme::PRELUDE_DATA).expect("the prelude must load");
-        }
+        self.lowered();
     }
 
     /// The initial environment as the FX-26 reader reads it, read once.
@@ -3243,7 +3374,7 @@ impl Fx26Session {
 
     /// The front end's entry points the Rust side calls by name
     /// (`READER_PREFIX`), each rebound by [`Self::front_end_as_register_code`].
-    pub const FRONT_ENTRIES: [&'static str; 57] = [
+    pub const FRONT_ENTRIES: [&'static str; 68] = [
         "read-text-at", "check-program", "check-more", "checked-tops", "checked-extracts", "checked-effects", "check-conv-native!", "checked-withs!", "checked-reshapes!",
         "check-globals-effects!", "check-defer-reruns!", "check-hold-breaks!", "check-lines!", "parse-program", "loaded-files!", "includes-given!", "standard-names!", "check-macro-uses!", "keys-mirrored!", "expansions-made", "macro-source", "run-checked", "run-checked-more", "compile-program", "compile-checked", "compile-registers!", "compile-conv-native!",
         "compile-global-cell", "compile-new-global", "compile-adopt-globals!", "compile-adopt-broken?", "compile-name-word!", "compile-defining!", "compile-keep-global!", "compile-note-inline!", "compile-forget-globals!", "native-assemble",
@@ -3252,6 +3383,9 @@ impl Fx26Session {
         "checked-reps", "checked-reps-again", "check-more-typed", "import-types", "check-text-typed",
         "native-assemble-arm64-regs", "native-adapter-arm64",
         "native-compile-arm64-proc", "program-walked", "program-shaped", "check-global-shapes!",
+        // The eager reader's (`crate::eager`), run compiled with the rest.
+        "eager-start-fx26", "eager-feed", "eager-feed-string", "eager-status", "eager-state-kind", "eager-state-position",
+        "eager-state-message", "eager-state-data", "eager-context", "eager-hole-closers", "eager-state-syntax",
     ];
 
     /// The front end's checker and compilers run as register code, not as
@@ -3303,7 +3437,18 @@ impl Fx26Session {
         fixpt_heap::regcode::set_source(0);
         // The front end in the native convention where its closures are
         // made native code, kept apart from the cellular one.
-        let as_native = keep && self.front_end_native;
+        let mut as_native = keep && self.front_end_native;
+        // Native only as read back, unless this session may make it
+        // (`makes_native_front_end`); if not, cellular, here and after.
+        if as_native && !self.makes_native_front_end && self.scheme.runtime_unrooted().preloaded.is_none() {
+            let readable = front_end_cache(&text, true).is_some_and(|(p, key)| {
+                fixpt_heap::Mapped::open(&p).ok().is_some_and(|b| b.get(..8).is_some_and(|k| k == key.to_le_bytes()))
+            });
+            if !readable {
+                as_native = false;
+                self.front_end_native = false;
+            }
+        }
         let cache = if keep { front_end_cache(&text, as_native) } else { None };
         let image = cache.as_ref().and_then(|(p, key)| {
             let b = fixpt_heap::Mapped::open(p).ok()?;
@@ -3328,7 +3473,8 @@ impl Fx26Session {
         }
         let (cached, kept) = match keeping {
             Some(_) => (None, image),
-            None => (image.and_then(|b| fixpt_heap::image::load_trusted(b.get(CACHE_IMAGE_AT..)?).ok()), None),
+            // One that reads as an image; otherwise the front end is made.
+            None => (image.filter(|b| b.get(CACHE_IMAGE_AT..).is_some_and(|i| fixpt_heap::image::parts(i, false).is_ok())), None),
         };
         if let (Some(from), Some(k)) = (&kept, &keeping) {
             let mut loaded = false;
@@ -3361,19 +3507,38 @@ impl Fx26Session {
             checked = Some((c, tops));
         }
         let limit = self.step_limit();
-        self.scheme.engine.set_step_limit(None);
+        self.scheme.set_step_limit(None);
         // The pieces the front end's run made, kept past the scope: the
         // cache is saved once the entries can read the standard environment.
         let made = self.scheme.make(|_| fixpt_heap::Value::FALSE);
         let pieces: Result<(), String> = self.scheme.scope(|sc| {
             let mut compiled = Err(String::new());
             let word = sc.make(|m| {
-                if let Some(from) = &cached {
-                    compiled = Ok(m.heap().copy_graph_from(from, from.roots_slice()[0]));
+                // Spliced into the static area, as the cache was written
+                // for (`save_image`), not copied into the old space, where
+                // every major collection would copy it again.
+                // (Copied, if the static area has no room for it.)
+                if let Some(b) = &cached {
+                    let img = b.get(CACHE_IMAGE_AT..).expect("checked above");
+                    let parts = fixpt_heap::image::parts(img, false).expect("checked above");
+                    compiled = match m.heap().splice_image(&parts, &[]) {
+                        Ok(roots) => Ok(roots[0]),
+                        Err(_) => fixpt_heap::image::load_trusted(img).map(|from| m.heap().copy_graph_from(&from, from.roots_slice()[0])).map_err(|e| e.to_string()),
+                    };
                 } else if let Some((c, tops)) = &checked {
                     let mut comp = crate::cellular::Compiler::new(m.heap(), c, &text);
                     comp.registers = true;
                     compiled = comp.program(tops);
+                    // Each lambda left without register code, and why, said
+                    // with `FIXPT_NATIVE_DECLINES` set: native code is made
+                    // from register code, so these stay cellular.
+                    if std::env::var_os("FIXPT_NATIVE_DECLINES").is_some() {
+                        for (n, why) in &comp.register_report {
+                            if let Some(why) = why {
+                                eprintln!("fixpt: register code: declined `{n}`: {why}");
+                            }
+                        }
+                    }
                     if let (Ok(w), Some((path, key)), None) = (&compiled, &cache, keeping) {
                         save_front_end(m.heap(), *w, path, *key);
                     }
@@ -3381,8 +3546,7 @@ impl Fx26Session {
                 compiled.clone().unwrap_or(fixpt_heap::Value::FALSE)
             });
             compiled.map_err(|e| format!("{what} as register code: {e}"))?;
-            let none = sc.make(|_| fixpt_heap::Value::NULL);
-            let pieces = sc.call_global("%run-front-end", &[word, none]).map_err(|e| e.to_string())?;
+            let pieces = sc.run_front_end(word, &[]).map_err(|e| e.to_string())?;
             sc.replace(made, |m| {
                 let p = m.get(pieces);
                 set_entries(m.heap(), p, entries, native);
@@ -3390,7 +3554,7 @@ impl Fx26Session {
             });
             Ok(())
         });
-        self.scheme.engine.set_step_limit(limit);
+        self.scheme.set_step_limit(limit);
         pieces?;
         self.define_entries(entries, native, prefix)?;
         if let (Some((path, key)), Some(_)) = (&cache, &keeping) {
@@ -3415,8 +3579,13 @@ impl Fx26Session {
 
     /// The names the Rust side calls, `{prefix}{name}`, made to call each
     /// entry point in its global (`set_entries`).
+    /// Not the front end's own: Rust enters `fx26-native:NAME` itself, with no
+    /// Scheme between (`crate::entries`).
     fn define_entries(&mut self, entries: &[&str], native: &str, prefix: &str) -> Result<(), String> {
-        self.scheme.eval_str("<register code>", &entry_defines(entries, native, prefix)).map_err(|e| e.to_string())?;
+        if prefix == READER_PREFIX && native == "fx26-native:" {
+            return Ok(());
+        }
+        self.scheme.lowered().eval_str("<register code>", &entry_defines(entries, native, prefix)).map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -3429,13 +3598,10 @@ impl Fx26Session {
             return Ok(());
         }
         let load = if self.front_end_compiled { load_reader_alone } else { load_eager_reader };
-        load(&mut self.scheme).map_err(crate::front_end_failure)?;
+        load(self.scheme.lowered()).map_err(crate::front_end_failure)?;
         // Loaded after the front end's register code, whose entries it
-        // shares names with (`read-text-at`, `parse-program`): theirs again.
-        if self.front_end_compiled && self.scheme.is_bound("fx26-native:check-program") {
-            let defines = entry_defines(&Self::FRONT_ENTRIES, "fx26-native:", READER_PREFIX);
-            self.scheme.eval_str("<register code>", &defines).map_err(|e| crate::front_end_failure(e.to_string()))?;
-        }
+        // shares names with (`read-text-at`, `parse-program`): those still
+        // called, `crate::entries` entering `fx26-native:NAME` first.
         Ok(())
     }
 
@@ -3535,22 +3701,22 @@ impl Fx26Session {
             if !self.scheme.is_bound("fx26-native:check-program") {
                 self.front_end_as_register_code()?;
             }
-        } else if !self.scheme.is_bound(&format!("{READER_PREFIX}check-program")) {
-            load_eager_reader(&mut self.scheme).map_err(fail)?;
+        } else if !crate::entries::bound(&self.scheme, "check-program") {
+            load_eager_reader(self.scheme.lowered()).map_err(fail)?;
         }
         // The handles below are this call's: released at its end (what
         // was loaded above stays, made before the mark).
         let mark = self.scheme.root_mark();
         let r = (|| {
             let on = self.scheme.make(|_| fixpt_heap::Value::boolean(self.native_convention));
-            self.scheme.call_global(&format!("{READER_PREFIX}check-conv-native!"), &[on]).map_err(|e| fail(e.to_string()))?;
-            self.scheme.call_global(&format!("{READER_PREFIX}compile-conv-native!"), &[on]).map_err(|e| fail(e.to_string()))?;
+            crate::entries::call(&mut self.scheme, "check-conv-native!", &[on]).map_err(|e| fail(e.to_string()))?;
+            crate::entries::call(&mut self.scheme, "compile-conv-native!", &[on]).map_err(|e| fail(e.to_string()))?;
             let on = self.scheme.make(|_| fixpt_heap::Value::boolean(self.globals_effects));
-            self.scheme.call_global(&format!("{READER_PREFIX}check-globals-effects!"), &[on]).map_err(|e| fail(e.to_string()))?;
+            crate::entries::call(&mut self.scheme, "check-globals-effects!", &[on]).map_err(|e| fail(e.to_string()))?;
             let on = self.scheme.make(|_| fixpt_heap::Value::boolean(self.defer_reruns));
-            self.scheme.call_global(&format!("{READER_PREFIX}check-defer-reruns!"), &[on]).map_err(|e| fail(e.to_string()))?;
+            crate::entries::call(&mut self.scheme, "check-defer-reruns!", &[on]).map_err(|e| fail(e.to_string()))?;
             let on = self.scheme.make(|_| fixpt_heap::Value::boolean(self.checker.syscalls));
-            self.scheme.call_global(&format!("{READER_PREFIX}check-syscalls!"), &[on]).map_err(|e| fail(e.to_string()))?;
+            crate::entries::call(&mut self.scheme, "check-syscalls!", &[on]).map_err(|e| fail(e.to_string()))?;
             self.stage_settings();
             Ok(())
         })();
@@ -3635,7 +3801,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         self.own_begun = true;
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
         let sym = self.scheme.make(|m| m.heap().intern(name));
-        let cell = self.scheme.call_global(&format!("{READER_PREFIX}compile-new-global"), &[sym]).map_err(fail)?;
+        let cell = crate::entries::call(&mut self.scheme, "compile-new-global", &[sym]).map_err(fail)?;
         // The global, kept where a collection updates it while `init` runs.
         let mut at = 0;
         self.scheme.make(|m| {
@@ -3663,7 +3829,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
                     fixpt_heap::Value::NULL
                 }
             });
-            s.scheme.call_global(&format!("{READER_PREFIX}compile-name-word!"), &[ns])?;
+            crate::entries::call(&mut s.scheme, "compile-name-word!", &[ns])?;
             let defining = s.scheme.make(|m| {
                 let h = m.heap();
                 if named {
@@ -3673,7 +3839,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
                     fixpt_heap::Value::NULL
                 }
             });
-            s.scheme.call_global(&format!("{READER_PREFIX}compile-defining!"), &[defining]).map(|_| ())
+            crate::entries::call(&mut s.scheme, "compile-defining!", &[defining]).map(|_| ())
         };
         if lambda {
             name_word(self, true).map_err(fail)?;
@@ -3708,7 +3874,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         if matches!(r, Ok(Ok(Ok(())))) {
             // A lambda, noted for inlining, as a definition compiled is.
             let sym = self.scheme.make(|m| m.heap().intern(name));
-            self.scheme.call_global(&format!("{READER_PREFIX}compile-note-inline!"), &[sym]).map_err(fail)?;
+            crate::entries::call(&mut self.scheme, "compile-note-inline!", &[sym]).map_err(fail)?;
         }
         Ok(match r? {
             Ok(done) => done,
@@ -3730,7 +3896,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
         let cell_of = |s: &mut Self, n: &str| -> R<Option<fixpt_scheme::Handle>> {
             let sym = s.scheme.make(|m| m.heap().intern(n));
-            let cells = s.scheme.call_global(&format!("{READER_PREFIX}compile-global-cell"), &[sym]).map_err(fail)?;
+            let cells = crate::entries::call(&mut s.scheme, "compile-global-cell", &[sym]).map_err(fail)?;
             let mut found = false;
             let g = s.scheme.make(|m| {
                 let cells = m.get(cells);
@@ -3769,7 +3935,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
         let text = s.checker.interner.name(name).to_string();
         let sym = s.scheme.make(|m| m.heap().intern(&text));
-        let cells = s.scheme.call_global(&format!("{READER_PREFIX}compile-global-cell"), &[sym]).map_err(fail)?;
+        let cells = crate::entries::call(&mut s.scheme, "compile-global-cell", &[sym]).map_err(fail)?;
         let (mut r, mut nanos, mut fx) = (Ok(false), 0, None);
         s.scheme.make(|m| {
             let cells = m.get(cells);
@@ -3882,12 +4048,12 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     /// program, and run: its value, to `f`.
     fn with_last_value<T>(&mut self, text: &str, native: Option<NativeFx>, f: impl FnOnce(&mut fixpt_runtime::Runtime, fixpt_heap::Value) -> T) -> R<Result<T, String>> {
         self.own_pieces()?;
-        self.scheme.engine.set_step_limit(None);
+        self.scheme.set_step_limit(None);
         let standard = self.next_standard()?;
         self.released(|s| {
         let on = s.scheme.make(|_| fixpt_heap::Value::TRUE);
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
-        s.scheme.call_global(&format!("{READER_PREFIX}compile-registers!"), &[on]).map_err(fail)?;
+        crate::entries::call(&mut s.scheme, "compile-registers!", &[on]).map_err(fail)?;
         // Its register code said to come from `text`, a source
         // (`crate::sources`): what this compile queues, made after, too, so
         // until the next.
@@ -3897,8 +4063,8 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         s.keep_state(state);
         s.own_begun |= !matches!(&r, Ok(Err(m)) if m.starts_with("check:"));
         let off = s.scheme.make(|_| fixpt_heap::Value::boolean(s.register_code));
-        s.scheme.call_global(&format!("{READER_PREFIX}compile-registers!"), &[off]).map_err(fail)?;
-        s.scheme.engine.set_step_limit(s.step_limit);
+        crate::entries::call(&mut s.scheme, "compile-registers!", &[off]).map_err(fail)?;
+        s.scheme.set_step_limit(s.step_limit);
         r
         })
     }
@@ -3909,10 +4075,10 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         self.shared_made.clear();
         self.own_pieces()?;
         // Generous, but a checker that loops is an error, not a hang.
-        self.scheme.engine.set_step_limit(Some(2_000_000_000));
+        self.scheme.set_step_limit(Some(2_000_000_000));
         let standard = self.standard26()?;
         let r = crate::syn::check_with_fx26_checker(&mut self.scheme, standard, FileId(0), text);
-        self.scheme.engine.set_step_limit(self.step_limit);
+        self.scheme.set_step_limit(self.step_limit);
         r
     }
 
@@ -3922,7 +4088,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     /// reps.
     pub fn own_checked_reps(&mut self) -> R<Vec<(String, Vec<u8>)>> {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
-        let reps = self.scheme.call_global(&format!("{READER_PREFIX}checked-reps"), &[]).map_err(fail)?;
+        let reps = crate::entries::call(&mut self.scheme, "checked-reps", &[]).map_err(fail)?;
         let mut out = Vec::new();
         self.scheme.make(|m| {
             let l = m.get(reps);
@@ -3942,7 +4108,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     /// rep again.
     pub fn own_checked_reps_again(&mut self) -> R<Vec<(String, Vec<u8>, Vec<u8>)>> {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
-        let reps = self.scheme.call_global(&format!("{READER_PREFIX}checked-reps-again"), &[]).map_err(fail)?;
+        let reps = crate::entries::call(&mut self.scheme, "checked-reps-again", &[]).map_err(fail)?;
         let mut out = Vec::new();
         self.scheme.make(|m| {
             let l = m.get(reps);
@@ -3962,7 +4128,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     pub fn own_effect_summaries(&mut self) -> R<Vec<(i64, i64, i64)>> {
         self.released(|s| {
         let fail = |e: fixpt_scheme::SessionError| FxError::at(Span::new(FileId(0), 0, 0), e.to_string());
-        let notes = s.scheme.call_global(&format!("{READER_PREFIX}checked-effects"), &[]).map_err(fail)?;
+        let notes = crate::entries::call(&mut s.scheme, "checked-effects", &[]).map_err(fail)?;
         let mut out = Vec::new();
         s.scheme.make(|m| {
             let mut l = m.get(notes);
@@ -4034,7 +4200,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         self.own_pieces()?;
         let mark = self.scheme.root_mark();
         let t = self.scheme.make(|m| m.heap().make_string(text));
-        let r = self.scheme.call_global(&format!("{READER_PREFIX}{entry}"), &[t]);
+        let r = crate::entries::call(&mut self.scheme, entry, &[t]);
         let out = r.map(|r| {
             self.scheme.view(|v| v.get(r).list().unwrap_or_default().into_iter().map(|x| x.string().unwrap_or_default()).collect::<Vec<String>>())
         });
@@ -4047,7 +4213,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     pub fn own_settings_text(&mut self) -> R<String> {
         self.own_pieces()?;
         let mark = self.scheme.root_mark();
-        let r = self.scheme.call_global(&format!("{READER_PREFIX}checked-settings"), &[]);
+        let r = crate::entries::call(&mut self.scheme, "checked-settings", &[]);
         let text = r.map(|r| self.scheme.view(|v| v.get(r).string().unwrap_or_default()));
         self.scheme.release_to(mark);
         text.map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e.to_string()))
@@ -4092,8 +4258,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         let standard = self.standard26()?;
         self.own_begun = false;
         // The compiler, too, sees none of the globals made before.
-        self.scheme
-            .call_global(&format!("{READER_PREFIX}compile-forget-globals!"), &[])
+        crate::entries::call(&mut self.scheme, "compile-forget-globals!", &[])
             .map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e.to_string()))?;
         self.compile_showing_in(Some(standard), text, show)
     }
@@ -4101,15 +4266,14 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     fn compile_showing_in(&mut self, standard: Option<fixpt_scheme::Handle>, text: &str, show: bool) -> R<(String, Option<String>)> {
         self.own_pieces()?;
         self.released(|s| {
-        s.scheme.engine.set_step_limit(None);
+        s.scheme.set_step_limit(None);
         let on = s.scheme.make(|_| fixpt_heap::Value::boolean(s.register_code));
-        s.scheme
-            .call_global(&format!("{READER_PREFIX}compile-registers!"), &[on])
+        crate::entries::call(&mut s.scheme, "compile-registers!", &[on])
             .map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e.to_string()))?;
         let mut state = s.read_state(&standard);
         let r = crate::syn::compile_with_fx26_compiler_showing(&mut s.scheme, standard, &mut state, FileId(0), text, show, s.step_limit);
         s.keep_state(state);
-        s.scheme.engine.set_step_limit(s.step_limit);
+        s.scheme.set_step_limit(s.step_limit);
         r
         })
     }
@@ -4348,5 +4512,50 @@ mod built_in_tests {
         let expanded = BuiltInLoad { expanded: true, ..load };
         let e = expanded.said_in(FxError::at(Span::new(FileId(0), at, at + 6), "bad"), Span::new(FileId(0), 0, 3));
         assert_eq!(e.message, "in `fx26:x.fx` (its own macros expanded): bad");
+    }
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    /// A sweep keeps every cache of this build, however long since it was
+    /// written, and files still being written, however many; of other
+    /// builds, the `CACHE_BUILDS` most recently used, whole.
+    #[test]
+    fn a_sweep_keeps_this_builds_caches_and_files_being_written() {
+        let dir = std::env::temp_dir().join(format!("fixpt-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("made");
+        let this = env!("FIXPT_BUILD_HASH");
+        let ago = |s: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(s);
+        let file = |name: &str, at: std::time::SystemTime| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"x").expect("written");
+            let f = std::fs::File::options().write(true).open(&p).expect("opened");
+            f.set_times(std::fs::FileTimes::new().set_accessed(at).set_modified(at)).expect("timed");
+        };
+        // This build's, the oldest of all.
+        file(&format!("front-end-{this}-native.img"), ago(3600 * 20));
+        file(&format!("front-end-{this}-reader-0000000000000001.code"), ago(3600 * 20));
+        // Other builds', the one `i` hours old, two files each.
+        for i in 1..=CACHE_BUILDS + 2 {
+            file(&format!("front-end-{i:016x}-native.img"), ago(3600 * i as u64));
+            file(&format!("front-end-{i:016x}-cellular.img"), ago(3600 * i as u64));
+        }
+        // Many being written at once, by as many processes.
+        for pid in 0..20 {
+            file(&format!("front-end-{this}-native.tmp{pid}"), ago(0));
+        }
+        sweep_cache(&dir);
+        let left = |name: &str| dir.join(name).exists();
+        assert!(left(&format!("front-end-{this}-native.img")) && left(&format!("front-end-{this}-reader-0000000000000001.code")));
+        assert!((0..20).all(|pid| left(&format!("front-end-{this}-native.tmp{pid}"))));
+        for i in 1..=CACHE_BUILDS + 2 {
+            let kept = i <= CACHE_BUILDS;
+            assert_eq!(left(&format!("front-end-{i:016x}-native.img")), kept, "build {i}");
+            assert_eq!(left(&format!("front-end-{i:016x}-cellular.img")), kept, "build {i}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

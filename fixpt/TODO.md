@@ -3462,6 +3462,11 @@ first run after a build, which compiles the front end again for its
 cache, about 3 s, had looked like their cost.) **Left**: the checking
 itself, 1.7 s where the same files as globals check in under one.
 
+
+Seen again (2026-11-12): `fixpt eval` of a program that loads
+`fx26:parser-top.fx` (`load-module`) ran over ten minutes in a release
+build, all in the Rust checker (`same_ty` 24%, `Ty::clone` 15%,
+`abbreviation` 10%, the rest the allocator), and was stopped.
 ## 139. A module's static part as a kind (the user's, 2026-10-28)
 
 A `moduleof` type is, by Harper, Mitchell and Moggi's phase distinction
@@ -3803,11 +3808,13 @@ spliced into the session's: a major collection no longer copies it (stage
    immutable half), the place's tested first; an immutable place refusing
    what may move, in every build. Stage 0: majors 125 ms to 119 ms,
    instructions 0.4% more, cycles the same.
-5. The remembered set for the mutable part, seeded by the image (below),
-   in place of scanning it whole: what the barrier's "something of the
-   old space into what never moves" case is for (`older_to_younger`); and
-   native code's barrier by the table too (`gen_table_address`, biased as
-   the card table's), which marks every store's card meanwhile.
+5. ~~The remembered set for the mutable part, seeded by the image (below),
+   in place of scanning it whole~~ (2026-11-12): what the barrier's
+   "something of the old space into what never moves" case is for
+   (`older_to_younger`). Done with the code area made a generation of its
+   own (§252, "Then"). Left: native code's barrier by the table too
+   (`gen_table_address`, biased as the card table's), which marks every
+   store's card in the first table meanwhile, sorted at the next minor.
 6. Global cells in the static area.
 
 What the collector does with what §160 maps, the user's design:
@@ -4011,7 +4018,11 @@ lowered (`rs-scheme-vm`, 0.1 s, which may never load the front end).
 `FIXPT_FRONT_END_CELLULAR=1` for the cellular front end, as before.
 Trivial programs, debug: 4.0–4.6 s to 0.65–1.15 s on the cellular machines.
 Left: library sessions (`Fx26Session::with_backend`, the tests') still
-take the cellular front end (§167).
+take the cellular front end (§167). Done (2026-11-11, §252): native by
+default wherever the native convention runs and its cache can be read
+(`session::native_front_end_default`); made only by a session whose
+`adapt` compiles (`makes_native_front_end`, the CLI's). The debug suite
+453 s to 310 s.
 
 ## 169. The caches' life a day, not a month (the user's, 2026-10-29)
 
@@ -5748,6 +5759,11 @@ parse's changes of 2026-11-11 is not known (a comparison with a43f87cb
 was begun and stopped). A fix: say `ready` only from inside the loop's
 caller, or let gdb attach again until `spin` is on the stack.
 
+
+Seen again 2026-11-12, in a debug suite run (1188 of 1189 passed): gdb's
+interrupt landed in Rust (a hash table's lookup), before `spin` ran; the
+test alone passed three times of three.
+
 ## 244. Sets keyed by small ints: what the checker's walks need, and bit vectors in the runtime (the user's, 2026-11-11)
 
 The FX-26 checker's type-graph walks (`k-param-sels-from`,
@@ -6011,3 +6027,486 @@ code is compiled or entered outside the entry points (`%run-word`, the
 trampolines between native and cellular code, staging, `.fasl`s, tests
 that make words by hand), whatever is not routed through them left in
 "the rest", and a first run to say how large that is.
+
+Measured (2026-11-11), the debug suite with the times on: 10,286 s of the
+processes' time, 2,439 s of it `run:regs;rust-compile`, the cellular front
+end's register code assembled again in each test process (§168, now
+native: the suite 453 s to 310 s). Then `load:front-end`, 698 s: a test's
+load of the native front end into a heap already in use, 1.75 s each in a
+debug build, 3 to 4.5 s where a process loaded it more than once, against
+0.15 s for the CLI's preload; 70% of such a test's time was the debugger's
+registry (`jitdebug`, on by default) remaking each object a new piece
+overlapped, once for each of the five thousand new pieces, since every
+heap's code is at the same addresses: now once for them all
+(`drop_overlapping_all`), a test of two loads 6.8 s to 1.8 s.
+
+Left: a process's time before its first phase is in no file (a thread is
+counted from its first `enter`): a test that loads the lowered reader
+first showed 1.1 s of its 17.
+
+Then (2026-11-11, the user's): FX-26's sessions on a host of their own,
+not on the Scheme engine. Compiled FX-26 code calls nothing written in
+Scheme, so the engine is made only where lowered code runs: the front
+end's entries entered from Rust (`entries`, not 57 wrappers evaluated);
+`runtime.scm` and the prelude loaded only with lowered code
+(`scheme_ready`); `fixpt_runtime::host::Host` (the runtime and its handles)
+apart from `fixpt_scheme::Session` (a host and the engine); and
+`crate::front::Front`, an FX-26 session's: a host, and a Scheme session made
+on it only by `Front::lowered`, the one way to one, so that by its type no
+path evaluates Scheme it has not made ready. A debug `fixpt eval 0` 0.52 s
+to 0.16 s. `tests/scheme_free.rs` holds that a program run compiled loads
+none of it.
+
+Then (2026-11-12, the user's): the long debug tests. `direct::
+control_on_native_frames` (152 s) and `deep_recursion_through_the_stack_
+cache` (109 s) were 99% major collections, the stress policy's: each
+copied the 3.4 M words live, 2.7 M of them the front end's register code,
+read from its cache (a static image) and copied into the old space. Now:
+- The cache spliced into the static area (`as_register_code`), as it was
+  written for.
+- The static area's mutable half remembered (§161 step 5), not scanned
+  whole, in two card tables (the user's): the first for young referents,
+  which a minor collection reads; the second (`Heap::old_cards`) for the
+  old space's, which a major one reads too. A card is cleaned only by a
+  scan that finds nothing there left to remember. Static fields that hold
+  code made at run time (some 24 000, each register word's machine code)
+  kept as slots (`static_code_slots`), not by cards.
+- The code area a generation of its own (static ≫ code ≫ old ≫ nursery,
+  `GEN_CODE`): a major collection (`collect_old`) neither traces nor
+  sweeps it, finding what it refers to in the old space by its cards (both
+  tables); a code collection (`collect`) traces and sweeps it as every
+  major collection did, its cards no roots (a dead bloblet's would keep a
+  cycle through the heap alive), code an image brought (`Part::fixed`)
+  its roots. Each on its own budget (`major_due`, `code_due`), the code
+  area's with a backstop at `COLLECT_THRESHOLD` of either part.
+- The stress policy as three periods of safepoints (the user's): forced
+  collections (`gc_every`: minor, where there is a nursery), major ones
+  (`gc_major_every`) and code collections (`gc_code_every`); the CLI's
+  `--gc-major-every` and `--gc-code-every`, the runtime's
+  `%gc-major-every!` and `%gc-code-every!`. Each test says what it wants.
+
+The two tests 152 s to 69 s and 109 s to 59 s; the debug suite 279 s to
+237 s, its long poles now the front end's compiles (`bootstrap::the_
+compiler_compiles_the_front_end`, 116 s), `scopes` and the checker's (95
+s) and the CLI's cache tests (91 s); the release suite as it was (143 s,
+`bootstrap fixpoint` its long pole). Then the heap crate optimized in
+debug builds (`[profile.dev.package.fixpt-heap]`, `opt-level = 1`; its
+checks kept, which `fixpt-runtime`'s `tests/checks.rs` holds): the debug
+suite 236 s to 196 s, a cold prewarm 193 s to 122 s, the front end's
+compile 116 s to 70 s; `scopes` (93 s, the Rust front end's own time) its
+long pole now. Left: the code collection's marks a bitmap, not a
+`HashSet` (SipHash, 8% of a code collection); and why the test's session
+makes some 88 MB of machine code.
+
+Then (2026-11-12, the user's): one long pole alone,
+`bootstrap::the_compiler_compiles_the_front_end` (64 s), by phase: 46% the
+Rust checker making the front end's facts (`syn::rust_facts`), 41% the
+compiler written in FX-26 compiling it (what the test is for), 6%
+collection. The facts now kept (`facts_cache`): as plain data
+(`FormFacts::to_bytes`), keyed by the text, its convention, a runtime's
+or not, the facts' keys (`ids::mode`) and the build; only of a check that
+read nothing from disk (`reads`, through which every read of the checker's
+goes, a failed one and a `.fasl`'s too). The test 64 s to 42 s on a hit.
+The front end's facts: 443 909 of them (28.5 MB), but 61 values: 286 843
+an effect summary of 0, 75 119 a cellular call (every call). Left: whether
+the compiler's defaults let those go unsaid (§258).
+
+## 253. A debug test process with no cache at all overflows its stack (found 2026-11-11)
+
+`direct::speculation_reads_compiled_globals` (and likely any test that
+makes the front end itself) aborts with a stack overflow in a debug build
+when the cache directory is empty (`XDG_CACHE_HOME` a new directory),
+with the cellular front end as well as the native default: the front end
+compiled in the test's thread, whose stack is the test harness's. The
+suite runs after `fixpt prewarm`, so it never shows there. To find which
+recursion, and whether the compile should run on a thread of its own
+with a stack sized for it, as the front end's other long walks do.
+
+## 254. ~~`FIXPT_FRONT_END_LOWERED=1` fails in the CLI: `unbound variable: char=?`~~ (found 2026-11-11; fixed the same day)
+
+`printf '(+ 1 2)\n' | FIXPT_FRONT_END_LOWERED=1 fixpt eval -` stops with
+"unbound variable: char=?", a release build at 5983942d too (so before
+the day's changes to the sessions): the front end lowered wants the
+prelude's data (`prelude-data.scm`, `whole_prelude`), which a session
+whose strategy is not `Lower` does not load before it. To load it with
+lowered code, as `runtime.scm` is loaded (`load_code`), when the Scheme
+engine is made only where lowered code runs (`TODO.md` §252's host).
+Fixed: `load_code` and `lowered()` make the session ready by what it has
+bound (`scheme_ready`: the prelude's control and data, and the runtime).
+
+## 255. `,disassemble`'s names for a native closure's procedures (the Mac team's, 2026-11-11)
+
+`,disassemble` prints a native closure's procedures under names like
+`lambda/lambda@1001:2257`, which tell a reader nothing. Two problems, and a
+related bug:
+
+1. **The place is encoded.** `c-place-name` (`compile.fx:76`) writes a place
+   in a module file as `(1000 + file number):character`, so `1001:2257` is
+   character 2257 of the first file `load-module` loaded (`fx26:table.fx`,
+   line 48, `bucket-of`'s body); the formatter never maps it to a file and
+   line. The data is there: register words carry a source id and a place
+   for each cell (`Heap::register_places`, `regcode.rs:110`), and
+   `fixpt_fx26::sources::resolve` turns them into a file and line for the JIT
+   debugger. `fixpt_runtime::disasm::native_source` cannot call it only
+   because `fixpt-runtime` is below `fixpt-fx26` and `fixpt-native`. Their
+   proposal: a resolver hook in `fixpt-runtime` (a `OnceLock<fn(u32, i64) ->
+   Option<(String, u32)>>`, as `jitdebug::set_resolver`, or that hook moved
+   down so both share it), installed in `fixpt-cli` beside the jitdebug
+   resolver (`fx26.rs:177`); `native_source` printing `file:line` from the
+   word's first place in each procedure's header, and maybe on each register
+   code line; the name as now where no sources are kept (`sources::wanted()`
+   false, or `FIXPT_JIT_DEBUG=0`). The place's encoding kept for profiles and
+   `FIXPT_REG_RANGE`.
+2. **A module's members lose their names.** In `c-module-make`
+   (`compile-exps.fx:224`) a member is named only on the `c-module-closure`
+   path, taken only where it refers to items defined later in the module;
+   every other is compiled by a bare `(c-exp x e d c #f)`, and is `lambda`:
+   `bucket-find`, recursive, prints as `lambda/bucket-find`, but
+   `symbol-hash`, `bucket-of` and `table-ref` as `lambda/lambda`. (A
+   polymorphic top-level `define` keeps its name, so not `plambda`.) Their
+   proposal: the member's name passed as the binding's on the `c-exp` path
+   too, as `let` does. The outer `lambda/` is some unnamed enclosing lambda,
+   not identified: probably the one the module file is compiled into.
+3. **A wrong place.** After `(define tm (load-module "fx26:table.fx"))`,
+   `,disassemble (with tm symbol-hash)` prints `lambda/lambda@1219`: no file
+   part, and 1219 wrong as a character and as a byte (the body starts at
+   character 1200). To check whether the word's recorded places are right
+   there, though its name is not.
+
+(Also to keep in mind: the Rust compiler's naming of the same procedures,
+`cellular.rs`'s, so that the two compilers name alike.)
+
+## 256. A syntactic closure's unbound name could say why (the user's, 2026-11-12)
+
+The user's report: with
+`(define-syntax let1sc (sc-macro-transformer (lambda (exp env) … `(let ((,x ,e)) . ,rest))))`,
+`(let1sc x 3 (let1sc y 4 (+ x y)))` fails "`x` is not defined at the top
+level", where the `er-` and `syntax-rules` versions give 7. Not a hygiene
+bug, as found: an `sc-macro-transformer`'s output is closed in the
+environment the macro was defined in, and so is any part of its input
+left unwrapped; the inner expansion's `(+ x y)`, closed at the top level,
+does not see the outer expansion's `x`. The idiom wraps the input in the
+use's environment, letting the inserted binder capture what it binds:
+`(make-syntactic-closure env (list x) body)` (and `env '()` for `e`), with
+which the nested use gives 7 here, as MIT Scheme's does. To do: the
+message, where a name a syntactic closure's output names is unbound,
+could say so: that the output is closed where the macro is defined, and
+`make-syntactic-closure` closes a part where it is used.
+
+## 257. The Mac team's notes on `table.fx`'s code and its listings (2026-11-12)
+
+From reading the code made of `bucket-of`. Measured since (2026-11-12, the
+bootstrap compile, release, natively): `table.fx` is 1.1% of samples, all
+the native front end 19.9%, so these are small wins now; the listing
+items stand on their own.
+
+`table.fx`:
+1. `bucket-of`'s `(modulo h n)` as `(bitwise-and h (- n 1))`: the count of
+   buckets is always a power of two (8, doubled), and the buckets come out
+   the same, negative hashes too; the division, its zero check and sign
+   fix-up gone. A comment at `make-table` and `table-grow` of the
+   invariant. (To check: whether inline `bitwise-and` still tests for
+   bignums.) The branch `table-macros` does this already.
+2. Maybe: each entry's hash kept, so that `rehash-bucket` does not hash
+   every entry again at each doubling: a word an entry; only if hashing
+   is costly (strings) or growth shows in a profile.
+
+The front end, inlining:
+3. `bucket-of` inlined at its three callers (`table-entry`, `table-set!`,
+   `rehash-bucket`): a native frame less a table operation (fuel and stack
+   checks, spills, the call). §245, §251.
+
+The register code generator:
+4. Only what is live across a call kept in the frame: `bucket-of` stores
+   `t`, `key`, `n` and the hash closure, and reads back only `n` after the
+   call; the frame could shrink with it. To check first: whether the
+   debugger's frame view or continuation capture relies on those slots.
+
+The native backend (`direct.rs`):
+5. `reg k` right after `setreg k` as nothing: `mov x1, x0; mov x0, x1` after
+   the call, both gone, nothing reading `x1` after. The compiler tracks what
+   each register holds already (it made `load 1 1` a `mov x1, x2`); it
+   misses this case.
+6. Slow paths out of line, after the `ret`, the fast path falling through
+   to the epilogue (`modulo`'s fast path ends `b @76`, over its slow path).
+7. A branchless floor fix-up for `modulo` (`add/eor/cmp/ccmp/csel`), for
+   `modulo` in general (item 1 makes it moot for `bucket-of`); only if
+   measurements show mispredictions.
+
+Names and listings: items 8–13 are §255's (a module's members unnamed,
+`c-module-make`; the `lambda/` around them; `symbol-hash`'s wrong place;
+`file:line` in `,disassemble` by a resolver hook in `fixpt-runtime`, on
+each register-code line too; the name as now where no sources are kept,
+the raw places kept for profiles and `FIXPT_REG_RANGE`). And:
+14. `,disassemble-asm`'s "code 2" is no callee: the 2-instruction foreign
+    stub of the cellular word code 1 was compiled from, found through the
+    `CODE_SOURCE` field (`code_text`, `direct.rs`). Walk the fields after
+    `CODE_SOURCE`, or label it "the source word's stub".
+
+Also seen in that profile, larger than all of the above: collection ~11%;
+SipHash of `FileId` keys ~6% (`hash_one::<&FileId>`, `sip::Hasher::write`;
+a `HashMap<FileId, …>` looked up very often, likely `rust_facts`' byte
+offsets by span), worth a faster hasher or a direct index; call-outs from
+native code ~5%, one primitive (`PRIMITIVES` closure #161) 2.8%.
+
+## 258. Facts keyed by what an expression is, not where (the user's, 2026-11-12)
+
+The checker's facts for the compiler written in FX-26 (`rust_facts.rs`)
+are keyed by where each expression is (its characters and its place in
+the walk): ground data, polymorphism already instantiated at each site.
+The front end's: 443 909 facts, but 61 distinct values (§252). Keyed by
+what an expression is (its constructor, operator, types; hash-consed, or a
+ZDD over those features), families of like expressions would share one
+fact, and the facts would survive an edit elsewhere (every offset after
+an edit moves now). A decision diagram earns its place only if something
+asks of whole families at once; the compiler asks of one expression at a
+time. The care it needs: a fact may depend on an expression's context (the
+type it is checked against, an instantiation inference chose, the
+enclosing convention), which the key must then hold; each kind of fact
+argued context-free, or keyed with its context, before any is shared.
+
+First, smaller: whether the compiler's defaults (no summary as 0, no call
+convention as cellular) let the 360 000 facts that say only that go
+unsaid, which would lighten the compile itself as well as the cache.
+
+## 259. The checker's disk a capability it is given (the user's, 2026-11-12)
+
+What a check found is kept (`facts_cache`, §252) only if it read nothing
+from disk, which `reads` counts: each read of the checker's goes through
+`reads::read_file` or follows `reads::note()`, and `fixpt-tidy`'s
+`tests/reads.rs` finds, by their spellings, reads in the checker's files
+that do not. Holes: a read by another API (`std::io::read_to_string` of a
+handle, `OpenOptions`, `Path::exists`, `metadata`, `canonicalize`), in a
+file not on the rule's list, in a crate the checker calls, or on another
+thread; and inputs that are not files (an environment variable, as
+`FIXPT_FACT_KEYS` is, which the key holds). Sound by construction instead:
+the checker given its disk as an object it holds (reading a text, mapping
+a `.fasl`, asking whether a file is there), the one way it has to one,
+which records every use; "the check read nothing" a property of that
+object. Rust cannot stop a call to `std::fs`, so the tidy rule stays, as a
+backstop.
+
+## 260. A tree of session states (the user's, 2026-11-12; probably a non-starter)
+
+Whether sessions could be cheap forks of one ready session, or a session's
+imperative state a tree of levels (FORTH's vocabularies), so that tests of
+many programs (`compiler::every_program_compiled`: 455 fresh sessions)
+need not make each anew. The pitfalls, in `docs/research/session-tree.md`:
+a session accumulates by design and is isolated today only by hand-written
+resets (`compile_with_own_compiler_showing`); a shared heap isolates
+nothing; a tree of names misses code linked to cells and the heap's own
+objects, so isolation by construction needs copy-on-write of the heap (a
+ready session's image mapped privately, as the front end's cache is) and
+a copy of what lies outside it; and moving about such a tree is Baker's
+deep-against-shallow-binding question again.
+
+## 261. A primitive that runs code, called with its caller's values not rooted (found 2026-11-12)
+
+A soundness bug, latent: nothing in the suite has met it. Found while
+asking what a run of a machine owns (procedural macros run compiled,
+`TODO.md` §252). The heap's rule is that allocation never collects, so a
+primitive that neither runs code nor collects may be called with its
+caller's values where they lie. One that runs code on the same heap (whose
+safepoints may collect) needs the caller's stacks, registers and marks
+kept where the collector finds them while it runs. Today that is a list by
+name, `prim::reenters` (six session primitives), which the cellular machine
+written in Rust, the native cellular machine and the direct machine honour
+(`reentering`, `call_foreign`), and which:
+
+- leaves out `%run-word` and `%run-front-end`, which run code on the same
+  heap: from the cellular machines and native code, they are called with
+  the stacks not kept;
+- is ignored by both Scheme engines (`vm.rs`, `interp.rs`), which call a
+  `PrimKind::Simple` primitive with `&mut self.stack[base..]` and root
+  nothing: lowered code that calls the compiled front end
+  (`%run-front-end`, the `fx26-reader:` wrappers `session.rs` writes) or a
+  word (`%run-word`, as `fixpt-scheme/tests/bloblet.rs` does) leaves every
+  value below the call stale if the run it starts collects.
+
+Nothing ensures the list is right, either: a primitive runs code through
+the runtime's hooks (`stage_check`, `stage_lower`, `sessions`,
+`run_word`, `call_native`, …), which no reading by name sees.
+
+The fix, by construction:
+
+1. **A kind of its own**: `PrimKind::Reenters`, beside `Simple`, for a
+   primitive that may run code (or collect); `prim::reenters` gone. Every
+   machine's call site then must decide, and the compiler sees to it:
+   both Scheme engines keep their stack, registers and marks rooted across
+   such a call (as `reentering` does); the native compilers call it as
+   they call what is not native code.
+2. **What a `Simple` primitive may reach**: given not the whole runtime but
+   a view of it without the hooks that run code or collect, so that a
+   primitive declared `Simple` cannot run code, whatever it calls. Larger
+   (every primitive's signature); without it, (1) is a classification
+   made by hand, checked by nothing.
+
+Done (2026-11-12): (1), the kind (`PrimKind::Reenters`, thirteen primitives:
+`%run-word`, `%run-front-end`, the three `%fx26-stage…` and the eight
+`%fx26-session-…`; seven of them were missing from the list), every
+machine choosing by it, `prim::rooted_across` the one way a caller's
+values are kept; and in place of (2), a check in every build with debug
+assertions: a leaf is called through `prim::call_leaf`, which marks the
+heap while it runs, and running a word, calling native code, or a
+collection then fails loudly (`Heap::assert_not_in_leaf`). It sees only
+what the tests run; (2) by type is still the whole answer.
+`fixpt-scheme`'s `bloblet::a_word_that_collects_leaves_the_callers_values`
+fails without the engines' rooting.
+
+Then (2026-11-12): a run of another session's code inside a call of this
+one's, which procedural macros' transformers are (run compiled now,
+`Strategy::Cellular`, no longer lowered to Scheme: §262's first). What a
+run owns, by tier: the machine's code and trampolines, which never move
+(`CodeSpace` neither moves nor grows; `own` never replaced), shared; each
+heap's stack, cards and areas, the heap's; each run's state (`DState`),
+its own. What was thread-wide and is set aside now: the direct machine
+was held for a whole run (only to copy its `Runner`, now held for that
+alone, `call_on`); `CALLED_OUT` and the crossing's boundaries
+(`fixpt_runtime::crossing`), which captures, prompts and marks walk, are
+the session's. `crossing::apart(f)` sets them aside for another session's
+run and puts them back however it ends; what it set aside stays where a
+walk meant to go past the marker finds it (`SET_ASIDE`). Each boundary,
+and `CALLED_OUT`, says its heap: a run of another heap's code begun where
+one of them is the innermost, not apart, fails loudly
+(`crossing::assert_own_chain`, `call_native`); so does native code run
+afresh on a heap whose native code is suspended in a call that keeps no
+frames (`RUNS`). The cellular machine keeps its stacks in itself still,
+and runs a nested word on a machine of its own, as it did.
+
+The effects, a design of their own (the user's, 2026-11-12): rooting is
+the floor, what keeps the suspended caller's values valid whatever runs
+(even a `spin`-only run allocates, and the stress policy collects at any
+safepoint; and Scheme and Rust callers are checked by no FX-26 type).
+Effect bounds are the ceiling: what nested code may do to the world its
+suspended caller is in the midst of. A reentering primitive with no bound
+is an escape hatch with a name. Each one's FX-26 type to say it: writes of
+regions and globals; control, a continuation taken inside and resumed past
+the boundary, or an abort through it, delimited there or refused (the
+machines catch some today, `THROWN`, `ABORTED`, by run, not by type); `io`
+and `spin`. `%run-word` effect-polymorphic: running a word of latent
+effect `E` is `E` where it is called. The session primitives: the
+session's private state, not the program's. A procedural macro's
+transformer has its bound already, both ways: checked at `(subr spin
+(datum …) datum)`, and run in a session and heap of its own. And where the
+two meet: a bound that leaves out allocating in the caller's heap would
+let its collection be held off while the nested code runs, in place of
+the caller's stacks copied and rooted (sound only once the bound is
+enforced, and the stress policy would have to respect it).
+
+## 262. A library session's default strategy is to lower (the user's, 2026-11-12; high priority)
+
+`Fx26Session::with_backend` makes a session whose programs are lowered to
+Scheme and run on the Scheme VM (`Strategy::Lower`), though nothing else
+an FX-26 session does needs the Scheme engine any more (§252). A probe
+(`Front::lowered` made to panic, the release suite run) failed 288 tests:
+most of them not by choosing the lowered machine but by taking the
+default, e.g. every program `common::programs_do_as_they_say` runs, and
+the session procedural macros' transformers ran in (`macros::procedural`;
+the first to change, §261's reentrancy permitting). The default to become
+a compiled strategy; the tests that want the lowered machine (the
+scheduler's under seeds, `processes`; the comparisons of the two) to ask
+for it. What changes is what dozens of tests exercise: to be done with
+the probe at hand, each failure classified by its first caller.
+
+What a session's front end costs, measured (2026-11-12): a library session
+loads it lazily, when first wanted, into a heap in use already (copied, and
+every reference moved on: some 1.75 s in a debug build); the CLI preloads
+it, mapped in place in a process's first heap before anything else is
+there (`with_backend_preloaded`). `with_backend` made to preload too: the
+debug suite 113 s to 354 s, `compiler::every_program_on_*` 45 s to 212 s
+each, since they make a session for each of 455 programs and today's
+sessions, lowered, never want the front end: preloaded, each mapped it,
+some 0.37 s. Not a fair test of preloading, which is to be measured again
+once sessions are compiled (they will want the front end, and mapped in
+place beats copied into a heap in use); but what this change must keep:
+a front end loaded once per test (or shard), not per program. The pattern
+is there already: the compiled side of those tests shares one session
+(`common::with_own`), reset between programs by hand
+(`compile_with_own_compiler_showing`: `shared_made`, processes,
+`own_begun`, `compile-forget-globals!`), its isolation an audit. Each path
+that lowers today to be brought to it, and the audit made for it. And a
+procedural macro's transformer runs in a session, and a heap, of its own,
+a second heap in the process, which cannot be at the fixed base: its front
+end is always copied in (about 2 s over the tests heavy in macros, against
+the lowered prelude); accepted.
+
+Then (2026-11-12): the paths that lower, found (`Front::lowered` made to
+panic, the debug suite run, each failure grouped by its first caller):
+the REPL's start loaded the eager reader lowered (`load_own_reader`),
+so every interactive session made a Scheme engine. Now the reader runs
+compiled with the front end (its entry points among `FRONT_ENTRIES`),
+driven by `fixpt_fx26::eager` (the FX-26 REPL's own; Scheme's REPL keeps
+`fixpt_scheme::eager`), its licence checked of its text without lowering
+it (`session::reader_licensed`, a mark a build, made by `fixpt prewarm`).
+Speculation already follows the session's strategy. Left: some seventy
+tests that lower by the library default (`run::run`, `eager::session`,
+`redefine::run`, the `programs_do_as_they_say` helpers, …), and the tests
+that lower on purpose (`processes` under seeds, the comparisons), to ask.
+
+
+Then (2026-11-12): the default is `Strategy::Cellular`; what lowers on
+purpose says so, by `Fx26Session::lowering` (the comparisons with the
+lowering: `compiler`, `evaluator`, `run::run`, `eager`'s with the Scheme
+reader, `bench`'s reference answer, `processes` under seeds, …). Debug
+suite 125 s, release 134 s (its long pole `bootstrap fixpoint`, 131 s, a
+test debug skips). Found on the way: the front-end caches' sweep kept the
+twelve newest `front-end-*` entries, counting files still being written,
+so a burst of processes making a cache (a build with none prewarmed)
+removed the caches of the build in use, read by `mmap` and so never
+newer under `relatime`; and a machine that may not make the native front
+end (`fx-regs-fxjit-nativecc`) then fell back to the cellular one, and
+`fixpt dump` refused. Each cache's name now carries its build; the sweep
+counts no file being written, never removes this build's, and lets go
+other builds whole, past the four most recently used. Next: preloading
+measured again, now that sessions want the front end.
+
+## 263. `Heap::collect` to say which collection (the user's, 2026-11-12)
+
+The heap's collections are asked for by five names: `collect` (a full
+one, the code area marked and swept too), `collect_old` (the old space
+and the nursery, the code area left be), `collect_young` (the nursery,
+or on a heap with none, a full one), and `collect_due`/`maybe_collect`
+(what the policy says is due). The bare `collect()` hides that it is the
+dearest; a caller wanting "a collection now" marks the code area. One
+`collect(kind, roots)`, of `enum Collection { Minor, Major, Full }`, each
+caller saying which; `collect_due` choosing its kind within. `Minor` on a
+heap with no nursery a `Major`, not a full one as `collect_young` does
+now: the cheapest asked for never the dearest made. Some sixty callers,
+most `fixpt-heap`'s tests; outside them `fixpt-runtime/src/host.rs`
+(`collect`), `fixpt-native/src/cellular.rs` (`collect`, `collect_old`),
+`fixpt-native/src/direct.rs` (`collect_young`), each to be read for
+which it means. Its own commit.
+
+## 264. The globals and the symbol table off the heap, scanned whole by every collection (2026-11-12)
+
+The global variables' cells (`Heap::globals`, a `Vec<Value>` a symbol's
+global-slot field indexes) and the intern table (`Heap::symbols`) lived in
+Rust vectors beside the heap, not in it: no card covered them and
+`set_global` had no barrier, so every collection, minor or major, took
+each slot as a root and looked at it. With a few hundred, nothing; with
+the front end preloaded (§262), 9,785 of each, some 0.15 ms of each minor
+in debug, seconds over a test that collects at every safepoint
+(`direct::lists_made_in_call_outs_survive_collection`, 13 s to 20 s).
+
+Done (2026-11-12), as the user laid it out: each table chunks of 256
+slots (`heap/tables.rs`), written through `set_slot`'s barrier. What an
+image brought is in the tables area, a generation of its own between the
+old space and the code area (static ≫ code ≫ tables ≫ old ≫ nursery):
+chunks that never move nor are freed, one after another, so no hole;
+scanned by their cards (first table in a minor, either in a major), and
+whole in a code collection, which so marks the code a global holds
+(younger than code, so a pointer into code needs no remembering; nothing
+points into the area but the tables). What is made at run time is in
+chunks of the heap's own, objects as any other, each forwarded as a root.
+No collection looks at every slot: a minor with the front end preloaded,
+0.161 ms to 0.012 ms (none preloaded: 0.013). An image carries the
+tables as lists still; its reader puts them in its tables area. Interned
+symbols, and the chunks, are never made in a region, which may end (a
+symbol interned in one was freed with it before).
+
+Measured on the way: of a preloaded session's 9,785 globals, 9,230 are
+unbound, a slot made for every symbol interned ("a global reference is
+one array index"), most never bound (the front end's quoted names). A
+slot made when a symbol is first bound would make the table some fifteen
+times smaller. Maybe: a major collection moving the run-time chunks that
+survive into the tables area (the user's).

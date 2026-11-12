@@ -73,7 +73,7 @@ fn the_rust_compiler_runs_them_as_lowered() {
         let text = std::fs::read_to_string(&path).unwrap();
         let dir = path.parent().map(|d| d.to_path_buf());
         let Ok((c, tops)) = checked(&text, dir.clone()) else { continue };
-        let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
+        let mut s = Fx26Session::lowering(Backend::Bytecode).expect("starts");
         s.checker.base_dir = dir;
         let Ok(Ok(lowered)) = s.run_program(&text) else { continue };
         // Its cellular words on the machine written in Rust; and its
@@ -111,7 +111,7 @@ fn the_rust_compiler_runs_them_as_lowered() {
                     let _ = n;
                 }
                 let none = sc.make(|_| Value::NULL);
-                match sc.call_global("%run-word", &[w, none]) {
+                match sc.run_word_on(w, none) {
                     Ok(v) => sc.write(v),
                     Err(e) => format!("!! {e}"),
                 }

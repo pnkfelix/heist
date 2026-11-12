@@ -511,7 +511,7 @@ impl Callout {
 
 /// What a field of a procedure's code bloblet holds, for its code to read
 /// PC-relatively.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Field {
     /// The bloblet itself, which each frame of it keeps, so that code
     /// running is alive.
@@ -534,6 +534,56 @@ enum Field {
     Callout(usize),
 }
 
+/// A procedure's fields, in order, each once ([`Field`]); and where each
+/// is, so that one used again is found in a step, not by a search of them
+/// all (a procedure of the front end's may have thousands, a search of
+/// which was a fourteenth of its compile, `TODO.md` §252). The index is
+/// made anew before it is next used once the fields' values may have
+/// changed (`values_mut`, as a collection moves them), so that it can
+/// never say what the fields no longer are.
+struct Fields {
+    list: Vec<Field>,
+    index: std::collections::HashMap<Field, usize>,
+    stale: bool,
+}
+
+impl Fields {
+    fn new(list: Vec<Field>) -> Fields {
+        Fields { list, index: std::collections::HashMap::new(), stale: true }
+    }
+
+    /// Where `f` is, from 1: its first place, else a new one at the end.
+    fn position_or_push(&mut self, f: Field) -> usize {
+        if self.stale {
+            self.index.clear();
+            for (k, g) in self.list.iter().enumerate() {
+                self.index.entry(g.clone()).or_insert(k);
+            }
+            self.stale = false;
+        }
+        if let Some(&k) = self.index.get(&f) {
+            return k + 1;
+        }
+        self.list.push(f.clone());
+        self.index.insert(f, self.list.len() - 1);
+        self.list.len()
+    }
+
+    fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, Field> {
+        self.list.iter()
+    }
+
+    /// Each field, to change: the index made anew before it is next used.
+    fn values_mut(&mut self) -> std::slice::IterMut<'_, Field> {
+        self.stale = true;
+        self.list.iter_mut()
+    }
+}
+
 thread_local! {
     /// Why the last primitive that failed failed.
     static LAST_MESSAGE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -551,9 +601,14 @@ thread_local! {
     /// native code, and the native stack's pointer as it called out, below
     /// which a native call from that cellular code runs (`call_native`),
     /// the machine being in use.
-    static CALLED_OUT: std::cell::Cell<Option<(Runner, u64)>> = const { std::cell::Cell::new(None) };
+    /// And the serial of the heap whose code it is.
+    static CALLED_OUT: std::cell::Cell<Option<(Runner, u64, u64)>> = const { std::cell::Cell::new(None) };
     /// The run of native code innermost, if one is running.
     static RUNNING: std::cell::Cell<Option<Runner>> = const { std::cell::Cell::new(None) };
+    /// The heaps (by serial) whose native code is running, outermost first:
+    /// a run begun afresh on one of these would put its frames where the
+    /// suspended run's are (`call_native`).
+    static RUNS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
     /// What this thread's stack caches have done (`stack_stats`).
     static STATS: std::cell::Cell<StackStats> = std::cell::Cell::new(StackStats::default());
 }
@@ -801,18 +856,36 @@ fn adapter_code() -> Vec<u32> {
 /// use: the call runs on its stack below the frames of the run that called
 /// out, whose values that call-out keeps rooted.
 pub fn call_native(rt: &mut fixpt_runtime::Runtime, closure: Value, args: &[Value]) -> Result<Value, fixpt_runtime::NativeExit> {
+    rt.heap.assert_not_in_leaf("calling native code");
     let fail = fixpt_runtime::NativeExit::Failed;
     let p = DirectMachine::compiled_of(&rt.heap, closure).ok_or_else(|| fail("not a native closure".into()))?;
     let fuel = rt.word_fuel.min(u64::MAX >> 1);
     let r = match CALLED_OUT.with(|c| c.get()) {
-        Some((runner, sp)) => {
+        // Below the frames of the call out, on that heap's stack: its own
+        // code alone, another session's being `crossing::apart`.
+        Some((runner, sp, serial)) => {
+            assert!(serial == rt.heap.serial(), "native code of another heap's session inside this one's call out, not `crossing::apart` (`TODO.md` §261)");
             let top = (sp - 16) & !15;
             if top < rt.heap.native_stack().0 + 2 * STACK_SLACK {
                 return Err(fail("stack overflow".into()));
             }
             run(&runner, rt, p, args, fuel, top)
         }
-        None => with_machine(|m| m.call(rt, p, args, fuel)).map_err(fail)?,
+        // Afresh, on this heap's stack from its top: the machine held only
+        // to copy what a run needs of it, so that another session's code may
+        // run so inside a call this run made (`crossing::apart`). Not on a
+        // heap whose native code is suspended already, which a call that
+        // keeps its frames (`call_foreign_with`, above) is the only way in
+        // to: its frames are where this run's would go.
+        None => {
+            let serial = rt.heap.serial();
+            fixpt_runtime::crossing::assert_own_chain(serial, "native code");
+            if RUNS.with(|runs| runs.borrow().contains(&serial)) {
+                return Err(fail("native code run afresh on a heap whose native code is suspended in a call that keeps no frames (`TODO.md` §261)".into()));
+            }
+            let runner = with_machine(|m| m.runner()).map_err(fail)?;
+            call_on(&runner, rt, p, args, fuel)
+        }
     };
     r.map_err(|t| match (take_thrown(), ABORTED.with(|a| a.take())) {
         (Some((k, v)), _) => fixpt_runtime::NativeExit::Throw { k, v },
@@ -995,7 +1068,7 @@ struct Proc {
     rw: Value,
     name: String,
     arity: usize,
-    fields: Vec<Field>,
+    fields: Fields,
     code: Vec<u8>,
     len: usize,
     /// A global's procedure, which may be called through its cell instead.
@@ -1165,6 +1238,11 @@ impl DirectMachine {
             return Err(crate::UNAVAILABLE.into());
         }
         fixpt_runtime::crossing::set_foreign_marks(marks_of);
+        // Its mark of the call out it runs native calls below, set aside
+        // while another session's code runs (`crossing::apart`).
+        fixpt_runtime::crossing::set_apart_hooks((|| Box::new(CALLED_OUT.replace(None)), |m| {
+            CALLED_OUT.set(*m.downcast::<Option<(Runner, u64, u64)>>().expect("what the take gave"));
+        }));
         let mut space = CodeSpace::new(8 << 20).map_err(|e| e.to_string())?;
         // The machine's own code, in bytes, for this instruction set.
         let a64 = |w: Vec<u32>| crate::arm64::bytes(&w);
@@ -1249,6 +1327,8 @@ pub fn compile(heap: &mut Heap, closure: Value) -> Result<Vec<(String, Compiled)
 }
 
 fn compile_with(cs: &mut Compiler, heap: &mut Heap, closure: Value) -> Result<Vec<(String, Compiled)>, String> {
+    // Its phase (`TODO.md` §252).
+    let _phase = fixpt_memmgmt::phases::enter("rust-compile");
     // Native already (`adapt` made it so): itself.
     if let Some(c) = DirectMachine::compiled_of(heap, closure)
         && heap.adapted(closure).is_none()
@@ -1271,8 +1351,18 @@ fn compile_with(cs: &mut Compiler, heap: &mut Heap, closure: Value) -> Result<Ve
         }
         match failed {
             None => break (std::mem::take(&mut c.procs), first, free),
-            Some((p, e)) if p == first || !c.procs[p].global => return Err(e),
-            Some((p, _)) => {
+            Some((p, e)) if p == first || !c.procs[p].global => {
+                if declines_said() {
+                    eprintln!("fixpt: native: declined, the whole compile: {e}");
+                }
+                return Err(e);
+            }
+            Some((p, why)) => {
+                // Why, said with `FIXPT_NATIVE_DECLINES` set: what the
+                // compiler declined, called as cellular code instead.
+                if declines_said() {
+                    eprintln!("fixpt: native: declined {why}");
+                }
                 refused = std::mem::take(&mut c.refused);
                 refused.insert(c.procs[p].word.raw());
             }
@@ -1281,6 +1371,13 @@ fn compile_with(cs: &mut Compiler, heap: &mut Heap, closure: Value) -> Result<Ve
     let done = install(heap, &procs, first, &free, &cs.callouts);
     cs.callouts.truncate(OWN_CALLOUTS);
     done
+}
+
+/// Whether each procedure the compiler declines is said, with why
+/// (`FIXPT_NATIVE_DECLINES`).
+fn declines_said() -> bool {
+    static SAID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SAID.get_or_init(|| std::env::var_os("FIXPT_NATIVE_DECLINES").is_some())
 }
 
 /// `procs`, compiled, each in a code bloblet of its own: what they are,
@@ -1332,10 +1429,7 @@ impl DirectMachine {
     /// Call `p` with `args`, in at most about `fuel` steps, in `rt`, whose
     /// heap its call-outs allocate in, collecting when they must.
     pub fn call(&mut self, rt: &mut fixpt_runtime::Runtime, p: Compiled, args: &[Value], fuel: u64) -> Result<Value, DirectTrap> {
-        // The heap's native stack (`Heap::native_stack`), with a little room
-        // at its top, where the outermost frame flushed there points.
-        let top = (rt.heap.native_stack().1 - 16) & !15;
-        run(&self.runner(), rt, p, args, fuel, top)
+        call_on(&self.runner(), rt, p, args, fuel)
     }
 
     fn runner(&self) -> Runner {
@@ -1367,6 +1461,18 @@ impl DirectMachine {
     pub fn lines(&self, heap: &Heap, p: Compiled) -> Vec<String> {
         code_lines(&heap.bloblet_bytes(p.code)[..p.len])
     }
+}
+
+/// [`DirectMachine::call`] on what `r` copied of a machine: needing nothing
+/// more of it, so that the machine is not held while the code runs, and a
+/// run of another heap's code may begin inside (`call_native`).
+fn call_on(r: &Runner, rt: &mut fixpt_runtime::Runtime, p: Compiled, args: &[Value], fuel: u64) -> Result<Value, DirectTrap> {
+    // Its phase (`TODO.md` §252).
+    let _phase = fixpt_memmgmt::phases::enter("run:native");
+    // The heap's native stack (`Heap::native_stack`), with a little room
+    // at its top, where the outermost frame flushed there points.
+    let top = (rt.heap.native_stack().1 - 16) & !15;
+    run(r, rt, p, args, fuel, top)
 }
 
 /// Run `p` with `args`, in at most about `fuel` steps, in `rt`, whose heap
@@ -1435,7 +1541,9 @@ fn run(r: &Runner, rt: &mut fixpt_runtime::Runtime, p: Compiled, args: &[Value],
     let entry: extern "C" fn(u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(r.entry as usize) };
     let outer = RUNNING.replace(Some(*r));
     let outer_state = SHOWN_IN.replace(&st as *const DState);
+    RUNS.with(|runs| runs.borrow_mut().push(rt.heap.serial()));
     let v = entry(&mut st as *mut DState as u64, target, 0, 0);
+    RUNS.with(|runs| runs.borrow_mut().pop());
     SHOWN_IN.set(outer_state);
     RUNNING.set(outer);
     STATS.with(|s| {
@@ -1899,7 +2007,7 @@ impl Compiling<'_> {
         }
         let code = continuation_bytes(REINSTATE);
         let q = self.procs.len();
-        self.procs.push(Proc { word: Value::FALSE, rw: Value::FALSE, name: "continuation".into(), arity: 1, fields: vec![Field::Myself, Field::Const(Value::FALSE)], len: code.len(), code, global: false, params: Some(0), starts: Vec::new() });
+        self.procs.push(Proc { word: Value::FALSE, rw: Value::FALSE, name: "continuation".into(), arity: 1, fields: Fields::new(vec![Field::Myself, Field::Const(Value::FALSE)]), len: code.len(), code, global: false, params: Some(0), starts: Vec::new() });
         self.resume = Some(q);
         q
     }
@@ -1918,7 +2026,7 @@ impl Compiling<'_> {
         let variadic = h.bloblet_slot(rw, WORD_CELL0).as_fixnum() as usize == const { fixpt_heap::layout::regcode::op("vargs") };
         let arity = if variadic { usize::MAX } else { h.bloblet_slot(rw, WORD_CELL0 + 1).as_fixnum() as usize };
         let p = self.procs.len();
-        self.procs.push(Proc { word, rw, name: self.name(word), arity, fields: vec![Field::Myself, Field::Const(word)], code: Vec::new(), len: 0, global: false, params: None, starts: Vec::new() });
+        self.procs.push(Proc { word, rw, name: self.name(word), arity, fields: Fields::new(vec![Field::Myself, Field::Const(word)]), code: Vec::new(), len: 0, global: false, params: None, starts: Vec::new() });
         self.by_word.insert(word.raw(), p);
         self.queue.push(p);
         Ok(p)
@@ -1943,14 +2051,7 @@ impl Compiling<'_> {
     /// Procedure `p`'s field holding `f`: an index from 1, shared with an
     /// equal one.
     fn field(&mut self, p: usize, f: Field) -> usize {
-        let fs = &mut self.procs[p].fields;
-        match fs.iter().position(|g| *g == f) {
-            Some(k) => k + 1,
-            None => {
-                fs.push(f);
-                fs.len()
-            }
-        }
+        self.procs[p].fields.position_or_push(f)
     }
 
     /// How a global's value is had: the global's cell, read when the code
@@ -3200,7 +3301,7 @@ impl Compiling<'_> {
                             // By design: a procedure calling `stay-cellular`
                             // runs as cellular code.
                             Some(d) if d.name == "%stay-cellular" => return decline("it calls `stay-cellular`".into()),
-                            Some(d) if matches!(d.kind, fixpt_runtime::PrimKind::Simple(_)) && d.accepts(k(o(1))) => {
+                            Some(d) if d.kind.function().is_some() && d.accepts(k(o(1))) => {
                                 Callout::Prim { p: k(o(0)), n: k(o(1)) }
                             }
                             Some(d) => return decline(format!("the primitive `{}`", d.name)),
@@ -5602,8 +5703,10 @@ extern "C" fn callout(st: *mut DState, which: u64) -> u64 {
             Some(marks) => rt.heap.list_from(&marks).raw(),
             None => failed(st, "marks-of: not a continuation".into()),
         },
-        Callout::Prim { p, .. } | Callout::Pure { p, .. } if fixpt_runtime::prim::reenters(fixpt_runtime::PRIMITIVES[p].name) => {
-            let fixpt_runtime::PrimKind::Simple(f) = fixpt_runtime::PRIMITIVES[p].kind else { unreachable!("checked when compiled") };
+        // One that runs code (`TODO.md` §261): called as what is not native
+        // code is, the frames kept where a collection finds them.
+        Callout::Prim { p, .. } | Callout::Pure { p, .. } if matches!(fixpt_runtime::PRIMITIVES[p].kind, fixpt_runtime::PrimKind::Reenters(_)) => {
+            let Some((f, _)) = fixpt_runtime::PRIMITIVES[p].kind.function() else { unreachable!("checked when compiled") };
             let mut args = args.to_vec();
             call_foreign_with(rt, st, None, |rt| {
                 f(rt, &mut args).map_err(|t| fixpt_runtime::NativeExit::Failed(fixpt_engine::cellular::describe(rt, t.obj)))
@@ -5612,7 +5715,7 @@ extern "C" fn callout(st: *mut DState, which: u64) -> u64 {
         Callout::Prim { p, .. } | Callout::Pure { p, .. } => {
             let def = &fixpt_runtime::PRIMITIVES[p];
             let fixpt_runtime::PrimKind::Simple(f) = def.kind else { unreachable!("checked when compiled") };
-            match f(rt, args) {
+            match fixpt_runtime::prim::call_leaf(rt, f, args) {
                 Ok(v) => v.raw(),
                 Err(t) => {
                     let m = fixpt_engine::cellular::describe(rt, t.obj);
@@ -5673,9 +5776,10 @@ fn call_foreign_with(
     rt.heap.push_root(Value::from_raw(st.code));
     // A native call from the cellular code runs below these frames.
     let runner = RUNNING.get().expect("native code is running");
-    let outer = CALLED_OUT.replace(Some((runner, st.native_sp)));
+    let outer = CALLED_OUT.replace(Some((runner, st.native_sp, rt.heap.serial())));
     let boundary = std::rc::Rc::new(Foreign { st: st as *mut DState, at, resume });
-    let r = fixpt_runtime::crossing::across(boundary, || call(rt));
+    let serial = rt.heap.serial();
+    let r = fixpt_runtime::crossing::across(serial, boundary, || call(rt));
     CALLED_OUT.set(outer);
     put_back(rt, st, at);
     rt.heap.pop_roots_to(at);

@@ -117,11 +117,11 @@ fn a_shape_conflict_is_the_error() {
 #[ignore = "a probe: the checker's helpers one by one"]
 fn probe_helpers() {
     let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
-    fixpt_fx26::session::load_eager_reader(&mut s.scheme).expect("loads");
+    fixpt_fx26::session::load_eager_reader(s.scheme.lowered()).expect("loads");
     let exprs = std::env::var("PROBE").unwrap_or_default();
     for e in exprs.split(';') {
-        s.scheme.engine.set_step_limit(Some(2_000_000));
-        let r = s.scheme.eval_str("<probe>", e).map(|h| s.scheme.write(h));
+        s.scheme.set_step_limit(Some(2_000_000));
+        let r = s.scheme.lowered().eval_str("<probe>", e).map(|h| s.scheme.write(h));
         eprintln!("{e} => {r:?}");
     }
 }
@@ -188,11 +188,15 @@ fn message_shape(message: &str) -> Option<&'static str> {
     }
 }
 
+// Every refusal's first line looked at, a test for each shard of the
+// programs (`common::shard`), which nextest runs at once.
+common::sharded!(messages_have_a_usable_first_line, messages_shard);
+
 /// Every refusal in the test programs, and in the tests' inline programs,
-/// has a first line that stands alone. The checkers agree word for word
-/// (`every_test_program`), so the Rust checker's messages speak for both.
-#[test]
-fn messages_have_a_usable_first_line() {
+/// of shard `k`, has a first line that stands alone. The checkers agree
+/// word for word (`every_test_program`), so the Rust checker's messages
+/// speak for both.
+fn messages_shard(k: usize) {
     assert!(message_shape("a is expected\n  beyond, b").is_none());
     for bad in ["", "in this definition:\n  a", "a\nb", "a\n\n  b"] {
         assert!(message_shape(bad).is_some(), "{bad:?}");
@@ -217,6 +221,9 @@ fn messages_have_a_usable_first_line() {
             }
         }
     }
+    // In one order in every shard's process, whatever the directories'.
+    programs.sort();
+    let programs = common::shard(programs, k);
     let (mut refused, mut report) = (0, Vec::new());
     for (name, p) in &programs {
         if let Err((message, ..)) = rust_check(p) {
@@ -227,14 +234,18 @@ fn messages_have_a_usable_first_line() {
         }
     }
     eprintln!("{refused} refusals looked at");
-    assert!(refused >= 100, "only {refused} refusals found");
+    assert!(refused >= 100 / common::SHARDS, "only {refused} refusals found");
     assert!(report.is_empty(), "messages whose first line does not stand alone:\n{}", report.join("\n"));
 }
 
 /// The front end's checker run as register code
 /// (`Fx26Session::front_end_compiled`) says what it says run as lowered
-/// Scheme, on programs that check and one that does not.
+/// Scheme, on programs that check and one that does not. Not in the suite:
+/// nearly all of it is the checker interpreted on the Scheme VM, some 30 s
+/// for four small programs, for little the suite learns; run it with
+/// `--run-ignored` where the lowered front end is in question.
 #[test]
+#[ignore = "the lowered front end, on the Scheme VM: run on demand"]
 fn the_front_end_compiled_checks_alike() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs");
     let programs = ["run/recursion.fx", "sizes/solved-by-test.fx", "sizes/solved-negative.fx", "native/many-values.fx"];
@@ -421,7 +432,7 @@ fn every_program_in_the_tests_compiled() {
     let mut compiler = common::session();
     let (mut report, mut ran) = (Vec::new(), 0);
     for p in &programs {
-        let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
+        let mut s = Fx26Session::lowering(Backend::Bytecode).expect("starts");
         let lowered = match s.run_program(p) {
             Ok(v) => v.unwrap_or_else(|e| format!("!! {e}")),
             Err(_) => continue,
