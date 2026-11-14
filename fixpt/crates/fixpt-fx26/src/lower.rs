@@ -35,7 +35,7 @@ use crate::ast::{ArmBind, BlobletOp, Exp, ExpId};
 use crate::check::{Checker, Datum};
 use crate::sx::Sx;
 use fixpt_read::Sym;
-use std::collections::HashMap;
+use fixpt_hash::HashMap;
 
 /// Whether standard operation `name` cannot fail, whatever its arguments
 /// of their types (`DONE.md` §85): arithmetic on `int` (a bignum, so no
@@ -546,7 +546,7 @@ pub fn standard_fx26_module() -> String {
     }
     for (len, names) in by_len {
         out.push_str(&format!("      (({len})\n       (case n\n"));
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = fixpt_hash::HashSet::default();
         for (fx, scheme) in names {
             // A `case`'s data are distinct: the first of a name, as the
             // `cond` it was took.
@@ -583,7 +583,7 @@ impl Default for Globals {
 
 impl Globals {
     pub fn with_prefix(prefix: &str) -> Globals {
-        Globals { prefix: prefix.to_string(), current: HashMap::new(), defined: HashMap::new(), keep: Vec::new() }
+        Globals { prefix: prefix.to_string(), current: HashMap::default(), defined: HashMap::default(), keep: Vec::new() }
     }
 
     /// The next definition of `name` keeps the global it has: every use of
@@ -714,32 +714,8 @@ impl Lowerer<'_> {
 
     /// Constant `x`, a quote's (`Exp::Quote`), as Scheme data: what the
     /// compilers make once (`quote_value`, `c-quote-cell`).
-    fn datum_sx(&self, x: &fixpt_read::Syntax) -> Sx {
-        use fixpt_read::{Datum, Num};
-        match &x.datum {
-            Datum::Bool(b) => Sx::Bool(*b),
-            Datum::Char(c) => Sx::Char(*c),
-            Datum::Nil => Sx::List(Vec::new()),
-            Datum::Number(Num::Int(n)) => Sx::int(*n),
-            Datum::Number(Num::Real(f)) => Sx::Float(*f),
-            Datum::Str(t) => Sx::Str(t.clone()),
-            // `#t` and `#f` are literals, as the FX-26 reader gives them.
-            Datum::Symbol(n) => match self.c.interner.name(*n) {
-                "#t" => Sx::Bool(true),
-                "#f" => Sx::Bool(false),
-                name => Sx::sym(name),
-            },
-            Datum::Keyword(n) => Sx::Keyword(self.c.interner.name(*n).to_string()),
-            Datum::List { items, tail } => {
-                let items = items.iter().map(|i| self.datum_sx(i)).collect();
-                match tail {
-                    Some(t) => Sx::Dotted(items, Box::new(self.datum_sx(t))),
-                    None => Sx::List(items),
-                }
-            }
-            Datum::Vector(items) => Sx::Vector(items.iter().map(|i| self.datum_sx(i)).collect()),
-            Datum::Number(_) | Datum::Bytevector(_) => unreachable!("refused by the parser (`constant_atoms`)"),
-        }
+    fn datum_sx(&self, x: &crate::heap_syn::Form) -> Sx {
+        self.c.syn_ref(|c| crate::sx::datum_sx(x.get(), &c.interner))
     }
 
     fn body(&mut self, bound: &[Sym], e: ExpId) -> Sx {

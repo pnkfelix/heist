@@ -28,8 +28,8 @@
 use crate::ast::{Arena, Arm, ArmBind, Atom, BlobletOp, Conv, D, DVar, EArg, Effect, Exp, ExpId, Kind, Region, RegionForm, Size, Ty, TyId, Variance};
 use crate::error::{FxError, R};
 use crate::parse::DScope;
-use fixpt_read::{Interner, Reader, Sym, Syntax, SyntaxProfile};
-use std::collections::{HashMap, HashSet};
+use fixpt_read::{Interner, Sym};
+use fixpt_hash::{HashMap, HashSet};
 
 /// `vsubr`'s declaration: generative type 0, in both checkers.
 pub const VSUBR: &str = "(vsubr (e effect +) (t type -) (r type +)) (subr e ((listof t acyclic)) r)";
@@ -596,7 +596,7 @@ pub struct Checker {
     /// The hidden globals' definitions made since the form being checked
     /// began, to run before it (`top_defining`; a driver calling `top`
     /// takes them).
-    pub hoisted: Vec<(crate::top::Top, std::rc::Rc<Syntax>)>,
+    pub hoisted: Vec<(crate::top::Top, crate::heap_syn::Form)>,
     /// Modules read from files: each one's path and text, and the file id
     /// its spans have.
     pub(crate) loaded: HashMap<ExpId, (String, String, fixpt_read::FileId)>,
@@ -860,7 +860,7 @@ pub(crate) enum CodeFact {
 impl NodeFacts {
     /// Each code fact, by its expression and kind.
     pub(crate) fn code_facts(&self) -> HashMap<(ExpId, u8), CodeFact> {
-        let mut out = HashMap::new();
+        let mut out = HashMap::default();
         out.extend(self.datum.iter().map(|(e, d)| ((*e, 0), CodeFact::Datum(*d))));
         out.extend(self.converted.iter().map(|(e, (c, n))| ((*e, 1), CodeFact::Converted(*c, *n))));
         out.extend(self.apply_shares.iter().map(|e| ((*e, 2), CodeFact::ApplyShares)));
@@ -1082,7 +1082,129 @@ impl Default for Checker {
     }
 }
 
+thread_local! {
+    /// While `mask` walks an expression (`free_into_in`), each `(with
+    /// #%toplevel n)` (`true`) and `(with #%fx n)` (`false`) in it: the
+    /// bindings they name, whose types' regions the expression sees, as a
+    /// name's type is not (another may bind the name where it is used).
+    /// Of the thread, not the checker: the walk is pure, so no other
+    /// `mask` runs inside it; and a field would make every checker, and
+    /// the frames that hold one, larger (`tests/stack.rs`).
+    static NAMED_REFS: std::cell::RefCell<Option<Vec<(bool, Sym)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f`, with `world`'s syntax lent ([`Checker::syn`]).
+fn lending<T>(world: &std::rc::Rc<std::cell::RefCell<crate::macros::SynWorld>>, f: impl FnOnce() -> T) -> T {
+    if world.borrow().lending {
+        return f();
+    }
+    assert!(!world.borrow().session, "a session's checker's syntax is in the session's heap, which its caller lends (`Fx26Session::checking`)");
+    // Another checker's syntax may be lent (this one run inside it: a
+    // procedural macro's transformer's session, a verifier's check): this
+    // lending hides it until it ends, and neither heap collects the
+    // other's. What must not happen, a lending of this checker's inside its
+    // own with its macros taken out (`std::mem::take`, a world of their
+    // own), nothing does: no code it runs with them taken comes back here.
+    let (mut heap, mut syms) = {
+        let mut w = world.borrow_mut();
+        w.lending = true;
+        (w.heap.take().unwrap_or_else(|| Box::new(fixpt_heap::Heap::unfixed())), std::mem::take(&mut w.syms))
+    };
+    if heap.collection_due() {
+        heap.collect_due(&mut []);
+    }
+    let r = crate::heap_syn::with_syntax(&mut heap, &mut syms, f);
+    let mut w = world.borrow_mut();
+    (w.lending, w.heap, w.syms) = (false, Some(heap), syms);
+    r
+}
+
 impl Checker {
+    /// `f`, where syntax may be read and made (`crate::heap_syn`): the
+    /// checker's heap and its symbols' table lent to it, unless they are
+    /// lent already (a call inside one). Before the outermost, a collection
+    /// if one is due: no syntax is held then but by handles (`Kept`).
+    pub(crate) fn syn<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        // The macros' (`Withs::world`), which a copy of them put back
+        // shares: their handles are into its heap.
+        let world = self.macros.withs.world.clone();
+        lending(&world, || f(self))
+    }
+
+    /// [`Checker::syn`], for what only reads the checker.
+    pub(crate) fn syn_ref<T>(&self, f: impl FnOnce(&Self) -> T) -> T {
+        lending(&self.macros.withs.world, || f(self))
+    }
+
+    /// [`Checker::syn_ref`], where `heap` is the one code is compiled into:
+    /// a session's checker's syntax is in it, lent here ([`with_heap`]);
+    /// another's in its own, and `heap` not lent.
+    ///
+    /// [`with_heap`]: Checker::with_heap
+    pub(crate) fn syn_in<T>(&self, heap: &mut fixpt_heap::Heap, f: impl FnOnce(&Self) -> T) -> T {
+        let world = &self.macros.withs.world;
+        let (lent, session) = {
+            let w = world.borrow();
+            (w.lending, w.session)
+        };
+        if lent || !session {
+            return lending(world, || f(self));
+        }
+        let mut syms = {
+            let mut w = world.borrow_mut();
+            w.lending = true;
+            std::mem::take(&mut w.syms)
+        };
+        let r = crate::heap_syn::with_syntax(heap, &mut syms, || f(self));
+        let mut w = world.borrow_mut();
+        (w.lending, w.syms) = (false, syms);
+        r
+    }
+
+    /// This checker's syntax made, from now on, in the heap of the session
+    /// it is the checker of, which the session lends around each call
+    /// ([`Checker::with_heap`]): so that what it reads and expands is the
+    /// session's to hand to the front end written in FX-26 as it is
+    /// (`docs/research/heap-syntax.md`). Before any of it is kept: the heap
+    /// it was made in, and its symbols' table, go.
+    pub fn in_session_heap(&mut self) {
+        let mut w = self.macros.withs.world.borrow_mut();
+        assert!(!w.lending, "not while its syntax is lent");
+        if let Some(heap) = w.heap.take() {
+            assert_eq!(crate::heap_syn::kept_count(&heap), 0, "syntax kept in the heap a checker was made in");
+        }
+        w.syms = Default::default();
+        w.session = true;
+    }
+
+    /// Whether this checker's syntax is lent now (inside [`Checker::syn`]
+    /// or [`Checker::with_heap`]).
+    pub(crate) fn syntax_lent(&self) -> bool {
+        self.macros.withs.world.borrow().lending
+    }
+
+    /// `f`, with `heap`, its session's, lent for this checker's syntax
+    /// ([`Checker::in_session_heap`]); unless it is lent already (a call
+    /// inside one). No collection here: the session's own come at its
+    /// safepoints, and find what is kept through its global (`Kept`).
+    pub fn with_heap<T>(&mut self, heap: &mut fixpt_heap::Heap, f: impl FnOnce(&mut Self) -> T) -> T {
+        let world = self.macros.withs.world.clone();
+        let mut syms = {
+            let mut w = world.borrow_mut();
+            if w.lending {
+                drop(w);
+                return f(self);
+            }
+            assert!(w.session, "a checker of its own heap");
+            w.lending = true;
+            std::mem::take(&mut w.syms)
+        };
+        let r = crate::heap_syn::with_syntax(heap, &mut syms, || f(self));
+        let mut w = world.borrow_mut();
+        (w.lending, w.syms) = (false, syms);
+        r
+    }
+
     /// A checker with the initial environment of `crate::standard`.
     pub fn new() -> Checker {
         Checker::with_convention(Conv::Cellular)
@@ -1094,7 +1216,7 @@ impl Checker {
     pub fn with_convention(conv: Conv) -> Checker {
         let mut interner = Interner::new();
         let mut arena = Arena::default();
-        let mut base = HashMap::new();
+        let mut base = HashMap::default();
         let mut basic = |name: &str| {
             let sym = interner.intern(name);
             let t = arena.ty(Ty::Base(sym));
@@ -1149,7 +1271,7 @@ impl Checker {
             dscope: Vec::new(),
             lifetimes: Vec::new(),
             freezing: Vec::new(),
-            known: HashSet::new(),
+            known: HashSet::default(),
             recursive: Vec::new(),
             base,
             void,
@@ -1168,11 +1290,11 @@ impl Checker {
             hole_hint: None,
             spin_why: Vec::new(),
             waits_spun: Vec::new(),
-            member_spins: HashMap::new(),
+            member_spins: HashMap::default(),
             macros: Default::default(),
             pinned: Vec::new(),
             regions_memo: std::cell::RefCell::new(Default::default()),
-            fun_apps: HashMap::new(),
+            fun_apps: HashMap::default(),
             regions_open: std::cell::Cell::new(false),
             generatives: Vec::new(),
             transparent: Vec::new(),
@@ -1196,18 +1318,18 @@ impl Checker {
             checked_call: None,
             size_facts: Vec::new(),
             skolems: Vec::new(),
-            to_end_sizes: HashSet::new(),
-            module_vars: HashSet::new(),
-            abstract_funs: HashSet::new(),
+            to_end_sizes: HashSet::default(),
+            module_vars: HashSet::default(),
+            abstract_funs: HashSet::default(),
             effect_selects: Vec::new(),
-            with_effect_fallback: HashMap::new(),
+            with_effect_fallback: HashMap::default(),
             print_names: std::cell::RefCell::new(Vec::new()),
             print_expanded: std::cell::Cell::new(false),
             print_for_fasl: std::cell::RefCell::new(None),
             fasl_selects: std::cell::RefCell::new(None),
-            print_abs: std::cell::RefCell::new(HashMap::new()),
+            print_abs: std::cell::RefCell::new(HashMap::default()),
             fasl_selects_key: std::cell::Cell::new(0),
-            fasl_digests: std::cell::RefCell::new(HashMap::new()),
+            fasl_digests: std::cell::RefCell::new(HashMap::default()),
             print_canon: std::cell::RefCell::new(None),
             print_shallow: std::cell::Cell::new(false),
             print_subrs: std::cell::Cell::new(0),
@@ -1216,11 +1338,11 @@ impl Checker {
             print_aliases: std::cell::RefCell::new(None),
             print_selects: std::cell::RefCell::new(None),
             print_self: std::cell::Cell::new(None),
-            print_cycles: std::cell::RefCell::new(HashSet::new()),
+            print_cycles: std::cell::RefCell::new(HashSet::default()),
             show_marks: std::cell::Cell::new(false),
             subst_keep: None,
-            select_map: HashMap::new(),
-            param_map: HashMap::new(),
+            select_map: HashMap::default(),
+            param_map: HashMap::default(),
             conv_default: conv,
             fresh_regions: 0,
             standard_len: 0,
@@ -1228,8 +1350,8 @@ impl Checker {
             standard_dscope: 0,
             hidden: None,
             form_began: None,
-            shared_loads: HashMap::new(),
-            shared_files: HashMap::new(),
+            shared_loads: HashMap::default(),
+            shared_files: HashMap::default(),
             reading_deps: Vec::new(),
             fasls: false,
             fasl_notes: Vec::new(),
@@ -1237,13 +1359,13 @@ impl Checker {
             include_scope: 0,
             run_items: 0,
             with_depth: 0,
-            shared_globals: HashSet::new(),
+            shared_globals: HashSet::default(),
             hoisted: Vec::new(),
-            loaded: HashMap::new(),
+            loaded: HashMap::default(),
             in_built_in: 0,
-            load_sites: HashMap::new(),
+            load_sites: HashMap::default(),
             files_read: 0,
-            load_defs: HashMap::new(),
+            load_defs: HashMap::default(),
             macro_files: 0,
             base_dir: None,
             ahead: Vec::new(),
@@ -1252,7 +1374,7 @@ impl Checker {
             hazard_modules: Vec::new(),
             hazard_items: Vec::new(),
             masking: true,
-            broken: HashMap::new(),
+            broken: HashMap::default(),
             defs: Vec::new(),
             defer_reruns: false,
             syscalls: false,
@@ -1260,10 +1382,10 @@ impl Checker {
             globals_effects: true,
             record_operands: false,
             record_types: false,
-            poly_chain: HashMap::new(),
+            poly_chain: HashMap::default(),
             inst_for: None,
-            global_slots: HashSet::new(),
-            fixed_slots: HashSet::new(),
+            global_slots: HashSet::default(),
+            fixed_slots: HashSet::default(),
         };
         // FX-87's variadic procedure type, `(vsubr E T R)`: the first
         // generative type, in both checkers, whose insides nothing sees
@@ -1271,13 +1393,17 @@ impl Checker {
         // their list). `vlambda` makes one; `apply` calls one on a list.
         c.arena.string_sym = Some(c.interner.intern("string"));
         for decl in [VSUBR, FLATLAYOUT, FLATARRAYOF, IDENTITY, EQTABLE, BLOBREF, FLAT_ARRAYOF, FLAT_KEYED, BYTEVECTOROF, ESCAPE_TAG, ADDR, INBOX, PROCESS, EVENT, STRINGOF, SESSIONOF, PENDING, EFFECTREP, REGIONREP, TYPEREP, EFFECTBOUND, TYPEBOUND] {
-            let forms = c.read(decl).expect("reads");
-            c.define_generative(&forms[0], &forms[1]).unwrap_or_else(|e| panic!("`{decl}` is wrong: {e}"));
+            c.syn(|c| {
+                let forms = c.read(decl).expect("reads");
+                c.define_generative(&forms[0], &forms[1]).unwrap_or_else(|e| panic!("`{decl}` is wrong: {e}"));
+            });
         }
         for (name, text) in STANDARD_TYPES {
-            let forms = c.read(text).expect("reads");
-            let sym = c.interner.intern(name);
-            c.define_type(sym, &forms[0], forms[0].span).unwrap_or_else(|e| panic!("`{name}` is wrong: {e}"));
+            c.syn(|c| {
+                let forms = c.read(text).expect("reads");
+                let sym = c.interner.intern(name);
+                c.define_type(sym, &forms[0], forms[0].span()).unwrap_or_else(|e| panic!("`{name}` is wrong: {e}"));
+            });
         }
         for (name, ty) in crate::standard::ENTRIES {
             c.bind(name, ty).unwrap_or_else(|e| panic!("the standard type of `{name}` is wrong: {e}"));
@@ -1287,22 +1413,22 @@ impl Checker {
         c
     }
 
-    fn read(&mut self, text: &str) -> R<Vec<Syntax>> {
-        let mut interner = std::mem::take(&mut self.interner);
-        let r = Reader::new(text, fixpt_read::FileId(0), SyntaxProfile::FX26, &mut interner).read_all();
-        self.interner = interner;
-        r.map_err(|e| FxError::at(e.span, e.message))
+    /// `text` read, as file 0's, with syntax lent (`syn`).
+    fn read(&mut self, text: &str) -> R<Vec<crate::heap_syn::Syn>> {
+        crate::heap_syn::read_syn_side(text, &mut self.interner).map_err(|e| FxError::at(e.span, e.message))
     }
 
     /// Bind `name` to a value of the type written `ty` — how the initial
     /// environment is built, and how a test supplies an example's free
     /// variables.
     pub fn bind(&mut self, name: &str, ty: &str) -> R<()> {
-        let forms = self.read(ty)?;
-        let [form] = &forms[..] else {
-            return Err(FxError::at(fixpt_read::Span::new(fixpt_read::FileId(0), 0, 0), "one type"));
-        };
-        let t = self.parse_type(form)?;
+        let t = self.syn(|c| {
+            let forms = c.read(ty)?;
+            let [form] = &forms[..] else {
+                return Err(FxError::at(fixpt_read::Span::new(fixpt_read::FileId(0), 0, 0), "one type"));
+            };
+            c.parse_type_syn(form)
+        })?;
         let sym = self.interner.intern(name);
         self.env.push((sym, t));
         Ok(())
@@ -1310,11 +1436,13 @@ impl Checker {
 
     /// Check the one expression written `text`.
     pub fn check_str(&mut self, text: &str) -> R<Checked> {
-        let forms = self.read(text)?;
-        let [form] = &forms[..] else {
-            return Err(FxError::at(fixpt_read::Span::new(fixpt_read::FileId(0), 0, 0), "one expression"));
-        };
-        let e = self.parse_exp(form)?;
+        let e = self.syn(|c| {
+            let forms = c.read(text)?;
+            let [form] = &forms[..] else {
+                return Err(FxError::at(fixpt_read::Span::new(fixpt_read::FileId(0), 0, 0), "one expression"));
+            };
+            c.parse_exp_syn(form)
+        })?;
         let (ty, effect) = self.synth(e)?;
         Ok(Checked { ty, effect, exp: e })
     }
@@ -1379,23 +1507,29 @@ impl Checker {
 
     /// A type written as text, for comparing against.
     pub fn type_of_str(&mut self, text: &str) -> R<TyId> {
-        let forms = self.read(text)?;
-        let [form] = &forms[..] else {
-            return Err(FxError::at(fixpt_read::Span::new(fixpt_read::FileId(0), 0, 0), "one type"));
-        };
-        self.parse_type(form)
+        self.syn(|c| {
+            let forms = c.read(text)?;
+            let [form] = &forms[..] else {
+                return Err(FxError::at(fixpt_read::Span::new(fixpt_read::FileId(0), 0, 0), "one type"));
+            };
+            c.parse_type_syn(form)
+        })
     }
 
     /// An effect written as text.
     pub fn effect_of_str(&mut self, text: &str) -> R<Effect> {
-        let forms = self.read(text)?;
-        self.parse_effect(&forms[0])
+        self.syn(|c| {
+            let forms = c.read(text)?;
+            c.parse_effect(&forms[0])
+        })
     }
 
     /// The region written as text.
     pub fn region_of_str(&mut self, text: &str) -> R<Region> {
-        let forms = self.read(text)?;
-        self.parse_region(&forms[0])
+        self.syn(|c| {
+            let forms = c.read(text)?;
+            c.parse_region(&forms[0])
+        })
     }
 
     pub(crate) fn bool_ty(&self) -> TyId {
@@ -1778,7 +1912,7 @@ impl Checker {
             if c1 != c2 {
                 return Err(false);
             }
-            let mut named = HashSet::new();
+            let mut named = HashSet::default();
             self.regions_in(a, &mut named);
             self.regions_in(b, &mut named);
             if fresh.iter().any(|r| named.contains(r)) {
@@ -2556,7 +2690,7 @@ impl Checker {
     /// Each expression's effect summary ([`Self::effect_summary`]), by
     /// expression: the greater where it was noted twice.
     pub fn effect_summaries_by_exp(&self) -> HashMap<ExpId, u8> {
-        let mut out: HashMap<ExpId, u8> = HashMap::new();
+        let mut out: HashMap<ExpId, u8> = HashMap::default();
         for (e, eff) in &self.facts.effects {
             let k = out.entry(*e).or_insert(0);
             *k = (*k).max(Self::effect_summary(eff));
@@ -2569,7 +2703,7 @@ impl Checker {
     /// those of one span, as the checker written in FX-26's
     /// `checked-effects` are compared with them.
     pub fn effect_summaries(&self) -> HashMap<(u32, u32, u32), u8> {
-        let mut out: HashMap<(u32, u32, u32), u8> = HashMap::new();
+        let mut out: HashMap<(u32, u32, u32), u8> = HashMap::default();
         for (e, s) in self.effect_summaries_by_exp() {
             let span = self.arena.span_of(e);
             let k = out.entry((span.file.0, span.start, span.end)).or_insert(s);
@@ -2854,7 +2988,7 @@ impl Checker {
         if binders.len() != args.len() {
             return Err(FxError::at(span, format!("this `poly` binds {} description(s); `proj` gave {}", binders.len(), args.len())));
         }
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         for ((v, k), d) in binders.iter().zip(args) {
             // A function given as a `select`: resolved first.
             let d = match d {
@@ -3007,7 +3141,7 @@ impl Checker {
                 let name = self.interner.name(name);
                 return Err(FxError::at(span, format!("the value of `letfreeze {name}` could still write its region's data: its type is {}", self.show_ty(t))));
             }
-            self.subst(t, &HashMap::from([(region, D::Region(Region::Frozen(into, !written)))]))
+            self.subst(t, &HashMap::from_iter([(region, D::Region(Region::Frozen(into, !written)))]))
         } else {
             t
         };
@@ -3082,7 +3216,7 @@ impl Checker {
     pub(crate) fn close_region(&mut self, e: ExpId, form: &str, r: DVar, t: TyId, eff: Effect) -> R<(TyId, Effect)> {
         let span = self.arena.span_of(e);
         let name = self.interner.name(self.arena.dvar_name(r)).to_string();
-        let mut in_t = HashSet::new();
+        let mut in_t = HashSet::default();
         self.regions_in(t, &mut in_t);
         if in_t.contains(&Region::Var(r)) {
             return Err(FxError::at(span, region_escapes(form, &name, &self.show_ty(t))));
@@ -3255,13 +3389,17 @@ impl Checker {
         if !self.masking || effect.is_pure() {
             return effect.clone();
         }
-        let mut visible = HashSet::new();
-        for v in self.free_vars(e) {
+        let mut visible = HashSet::default();
+        NAMED_REFS.with(|r| *r.borrow_mut() = Some(Vec::new()));
+        let free = self.free_vars(e);
+        let named = NAMED_REFS.with(|r| r.borrow_mut().take()).unwrap_or_default();
+        for v in free {
             if let Some(t) = self.lookup(v) {
                 self.regions_in(t, &mut visible);
             }
         }
-        let mut in_result = HashSet::new();
+        self.named_regions(named, &mut visible);
+        let mut in_result = HashSet::default();
         self.regions_in(result, &mut in_result);
         let kept = Effect(effect.0.iter().copied().filter(|a| Self::mask_keeps(*a, &visible, &in_result)).collect());
         self.note_waits_spun(e, effect, &kept, "on what nothing outside it sees");
@@ -3280,6 +3418,25 @@ impl Checker {
             self.facts.no_escape.insert(e);
         }
         kept
+    }
+
+    /// What `(with #%toplevel n)` or `(with #%fx n)` names is the top
+    /// level's or the standard binding, whatever binds `n` where it is
+    /// used: its type's regions are seen, not those of the `n` in scope
+    /// (`mask`). Out of line, so that the frames `mask` is inlined into
+    /// stay as they were.
+    #[inline(never)]
+    fn named_regions(&mut self, named: Vec<(bool, Sym)>, visible: &mut HashSet<Region>) {
+        for (toplevel, n) in named {
+            let t = match (toplevel, self.toplevel_pos(n)) {
+                (true, Some(i)) => Some(self.toplevel_type(n, i)),
+                (true, None) => None,
+                (false, _) => self.standard_type(n),
+            };
+            if let Some(t) = t {
+                self.regions_in(t, visible);
+            }
+        }
     }
 
     /// Whether masking keeps atom `a` of an expression's effect: its region
@@ -3318,7 +3475,7 @@ impl Checker {
     /// procedure, continuation, tag, key, generative type or type variable
     /// anywhere that could hold what its type does not say.
     fn first_order(&self, t: TyId) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut stack = vec![t];
         while let Some(t) = stack.pop() {
             let t = self.arena.resolve(t);
@@ -3427,14 +3584,20 @@ impl Checker {
             // so that what may be its values counts as free, unless the
             // module is an earlier item of one being ordered, a module as
             // written (`hazard_modules`).
-            // The standard `n`: nothing free.
-            &Exp::With { module, .. } if self.is_fx_module(module) => {}
-            // The top level's `n`: a use of it, whatever binds `n` here.
+            // The standard `n`: nothing free; for `mask`, the binding named.
+            &Exp::With { module, body } if self.is_fx_module(module) => {
+                if let Exp::Var(n) = *self.arena.exp_at(body) {
+                    NAMED_REFS.with(|r| r.borrow_mut().as_mut().map(|refs| refs.push((false, n))));
+                }
+            }
+            // The top level's `n`: a use of it, whatever binds `n` here;
+            // for `mask`, the binding named.
             &Exp::With { module, body } if self.is_toplevel_module(module) => {
-                if let Exp::Var(n) = *self.arena.exp_at(body)
-                    && !out.contains(&n)
-                {
-                    out.push(n);
+                if let Exp::Var(n) = *self.arena.exp_at(body) {
+                    NAMED_REFS.with(|r| r.borrow_mut().as_mut().map(|refs| refs.push((true, n))));
+                    if !out.contains(&n) {
+                        out.push(n);
+                    }
                 }
             }
             &Exp::With { module, body } => {
@@ -3570,7 +3733,7 @@ impl Checker {
             return;
         }
         let mut seen = crate::ast::TySet::default();
-        let mut found = HashSet::new();
+        let mut found = HashSet::default();
         let outer = self.regions_open.replace(false);
         self.regions_walk(t, &mut seen, &mut found);
         // Frozen data mentions the place it is in.
@@ -3669,7 +3832,7 @@ impl Checker {
             // Transparent to safety: what its representation holds, its
             // parameters' regions standing for what it was given.
             Ty::Named { which, args } => {
-                let mut inner = HashSet::new();
+                let mut inner = HashSet::default();
                 self.regions_walk(self.generatives[which as usize].rep, seen, &mut inner);
                 out.extend(inner.into_iter().filter(|r| !self.is_generative_param(*r)));
                 for d in args {
@@ -3984,7 +4147,7 @@ impl Checker {
                 continue;
             }
             let mut found = Vec::new();
-            self.polarity(g.rep, *v, Variance::Co, &mut HashSet::new(), &mut found);
+            self.polarity(g.rep, *v, Variance::Co, &mut HashSet::default(), &mut found);
             let bad = found.iter().any(|p| *p != *want);
             if bad {
                 return Err(FxError::at(
@@ -4312,7 +4475,7 @@ impl Checker {
     /// Whether a latent effect anywhere in `t` writes `r`: what a
     /// `letfreeze`'s value may not do to its region.
     pub(crate) fn writes_in(&self, t: TyId, r: Region) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut todo = vec![t];
         // A generative type's representation writing one of its parameters
         // writes whatever it was given: cautiously, any region given any.
@@ -4980,7 +5143,7 @@ impl Checker {
                         (*x, if matches!(self.arena.dvar_kind_known(*x), Some(Kind::Arrow(_))) { D::Fun(t) } else { D::Type(t) })
                     })
                     .collect();
-                let mut by: HashMap<DVar, D> = HashMap::new();
+                let mut by: HashMap<DVar, D> = HashMap::default();
                 for (n, y) in ab {
                     if !aa.iter().any(|(m, _)| m == n)
                         && let Some((_, d)) = da.iter().find(|(m, _)| m == n)
@@ -5191,7 +5354,7 @@ impl Checker {
     /// use of the file that makes it: Heist's request, `TODO.md` §178). As
     /// the checker written in FX-26's `k-subst-leaves?`.
     fn subst_leaves(&mut self, t: TyId, map: &HashMap<DVar, D>) -> bool {
-        let (vars, flags, _) = self.fv_walk(t, 1, &mut HashMap::new());
+        let (vars, flags, _) = self.fv_walk(t, 1, &mut HashMap::default());
         flags & FV_APP == 0
             && (flags & FV_SELECT == 0 || self.select_map.is_empty())
             && (flags & FV_PARAM == 0 || self.param_map.is_empty())
@@ -6040,7 +6203,7 @@ impl Checker {
         };
         self.free_vars(body).into_iter().filter(|v| Some(*v) != tag_var).all(|v| {
             let Some(t) = self.lookup(v) else { return true };
-            let mut rs = HashSet::new();
+            let mut rs = HashSet::default();
             self.regions_in(t, &mut rs);
             !rs.contains(&r)
         })

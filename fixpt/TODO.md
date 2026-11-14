@@ -745,7 +745,9 @@ today's `data`, perhaps `serial` ≤ a top with functions and generative types, 
 wire) is one property; how the type itself is defined (PolyP's
 fixed points of one-parameter functors ≤ regular ≤ `type`, purely static,
 with casts of no run-time effect between definitions of the same
-structure) is another. `data` mixes them today. To do: name both, say how
+structure) is another. `data` mixes them today. Generativity per
+constructor (`docs/research/generative-types.md` §6, 2026-11-13)
+would make the serializable values a type's non-generative fragment. To do: name both, say how
 each is written in type expressions and how they compose, and where each
 is checked.
 
@@ -1750,16 +1752,20 @@ The conversion is done (`DONE.md` §68). Left from it:
   module as written is known, in both checkers, agreeing; then count the
   front end's `spin`s before and after.
 
-## 69. Combining modules: what is left (the user's, 2026-10-09: high priority)
+## 69. Combining modules: what is left (the user's, 2026-10-09; nothing to do: a hidden abstract type in an exported one stays refused, 2026-11-13)
 
 `(extend e0 e1)`, `(include m)` and `(hide item …)` are done (`DONE.md`
 §69), all made one way: a module of hidden items its values are taken
 from by path (a reshape, as a module given where fewer values are wanted
 is). Left:
 
-- A hidden abstract type in an exported one: refused for now (the
-  user's, 2026-10-09); abstract in the module's type, the existential
-  reading, could come later. Likewise an `extend` whose `e1` replaces an
+- A hidden abstract type in an exported one: refused (the user's,
+  2026-10-09; kept so 2026-11-13, the user's: shown, a generative type is
+  abstract outside all the same, and hidden it would be a type no client
+  could write, FX-26's definitions declaring their types). The refusal
+  says both ways out: show `t`, or hide `v` as well. The existential
+  reading, and the view that generativity is a constructor's property and
+  existentialness a name's: `docs/research/generative-types.md` §6. Likewise an `extend` whose `e1` replaces an
   abstract type of `e0`'s own that a value kept still mentions (`DONE.md`
   §69, `modules/extend-abstract-replaced.fx`).
 - Done (2026-10-11): an `include`'s types in scope inside the module;
@@ -2224,7 +2230,7 @@ provisional); a message of its own past the budget; head forms and
 greatest members kept on the node, and the answer cache, once measured
 on programs that use `anyof` (the front end has none yet).
 
-## 80. Real literals as `f32` where one is expected (kayak's request, 2026-10-11)
+## 80. Real literals as `f32` where one is expected (kayak's request, 2026-10-11; deferred: rounded or refused, the user's to decide)
 
 Since `fb86975` an integer literal checks as any fixed-width integer type
 it is in the range of. kayak also asked for a real literal checked
@@ -2316,12 +2322,15 @@ size.
 the first test programs (refused today, accepted after, both checkers
 agreeing), then the variant's result type in both parsers.
 
-## 84. I/O: what is left (kayak's request, 2026-10-12)
+## 84. I/O: what is left (kayak's request, 2026-10-12; deferred; to do: a note to kayak of our questions)
 
 All five stages are built (`DONE.md` §84): `u8`, `i8` and bytevectors;
 the `io` effects under one ordering rule, `write-out`, `write-err`,
 `exit`, `main` and the exit status; files; the clock and the arguments;
 the standard input. Left:
+- **A note to kayak, to write** (the user's, 2026-11-13: not now, but
+  owed): the questions below that wait on them, what we built in their
+  stead, and what is still missing, so that they confirm or ask.
 - **kayak to confirm** what was proposed back to them and built so: the
   allocating primitives taking a region; `io-error`'s kind a sum; bytes
   not UTF-8 a failure of their own kind; bytevectors written in place
@@ -3028,11 +3037,19 @@ and z3 an uninterpreted function. Not yet:
   name, which a redefinition at another type would mislead (§117).
 
 
-## 121. Kayak's stage 0, to run faster (the user's, 2026-10-24: high priority)
+## 121. Kayak's stage 0, to run faster (the user's, 2026-10-24; target met the same day: 610 s to 17 s; 9.5 s on kayak `bce2244`, 2026-11-13)
 
 `docs/kayak-stage0-workload.md`: kayak's compiler compiling itself under
 `fixpt run` (`fx-regs-rsjit-nativecc`) takes about 610 s, and kayak's
-check waits for it; the target is 490 s or less. Only execution speed
+check waits for it; the target is 490 s or less.
+
+**Measured again 2026-11-13**, main at `dc65d595`, on a clone of kayak at
+`bce2244` (C396, which pins Fixpt `4e13016`; `d5840ee`, the pin before,
+is refused by today's checker, kayak C290's `spin`): 9.5 s a run, alone,
+its output kayak's `boot/src/kfx` byte for byte, and the same 9.5 s on
+the Fixpt kayak pins. The compiler is larger than at the 5 s of §126
+(29,894 lines joined). What is below is the history; nothing in it is
+waited on. Only execution speed
 counts (loading is about 1%).
 
 **Profiled 2026-10-24** (`perf`, `--call-graph fp`, main at `4738986d`):
@@ -4546,7 +4563,7 @@ another order, or `cond` for `and`/`or` (`k-has-id?` in `check-types.fx`,
 `k-id-in?` in `check-print-parts.fx`: one membership of an id, twice; and
 `k-given-member?`, of a field of each).
 
-## 189. Heap dumps for FX-26, for faster testing (the user's, 2026-10-31; urgent)
+## 189. Heap dumps for FX-26, for faster testing (the user's, 2026-10-31; built 2026-10-31; left: the Rust checker after a resume)
 
 Add heap dumping to FX-26: a running program's heap written to a file
 and loaded back, so that a test suite such as Heist's starts from the
@@ -4615,6 +4632,23 @@ Heist's runners on dumps (Heist's to decide; its tree is not ours); and
 the Rust checker's view after a resume, which knows nothing of the
 program, so that what needs it (sessions on the Rust checker, `stage`
 lowered) does not see the program's names.
+
+Done (2026-11-13): a dump keyed by every file its load read, not only
+those it was given: `fixpt_fx26::reads`, the one way the checker reads
+from disk (`fixpt-tidy`'s `reads.rs`), logs each file read or tried, its
+path and a digest of what was in it, while the CLI keeps a log (`fixpt
+dump`, and `fixpt run` for `dump-heap!`); the `.fasl`s a session maps
+go through it too (`reads::map`). A file changed, made or gone since
+makes the dump stale (`dumps::a_dump_is_stale_when_a_file_its_load_read_
+changes`). Then (the user's, the same day): a dump stands alone by
+default, kept by no file, an application that outlives its sources (still
+only by the build of fixpt that made it); the keying by files is asked for
+(`fixpt dump --check-sources`), mainly by tests. `dump-heap!` stands
+alone. And the REPL's `,dump IMAGE [START]` (START `main` if not given),
+the session's heap dumped (`dumps::the_repl_dumps_its_session`).
+What a program read as it ran (its own I/O, not a load) is what the
+heap holds, by any key. Dumps on `fx-regs-fxjit-nativecc` work since
+§262's caches (`dumps::a_dump_resumes_where_fx26_compiles_natively`).
 
 ## 190. ~~Q: why is `(define-datatype var (union symbol pat))` accepted?~~ (the user's, 2026-10-31; done 2026-11-05)
 
@@ -4827,7 +4861,7 @@ table of stacks a name, as `Bindings` is). Indexes kept as names are
 bound, not a namespace partitioned: a module global and a value shadow
 each other by name.
 
-## 201. Heist's request: `stage` on native machines (the user's, 2026-10-31)
+## 201. Heist's request: `stage` on native machines (the user's, 2026-10-31; done 2026-11-01; left, low: staged code on `fx-regs-*-cellcc`)
 
 Heist's team reports `docs/requests/fixpt-stage-native.md` (in Heist's
 repository, `~/Dev/LangPlay/heist`; read it there, not changed). After
@@ -4912,6 +4946,9 @@ known statically leaving the diagram unreduced, generative, which is safe.
 A way to state path-sensitive applicative sharing, near dependent types
 (the checker must know the conditions). Ordered by keys, so the same in
 every process; a DAG of nodes, so a rep. For this design to weigh.
+
+The same question asked of constructors, not types (the user's,
+2026-11-13): `docs/research/generative-types.md` §6.
 
 ## 204. `sexp-edit`: definitions inside a module file, and edits of many places (the user's, 2026-11-01)
 
@@ -5101,7 +5138,7 @@ twins take is still there, unused. **Left**:
   machine's start gains what mapping a larger image costs (142 MB to 59
   for the default machine's, 3 ms of its start).
 
-## 211. Heist's R4: evaluating FX-26 inside the running editor (Heist's, 2026-11-01)
+## 211. Heist's R4: evaluating FX-26 inside the running editor (Heist's, 2026-11-01; 1 (dropping), 2–6 done; left: resuming what a budget cut off, macros)
 
 Heist's `docs/fx26-for-yank.md`, "R4. Evaluating FX-26 inside the running
 editor", for Yank's `M-:`, `C-x C-e` and init file: a persistent
@@ -5652,7 +5689,7 @@ and how often. About 2.2 times slower when on; nothing assembled when off.
 Not yet: arm64's register words, native-convention procedures, stack code;
 a report from the CLI.
 
-## 237. REPL start checks and lowers the eager reader every time (the Mac team's, 2026-11-11)
+## 237. ~~REPL start checks and lowers the eager reader every time~~ (the Mac team's, 2026-11-11; done the same day, and since §262 the reader runs compiled)
 
 REPL start went from 0.10 s to 0.37 s since 10-28, on every machine, with no
 input: each start checks and lowers the eager reader from source
@@ -5689,7 +5726,7 @@ every file's shapes at each parse, `shapes-at!`, and the suite shapes the
 front end's files in every process that compiles it).
 
 
-## 239. The FX-26 shaping pass at a program's scale (the Mac team's, 2026-11-11)
+## 239. The FX-26 shaping pass at a program's scale (the Mac team's, 2026-11-11; 3.59 s to 2.20 s; deferred: doing less of it, or caching it)
 
 Step 2 (97400f83) made the FX-26 parse shape every top-level form and
 every file it loads, through the aligner and walk written for templates of
@@ -5948,7 +5985,7 @@ entries immortal; `copy_graph_from` carrying a word's entries. Later (the
 user's): the provenance as a heap object, weakly interned, once the
 binary has a portion in the heap's own format (§161, §242).
 
-## 250. The CLI's sessions place a macro's code by position in the form's text (found 2026-11-11)
+## 250. The CLI's sessions place a macro's code by position in the form's text (found 2026-11-11; done 2026-11-13)
 
 On the machines that compile a form from its text written out (the
 native convention's, `session.rs`), code is placed at characters of that
@@ -5960,6 +5997,13 @@ another datum: `(spin (+ n 1))`, made by `(again spin n)`, mapped to
 provenance there are only as good as that mapping. To place such code by
 the expanded form's own datums (their spans, expansion and all), or to
 give it provenance ids as the trees' compile does.
+
+Done (`docs/research/heap-syntax.md`, stage 4): the session hands the Rust
+expander's forms to the front end written in FX-26 as `syn`, in the
+session's heap, with no text between; a part a template made placed at its
+provenance's id (`Syn::handed`), as the Rust compiler's `place_of` places
+it. `sources.rs` resolves a place where it is, with no matching.
+`fixpt-cli`'s `tests/jit_lines.rs`, `a_macros_code_is_not_at_its_neighbours`.
 
 ## 251. What the compilers make of `table.fx`'s lookup (the user's, 2026-11-11)
 
@@ -6134,7 +6178,7 @@ engine is made only where lowered code runs (`TODO.md` §252's host).
 Fixed: `load_code` and `lowered()` make the session ready by what it has
 bound (`scheme_ready`: the prelude's control and data, and the runtime).
 
-## 255. `,disassemble`'s names for a native closure's procedures (the Mac team's, 2026-11-11)
+## 255. `,disassemble`'s names for a native closure's procedures (the Mac team's, 2026-11-11; 1 and 2 done 2026-11-13; 3 is §250's)
 
 `,disassemble` prints a native closure's procedures under names like
 `lambda/lambda@1001:2257`, which tell a reader nothing. Two problems, and a
@@ -6176,6 +6220,28 @@ related bug:
 (Also to keep in mind: the Rust compiler's naming of the same procedures,
 `cellular.rs`'s, so that the two compilers name alike.)
 
+Done (2026-11-13), in both compilers alike:
+- 2: a module's member's word named for it on the plain path too, as a
+  `let`'s for what it binds (`c-bind-name`, `bind_name`): `symbol-hash`,
+  not `lambda`. And the outer `lambda/` was the thunk a definition whose
+  value is not a lambda is compiled in (`native_define`): named `define
+  NAME` now as a lambda's definition's thunk was, so a member of `m`
+  reads `define m/f@63`, of a loaded file `define %shared:lib.fx/f@…`.
+  A body the parsers wrapped in `(with %include …)` is still named for
+  the wrapper's place (the item's end, of no width): named for the body
+  inside, a macro-made body's place differed between the two compilers
+  (`modules/own-macros-params.fx`: `@1126899:906842624` and `@1002:459`),
+  §250's matter too.
+- 1: `fixpt_runtime::disasm::set_resolver`, installed by the CLI beside
+  the debugger's: each procedure's header says `FILE:LINE` by its first
+  cell's place, where sources are kept (by default where native code
+  runs); nothing where none is known (a REPL form has no file).
+- 3, found: a built-in module's places (`fx26:table.fx`, `@1219` for a
+  body at 1200) are characters of the text a native-convention session
+  compiles, the form written out after macros (`->*`'s expansion longer
+  than its use): §250's bug; so they say no `FILE:LINE` yet. A module
+  file read as a file (`lib.fx`) is placed right.
+
 ## 256. A syntactic closure's unbound name could say why (the user's, 2026-11-12)
 
 The user's report: with
@@ -6193,7 +6259,7 @@ message, where a name a syntactic closure's output names is unbound,
 could say so: that the output is closed where the macro is defined, and
 `make-syntactic-closure` closes a part where it is used.
 
-## 257. The Mac team's notes on `table.fx`'s code and its listings (2026-11-12)
+## 257. The Mac team's notes on `table.fx`'s code and its listings (2026-11-12; 1, 14 and the `FileId` hashing done 2026-11-13; 8–13 are §255's; left: 2–7)
 
 From reading the code made of `bucket-of`. Measured since (2026-11-12, the
 bootstrap compile, release, natively): `table.fx` is 1.1% of samples, all
@@ -6242,6 +6308,15 @@ the raw places kept for profiles and `FIXPT_REG_RANGE`). And:
     stub of the cellular word code 1 was compiled from, found through the
     `CODE_SOURCE` field (`code_text`, `direct.rs`). Walk the fields after
     `CODE_SOURCE`, or label it "the source word's stub".
+
+Done (2026-11-13): item 1, `bucket-of` a hash's low bits (`bitwise-and`,
+in line natively in both compilers; the buckets the same, so no table
+moves); item 14, `code_text` walking a procedure's fields past
+`CODE_SOURCE`; and the `FileId` map `rust_facts` looks up twice a fact,
+by `IdHasher`. Left: 2 (only if a profile asks); 3, which wants §245's
+inlining of a module's generic procedures; 4, both register compilers,
+for a procedure of 1.1% of samples; 5–7, arm64's `direct.rs`, not to be
+written without a machine to run it on.
 
 Also seen in that profile, larger than all of the above: collection ~11%;
 SipHash of `FileId` keys ~6% (`hash_one::<&FileId>`, `sip::Hasher::write`;
@@ -6300,7 +6375,7 @@ ready session's image mapped privately, as the front end's cache is) and
 a copy of what lies outside it; and moving about such a tree is Baker's
 deep-against-shallow-binding question again.
 
-## 261. A primitive that runs code, called with its caller's values not rooted (found 2026-11-12)
+## 261. A primitive that runs code, called with its caller's values not rooted (found 2026-11-12; fixed the same day; left, not urgent: a leaf unable to run code by its type)
 
 A soundness bug, latent: nothing in the suite has met it. Found while
 asking what a run of a machine owns (procedural macros run compiled,
@@ -6393,7 +6468,7 @@ let its collection be held off while the nested code runs, in place of
 the caller's stacks copied and rooted (sound only once the bound is
 enforced, and the stress policy would have to respect it).
 
-## 262. A library session's default strategy is to lower (the user's, 2026-11-12; high priority)
+## 262. ~~A library session's default strategy is to lower~~ (the user's, 2026-11-12; done the same day)
 
 `Fx26Session::with_backend` makes a session whose programs are lowered to
 Scheme and run on the Scheme VM (`Strategy::Lower`), though nothing else
@@ -6477,7 +6552,7 @@ most `fixpt-heap`'s tests; outside them `fixpt-runtime/src/host.rs`
 `fixpt-native/src/direct.rs` (`collect_young`), each to be read for
 which it means. Its own commit.
 
-## 264. The globals and the symbol table off the heap, scanned whole by every collection (2026-11-12)
+## 264. The globals and the symbol table off the heap, scanned whole by every collection (2026-11-12; done the same day; left, maybe: a slot made when its symbol is bound, survivors moved to the tables area)
 
 The global variables' cells (`Heap::globals`, a `Vec<Value>` a symbol's
 global-slot field indexes) and the intern table (`Heap::symbols`) lived in
@@ -6510,3 +6585,130 @@ one array index"), most never bound (the front end's quoted names). A
 slot made when a symbol is first bound would make the table some fifteen
 times smaller. Maybe: a major collection moving the run-time chunks that
 survive into the tables area (the user's).
+
+## 265. ~~One prewarm's caches for debug and release alike~~ (2026-11-12; done the same day)
+
+A debug prewarm takes some 80 s, a release one 11 s; were the caches
+shared, a debug build would read the release one's. They are the same
+bytes now but for the build hash (`FIXPT_BUILD_HASH`, `fixpt-fx26/
+build.rs`), which keys each (a front-end image's or the reader's lowering's
+first 8 bytes, every name): the native front end's image differed run to
+run until the maps were unseeded (`fixpt-hash`; `native_image` listed its
+code in a seeded map's order), and with that, two cold debug prewarms and a
+release one, compared file by file, are the same past the key. Left: the
+build hash to leave out the profile's settings (`PROFILE`, `OPT_LEVEL`,
+`DEBUG`), keeping the sources, the lock file, the target and the features;
+and, so that sharing stays sound, a test that a debug and a release
+prewarm of the same sources make the same files (the user's): what would
+otherwise let a profile's difference in a cache's contents go unseen.
+
+Done (2026-11-12): the build hash leaves out the profile; a cold prewarm
+says which profile made the caches (`prewarm-BUILD.made-by`), and
+`fixpt-cli`'s `tests/shared_caches.rs`, run on the other profile's caches,
+makes its own and holds them the same file by file. The steps: the
+release prewarm (some 11 s cold) and suite before a commit, the debug suite
+before a push with no debug prewarm of its own.
+
+Found by it (2026-11-13): the native front end's cache was not the same
+whatever made it: `native_image` listed the native code it kept in the
+order of a map keyed by where each was in the session's heap, which what
+the process did first decides (`fixpt dump` before `fixpt run`), not the
+build. Listed in the order of their copies now, which the graph alone
+decides; `run`, `dump` and `prewarm` make the same bytes.
+
+## 266. A test of the checker's cost, not only of what it says (2026-11-12; done the same day; left: the checker's other walks with a path)
+
+The FX-26 checker's `k-kept-reading` walked a global's type with the path
+to it, not the types seen (the Rust checker's `kept_reading` keeps
+`seen`): a type reached two ways was walked again, every member of a
+module or a product walking what they share. The same answers (a walk
+cuts only cycles, and a revisit outside an ancestor comes after it), so
+no comparison of the two checkers could see it; but exponential on a
+diamond-shaped type, and some 40 % of the front end's check by the
+compiler compiled: `bootstrap::fixpoint` 117 s to 70 s, the release suite
+140 s to 114 s. Fixed (`seen` threaded through the walk). The test of cost
+(2026-11-12, the user's): `tests/check_cost.rs`, each of `tests/programs/
+cost/` a diamond forty deep made by a functor a macro applies again and
+again (products, pairs, sums, modules, a procedure at the bottom, a
+recursive type there, and an error found only past the whole diamond),
+checked by both checkers under a deadline (10 s release, 30 s debug; each
+takes some 0.1 s, 0.3 s): with the old walk, the first not checked in
+10 s. Writing it found §267. Left: the checker's other walks with a
+`seen` or a path (`check-syntax`, `check-subst`, `check-print-parts`)
+looked at for the same shape.
+
+## 267. ~~A call through `#%toplevel` lost its latent effect to masking~~ (2026-11-12; fixed the same day)
+
+Found writing §266's test, whose macro calls its functor as `(with
+#%toplevel double)`: the FX-26 checker said `((with #%toplevel g) 1)` did
+less than `(g 1)`, `(alloc @heap)` gone, where `g`'s type said more than
+its body did. Masking: what an expression sees is its free variables'
+types, and the FX-26 walk (`k-unseen`) saw nothing through `#%toplevel` or
+`#%fx`, so a region only `g`'s type named was unseen, and what the call did
+there masked. The Rust walk took `n` as free, but looked it up where the
+call is, so a local `g` there hid the top level's: both checkers agreed,
+and were wrong. Now each sees the regions of the binding named (the top
+level's, the standard one), whatever binds the name where it is used
+(`k-unseen`; `mask`'s `named_regions`, its walk's names in a thread-local,
+not a field, which made every checker and `with_convention`'s frame
+larger). Test: `checker::a_call_through_the_top_level_keeps_its_latent_effect`,
+held to what each says, not only to their agreeing. The shared caches'
+makers noted file by file (`FILE.made-by`, `session::note_made`), not by a
+cold prewarm, which another process may have made them before.
+
+## 268. Cellular words' primitives and pairs without the call-out (2026-11-12; x86_64 done; left: arm64, the interpreter's `prim`, `field!` and `closure`)
+
+What the cellular fixpoints spent their time on (`FIXPT_CALLOUTS`): some
+410 M call-outs in stage 2, `prim` 247 M and `cons` 139 M, each with the
+call-out's name dispatch, operands read back from the word, arity checks
+and a safepoint; the hottest the table library's (`table.fx`: a symbol's
+hash, `modulo`, an array's length, each a call-out) and the checker's
+products and fields. A compiled word knew `p` and `n` all along: its code
+for `prim p n` was the interpreter's routine, pasted (`routine_body`).
+
+Done, x86_64, both word compilers (`cellular/x64.rs`, `native-x64.fx`),
+byte for byte (`tests/native_x64.rs`):
+- `cons` made in line where the heap has room short of where it would
+  collect (`inline_limit`, 0 under the stress policy), else the call-out;
+  the machine's own routine too, so the interpreter's.
+- A compiled word's `prim p n` called directly (`State::prim_call`,
+  `prim_call`), checked as the call-out checks (`prim_checked`); and done
+  in line where register code does it (`regcode::inline_prim`,
+  `inline_op`; FX-26's `rg-prim-inline-name`, `rg-inline-op`, given to
+  `native-x64.fx` as procedures by `native-x64-regs.fx`), the ip kept on
+  the machine stack meanwhile.
+
+The release suite 97 s to 89 s; in it `fixpoint_with_words_compiled_by_fx26`
+101 s to 72 s, `fixpoint_with_words_compiled` 61 s to 44 s, `fixpoint` 78 s
+to 75 s, now the long pole. Left:
+- arm64, both word compilers (`cellular.rs`, `native.fx`): the same three,
+  over `cellular/regcode.rs`'s and `native-arm64-regs-ops.fx`'s inline
+  operations. Not written here: no arm64 machine or emulator to run it on,
+  and the comparison of the two compilers checks only that they agree.
+- The interpreter's `prim` routine, which reads `p` as it runs: the hot
+  primitives done in line behind a test of `p`, what the interpreted
+  `fixpoint` now waits on.
+- `field!` and `closure`, the call-outs left (14 M, 10 M).
+
+## 269. `io::news_of_any_process` failed once in a release suite (found 2026-11-13)
+
+Once, in a release suite (1212 of 1213 passed), on a change that touches
+no process: then five runs alone and 24 at once passed. Not seen how it
+failed (the suite's lines were filtered). A guess: `process-news.fx`
+expects `b` (`echo B1; sleep 0.1; echo B2`) to end before `a` (`sleep
+0.3; echo A`), a margin of 0.2 s a loaded machine may eat; or a race in
+the news itself. To find which when it fails again, its message kept,
+before widening the margin.
+
+## 270. A sleeping task never woke while another task spun (found and fixed 2026-11-13)
+
+Found trying §211's time slices: a `race` of a branch that never ends
+against one waiting for a cell a process fills after `sleep-until` hung on
+every machine. The first task's `main-wait` fired what is due (op 21, the
+clock, the input, processes' news) only when no task could run; a task
+preempted is parked and popped again, so one that spins kept every
+deadline from being seen. `preempt` fired them (op 30) only when the first
+task itself was preempted, which is why a spinning first task let a
+sleeper wake. Now `main-wait` fires what is due each time round
+(`processes.fx`); op 30 returns at once when nothing waits on a timer, the
+input or a process. Test: `processes/race-deadline.fx`.

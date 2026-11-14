@@ -24,7 +24,7 @@
 
 use fixpt_heap::layout::cellular::{CLOSURE_FREE0, CLOSURE_WORD, CODE_SOURCE, GLOBAL_FIELDS, GLOBAL_NAME, ROUTINE_DOCOL};
 use fixpt_heap::{CodePart, Heap, ObjType, Value};
-use std::collections::HashMap;
+use fixpt_hash::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -420,7 +420,7 @@ pub fn image(heap: &mut Heap, value: Value, deps: &[(String, Value)], adapter: O
     }
     let mut links: Vec<(Value, Link)> = Vec::new();
     let mut codes: Vec<Value> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = fixpt_hash::HashSet::default();
     let mut todo = vec![value];
     while let Some(v) = todo.pop() {
         if !v.is_ref() {
@@ -478,8 +478,8 @@ pub type Image = (Vec<u8>, Vec<String>);
 /// In `alone`, a placeholder for each of `links` (`(kind . arg)`, [`read_links`]):
 /// each by what it stands for, raw; their list; and the globals named,
 /// each placeholder `(0 . i)` naming the `i`th.
-fn placeholders(alone: &mut Heap, links: &[(Value, Link)]) -> (HashMap<u64, Value>, Value, Vec<String>) {
-    let mut given = HashMap::new();
+fn placeholders(alone: &mut Heap, links: &[(Value, Link)]) -> (fixpt_hash::HashMap<u64, Value>, Value, Vec<String>) {
+    let mut given = fixpt_hash::HashMap::default();
     let mut list = Value::NULL;
     let mut globals = Vec::new();
     for (v, link) in links.iter().rev() {
@@ -544,7 +544,7 @@ fn cellular_image(heap: &mut Heap, value: Value, deps: &[(String, Value)], adapt
     let mut adapted: Vec<(Value, Value)> = Vec::new();
     let mut compiled: Vec<(Value, Value, Vec<Value>)> = Vec::new();
     let mut codes: Vec<Value> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = fixpt_hash::HashSet::default();
     let mut todo = vec![value];
     while let Some(v) = todo.pop() {
         if !v.is_ref() {
@@ -604,7 +604,7 @@ fn cellular_image(heap: &mut Heap, value: Value, deps: &[(String, Value)], adapt
         }
         todo.extend(heap.bloblet_values(v));
     }
-    let mut redirect: HashMap<u64, Value> = adapted.iter().map(|(c, f)| (c.raw(), *f)).collect();
+    let mut redirect: fixpt_hash::HashMap<u64, Value> = adapted.iter().map(|(c, f)| (c.raw(), *f)).collect();
     let cellular_kind = const { fixpt_heap::layout::kind("cellular-closure") };
     for (c, word, free) in &compiled {
         let k = heap.make_bloblet(cellular_kind, free.len() + 1, 0, true);
@@ -648,9 +648,9 @@ fn cellular_image(heap: &mut Heap, value: Value, deps: &[(String, Value)], adapt
 /// native closure `compile` makes of it, wherever it is reached but in
 /// words (whose literals stay as they are): what the program's convention
 /// made of them. One `compile` declines stays cellular.
-pub fn native_procedures(heap: &mut Heap, value: Value, compile: crate::session::NativeCompiler, natives: &std::collections::HashSet<u64>) -> Value {
+pub fn native_procedures(heap: &mut Heap, value: Value, compile: crate::session::NativeCompiler, natives: &fixpt_hash::HashSet<u64>) -> Value {
     let inside = |h: &Heap, v: Value| !(v.is_bloblet() && (h.is_cellular_word(v) || h.is_register_word(v) || h.code_part(v).is_some()));
-    let mut made: HashMap<u64, Value> = HashMap::new();
+    let mut made: HashMap<u64, Value> = HashMap::default();
     for &c in natives {
         if let Ok(n) = compile(heap, Value::from_raw(c)) {
             made.insert(c, n);
@@ -700,7 +700,7 @@ fn word_code(heap: &Heap, v: Value) -> Option<Value> {
 /// Each word's compiled code, `codes`, given as 0 to a copy: the word's
 /// entry let go, `docol` (0) for a stack word, which runs its cells again,
 /// and 0 for a register word, which is compiled again.
-fn let_go_of_code(given: &mut HashMap<u64, Value>, codes: &[Value]) {
+fn let_go_of_code(given: &mut fixpt_hash::HashMap<u64, Value>, codes: &[Value]) {
     const { assert!(ROUTINE_DOCOL == 0) };
     for c in codes {
         given.insert(c.raw(), Value::fixnum(0));
@@ -710,7 +710,7 @@ fn let_go_of_code(given: &mut HashMap<u64, Value>, codes: &[Value]) {
 /// What `v` reaches, each object once, by `visit`, which says whether to go
 /// into it (a pair's car and cdr; a bloblet's fields).
 fn walk(heap: &Heap, root: Value, mut visit: impl FnMut(&Heap, Value) -> Result<bool, String>) -> Result<(), String> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = fixpt_hash::HashSet::default();
     let mut todo = vec![root];
     while let Some(v) = todo.pop() {
         if !v.is_ref() {
@@ -781,8 +781,7 @@ impl crate::check::Checker {
     pub(crate) fn fasl_load(&mut self, span: fixpt_read::Span, key: &str, path: &str, at: &Path, input: bool, source: u64) -> crate::R<Option<crate::ast::ExpId>> {
         let native = self.conv_default == crate::ast::Conv::Native;
         let Some(fasl) = path_for_load(at, path, native) else { return Ok(None) };
-        crate::reads::note();
-        let Ok(bytes) = fixpt_heap::Mapped::open(&fasl) else { return Ok(None) };
+        let Ok(bytes) = crate::reads::map(&fasl) else { return Ok(None) };
         // One built in is made again, quietly, by the run that reads its
         // source (`Fx26Session::cache_built_ins`).
         let built_in = crate::built_in_module(path).is_some();
@@ -832,7 +831,7 @@ impl crate::check::Checker {
         // directory: from their own `.fasl`s, if fresh.
         let dir = at.parent().map(|d| d.to_path_buf());
         let outer = std::mem::replace(&mut self.base_dir, dir.clone());
-        let names: crate::R<Vec<fixpt_read::Sym>> = header.deps.iter().map(|d| self.load_name(span, &d.path, d.input)).collect();
+        let names: crate::R<Vec<fixpt_read::Sym>> = self.syn(|c| header.deps.iter().map(|d| c.load_name(span, &d.path, d.input)).collect());
         self.base_dir = outer;
         let names = names?;
         for (d, n) in header.deps.iter().zip(&names) {
@@ -864,7 +863,7 @@ impl crate::check::Checker {
         let (depth, standard) = (self.dscope.len(), self.standard_dscope);
         let outer = self.hidden.replace(((0, 0), (standard, depth)));
         let outer_dir = std::mem::replace(&mut self.base_dir, dir);
-        let e = self.read_module_file(file, &text).and_then(|forms| self.parse_exp(&forms[0]));
+        let e = self.syn(|c| c.read_module_file(file, &text).and_then(|forms| c.parse_exp_syn(&forms[0])));
         self.base_dir = outer_dir;
         self.dscope.truncate(depth);
         self.hidden = outer;
@@ -915,32 +914,40 @@ impl crate::check::Checker {
     /// shared, not written out, which for a file of many such parameters is
     /// most of its type), `E` and `R` the maker's effect and result. Named
     /// as `fasl_type` names a file loaded. None if `maker` is not so.
-    pub fn fasl_made(&self, name: fixpt_read::Sym, maker: &fixpt_read::Syntax) -> Option<String> {
+    pub fn fasl_made(&self, name: fixpt_read::Sym, maker: &crate::heap_syn::Form) -> Option<String> {
         use crate::ast::Ty;
+        use crate::heap_syn::Syn;
         let f = self.shared_files.get(&name)?;
         let Ty::Module { vals, .. } = self.arena.get(self.arena.resolve(f.ty?)).clone() else { return None };
         let [(_, mut t)] = vals[..] else { return None };
-        let w = |s: &fixpt_read::Syntax| fixpt_read::write_syntax(s, &self.interner);
-        let is = |s: &fixpt_read::Syntax, h: &str| s.as_symbol().is_some_and(|x| self.interner.name(x) == h);
-        let mut syn = maker;
-        let mut binders = None;
-        if let Some([head, bs, body]) = syn.as_proper_list()
-            && is(head, "plambda")
-        {
+        // The maker's binders and parameters, as it wrote them.
+        let (binders, names, params) = self.syn_ref(|c| {
+            let w = |s: Syn| s.written(&c.interner);
+            let is = |s: Syn, h: &str| s.sym().is_some_and(|x| c.interner.name(x) == h);
+            let mut syn = maker.get();
+            let mut binders = None;
+            if let Some(&[head, bs, body]) = syn.list().as_deref()
+                && is(head, "plambda")
+            {
+                binders = Some(w(bs));
+                syn = body;
+            }
+            let &[head, params, _body] = syn.list()?.as_slice() else { return None };
+            if !is(head, "lambda") {
+                return None;
+            }
+            let names: Vec<String> = params.list()?.iter().map(|p| Some(w(*p.list()?.first()?))).collect::<Option<_>>()?;
+            Some((binders, names, w(params)))
+        })?;
+        if binders.is_some() {
             let Ty::Poly { body: inner, .. } = self.arena.get(self.arena.resolve(t)).clone() else { return None };
-            binders = Some(w(bs));
-            (syn, t) = (body, inner);
-        }
-        let [head, params, _body] = syn.as_proper_list()? else { return None };
-        if !is(head, "lambda") {
-            return None;
+            t = inner;
         }
         let Ty::Subr { effect, params: ptys, result, spec: None, .. } = self.arena.get(self.arena.resolve(t)).clone() else { return None };
-        let names: Vec<String> = params.as_proper_list()?.iter().map(|p| Some(w(p.as_proper_list()?.first()?))).collect::<Option<_>>()?;
         if names.len() != ptys.len() {
             return None;
         }
-        let mut vars = HashMap::new();
+        let mut vars = HashMap::default();
         for (i, (_, _, d)) in f.deps.iter().enumerate() {
             if let Some(g) = self.global_type(*d)
                 && let Ty::Module { abs, .. } = self.arena.get(self.arena.resolve(g))
@@ -970,7 +977,7 @@ impl crate::check::Checker {
         self.print_tys.borrow_mut().clear();
         *self.print_params.borrow_mut() = None;
         *self.print_for_fasl.borrow_mut() = None;
-        let lambda = format!("(lambda {} ((the {shown} %fasl-effects)))", w(params));
+        let lambda = format!("(lambda {params} ((the {shown} %fasl-effects)))");
         let made = match binders {
             Some(bs) => format!("(plambda {bs} {lambda})"),
             None => lambda,
@@ -997,7 +1004,7 @@ impl crate::check::Checker {
         use crate::ast::Ty;
         let f = self.shared_files.get(&name).ok_or("it was not loaded")?;
         let ty = f.ty.ok_or("its load was not checked")?;
-        let mut vars = HashMap::new();
+        let mut vars = HashMap::default();
         for (i, (_, _, d)) in f.deps.iter().enumerate() {
             if let Some(t) = self.global_type(*d)
                 && let Ty::Module { abs, .. } = self.arena.get(self.arena.resolve(t))
@@ -1025,7 +1032,7 @@ impl crate::check::Checker {
     /// of no program but the standard environment to read: `stage`'s, at
     /// run time (`facts.staged`). A recursive type is a `mu`.
     pub fn staged_text(&self, t: crate::ast::TyId) -> String {
-        *self.print_for_fasl.borrow_mut() = Some(HashMap::new());
+        *self.print_for_fasl.borrow_mut() = Some(HashMap::default());
         let shown = self.show_ty(t);
         *self.print_for_fasl.borrow_mut() = None;
         shown
@@ -1033,7 +1040,7 @@ impl crate::check::Checker {
 
     /// The same of effect `e`.
     pub fn staged_effect_text(&self, e: &crate::ast::Effect) -> String {
-        *self.print_for_fasl.borrow_mut() = Some(HashMap::new());
+        *self.print_for_fasl.borrow_mut() = Some(HashMap::default());
         let shown = self.show_effect(e);
         *self.print_for_fasl.borrow_mut() = None;
         shown
@@ -1043,7 +1050,7 @@ impl crate::check::Checker {
     /// it: `(select global t)`, the innermost global's.
     fn select_names(&self) -> HashMap<crate::ast::DVar, String> {
         use crate::ast::Ty;
-        let mut vars = HashMap::new();
+        let mut vars = HashMap::default();
         for n in self.value_names() {
             if let Some(g) = self.global_type(n)
                 && let Ty::Module { abs, .. } = self.arena.get(self.arena.resolve(g))
@@ -1132,7 +1139,7 @@ impl crate::check::Checker {
     /// what its definition `form` would have made of it for a redefinition
     /// (`defs`): that form, which is checked again if a global it uses is
     /// redefined, and the globals it uses.
-    pub fn fasl_defined(&mut self, name: fixpt_read::Sym, form: std::rc::Rc<fixpt_read::Syntax>, uses: Vec<fixpt_read::Sym>) {
+    pub fn fasl_defined(&mut self, name: fixpt_read::Sym, form: crate::heap_syn::Form, uses: Vec<fixpt_read::Sym>) {
         if let Some(d) = self.defs.iter_mut().rev().find(|d| d.names.contains(&name)) {
             d.form = form;
             d.uses = uses;
@@ -1151,11 +1158,13 @@ impl crate::check::Checker {
 
     /// Type `text` read here, if it reads.
     pub fn fasl_parse_type(&mut self, text: &str) -> Option<crate::ast::TyId> {
-        let forms = self.read_module_file(fixpt_read::FileId(0), text).ok()?;
-        let depth = self.dscope.len();
-        let t = self.parse_type(forms.first()?);
-        self.dscope.truncate(depth);
-        t.ok()
+        self.syn(|c| {
+            let forms = c.read_module_file(fixpt_read::FileId(0), text).ok()?;
+            let depth = c.dscope.len();
+            let t = c.parse_type_syn(forms.first()?);
+            c.dscope.truncate(depth);
+            t.ok()
+        })
     }
 }
 
@@ -1165,19 +1174,18 @@ impl crate::check::Checker {
 /// a type after selects from one (`(%p.1 : T)`), under a `plambda` of each
 /// `poly`'s binders. None if `ty` is no procedure's of a result alone (a
 /// specification's clauses after it, say).
-pub fn fasl_lambda_at(ty: &fixpt_read::Syntax, interner: &fixpt_read::Interner) -> Option<String> {
-    let w = |s: &fixpt_read::Syntax| fixpt_read::write_syntax(s, interner);
-    let items = ty.as_proper_list()?;
-    let head = interner.name(items.first()?.as_symbol()?);
-    match (head, items) {
-        ("poly", [_, binders, body]) => Some(format!("(plambda {} {})", w(binders), fasl_lambda_at(body, interner)?)),
-        ("subr", [_, _, params, _]) | ("subr", [_, _, _, params, _]) => {
+pub fn fasl_lambda_at(ty: crate::heap_syn::Syn, interner: &fixpt_read::Interner) -> Option<String> {
+    let items = ty.list()?;
+    let head = interner.name(items.first()?.sym()?);
+    match (head, &items[..]) {
+        ("poly", &[_, binders, body]) => Some(format!("(plambda {} {})", binders.written(interner), fasl_lambda_at(body, interner)?)),
+        ("subr", &[_, _, params, _]) | ("subr", &[_, _, _, params, _]) => {
             let names: Vec<String> = params
-                .as_proper_list()?
+                .list()?
                 .iter()
                 .enumerate()
-                .map(|(i, p)| match p.as_proper_list() {
-                    Some([n, colon, _]) if colon.as_symbol().is_some_and(|c| interner.name(c) == ":") => w(n),
+                .map(|(i, p)| match p.list().as_deref() {
+                    Some(&[n, colon, _]) if colon.sym().is_some_and(|c| interner.name(c) == ":") => n.written(interner),
                     _ => format!("%a{}", i + 1),
                 })
                 .collect();
@@ -1192,10 +1200,10 @@ pub fn fasl_lambda_at(ty: &fixpt_read::Syntax, interner: &fixpt_read::Interner) 
 /// `plambda` of each `poly`'s binders (a `poly`'s binder is no `poly`).
 /// Not `(the T %fasl-value)`, which would have both checkers read and
 /// resolve `T` again.
-pub fn fasl_value_at(ty: &fixpt_read::Syntax, interner: &fixpt_read::Interner) -> String {
-    match ty.as_proper_list() {
-        Some([head, binders, body]) if head.as_symbol().is_some_and(|h| interner.name(h) == "poly") => {
-            format!("(plambda {} {})", fixpt_read::write_syntax(binders, interner), fasl_value_at(body, interner))
+pub fn fasl_value_at(ty: crate::heap_syn::Syn, interner: &fixpt_read::Interner) -> String {
+    match ty.list().as_deref() {
+        Some(&[head, binders, body]) if head.sym().is_some_and(|h| interner.name(h) == "poly") => {
+            format!("(plambda {} {})", binders.written(interner), fasl_value_at(body, interner))
         }
         _ => "%fasl-value".to_string(),
     }
@@ -1207,7 +1215,7 @@ impl crate::check::Checker {
     /// where it is loaded, as here), the standard ones, and those an earlier
     /// file of the program defined that this one does not (each compared
     /// where the `.fasl` is read, after the files before it).
-    pub fn fasl_allowed_aliases(&self, forms: &[fixpt_read::Syntax]) -> Vec<fixpt_read::Sym> {
+    pub fn fasl_allowed_aliases(&self, forms: &[crate::heap_syn::Form]) -> Vec<fixpt_read::Sym> {
         let again: Vec<fixpt_read::Sym> = self.types_defined_again(forms).into_iter().map(|(n, _)| n).collect();
         let mut out: Vec<fixpt_read::Sym> = self.type_abbreviations(forms).into_iter().map(|(n, _)| n).filter(|n| !again.contains(n)).collect();
         let earlier = self.dscope.iter().filter(|(_, d)| matches!(d, crate::parse::DScope::Rec(_))).map(|(n, _)| *n);
@@ -1407,7 +1415,7 @@ impl Tree {
     /// Each name a form of the text binds: a `poly`'s, `plambda`'s or
     /// `dlambda`'s binders, a `lambda`'s parameters, a `mu`'s name, a
     /// `moduleof`'s components, a named parameter `(x : T)`.
-    fn bound(&self, out: &mut std::collections::HashSet<String>) {
+    fn bound(&self, out: &mut fixpt_hash::HashSet<String>) {
         let Tree::List(l) = self else { return };
         let first = |t: &Tree| match t {
             Tree::List(b) => match b.first() {
@@ -1479,7 +1487,7 @@ fn place_of(head: Option<&str>, i: usize) -> Place {
 /// application of (`factored`), each parameter's kind by its place. None if
 /// such a name stands where its kind is not known.
 struct Skeleton<'a> {
-    open: &'a std::collections::HashSet<String>,
+    open: &'a fixpt_hash::HashSet<String>,
     /// Each parameter's argument and kind.
     leaves: Vec<(Tree, Place)>,
 }
@@ -1590,11 +1598,11 @@ impl Skeleton<'_> {
 /// node where it is read, as it was where it was made.
 pub fn factored(text: &str, prefix: &str, least: usize) -> Option<(Vec<String>, String)> {
     let tree = Tree::read(text)?;
-    let mut open = std::collections::HashSet::new();
+    let mut open = fixpt_hash::HashSet::default();
     tree.bound(&mut open);
     // Each subterm's skeleton, by its text and its parameters' kinds.
     type Key = (String, Vec<Place>);
-    fn skeleton(t: &Tree, open: &std::collections::HashSet<String>) -> Option<(Key, Tree, Vec<Tree>)> {
+    fn skeleton(t: &Tree, open: &fixpt_hash::HashSet<String>) -> Option<(Key, Tree, Vec<Tree>)> {
         if !t.head().is_some_and(|h| TYPE_HEADS.contains(&h)) {
             return None;
         }
@@ -1603,8 +1611,8 @@ pub fn factored(text: &str, prefix: &str, least: usize) -> Option<(Vec<String>, 
         let kinds = s.leaves.iter().map(|(_, k)| *k).collect();
         Some(((body.text(), kinds), body, s.leaves.into_iter().map(|(l, _)| l).collect()))
     }
-    let mut counts: HashMap<Key, (usize, Tree)> = HashMap::new();
-    fn count(t: &Tree, open: &std::collections::HashSet<String>, least: usize, counts: &mut HashMap<Key, (usize, Tree)>) {
+    let mut counts: HashMap<Key, (usize, Tree)> = HashMap::default();
+    fn count(t: &Tree, open: &fixpt_hash::HashSet<String>, least: usize, counts: &mut HashMap<Key, (usize, Tree)>) {
         let Tree::List(l) = t else { return };
         if let Some((key, body, _)) = skeleton(t, open)
             && key.0.len() >= least
@@ -1621,7 +1629,7 @@ pub fn factored(text: &str, prefix: &str, least: usize) -> Option<(Vec<String>, 
     chosen.sort_by(|a, b| a.0.0.len().cmp(&b.0.0.len()).then_with(|| a.0.cmp(&b.0)));
     let names: HashMap<Key, String> = chosen.iter().enumerate().map(|(i, (k, _))| (k.clone(), format!("{prefix}{}", i + 1))).collect();
     // Each subterm chosen, its family applied to its arguments.
-    fn named(t: &Tree, open: &std::collections::HashSet<String>, names: &HashMap<Key, String>, top: bool) -> Tree {
+    fn named(t: &Tree, open: &fixpt_hash::HashSet<String>, names: &HashMap<Key, String>, top: bool) -> Tree {
         let Tree::List(l) = t else { return t.clone() };
         if !top
             && let Some((key, _, args)) = skeleton(t, open)

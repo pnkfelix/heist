@@ -12,7 +12,7 @@ use crate::check::{Checker, Datum};
 use crate::top::Top;
 use fixpt_heap::{Heap, Value};
 use fixpt_read::FileId;
-use std::collections::HashMap;
+use fixpt_hash::HashMap;
 
 /// An expression's identity, as the product `k-at` is: where it starts and
 /// ends, in characters, and its place in the walk of the forms
@@ -59,7 +59,10 @@ impl FormFacts {
             kth.top(c, t);
         }
         let offsets = byte_offsets(text);
-        let files: HashMap<FileId, Vec<usize>> = c.loaded.values().map(|(_, t, f)| (*f, byte_offsets(t))).collect();
+        // Looked up twice a fact, hundreds of thousands of times for the
+        // front end: by `IdHasher`, not SipHash (the Mac team's profile,
+        // `TODO.md` §257, some 6%).
+        let files: crate::ast::IdMap<FileId, Vec<usize>> = c.loaded.values().map(|(_, t, f)| (*f, byte_offsets(t))).collect();
         let at = |f: FileId, byte: u32| -> i64 {
             match files.get(&f) {
                 Some(o) if f != file => LOAD_BASE_STEP * (f.0 as i64 - 1000) + o.partition_point(|&x| x < byte as usize) as i64,
@@ -73,7 +76,7 @@ impl FormFacts {
         let ours = |e: &ExpId| !only || kth.walked(*e);
         let mut facts: Vec<(At, &str, Noted)> = c.facts.datum.iter().filter(|(e, _)| ours(e)).map(|(e, d)| (place(*e), "n-datum", Noted::Datum(*d))).collect();
         // Each expression's effect summary: the greatest of its effects'.
-        let mut summaries: HashMap<At, i64> = HashMap::new();
+        let mut summaries: HashMap<At, i64> = HashMap::default();
         for (e, s) in c.effect_summaries_by_exp() {
             if ours(&e) {
                 let k = summaries.entry(place(e)).or_insert(s as i64);
