@@ -8,7 +8,18 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at fcb33f0b (2026-11-13), pulled from GitHub: heap syntax
+- Fixpt `main` at 196dd2a8 (2026-11-14), pulled from GitHub: our
+  `fixpt-fasl-run.md` fixed (the reader scanned the text for ASCII once
+  a node), and the FX-26 front end's spans in characters. Ratfink run
+  without its dump: 6.6 s, from minutes. Its `main.fasl` (6 MB, for
+  12.6 kB of source) still loads ten times slower than the source, so
+  `bin/heist-compile` now leaves the files in `TARGET/no-fasl` uncompiled
+  and removes their `.fasl`s: `ratfink/main.fx` alone. Ratfink without its
+  dump, 0.64 s. `fixpt/` is Fixpt's tree exactly. After `fixpt prewarm`
+  and `bin/heist-compile --force all`, all 209 tests pass, with dumps
+  (9.8 s) and without (21.5 s); ratfink's corpus 123 of 124, playback 12
+  of 12, its FX-26 tests' reports unchanged, with its dump and without.
+- Before: Fixpt `main` at fcb33f0b (2026-11-13), pulled from GitHub: heap syntax
   (the front ends read, expand and parse syntax in the heap, and hand it
   to each other with no text between); a dump stands alone unless made
   with `--check-sources`; `,disassemble` names modules' members; a

@@ -1,7 +1,14 @@
 # Request to Fixpt: `fixpt run` of ratfink's `main.fasl` takes minutes
 
-Status: open. Drafted 2026-11-13 by Heist, against Fixpt fcb33f0b (heap
-syntax, stage 5). Fine on 4e130166. The repro is
+Status: fixed in Fixpt 196dd2a8 (2026-11-14): the reader asked whether
+the whole text was ASCII once a node. With `main.fasl`, the repro's load
+now takes 6.6 s; without it, 0.6 s. Fixpt notes that the rest is the
+`.fasl` format: the front end reads, parses and checks the 6 MB of text,
+which writes out the types of all 18 module parameters, a cost there
+before heap syntax too, and offers to take it up. Meanwhile Heist leaves
+`ratfink/main.fx` uncompiled (`ratfink/no-fasl`, `bin/heist-compile`).
+Drafted 2026-11-13 by Heist, against Fixpt fcb33f0b (heap syntax, stage
+5). Fine on 4e130166. The repro is
 `bench/fasl-run/repro.sh` (run after `bin/heist-compile ratfink`; it
 works on a copy of `ratfink/` and `kit/`, and takes `FIXPT=` for another
 build).
