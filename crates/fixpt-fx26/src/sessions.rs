@@ -38,10 +38,10 @@ use crate::stage::{staged_parts, sx_value, Parts, Wrapped};
 use crate::sx::Code;
 use crate::top::Top;
 use fixpt_heap::Value;
-use fixpt_read::{FileId, Syntax};
+use fixpt_read::FileId;
 use fixpt_runtime::Runtime;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use fixpt_hash::HashMap;
 
 const SUM: u8 = fixpt_heap::layout::kind("sum");
 const PRODUCT: u8 = fixpt_heap::layout::kind("product");
@@ -192,7 +192,7 @@ fn seeded<T>(rt: &mut Runtime, base: usize, parts: &Parts, mode: Mode, f: impl F
         // Reading a session's global is reading the session, which its
         // forms' types say (`(read r)`), not part of the code's `E`.
         checker.globals_effects = false;
-        let mut state = State { checker, globals: Globals::with_prefix(&format!("fx26-session-{i}:")), generation: 0, seeds: Code::default(), seed_texts: Vec::new(), texts: HashMap::new(), kept: crate::ids::standard_state() };
+        let mut state = State { checker, globals: Globals::with_prefix(&format!("fx26-session-{i}:")), generation: 0, seeds: Code::default(), seed_texts: Vec::new(), texts: HashMap::default(), kept: crate::ids::standard_state() };
         let module = state.checker.interner.intern("stage-module");
         let depth = bind_step_names(&mut state.checker, reps.as_ref());
         let seed = define(&mut state, &format!("(define stage-module (the {mt} %fasl-value))"));
@@ -288,7 +288,7 @@ pub(crate) fn step_expression(text: &str) -> Wrapped {
 
 
 /// `text`, read in a file of the session's own, kept: its forms.
-fn read(state: &mut State, text: &str) -> Result<(FileId, Vec<Syntax>), crate::FxError> {
+fn read(state: &mut State, text: &str) -> Result<(FileId, Vec<crate::heap_syn::Form>), crate::FxError> {
     let file = FileId(state.texts.len() as u32 + 1);
     state.texts.insert(file.0, text.to_string());
     Ok((file, state.checker.read_in(file, text)?))

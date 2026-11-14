@@ -10,7 +10,7 @@
 //! global's cell, or, for `letrec`'s, a box in a slot or free value.
 
 use crate::ast::{ArmBind, BlobletOp, Conv, Exp, ExpId, ModItem, TyId};
-use std::collections::HashMap;
+use fixpt_hash::HashMap;
 use crate::check::{Checker, Datum};
 use crate::top::Top;
 use fixpt_heap::layout::kind;
@@ -151,7 +151,7 @@ pub struct Compiler<'a> {
     genv: Env,
     /// The same by name: each name's globals, newest last, with each one's
     /// place in `genv`, so that finding a global is not a search of them all.
-    genv_index: std::collections::HashMap<Sym, Vec<(usize, Loc)>>,
+    genv_index: fixpt_hash::HashMap<Sym, Vec<(usize, Loc)>>,
     this: Option<This>,
     /// Whether each lambda also gets register code (PLAN.md 13h′), as its
     /// word's twin.
@@ -300,7 +300,7 @@ pub struct Compiler<'a> {
     /// the keys of the environment's `RLoc::Test`s.
     test_keys: Vec<(String, Vec<(u8, u64)>)>,
     /// Each expression's effect summary, by span, once asked.
-    summaries: Option<std::collections::HashMap<ExpId, u8>>,
+    summaries: Option<fixpt_hash::HashMap<ExpId, u8>>,
     /// The top-level definition whose body is being compiled: its name and
     /// arity.
     own_now: Option<(Sym, usize)>,
@@ -310,7 +310,7 @@ pub struct Compiler<'a> {
     tail_calls_leave: bool,
     /// The `(with %include …)`s of modules' items whose names the module
     /// binds once, where it is made (`included_names`): they bind nothing.
-    included_withs: std::collections::HashSet<ExpId>,
+    included_withs: fixpt_hash::HashSet<ExpId>,
 }
 
 /// A global procedure whose parameter `param` is only called (with
@@ -391,7 +391,7 @@ impl<'a> Compiler<'a> {
             reuse: Vec::new(),
             form_made: Vec::new(),
             lifts: Vec::new(),
-            lifted: HashMap::new(),
+            lifted: HashMap::default(),
             lifting_added: 0,
             declined: None,
             inlines: Vec::new(),
@@ -402,7 +402,7 @@ impl<'a> Compiler<'a> {
             module_members: None,
             modules: Vec::new(),
             specials: Vec::new(),
-            spec_copies: HashMap::new(),
+            spec_copies: HashMap::default(),
             plan_check: std::env::var_os("FIXPT_PLAN_CHECK").is_some(),
             plan: None,
             plan_mismatches: Vec::new(),
@@ -413,9 +413,9 @@ impl<'a> Compiler<'a> {
             plan_path: Vec::new(),
             spec: None,
             twins: Vec::new(),
-            standard_words: HashMap::new(),
-            const_globals: HashMap::new(),
-            module_consts: HashMap::new(),
+            standard_words: HashMap::default(),
+            const_globals: HashMap::default(),
+            module_consts: HashMap::default(),
             consts_now: Vec::new(),
             word_name: None,
             certs: None,
@@ -423,7 +423,7 @@ impl<'a> Compiler<'a> {
             last_notes: Vec::new(),
             ops: Vec::new(),
             last_ops: Vec::new(),
-            fact_of: HashMap::new(),
+            fact_of: HashMap::default(),
             last_facts: (Vec::new(), Vec::new()),
             gens: Vec::new(),
             last_gens: Vec::new(),
@@ -441,13 +441,13 @@ impl<'a> Compiler<'a> {
             bind_name: None,
             defining: None,
             assume: None,
-            writes: HashMap::new(),
+            writes: HashMap::default(),
             form_writes: Vec::new(),
             test_keys: Vec::new(),
             summaries: None,
             own_now: None,
             tail_calls_leave: false,
-            included_withs: std::collections::HashSet::new(),
+            included_withs: fixpt_hash::HashSet::default(),
         }
     }
 
@@ -526,10 +526,10 @@ impl<'a> Compiler<'a> {
         self.last_opens.clear();
         self.last_masks.clear();
         self.last_sources.clear();
-        let mut mask_starts: HashMap<usize, usize> = HashMap::new();
-        let mut source_starts: HashMap<usize, usize> = HashMap::new();
-        let mut gen_starts: HashMap<usize, usize> = HashMap::new();
-        let mut region_starts: HashMap<usize, usize> = HashMap::new();
+        let mut mask_starts: HashMap<usize, usize> = HashMap::default();
+        let mut source_starts: HashMap<usize, usize> = HashMap::default();
+        let mut gen_starts: HashMap<usize, usize> = HashMap::default();
+        let mut region_starts: HashMap<usize, usize> = HashMap::default();
         for i in items {
             match i {
                 Item::Cell(x) => cells.push(*x),
@@ -1086,7 +1086,13 @@ impl<'a> Compiler<'a> {
                             let ps = self.module_closure(n, x, &inner, &later, d, code)?;
                             waiting.extend(ps.into_iter().map(|(j, s)| (d, j, s)));
                         } else {
-                            self.exp(x, &inner, d, code, false)?;
+                            // Its word named for the member, as a `let`'s
+                            // for what it binds (the Mac team's, `TODO.md`
+                            // §255), not `lambda`.
+                            self.bind_name = Some(n);
+                            let r = self.exp(x, &inner, d, code, false);
+                            self.bind_name = None;
+                            r?;
                             // A lambda naming no other member (the checks of
                             // size are where a re-export is seen, as the FX-26
                             // compiler's, whose come later in its files).
@@ -2985,49 +2991,45 @@ impl<'a> Compiler<'a> {
     /// Constant `x`, a quote's (`Exp::Quote`), made now and interned
     /// (`Heap::intern_datum`): the one object equal to it, at every copy of
     /// the quote and every quote of it. As `c-quote-cell`.
-    pub(crate) fn quote_value(&mut self, x: &fixpt_read::Syntax) -> Value {
-        let v = self.datum_value(x);
+    pub(crate) fn quote_value(&mut self, x: &crate::heap_syn::Form) -> Value {
+        let sx = self.c.syn_in(self.heap, |c| crate::sx::datum_sx(x.get(), &c.interner));
+        let v = self.datum_value(&sx);
         self.heap.intern_datum(v)
     }
 
     /// Datum `x` in the heap, as a reader makes it: its atoms those the
     /// parser lets a constant have (`Checker::constant_atoms`).
-    fn datum_value(&mut self, x: &fixpt_read::Syntax) -> Value {
-        use fixpt_read::{Datum as D, Num};
-        match &x.datum {
-            D::Bool(b) => Value::boolean(*b),
-            D::Char(c) => Value::char(*c),
-            D::Nil => Value::NULL,
-            D::Number(Num::Int(n)) => Value::fixnum(*n),
-            D::Number(Num::Real(f)) => self.heap.make_flonum(*f),
-            D::Str(t) => self.heap.make_string(t),
-            // `#t` and `#f` are literals, as the FX-26 reader gives them.
-            D::Symbol(n) => match self.c.interner.name(*n) {
-                "#t" => Value::TRUE,
-                "#f" => Value::FALSE,
-                name => self.heap.intern(name),
-            },
-            D::Keyword(n) => {
-                let s = self.heap.intern(self.c.interner.name(*n));
+    fn datum_value(&mut self, x: &crate::sx::Sx) -> Value {
+        use crate::sx::Sx;
+        match x {
+            Sx::Bool(b) => Value::boolean(*b),
+            Sx::Char(c) => Value::char(*c),
+            Sx::Int(n) => Value::fixnum(i64::try_from(*n).expect("a reader's integer")),
+            Sx::Float(f) => self.heap.make_flonum(*f),
+            Sx::Str(t) => self.heap.make_string(t),
+            Sx::Sym(name) => self.heap.intern(name),
+            Sx::Keyword(n) => {
+                let s = self.heap.intern(n);
                 self.heap.make_keyword(s)
             }
-            D::List { items, tail } => {
-                let mut acc = match tail {
-                    Some(t) => self.datum_value(t),
-                    None => Value::NULL,
-                };
-                for item in items.iter().rev() {
-                    let v = self.datum_value(item);
-                    acc = self.heap.cons(v, acc);
-                }
-                acc
+            Sx::List(items) => self.list_value(items, Value::NULL),
+            Sx::Dotted(items, tail) => {
+                let t = self.datum_value(tail);
+                self.list_value(items, t)
             }
-            D::Vector(items) => {
+            Sx::Vector(items) => {
                 let vs: Vec<Value> = items.iter().map(|i| self.datum_value(i)).collect();
                 self.heap.vector_from(&vs)
             }
-            D::Number(_) | D::Bytevector(_) => unreachable!("refused by the parser (`constant_atoms`)"),
         }
+    }
+
+    /// `items`, consed onto `tail`.
+    fn list_value(&mut self, items: &[crate::sx::Sx], tail: Value) -> Value {
+        items.iter().rev().fold(tail, |acc, item| {
+            let v = self.datum_value(item);
+            self.heap.cons(v, acc)
+        })
     }
 
     /// What `x` is, as constant data, where its names are `env`'s values:

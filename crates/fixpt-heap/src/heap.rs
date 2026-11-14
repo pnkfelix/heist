@@ -25,7 +25,7 @@ use crate::value::{
     ObjType, TAG_BLOBLET, TAG_FORWARD, TAG_HEADER, TAG_MASK, TAG_TRAILER, Value, header_bytes, header_is_large,
     header_kind, is_extension, is_header, make_header, make_large_header,
 };
-use std::collections::{HashMap, HashSet};
+use crate::{HashMap, HashSet};
 
 mod code;
 mod intern;
@@ -67,7 +67,7 @@ impl Head {
 }
 
 /// Read the head of the object whose main header is at `at` in `mem`.
-#[inline]
+#[inline(always)]
 fn read_head(mem: &[u64], at: usize) -> Head {
     let h = mem[at];
     debug_assert!(is_header(h) && !is_extension(h), "no main header at {at}");
@@ -155,7 +155,7 @@ fn update_weak_pairs(mem: &mut [u64], base: usize, weak_pairs: &[usize], from: u
     }
 }
 
-#[inline]
+#[inline(always)]
 fn find_main(mem: &[u64], p: usize) -> Result<usize, usize> {
     let w = mem[p - 1];
     match w & TAG_MASK {
@@ -421,7 +421,7 @@ pub struct Heap {
     tables: tables::Area,
     /// Rust-side name lookup. Keys are plain `String`s, so a collection cannot
     /// invalidate them.
-    symbol_index: HashMap<String, u32, std::hash::BuildHasherDefault<WordHasher>>,
+    symbol_index: SymbolIndex,
     /// A heap string's name, gathered to look it up (`intern_string`):
     /// kept, so that a symbol found costs no allocation.
     name_buf: String,
@@ -546,10 +546,24 @@ impl Heap {
         Heap::with_semispace(DEFAULT_SEMI_WORDS)
     }
 
+    /// A heap that is never at `FIXED_BASE`: for one that loads no image
+    /// and makes none (the Rust checker's syntax, a text read aside), so
+    /// that being made first it leaves that address to the heap that loads
+    /// the front end's image, spliced in place there, not copied.
+    pub fn unfixed() -> Heap {
+        Heap::with_semispace_fixed(DEFAULT_SEMI_WORDS, false)
+    }
+
     pub fn with_semispace(semi: usize) -> Heap {
+        Heap::with_semispace_fixed(semi, true)
+    }
+
+    /// A heap of semispaces of `semi` words: at `FIXED_BASE`, if `fixed`
+    /// and no other heap is.
+    fn with_semispace_fixed(semi: usize, fixed: bool) -> Heap {
         let semi = semi.max(1024);
         // The first heap at once at `FIXED_BASE`, if it can be there.
-        let fixed = !FIXED_TAKEN.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let fixed = fixed && !FIXED_TAKEN.swap(true, std::sync::atomic::Ordering::SeqCst);
         let mem = fixed.then(|| fixpt_memmgmt::Words::new_at(MEM_WORDS, FIXED_BASE)).flatten();
         let at_fixed = mem.is_some();
         if fixed && !at_fixed {
@@ -588,12 +602,12 @@ impl Heap {
             globals: tables::Table::default(),
             symbols: tables::Table::default(),
             tables: tables::Area::default(),
-            symbol_index: HashMap::default(),
+            symbol_index: SymbolIndex::default(),
             name_buf: String::new(),
             static_symbols: Vec::new(),
             image_symbols: Vec::new(),
             adapter_slot: None,
-            planned_writes: HashMap::new(),
+            planned_writes: HashMap::default(),
             gc_count: 0,
             gc_every: if cfg!(feature = "gc-stress") { 1 } else { 0 },
             gc_major_every: if cfg!(feature = "gc-stress") { 4 } else { 0 },
@@ -683,7 +697,7 @@ impl Heap {
     }
 
     // ------------------------------------------------------------ raw word I/O
-    #[inline]
+    #[inline(always)]
     pub(crate) fn word(&self, rel: usize) -> u64 {
         self.mem.words()[rel]
     }
@@ -691,7 +705,7 @@ impl Heap {
     fn set_word(&mut self, rel: usize, w: u64) {
         self.mem.words_mut()[rel] = w;
     }
-    #[inline]
+    #[inline(always)]
     pub fn slot(&self, rel: usize) -> Value {
         Value(self.word(rel))
     }
@@ -895,12 +909,12 @@ impl Heap {
     }
 
     // -------------------------------------------------------------- accessors
-    #[inline]
+    #[inline(always)]
     pub fn car(&self, p: Value) -> Value {
         debug_assert!(p.is_pair());
         self.slot(self.ix(p))
     }
-    #[inline]
+    #[inline(always)]
     pub fn cdr(&self, p: Value) -> Value {
         debug_assert!(p.is_pair());
         self.slot(self.ix(p) + 1)
@@ -926,7 +940,7 @@ impl Heap {
     /// The main header's index, relative to the active space, for either
     /// kind of object pointer: an older one points at it, a bloblet pointer
     /// at the suffix after the fields.
-    #[inline]
+    #[inline(always)]
     fn main_of(&self, o: Value) -> usize {
         debug_assert!(o.is_bloblet(), "{o:?} is not an object");
         // The common case, inline: a trailer just before the suffix says how
@@ -978,6 +992,7 @@ impl Heap {
         debug_assert!(self.obj_len(o) == n, "{o:?} does not have {n} fields");
         self.set_slot(self.ix(o) - (n + 1 - j), v)
     }
+    #[inline(always)]
     pub fn is_a(&self, v: Value, ty: ObjType) -> bool {
         self.obj_type(v) == Some(ty)
     }
@@ -1537,12 +1552,14 @@ impl Heap {
     }
 
     /// The main header's index, relative to the active space.
+    #[inline(always)]
     fn bloblet_main(&self, v: Value) -> usize {
         debug_assert!(v.is_bloblet(), "{v:?} is not a bloblet");
         find_main(self.mem.words(), self.ix(v)).expect("no forwarding pointers outside a collection")
     }
 
     /// What a bloblet's header says.
+    #[inline(always)]
     pub fn bloblet_head(&self, v: Value) -> Head {
         read_head(self.mem.words(), self.bloblet_main(v))
     }
@@ -1566,13 +1583,14 @@ impl Heap {
     // constant of its layout (`TODO.md` §205; `fixpt_tidy::fields`).
 
     /// The field value `i` of bloblet `v` is: one load, field 1's tag.
-    #[inline]
+    #[inline(always)]
     fn value_field(&self, v: Value, i: usize) -> usize {
         let trailer = self.word(self.ix(v) - 1) & TAG_MASK == TAG_TRAILER;
         i + 1 + usize::from(trailer)
     }
 
     /// How many values bloblet `v` holds: its fields less its trailer.
+    #[inline(always)]
     pub fn bloblet_len(&self, v: Value) -> usize {
         let fields = self.bloblet_head(v).fields;
         fields - usize::from(fields > 0 && self.word(self.ix(v) - 1) & TAG_MASK == TAG_TRAILER)
@@ -1580,7 +1598,7 @@ impl Heap {
 
     /// Value `i` of bloblet `v`, from 0. Unchecked but for debug builds, as
     /// [`bloblet_slot`](Heap::bloblet_slot) is.
-    #[inline]
+    #[inline(always)]
     pub fn bloblet_value(&self, v: Value, i: usize) -> Value {
         debug_assert!(i < self.bloblet_len(v), "{v:?} has no value {i}");
         self.slot(self.ix(v) - self.value_field(v, i))
@@ -1633,7 +1651,7 @@ impl Heap {
     /// Product `v`'s field at position `n`, counted from 1 as FX-26 writes
     /// a product's fields, `(productof (1 a) (2 b))`, and as `(extract p
     /// n)` takes them: its value `n - 1`.
-    #[inline]
+    #[inline(always)]
     pub fn product_field(&self, v: Value, n: usize) -> Value {
         debug_assert!(n >= 1, "a product's fields are counted from 1");
         self.bloblet_value(v, n - 1)
@@ -1646,7 +1664,7 @@ impl Heap {
     }
 
     /// Sum `v`'s payload.
-    #[inline]
+    #[inline(always)]
     pub fn sum_payload(&self, v: Value) -> Value {
         self.bloblet_value(v, 1)
     }
@@ -1932,7 +1950,7 @@ impl Heap {
     /// of this heap's code area, but for `from`'s shared stub, which is this
     /// heap's (`foreign_stub`).
     pub fn copy_graph_from(&mut self, from: &Heap, root: Value) -> Value {
-        self.copy_graph_with(from, root, |_| false, &HashMap::new()).0
+        self.copy_graph_with(from, root, |_| false, &HashMap::default()).0
     }
 
     /// The same, but each bloblet of `from`'s that `as_code` says made a
@@ -1943,7 +1961,7 @@ impl Heap {
     /// or given, by its raw bits in `from`. For native code kept in a cache
     /// (`TODO.md` §126).
     pub fn copy_graph_with(&mut self, from: &Heap, root: Value, as_code: impl Fn(Value) -> bool, given: &HashMap<u64, Value>) -> (Value, HashMap<u64, Value>) {
-        self.copy_graph_redirected(from, root, as_code, given, &HashMap::new())
+        self.copy_graph_redirected(from, root, as_code, given, &HashMap::default())
     }
 
     /// [`copy_graph_with`](Self::copy_graph_with), but each object of
@@ -2057,7 +2075,7 @@ impl Heap {
     /// does.
     pub fn copy_within(&mut self, root: Value, share: impl Fn(&Heap, Value) -> bool) -> (Value, usize) {
         use std::collections::hash_map::Entry;
-        let mut made: HashMap<u64, Value, std::hash::BuildHasherDefault<WordHasher>> = HashMap::default();
+        let mut made: std::collections::HashMap<u64, Value, std::hash::BuildHasherDefault<WordHasher>> = std::collections::HashMap::default();
         let mut order: Vec<Value> = Vec::new();
         let mut todo = vec![root];
         let mut words = 0;
@@ -2303,7 +2321,7 @@ impl Heap {
         debug_assert!(self.is_a(sym, ObjType::Symbol));
         self.fixed(sym, 3, 0)
     }
-    #[inline]
+    #[inline(always)]
     pub fn symbol_global_slot(&self, sym: Value) -> usize {
         debug_assert!(self.is_a(sym, ObjType::Symbol));
         self.fixed(sym, 3, 2).as_fixnum() as usize
@@ -2664,10 +2682,10 @@ impl Heap {
             free: 0,
             owner,
             new: vec![Vec::new(); reaps],
-            marked: HashSet::new(),
-            large_marks: HashSet::new(),
+            marked: HashSet::default(),
+            large_marks: HashSet::default(),
             large_gray: Vec::new(),
-            code_marks: HashSet::new(),
+            code_marks: HashSet::default(),
             code_gray: Vec::new(),
             weak_pairs: Vec::new(),
             regions: &mut self.regions,
@@ -2993,6 +3011,7 @@ impl Heap {
     }
 
     /// Collections made, minor and major.
+    #[inline(always)]
     pub fn collections(&self) -> u64 {
         self.gc_count + self.minor_count
     }
@@ -3475,7 +3494,7 @@ impl Heap {
         for s in symbols {
             heap.table_push(Which::Symbols, relocate(s), true);
         }
-        heap.symbol_index = HashMap::with_capacity_and_hasher(heap.symbols.len, Default::default());
+        heap.symbol_index = SymbolIndex::with_capacity_and_hasher(heap.symbols.len, Default::default());
         for i in 0..heap.symbols.len {
             let name = heap.symbol_name(heap.table_get(Which::Symbols, i));
             heap.symbol_index.insert(name, i as u32);
@@ -3860,6 +3879,9 @@ fn fnv1a(s: &str) -> u64 {
 /// heap chose, or names the program and the runtime chose.
 #[derive(Default)]
 struct WordHasher(u64);
+
+/// The interned symbols' numbers by name (`Heap::symbol_index`).
+type SymbolIndex = std::collections::HashMap<String, u32, std::hash::BuildHasherDefault<WordHasher>>;
 
 impl std::hash::Hasher for WordHasher {
     fn finish(&self) -> u64 {
