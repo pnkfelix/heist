@@ -8,7 +8,21 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 4e130166 (2026-11-12), pulled from GitHub: a
+- Fixpt `main` at fcb33f0b (2026-11-13), pulled from GitHub: heap syntax
+  (the front ends read, expand and parse syntax in the heap, and hand it
+  to each other with no text between); a dump stands alone unless made
+  with `--check-sources`; `,disassemble` names modules' members; a
+  sleeping task wakes while another spins; caches shared between debug
+  and release builds; faster checkers and tests. Heist needed no change;
+  `bin/heist-dump`'s comment now says a dump stands alone. `fixpt/` is
+  Fixpt's tree exactly. After `fixpt prewarm` and `bin/heist-compile
+  --force all`, all 209 tests pass, with dumps (10.0 s) and without (22.6
+  s, from 19.6); ratfink's corpus 123 of 124, playback 12 of 12, its
+  FX-26 tests' reports unchanged. **Regression:** `fixpt run` of
+  ratfink without its dump (`HEIST_NO_DUMP=1`) takes some 6 minutes,
+  from 8 s, all in loading `main.fasl`; editor start-up 685 to 891 ms.
+  Requested: `docs/requests/fixpt-fasl-run.md`.
+- Before: Fixpt `main` at 4e130166 (2026-11-12), pulled from GitHub: a
   session's front end native by default, with no Scheme engine made
   unless lowered code runs; primitives that run code rooted across by
   every machine (a latent soundness bug); procedural macros' transformers

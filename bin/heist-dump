@@ -12,8 +12,9 @@
 # executable and than each `.fx` (and `program`) of the program's
 # directories and kit/'s, tests/ aside. Else it loads the program as
 # before, quietly: run this again after a change (bin/heist-compile does).
-# Fixpt keys a dump by the files given it, not by those they load, hence
-# the launchers' own check. HEIST_NO_DUMP=1 makes a launcher load the
+# A Fixpt dump stands alone, made to outlive its sources (since Fixpt
+# 7037e69d; `--check-sources` would key it by every file its load read),
+# hence the launchers' own check. HEIST_NO_DUMP=1 makes a launcher load the
 # program even so.
 heist=$(cd "$(dirname "$0")/.." && pwd)
 fixpt="$heist/fixpt/target/release/fixpt"
