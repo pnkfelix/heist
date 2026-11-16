@@ -496,7 +496,7 @@ readable form to move to:
 (define-syntax let1
   ;; As named: ((x bvar) (e expr)) (body (in expr x))
   ((bvar expr) (import expr (rho (AA var))))
-  (syntax-rules ()
+  (syntax-rules
     ((_ (x e) body) (let ((x e)) body))))
 ```
 
@@ -821,8 +821,19 @@ The user's design, the step after the port (item 7 of the table above).
   its template check a type system for macros, its refusals of some safe
   macros the price, made fewer by what signatures can say. Its expansions
   are still checked, a safety net that tests the promise (a disagreement
-  is a bug in it), until it is trusted; then they need not be, and macros
-  in module types (item 10), known by their signatures alone, can be.
+  is a bug in it). They always will be (2026-11-14): an expansion is code
+  of the program, which both checkers check for what the compilers read
+  of it (each part's type and effect, its conversions, its regions), so
+  the net costs nothing to keep, and the promise buys no time. What it
+  buys is the error's meaning (decided, the user, 2026-11-14): one in a
+  part a checked clause made, not in a use's own expression, is a broken
+  promise, the checker's fault, said so ("a broken promise: `m` is a
+  typed macro, its template checked once where it is defined, so what it
+  makes should check; this is a fault in the checker, not in the
+  program"), told by its expansion's record (`fixpt_read::Expansion::typed`,
+  set by both expanders, compared between the checkers). Macros in module
+  types (item 10), known by their signatures alone, are what the promise
+  is for.
 - **What goes in a hole follows what its place requires** (the user's
   reading of the first such refusal, a hole where `letrec` wants a
   lambda): a syntax type, `lambda`, a narrower `expr` (a `lambda` or
@@ -863,7 +874,8 @@ circa R5RS").
 - **Hygiene, Herman's exports**: a name a use gives, a `bvar` part, is
   defined under that name, the program's; one the template writes is made
   fresh, as its other binders are, so nothing outside can name it, and
-  each use has its own (`%count:1`, `%count:2`). A reference the template
+  each use has its own (`%count:K.1`, `%count:K′.1`, each form's key
+  its own: "Fresh names per form"). A reference the template
   makes to a use's name is held to the shadow restriction, so a second
   definition's expression in the scope of the first's name says so in its
   signature: `(bvar expr bvar (import expr (rho (A var))))`.
@@ -1022,7 +1034,11 @@ variable that is a name placed in a template never fits a list's shape
 Left for the second stage: `define-datatype` and `define-generative`
 (`define-datatype` since done as `define-data`, `datatype-macro.md`), a
 `subr`'s named parameters and specification (since built, 2026-11-08:
-`docs/fx26.md`), `moduleof`, a file's macro's descriptions with its own binders, a use's
+`docs/fx26.md`), `moduleof` (since built, 2026-11-14: "a `moduleof`'s label and
+binder written apart"), a file's macro's descriptions with its own binders (since
+built, 2026-11-14: each name it writes free read as the file has it, one at a
+time, `(select %shared:file t)` or `(select #%fx t)`, as a top level's are
+qualified, not the description whole), a use's
 type placed in the scope of a use's `dvar` without saying so, and typed
 macros' description parts. Tests: `macros/desc-*.fx`,
 `import-with-syntax/main-poly.fx`.
@@ -1047,7 +1063,7 @@ alone: per-constructor binding facts, a least fixpoint over all the sugar
 at once. Built here for Herman's whole signatures, the user's design
 choices (2026-11-08):
 
-- **Written** `(define-syntax name [σ] (syntax-rules (literal …) clause
+- **Written** `(define-syntax name [σ] (syntax-rules [#:trailmarks (name …)] clause
   …))`, the signature optional; `(define-syntax-rec (name [σ]
   (syntax-rules …)) …)` for macros whose templates use each other, as
   `define-rec` is for values. The clauses are always a transformer's (the
@@ -1137,7 +1153,7 @@ choices made with them the same day:
 ```scheme
 (define-syntax let1
   (syntax-contract ((x : bvar) (e : expr)) (body : expr (in (x hole))))
-  (syntax-rules ()
+  (syntax-rules
     ((_ (y v) b) (let ((y v)) b))))
 ```
 
@@ -1746,3 +1762,1008 @@ Open:
 - Keywords (decided: `#:tag`): a sum's tag at run time a keyword, as
   proposed, or still a symbol with keywords only in the source? And flat
   products, `(product #:n n #:reply c)`, or keep the pairs?
+
+## Decided: a `moduleof`'s label and binder written apart (2026-11-14)
+
+A `moduleof`'s `abs` and `desc` items name both a label, which the module
+type exports and `(select m t)` reads, and a binder, which the items after
+them refer to; a `val`'s name is a label alone. A template's binders are
+renamed fresh, its labels never, so one name doing both cannot be a
+template's: renamed, the label is lost; kept, a use's type placed in a
+later item is captured by it. The checkers already hold the two apart
+(`Ty::Module`'s abstract types are labels each with a variable of its
+own); the syntax could not say them apart. Decided (the user, 2026-11-14,
+after `#:as`, `#:inside`, `#:locally` and the like were weighed): **the
+label written as a keyword, the binder after it**, `(abs #:t u type)` and
+`(desc #:d u D)`, as keywords are names that are not variables; the
+later items say `u`, and outside `(select m t)` (or `(select m #:t)`) as
+ever. `(abs t type)` is both, as before, so no program changes; it also
+lets a hand-written type name an outer `t` beside its own label `t`.
+
+In a template, by the rule for labels in templates (keywords, or `label`
+pattern variables): `(abs #:t t type)`, its binder `t` renamed and its
+label kept; `(val #:zero t)`; a bare `(abs t type)` refused unless `t` is
+a name the use gives, which is the use's, label and binder alike. The
+list forms, several names or a constructor's parameters, not yet in a
+template (`(abs #:f f (=> (type) type))` says the same). Where programs'
+syntax is read the form is known (both checkers, both expanders' walks of
+descriptions, both shape walks); what the checkers print never writes it,
+a label being printed for itself.
+
+## Inferred signatures: clauses of different shapes (2026-11-14, built)
+
+The inference merges a macro's clauses position by position: `((_ hi)
+…)` and `((_ ho expr) …)` give `((union (literal hi) (literal ho)) .
+(union () (expr)))`, which loses which part goes with which clause, so
+`hi`'s clause no longer fits it; and `((_ hi) …)` with `((_ 2 expr) …)`
+gives `(union (literal hi) data)`, whose members are not told apart by
+shape. Built, both front ends: where the one merged so is no signature,
+or its clauses do not fit it, a member per clause, each clause inferred
+alone (`by_clauses`, `by-clauses`), is inferred instead. First as their
+`oneof`, `(oneof ((literal hi)) ((literal ho) expr))`, which does not take
+clauses that overlap (for a day as `(clauses …)`, which did: "Rejected: a
+signature per clause", below). A macro whose clauses fit no signature inferred is refused
+saying so on a line of its own, then what was inferred and how a
+signature is written (the user, 2026-11-14: the message read as a
+warning, and did not say how to be accepted).
+
+
+## Rejected: a signature per clause, `clauses` (2026-11-14)
+
+Built the same day (bf1fe904), then taken out (the user's question: is
+`clauses` "a design mistake, or at least a distraction"; "I worry that I
+am compromising the type system in the short term to accommodate the
+macro system"). `(clauses σ₁ σ₂ …)` was a member per clause, tried in
+order and overlapping, a use governed by its clause's member.
+
+**The property it gave up**, which the design keeps: *a use's binding
+structure is a function of its syntax (the bindings of its identifiers
+included) and the macro's signature alone, never of which clause
+expands it.* With `clauses` it was a function of the clause, and so:
+
+- **A use in a template** (another macro's, or its own, recursive) could
+  not be checked where the template is: which clause takes it depends on
+  syntax not yet given. The rule proposed for it (each member it may fit,
+  checked against each, accepted if every one places its parts as the
+  template's signature says) needed coverage besides (`(my-or f rest
+  ...)` surely fits no one member: `(expr)` takes `rest` empty, `(expr
+  expr expr ...)` not), and still refused the case it was for:
+
+  ```scheme
+  (define-syntax bind*
+    (syntax-rules
+      ((_ () body) body)
+      ((_ ((x e) . rest) body) (let ((x e)) (bind* rest body)))
+      ((_ (e . rest) body) (begin e (bind* rest body)))))
+  ```
+
+  whose members place `body` in different scopes, as `rest` begins with a
+  binding or not, and whether `(f 1)` binds `f` is the clauses' order.
+- **A use refused where it expands, not where it is checked**: the
+  member a use fits first had to be its clause's, checked at expansion
+  (`(bind (begin (f 1)) (f 2))`, `(x e)`'s pattern matching `begin` as
+  `x`, which no `bvar` is). A definition accepted, then a use refused for
+  the definition's sake.
+
+**What it was for, and what takes it instead.** The user's examples,
+`((_ hi) …)` with `((_ ho expr) …)` and `((_ hi) …)` with `((_ 2 expr)
+…)`, need no `clauses`: one signature, a `oneof` of the clauses' whole
+shapes, told apart by shape ("Inferred signatures: clauses of different
+shapes", above). Clauses that bind differently do too, where shape tells
+them apart:
+
+```scheme
+(define-syntax with1
+  (oneof ((literal bind) bvar expr (import expr (rho (AD var))))
+         (expr expr))
+  (syntax-rules (bind)
+    ((_ bind x e body) (let ((x e)) body))
+    ((_ e body) (begin e body))))
+```
+
+and a choice that recurs goes inside a part, by `mu` (`my-let*`), or
+into which macro holds the part: even and odd, the binding toggling, each
+one signature (`define-syntax-rec`, inferred today; written, TODO §272):
+
+```scheme
+(define-syntax-rec
+  (bnd (syntax-rules
+         ((_ () body) body)
+         ((_ ((x e) . rest) body) (let ((x e)) (seq rest body)))))
+  (seq (syntax-rules
+         ((_ () body) body)
+         ((_ (e . rest) body) (begin e (bnd rest body))))))
+```
+
+`bind*` done so: whether an element binds is said by its position, not
+by its shape and the clauses' order. **Refused**, then, and not missed:
+clauses whose patterns overlap and that place parts differently (`bind`;
+`infer-overlap.fx`'s `(_ (a b))` with `(_ e)`, the first taking apart an
+operand the second calls an `expr`). Kept: `oneof` (a signature's
+`union`, `union` still read). Gone: `allof` of a macro's (its members
+must agree where they overlap, which a `oneof` told apart already says),
+and the hypothetical `clauses` for values (closed overloading by order).
+
+**Literals, the overlap that remains.** Heist's `string-cases`
+(`heist/docs/requests/bench/macros/literal-overlap.fx`), `else` against a
+datum:
+
+```scheme
+(syntax-rules (else)
+  ((_ v (else d)) d)
+  ((_ v (k e) c ...) (if (string=? v k) e (string-cases v c ...))))
+```
+
+`else` is an identifier, so of an `expr`'s and a `bvar`'s shape: `(union
+(literal else) data)` is not told apart by shape. What tells it apart is
+a binding: trailmarks, next.
+
+
+## Trailmarks, a literal as a binding (2026-11-14, built)
+
+The user's (after keywords for literals, `#:else`, were weighed and not
+taken: "breaking all current cond is a tough pill to swallow"; the
+literals list kept, "I'm not yet convinced that it doesn't pay off"),
+after Racket: `else` and `=>` are bindings `racket/base` exports, syntax
+that refuses to be used alone ("else: not allowed as an expression"),
+`cond` telling them by binding (`free-identifier=?`), so that `(require
+(rename-in racket/base [else otherwise]))` makes `(cond … (otherwise x))`
+mean it; `syntax/parse` wants its `#:literals` bound (`#:datum-literals`
+the by-name kind). R6RS and R7RS export `else`, `=>`, `_` and `...` from
+their base libraries as "auxiliary syntax". The name, the user's: a
+**trailmark**, one of the marks along a trail that say which way it goes
+(not the post that offers the ways: `else` is one sign of a choice, not
+the choice).
+
+```scheme
+(define-syntax else (trailmark))
+(define-syntax =>   (trailmark "a `cond` clause's, before the procedure given the test"))
+```
+
+- **A transformer of its own kind**, beside `syntax-rules`, syntactic
+  closures and explicit renaming: bound by `define-syntax`, so exported,
+  imported and renamed as a macro is (a module's descriptions), no new
+  kind of component. Used alone, anywhere, refused: "`=>` is a trailmark,
+  not an expression: a `cond` clause's, before the procedure given the
+  test" (the string, if given, says where it belongs).
+- **The list of trailmarks, written only where there is one**:
+  `(syntax-rules #:trailmarks (else =>) clause …)`, as Racket's
+  `syntax-parse` writes `#:literals (…)`; `(syntax-rules clause …)`
+  otherwise. A leading `()`, today's empty list of literals, refused,
+  saying to drop it (the user's: the list is non-empty in about one
+  `syntax-rules` of a hundred, 2026-11-14: Fixpt's 7 of 217, all tests;
+  Heist's 3 of about 296, one outside its tests, `s7st/prelude.fx`'s `else`
+  and `=>`; Kayak's none of its own). Read without doubt: a clause is a
+  list of two whose head is a list, which neither `()` nor a keyword is.
+  The Scheme front ends keep R7RS's form.
+- **A trailmark list names trailmarks**: `#:trailmarks (else)` wants
+  `else` bound to a trailmark where the macro is defined, and a use's
+  `else` matches if it is bound to that one (a file's, imported, under
+  the name its importer has it by, still does). Bound means as a macro's
+  name is today: the expander finds macros by name, in one table, which a
+  `let` does not shadow (`(let ((foo 2)) foo)`, `foo` a macro, reads `(foo
+  2)` as its use: a hygiene gap of its own, not this design's); a
+  trailmark's identity is its definition. A name bound to no trailmark is refused:
+  "`hi` names no trailmark here: `(define-syntax hi (trailmark))`" (by
+  name, as `#:datum-literals`, not offered: no binding to tell it by).
+- **In a signature**, `(trailmark else)` where `(literal else)` is
+  written today: the identifier bound to that trailmark. **Disjoint from
+  `expr`, `data` and `bvar`**: a trailmark is no expression and no datum,
+  and, bound by `define-syntax`, a macro's name, which a use's binder may
+  not be (today's rule: "`x` is a macro's name, which is not bound"). So
+  `(oneof ((trailmark else) expr) (expr expr))` is told apart: at a use
+  by its identifiers' bindings, known there; in a template by syntax
+  types, a part of type `expr` never being a trailmark. Today's
+  `(literal else)` is held apart from `expr` and `bvar` already, by name
+  alone (`Macros::overlap`), which is what a binding makes sound; and
+  from `data` not, which is `string-cases`' refusal.
+- **Hygiene**: a template's `else` is the macro definition's, renamed or
+  shadowed at the use or not.
+- **The expander leaves a list headed by a trailmark alone**, not a use:
+  `cond`'s `(else x)` is the parser's to read (it walks every list, and
+  would otherwise take the clause for a use). Used where an expression
+  is, the checker's "unbound variable" names it a trailmark, with its
+  string (not yet: both checkers say "unbound variable `else`", which
+  would have the Rust and FX-26 checkers both told of trailmarks).
+- **The kernel's `else` and `=>`** bound as trailmarks in the standard
+  environment, so a user's macro names them, every `cond` as it is. A
+  second step, later: the parsers telling the kernel forms' `else` by
+  binding, not name (a `cond` where `else` is a variable then reads it as
+  one; today it does not care).
+
+**As built** (both front ends, the same day). A trailmark is kept apart
+from the macros (`Macros::marks`; FX-26's `marks`, `macros-types.fx`), so
+the expander's walk, which finds uses by a list's head among the macros,
+leaves `(else x)` alone as it was; a macro defined with a trailmark's name
+hides it, and a trailmark defined with a macro's takes the name. Each is
+numbered where it is defined, apart from the fresh names (which both
+expanders count alike); the standard ones are the kernel's, so a file's
+scope, which has none of the program's, has them. A clause keeps each of
+its trailmarks' numbers where it is defined (`Clause::marks`), so a
+template of a file's, whose `via` is renamed to the name the importer has
+the file's by (`Action::Mark`, `act-mark`), matches it whatever the
+importer took. `else` and `=>` were reserved form words already
+(`top::KEYWORDS`: never a pattern variable or binder, matched by name),
+which they stay; shown in a signature, a reserved name is `(literal n)`
+but for those two, `(trailmark n)`. A pattern's trailmark name is never a
+pattern variable: where its signature has no `(trailmark n)` (nor a
+`oneof`), refused.
+
+`string-cases`, with its signature written, is taken:
+
+```scheme
+(define-syntax-rec
+  (string-cases ((many expr) . (mu l (oneof (((trailmark else) expr)) ((expr expr) . l))))
+                (syntax-rules #:trailmarks (else)
+                  ((_ v (else d)) d)
+                  ((_ v (k e) . rest) (if (string=? v k) e (string-cases v . rest))))))
+```
+
+and the type caught what R7RS's would not: with `c ...` for the rest and
+a clause's head `(oneof (trailmark else) expr)`, `k` may be `else`, placed
+in `(string=? v k)`, and is refused; R7RS's `string-cases` given `(else 1)`
+before another clause takes it for a test, `(string=? v else)`. A use with
+`else` not last is refused where it is used. Not yet: the inference finds
+no `mu` for it (it unrolls the clauses' list, as for `bnd`, TODO §272),
+and a pattern's `c ...` is not read against a `mu`'s list, so the rest is
+written dotted, `. rest`.
+
+Tests (`tests/programs/macros/trailmark-*.fx`; `import-with-syntax`'s
+`main-marks*.fx`): `string-cases` and `else` misplaced; a clause's head
+that may be `else` placed as an expression; a template writing another
+macro's trailmark; a file's, imported, and its template's with `only`; a
+name listed and bound to none; R7RS's `()` and literals list, each refused
+saying how it is written; a trailmark bound by a use, refused; `(literal
+hi)` for a trailmark, refused; a macro defined over one; one in a
+`define-syntax-rec`, and one saying a non-string.
+
+Heist and Kayak: every `syntax-rules ()` is refused until rewritten (a
+script beside `name_conversions.py`), and Heist's few literals lists
+(`s7st/prelude.fx`'s `else` and `=>`, which are standard) become
+`#:trailmarks`.
+
+## Decided: a use a template made is not aligned again (2026-11-14, built)
+
+The user's ("Go for it", 2026-11-14), on what a use of a macro costs at
+expansion. A use is aligned with its macro's signature as it is
+expanded (`Aligner` in `Mode::Use`; mode 2 in FX-26): its parts' shapes
+checked, which part is an expression, a binder, whose scope; its result
+thrown away, only a refusal kept. A use a template made needs none of it.
+
+**The argument.** Herman's substitution (*A Theory of Typed Hygienic
+Macros*, ch. 4), for binding signatures as this prototype has them:
+
+1. A template is aligned where its macro is defined (`Mode::Template`,
+   mode 1), its pattern variables each of the syntax type its macro's
+   signature gives the pattern's part. A list there whose head is a macro
+   `n` (not a pattern variable) has its operands aligned with `n`'s
+   signature, each pattern variable met as its syntax type says. Such a
+   node is a *checked use*; its place in the template is recorded with
+   the clause.
+2. A use `u` of macro `m` either fits `m`'s signature by alignment (it was
+   written in the program, made by a procedural transformer, or not made
+   at a checked use), or is trusted by this argument. Its clause's pattern
+   binds each variable to a part of `u` of the part's syntax type: that is
+   what fitting the signature means, part by part.
+3. Transcription puts each part where its pattern variable is: so a
+   checked use's operands are the template's, with fitting parts in the
+   places whose types the definition's alignment assumed. By substitution
+   (alignment compositional in its parts: a variable of syntax type `τ`
+   aligns wherever any syntax of type `τ` would), the use made fits `n`'s
+   signature.
+4. By induction on expansion steps, from the uses the program writes,
+   every use expanded fits its signature, whether aligned or trusted. A
+   trusted use is never refused by an alignment, so skipping it changes
+   no expansion and no refusal.
+
+**What it relies on**, each held by construction elsewhere:
+- *The head means at expansion what it meant at definition*: a macro's
+  name is reserved, never rebound nor redefined; a local binder may not
+  shadow it (refused since 2026-11-07); a file's macro is renamed to the
+  importer's name for the same macro (`Action::MacroHead`).
+- *The set is the definition's*: a checked use is recorded only where the
+  template was aligned as a macro's use, so a macro defined after the
+  template, a pattern variable at the head, or a procedural macro (refused
+  in a template) leaves the use to be aligned.
+- *What the definition assumed of a variable is what the use's
+  alignment gave*: the clause the use expanded by is one the definition
+  aligned, its pattern's types the signature's.
+- *Parts a use writes are the use's*: a macro use inside a use's operand
+  is the program's or another template's, aligned or trusted on its own.
+
+**Built** in both front ends. The definition's aligner records each
+checked use's place (its list's start, which no other list of the
+template shares); transcription marks what it makes there (Rust: the
+made list's place, template place and expansion, in a set for the form;
+FX-26: its key's flag, beside the key's place and expansion); expansion
+aligns no marked use. `FIXPT_MACRO_RECHECK=1` aligns them all again, as
+before, and a marked use refused says so: a fault in the binding-shape
+check, not the program's (for finding one). What it saves: a use's
+alignment walks every part of it, so a macro recursing over a long list
+paid for the list at every step.
+
+## Decided: procedural macros checked by their contracts (2026-11-14)
+
+The user's: "take the syntax-rules shapes on macros and apply them to
+procedural macros", checked as each use expands, by seeing whether
+expansion commutes with α-renaming the use. Decided with the user
+(2026-11-14):
+
+- **Written** as a `syntax-rules` macro's is, in the same place:
+  `(define-syntax m σ (er-macro-transformer …))`, and `sc-` and `rsc-`
+  alike. Any signature `syntax-rules` takes, in its notation, and any
+  notation added later. None is inferred (there are no clauses to infer
+  it from).
+- **Unannotated, a procedural macro promises nothing**, as before: its
+  expansion is checked as any code is.
+- **Checked by default**; `FIXPT_MACRO_CONTRACTS=0` turns the checks off.
+  What they cost is the step's own: two runs of the transformer, an
+  alignment of one output, a comparison; never the expansion's whole.
+
+**The check, at each use `u` of a macro with contract `σ`**: the user's
+own statement of it, α-rename(expand(u)) = expand(α-rename(u)), up to
+α-equivalence (2026-11-14; a first build compared the outputs by mapping
+fresh names back, syntactically, and needed a check of placement beside
+it and a special case for aliases, which this form needs neither of):
+
+1. *The use, by its contract*, before the transformer runs: aligned with
+   `σ` as a `syntax-rules` use is, refused as one is.
+2. *Its binders and their scopes.* The use's parts, at the signature's
+   leaves (each `expr`, `bvar`, …), made pattern variables, aligned and
+   walked as a pattern is: for each binder part, the parts in its scope.
+3. *The use α-renamed.* Each binder part its fresh name `x′`; in each part
+   in its scope, the references to it, as that part's own binding
+   structure finds them (aligned as a program's form is, its macros' uses
+   read by their signatures, nothing expanded): a name the part quotes, or
+   binds itself, or gives a macro as data, is left as written. A part
+   holding a use of a procedural macro with no contract, whose binding
+   structure nothing says, cannot be renamed so, and the use is refused
+   ("its contract cannot be checked: …"; the user's choice).
+4. *Both run, and compared up to α.* `O` on `u`, `O′` on `u′`, the same
+   expansion number (so its aliases are spelled alike); each aligned as a
+   program's form is and walked, and compared node by node: the same kind
+   and the same nodes under it, a binder whatever its name, a reference by
+   the node of the binder that binds it or, free, by its name, any other
+   part the same. Else refused: where `O′` has a fresh name, or an alias
+   of one (`%~N:x′`), free, "`m`'s expansion places `x` where its
+   contract does not put it in `x`'s scope"; else "`m`'s expansion depends
+   on how its use's bound names are spelled".
+
+Both refused at the use, naming the macro. `O` is the expansion, then
+expanded as before (its uses aligned, its code checked).
+
+**What α-equivalence gives.** A part placed outside its binder's scope
+leaves `x` free in `O` and `x′` free in `O′`, and free names are compared
+by name: caught with no check of its own. A transformer that reads a
+name builds different trees. One that names a binder of its own after the
+use's (`y-tmp` of `y`) builds α-equivalent ones, and is kept, unless what
+it names captures one of the use's free names (a global `y-tmp` in the
+body), which binds differently in the two runs, and is refused. Herman's
+property, held one use at a time: α-equivalent uses, α-equivalent
+expansions.
+
+**What it relies on.** A transformer is pure (FX-26's effects say so) and
+deterministic, so its two runs differ only by what the renaming changed.
+The transformer sees the use's parts as data and may look inside them.
+
+**Refused, not skipped:** an output that uses a procedural macro with no
+contract, whose binding structure nothing says ("its expansion: …").
+
+**Built** (2026-11-14), both front ends (Rust: `Macros::contract_expanded`,
+`contract_renames`, `references_renamed`, `alpha_nodes`; FX-26:
+`macros-contracts.fx`, under `macros-procedural.fx`, which runs the
+transformer; FX-26 renames a part's references by place, as it has no
+identity of syntax to go by: two references at one place are one
+template's part, renamed alike). A procedural macro with a contract may be
+used in a `syntax-rules` template, which its signature lets the
+template's alignment take as any macro's. Tests:
+`tests/programs/procedural/contract-*.fx` (the use refused; a part placed
+outside its scope; a transformer that reads a binder's spelling; one that
+names its own binder after the use's, kept, and refused where that
+captures; a use that quotes its binder's name; good ones by explicit
+renaming, by syntactic closures, and in a template);
+`fixpt-cli/tests/macro_trust.rs` (the switch).
+
+**Not yet:** procedural macros that make definitions or descriptions
+(their contracts' exports); a transformer in the front end's heap, with
+phases kept apart by namespace (a phase-1 namespace of its own, made anew
+for each program's expansion), and then modules imported for expansion
+(Racket's `for-syntax`), which would let a part's identity, not only a
+binder's name, be followed through the output.
+
+## Decided: transformers in the front end's heap (2026-11-14, being built)
+
+The user's order: after contracts, a procedural macro's transformer run
+in the heap the expander's syntax is in, phases kept apart by namespace
+(Racket's way, not by heaps), then `for-syntax` imports. Its first step is
+built: a transformer compiled once, where its macro is defined
+(`procedural::define`), called at each use (`apply`), in the separate
+transformers' session (`TODO.md` §228).
+
+**What the code is (surveyed 2026-11-14).**
+- A session's checker keeps its syntax in the session's runtime heap
+  (`Checker::in_session_heap`), which its caller lends around each check
+  (`Fx26Session::checking`, `Checker::with_heap`): only the heap and the
+  symbols' table are lent, never the `Runtime`, so nothing in an
+  expansion can run code.
+- Many checkers have no runtime at all: `fixpt check`'s Rust checker
+  (`Fx26Session::fresh_checker`, `compare::check_with_rust_checker`),
+  `check_reps`, `query`, `Checker::new()`, and the runtime's sessions'
+  own (`sessions::State`), each a bare heap (`Heap::unfixed()`).
+- The expander written in FX-26 runs in the program session's runtime, as
+  front-end calls (`entries::call`), outside `checking`; its transformer's
+  call is a leaf primitive (`%fx26-expand-procedural`) that goes out to
+  the separate session.
+- A precedent: the Scheme expander runs its transformers in the program's
+  runtime with collection held off (`fixpt-scheme/src/procmacro.rs`).
+
+**Decided (the user, 2026-11-14):**
+1. *Every checker a runtime*, so that both expanders run each transformer
+   in one runtime and agree by construction, and a part's identity is
+   kept everywhere: a checker with none is given its session's, or one of
+   its own, its syntax in that runtime's heap.
+2. *Phase 1, a namespace of its own* in that runtime, made anew for each
+   program's expansion: the standard environment, and nothing of phase
+   0; a transformer defined there where its macro is defined, called on
+   each use's datum.
+3. *The Rust front end's syntax tenured, collections minor while it is
+   lent* (the user's, 2026-11-14, in place of collection inhibited during
+   each call, `TODO.md` §278): the builder (`heap_syn`'s `Mk`) allocates
+   in the old space, as the nursery's spill does (its cards marked), and
+   while syntax is lent a collection is of the nursery alone, which moves
+   nothing tenured; a major one due waits for the lending's end. So a raw
+   `Syn` a Rust frame holds is valid through any collection a
+   transformer's call makes, and handles, `hand` and the session's forms
+   are as they are: one heap. Syntax FX-26 made (`adopted`) is copied
+   into the old space; what a transformer gives is made syntax there as
+   soon as it returns. A heap with no nursery (`FIXPT_NURSERY=0`, tests)
+   holds collection off while syntax is lent. Weighed and left: handles
+   throughout (the frames that can reach a transformer's call are the
+   expander's seven but above them some fifty entry points that hold a
+   program's forms raw, each a hole if missed); an arena per reading
+   (what lasts copied out, and back in, or a second arena kept); a space
+   of syntax's own, between the tables and the old space (static ≫ code
+   ≫ tables ≫ syntax ≫ old ≫ nursery), which would let a major collection
+   run during a lending: its remembered set, generation, barrier case and
+   collection, built if majors deferred show (`FIXPT_GC_TRACE`).
+4. *What a transformer sees*: datums, as now, the identity of a use's
+   compound parts kept beside them for the expander's errors.
+
+**Stages, each its own commit on a branch:**
+1. The Rust front end's syntax tenured: `Mk` allocating in the old space,
+   collections of the nursery alone while syntax is lent, `adopted`
+   copying into the old space; in a build with debug assertions, each
+   raw `Syn` used in a lending checked tenured. Tested with a minor
+   collection forced inside a lending.
+2. Every checker in a runtime: `fresh_checker` and the bare checkers
+   given their session's runtime (or one of their own), their syntax in
+   its heap; `compare::check_with_rust_checker` and its callers given the
+   session. *Narrowed* (the user's, 2026-11-15, `TODO.md` §280): a session
+   of each checker's own doubled the suites; a session's checker is in its
+   runtime's heap already, and the others keep their own heaps, their
+   transformers run in the transformers' session on a datum copied heap
+   to heap. Nothing built.
+3. A phase-1 namespace: a narrow Rust API over the runtime's sessions
+   (`sessions.rs`), or a namespace of globals by prefix as theirs are:
+   make it, define FX-26 code in it, call its procedure on a value.
+   *Built* (2026-11-15, `phase1.rs`): a front end of its own, the
+   conductor's `make-session-compiler`'s, as a session's on the checker
+   written in FX-26 is (`sessions26.rs`), its checker begun in the
+   standard environment, the transformers' prelude its first definitions,
+   its compiler's globals its own (a new field, `cell`, finds one); held
+   by a global of its own, `%phase1:N`. Its code cellular words whatever
+   the program's machine, run on the cellular machine written in Rust,
+   which every session's runtime has. `Fx26Session::phase1` makes one;
+   `define`, `value`, `call`, `end`. Made anew for each program's
+   expansion, each REPL entry's its own (the user's, 2026-11-15): about
+   10 ms to make, a transformer's definition about 0.3 ms. Test:
+   `tests/phase1.rs`.
+4. The Rust expander's transformer call through it: the runtime reached
+   from inside an expansion, minor collections allowed, the datum built
+   in the heap from the syntax and the answer made syntax, tenured, no
+   text. *Built* (2026-11-15): the runtime reached by the syntax's
+   lending, which a session's `checking` makes with its owner
+   (`lend::lend_owned`, `heap_syn::with_syntax_in`): one borrow flag for
+   the heap and the runtime that holds it, so that a transformer's call
+   (`heap_syn::with_runtime`) and a use of the syntax are never at once,
+   the heap found in the runtime at each borrow (the user's, 2026-11-15,
+   in place of `&Runtime` and cells: everything that runs code mutates).
+   The datum is the use's syntax's own plain datum, as it is
+   (`Syn::plain`); what the transformer gives made syntax at the use's
+   place (`heap_syn::syn_of_datum`, as reading its text and `placed`
+   make it), then closed and its keywords taken as before. The namespace
+   is the checker's world's (`SynWorld::phase1`), made at the first call
+   of an expansion; an expansion is an entry of the session's
+   (`Fx26Session::expansion`: `run_forms`, `run_each`, `run`, and its
+   `checking`, where a program is read and its macros expanded), the
+   front end and the standard environment readied at the outermost. A
+   checker of its own heap, and a lowering session, have no runtime lent
+   or no phase 1: the transformers' session runs theirs, by text, as
+   before (§280). Tests: `tests/phase1.rs` (a namespace per entry),
+   `fixpt-cli/tests/lent_collect.rs` (collected inside the call, the same
+   output; that it ran in the session's runtime).
+5. The expander written in FX-26 through it: its primitive re-entrant
+   (`reenters!`), calling the phase-1 procedure in its own runtime.
+   *Built* (2026-11-15): `%macros:call-procedural` (`%fx26-call-procedural`,
+   `Runtime::procedural`, `phase1::call_procedural`) calls a transformer on
+   the use's datum in the runtime's current namespace, which moved into the
+   heap (`%phase1:current`, its transformers by style and text) so that
+   both expanders reach it: the one closure for both. What it gives is made
+   syntax at the use's place (`syn-of-datum`, as `read-answer` of its text
+   makes it; `datum-vector->list` new for it). An expansion is a
+   program's or a REPL entry's from its reading (`Fx26Session::read_program`,
+   `read_entry` end the one before). At first only called, never defined
+   or made, from the FX-26 side: a definition is a parse of the
+   namespace's front end, and every front end used one reader and parser,
+   with their state, so a parse inside the program's left it the
+   namespace's (`aif` unknown after one). Not that the files are loaded
+   once: each call of a module file's maker makes an instance of its own,
+   state and all; but `reader.fx` made one at top level, and the
+   conductor's `let*`, so every `make-front-end`, used it. *Fixed*
+   (2026-11-15, branch `per-instance-parser`): the conductor's `let*`
+   makes each front end's reader and parser itself, and re-exports what
+   Rust and `bootstrap.fx` call of the program's (`parse-program`,
+   `loaded-files!`, `expansions-made`, …); `reader.fx` keeps the makers,
+   for `licence.rs`, and a parser for its stateless helpers alone; and
+   where the reader is loaded alone (lowered, `reader_text`),
+   `reader-alone.fx` makes its one parser and names its entries. So the
+   FX-26 expander makes the namespace and defines in it from inside its
+   parse, as the Rust one does: a front end 2 ms more to make (a
+   namespace, 10 ms to 12), the front end's text 26 lines more. Tests:
+   `tests/phase1.rs`.
+7. `for-syntax` (*built*, 2026-11-15; the user's shape): `(begin-for-syntax
+   form …)` at top level, its forms any top-level forms, phase 1's, in force
+   for the transformers defined after. Each transformer keeps the forms in
+   force where it was defined (`Procedural::phase1`, FX-26's `procedural`'s
+   sixth), and runs in a namespace made for exactly those
+   (`Phase1::current_for`, `%phase1:current:DIGEST`; in the transformers'
+   session, one for each list): so a file's are its macros' alone, and no
+   redefinition after changes a closure compiled before, by construction;
+   no replay of a file's forms into its importer. The forms are checked
+   where they are, in their namespace (`Macros::for_syntax`, FX-26's
+   `for-syntax!` by a `%forms` request). A transformer's type lets it read
+   phase 1's globals, `(maxeff (read @globals) spin)` (the user's, in place
+   of reading a global made no effect in phase 1): honest, programs' rule,
+   and enough, since in a namespace a global once defined is never another,
+   and reading a binding reads no state. The list goes with a REPL's state (`by-state`'s
+   seventh) and a file's scope (`in_file_scope`, `define-file`,
+   `scope-saved`). A module file's are no items (`without_own_macros`,
+   `without-syntax`, `file-items`). Not yet: phases above 1, a body's.
+6. The separate transformers' session gone. *Since stage 2 narrowed*:
+   kept, for the checkers with no session of theirs (§280), until they
+   have runtimes. *Built so* (2026-11-15): a session's checker defines its
+   transformers in its expansion's namespace too, so it never reaches the
+   transformers' session. That session is a phase-1 namespace of its own
+   runtime (`procedural::with_session`), for a checker of its own heap, a
+   lowering session, and the expander written in FX-26 where its session's
+   namespace has not the transformer (`phase1::call_procedural`): the use's
+   datum copied into its heap, what the transformer gave copied back
+   (`heap_syn::copy_datum`, `procedural::apply_copied`), no text either way.
+   Every transformer is checked and compiled by a phase-1 namespace, the
+   same machinery in either runtime. Text is left to the evaluator written
+   in FX-26 alone (its `%macros:call-procedural` answers `apart`: its
+   values are not the runtime's), whose `%apply` request reads the form and
+   writes the answer in the transformers' session.
+
+## Decided: what a definition macro defines, said in what it makes (2026-11-15)
+
+The user's: a macro that makes definitions should say what they are in its
+result, and a macro that defines a macro should carry the defined macro's
+shape ("The defn surely must carry the shape of the macro it defines?").
+Decided with them:
+
+- **Written** `(-> σ (defn (ℓ δ) …))`: a use defines, of its parts, what
+  the entries say, each a part's address and what it binds there, as a
+  `rho`'s. `(-> (bvar expr) (defn (A var)))` defines its first part, a
+  value. Plain `defn`, as before, defines nothing a template sees (the
+  program sees what it defines). The old `(-> (export σ (rho …)) defn)` is
+  read as the same, for a while; both at once is refused, "said once".
+  Inferred signatures are shown the new way (`defn_arrow`, `defn-arrow`).
+  *Built*, both front ends: `macros/defn-export*.fx`.
+- **A procedural macro's contract may make definitions**, `(-> σ defn)`
+  and `(-> σ (defn …))`, its uses only where definitions are. Each use's
+  expansion checked, unless `FIXPT_MACRO_CONTRACTS=0`: definitions only;
+  of the use's parts, exactly the entries' defined (any other name it
+  defines its own, an alias, `%~N:x`, which nothing outside names); and
+  commutation, as an expression's contract's, a defined name counted as a
+  binder whose scope is the rest of the program.
+  *Built*, both front ends (`defined_held`, FX-26's `defined-held`):
+  `procedural/contract-defn*.fx`. On the way, FX-26's walk of a program's
+  form read a macro's use as an application, where Rust's reads it by the
+  macro's signature (an expansion a contract checks may hold one): now as
+  Rust's, its definitions' branch shared with a template's (`defn-form`).
+  A contract whose uses define what a part defines (a ribcage): not yet.
+- **A macro may define a macro**: a `define-syntax` made at the top level
+  by a template or a transformer defines its macro for the forms after,
+  in both expanders; the kernel gives `define-syntax` a binding structure
+  for templates (its name a binder, in the syntax namespace).
+  *Built*, both front ends (2026-11-15), as decided with the user:
+  - `...` in a template is the template's own (R7RS), the defined macro's
+    written `(... ...)`; a bare one in the defined macro refused. Delimiters
+    the programmer names, later: `TODO.md` §284.
+  - The defined macro's names mean what they do where the outermost
+    `define-syntax` is (the user's): a name the template binds, its fresh
+    one; any other the expansion's alias (`STy::Rules`, `Free::Inner`;
+    FX-26's `s-rules`, free 4), which the defined macro's own check keeps
+    as it is. So a file's macro's defined macro reads the file's names
+    (`fixpt-cli` `import_with_syntax.rs`). A trailmarks list says what a
+    pattern matches, nothing of a template's names.
+  - A use's part placed in the defined macro is placed where it may be
+    more than once, its signature `(many …)` if an expression.
+  - In a template, a `syntax-rules` macro only. A procedural one's
+    transformer is phase-1 code: the template's own code in it would be
+    checked at phase 1, and a use's part placed in it only where the
+    signature says that part is phase-1 code (say `(expr #:phase 1)`),
+    since its author wrote it at phase 0 (the user's point: phases are a
+    tower, Flatt's). A transformer's output may define a procedural one.
+  - A made macro is defined where the use is, held to the globals there,
+    those before the program and those the forms before it define; a form
+    refused undoes the macros it made (`made_undone`).
+  Tests: `macros/defn-defines-macro*.fx`, `procedural/defines-macro.fx`.
+- **The defined macro's shape**: an entry `(ℓ (syntax σm))`, `σm` a
+  signature. A later use of the name the part gives is aligned with `σm`
+  from the contract alone, in a template too, without running anything;
+  and the expansion must define it with a signature that fits `σm`
+  (written, inferred for `syntax-rules`, a contract if procedural).
+  *Built*, both front ends (2026-11-15): `(ℓ (syntax σ))` in a `rho`
+  binds a value's name, as `var` does (`Delta::Syntax`, the signature as
+  written; FX-26's δ 100 + its place in `syntax-sigs`); in an import,
+  refused. A use's expansion done, each name such an entry gives is defined
+  by it as a macro whose signature is `σ`'s: the same syntax type (each a
+  subtype of the other), what it makes the same, neither `poly`, not a
+  procedural macro of no contract (`syntax_held`, `syntax-held`). So the
+  name's uses after the use may be read by `σ` alone. *Not yet*: a
+  template that uses such a macro and then the macro it defines, aligned
+  by `σ` there, without running anything (the template's alignment knows a
+  macro by its name, before its walk knows what is in scope).
+  Tests: `macros/defn-defines-macro-said*.fx`, `defn-syntax-import.fx`,
+  `procedural/contract-defn-macro.fx`.
+
+## Decided: a template's heads read by their scope, to a fixed point (2026-11-15)
+
+A template that uses a macro whose uses define a macro, `(defn (ℓ (syntax
+σ)))`, and then that macro, `(begin (def-adder name 5) (define y (name
+10)))`, must read `(name 10)` as a use of it, by `σ`, before anything runs:
+else its binding structure is misread (a part the defined macro binds read
+as a reference). Whether a head is a macro is then a question of scope, not
+of the global table of macros; and our alignment reads a form's shape before
+the walk finds scopes. Not a fault of the signatures: `σ` in what a use
+makes is what lets it be answered ahead at all (an untyped expander answers
+it only by expanding, Racket's by expanding a body's definitions first).
+
+Decided with the user: no rule against shadowing (Herman's binding
+structure already says what `(lambda (name) (name 3))` means, `name` the
+parameter); scope tracked during alignment, to a fixed point:
+
+1. **Pending heads.** Where the template uses a macro whose signature has
+   a `(syntax σ)` entry, a list with a name at its head that is no form's
+   or macro's is pending: aligned as an application where an expression
+   is, left unread where a definition is.
+2. **Each round,** after the walk: each pending head read by its innermost
+   binder in scope, a macro if that binder is what a `(syntax σ)` entry
+   binds (a pattern variable or a template's binder at that part of a
+   nested use), so aligned by `σ`; else an application (or, where a
+   definition is, refused as no definition). New macro readings: aligned
+   again, and walked again.
+3. **No flips.** A head read as a macro is read so in every later round,
+   or the template is refused: its scopes have no one reading, said with
+   the head and the readings. One read as an application may become a
+   macro later, as the macros found give scope (a use of a macro a use
+   defines, whose own definition a use not yet read makes: found in the
+   round after). So each round adds a macro reading or is the last: the
+   loop ends, in at most as many rounds as heads; its last walk's scopes
+   are what every head was read by; and each round reads every pending
+   head from one walk, so no order of heads matters. Starting from every
+   head an application, it finds the least reading, not necessarily the
+   only one.
+4. A head read as a macro the template's binder names is renamed with it;
+   its use is checked, so trusted when expanded, as the defined macro is
+   held to `σ` (`syntax_held`).
+
+*Built*, both front ends (2026-11-15): `Macros::clause`'s loop over
+`Aligner::heads` and `pending` (`heads_read`; FX-26's `aligned-heads`,
+`heads-read` in macros-scopes.fx, `pending-form` in macros-align.fx,
+`heads-done` in macros-exports.fx). Each `(syntax σ)`'s signature is read
+where the signature it is in is (`syntax_sigs`; FX-26's `syntax-read`), and
+two are the same if they write the same (`bind_same`, `delta=?`). A
+`define-syntax` in a defined macro's template keeps its signature a datum.
+Tests: `macros/defn-heads-*.fx`: a use then the macro it defines, one that
+makes definitions, a `lambda` binding the name again (its parameter), three
+levels found in two rounds, and a flip refused. The earlier "not yet" above
+(a template that uses such a macro and then the one it defines) is this.
+
+## Decided: a signature always says what its uses make (2026-11-15)
+
+The user's reading: the signatures looked odd because they left their
+result implicit, every use once making an expression; now a use makes an
+expression, a description, definitions, or a macro's definition (the last
+where binding information has to be in the result). So, decided with the
+user:
+
+1. **Always written:** `(-> σ made)`, `made` one of `expr`, `defn`, `(defn
+   (ℓ δ) …)` or `desc`; a bare `σ` refused, "a signature is `(-> σ made)`,
+   what its uses make written". Inferred signatures are shown so. *Built*,
+   both front ends; every test's and example's signature rewritten (a
+   script over the `define-syntax` forms, the `(syntax σ)` entries' too).
+2. **`desc`, not `type`,** for what makes a description: it covers types,
+   effects, regions and the rest. *Built.* So is a signature's part that
+   is a description, `desc`, not `type` (the user's: kinds are checked
+   after expansion, as types are), the kernel's signatures too; `type`
+   refused there, saying so.
+3. **No FX types on what definitions define:** `(ℓ var)` says a value is
+   defined, not its type (the user: too many cases want it inferred).
+4. **Macros as operands, not yet; nothing to rule them out.** A truly
+   higher-order signature would let an operand be a macro, `(syntax σ)` on
+   the left of the arrow. What is built leaves room: `(syntax σ)` is a δ,
+   refused in an import "not yet" rather than by its grammar; a template
+   reads a head by its binder's scope (the fixed point above), which is
+   what a use of a macro given as an operand would need; and a signature's
+   result is written apart from its operands, so a macro's own signature
+   can appear on either side.
+5. **`macro`, not `->`** (the user's, 2026-11-15): a macro's signature is
+   `(macro σ made)`. A contract maps source syntax to source syntax, before
+   any type is: not a procedure's type (`->`, `subr`), a higher kind (`=>`)
+   or a quantifier (`poly`), and a signature may hold procedure types (a
+   typed hole's `#:type`), so one arrow for both read ambiguously. A
+   macro's binder's kind is its signature itself, `(ℓ (macro σ made))`, as
+   `(ℓ var)` is a value's; were macros operands one day, `(macro σ made)`
+   on the left of a signature would say a part is one, no new word.
+   `(-> …)` refused, "`->` is a procedure's type"; `(syntax …)` entries
+   refused, saying how they are written now. *Built*, both front ends;
+   every signature rewritten by script. (This section's notation above is
+   as it was written then.)
+
+## Decided: signatures in shapes and facts, notation C revived (2026-11-15)
+
+The user's: Herman's addresses (`A`, `AA`, `ADA`) will not survive code
+review; a signature names the parts it speaks of, as Rust's `x @ pat`
+does, and says their scopes of those names. Notation C of "Three notations,
+side by side" (above, 2026-11-08: shapes and facts, after Pombrio,
+Krishnamurthi and Wand), brought up to date, decided with the user. Whether
+`do` (TODO §223) is a gap that matters is found by building it, not by
+waiting for a better notation.
+
+```text
+signature ::= (macro SHAPE MADE FACT …)          C
+            | (macro/addressed σ MADE)           Herman's, by paths
+            | (poly ((t kind) …) signature)
+SHAPE     ::= (letrec-shape ((name NODE-OR-UNION) …) TOP) | TOP
+TOP       ::= (_ PART …)                         as a `syntax-rules` pattern
+NODE      ::= (node-name TREE FACT …)
+UNION     ::= (union NODE …)
+TREE      ::= the shape of a part: PART, or a list of them
+PART      ::= name @ σ | σ                       labelled, or not
+            | … name @ . σ                       a list's tail, labelled
+σ         ::= expr | bvar | id | data | desc | label | lambda | dvar | kind
+            | () | (PART …) | (PART … . σ) | (PART ...) …
+            | (many σ) | (literal n) | (trailmark n) | typed holes
+            | a `letrec-shape` name
+FACT      ::= (bind L in L)                      L's insides see what the
+                                                 other provides (down)
+            | (export L …)                       the node provides each's,
+                                                 one level (`let`'s)
+            | (export* L …)                      nested, each inside those
+                                                 before (`let*`'s)
+L         ::= label | (label ...)                every repetition's, one level
+MADE      ::= expr | desc | defn
+            | (defn D …)                         what a use defines
+D         ::= label | (label (macro …))          a value's binder; a macro's,
+                                                 of that signature
+            | (label ...)                        every repetition's (2026-11-16)
+```
+
+- **Labels without parentheses** (the user's): in a list, `name @ σ` is one
+  part, the `@` marking the triple. A list's tail labelled is `name @ . σ`,
+  the label before the dot (the user's choice over parenthesizing it): the
+  reader takes one datum after a dot, and `(… rest @ . clauses)` reads
+  today. A lone `@` is no region's name (those are `@r`, one token), so it
+  is free in a shape.
+- **Facts after the shape**, about the labels of their node's region
+  alone (a node, a `union`'s member, a `mu`'s body, an ellipsis' element);
+  a label is its node's, not a pattern variable, so clauses name their
+  variables as they please. `export` and `export*` are what told §272's
+  one rib from its ribcage, in words.
+- **What a use defines** is said in what it makes, `(defn D …)`, its
+  labels; the top node has no `export` of its own.
+- **Elaborated, the checker unchanged:** each label its part's address from
+  its region's root; `bind` an import on the part, `export` a rib's
+  export, `export*` a ribcage's; δ from the part (a `bvar` `var`, a
+  `dvar` `dvar`, a part of a named shape `rib` or its ribcage `(at ℓ)`),
+  a `union`'s members' exports of one kind, an empty one where a member
+  says none.
+- **Herman's form stays writable,** less conveniently: `(macro/addressed
+  σ MADE)`, each address a path from the root, first step first, `(path
+  #:d #:a #:a)` for what was `AAD` (read right to left, as `cadr` is). The
+  kernel's own signatures keep the letters (no program writes them).
+- **Printed** in C, an inferred signature's labels the first clause's
+  pattern variables where it has them, else `p1`, `p2`, …; written back,
+  the same signature (a property to test).
+- **Built** (2026-11-15), both front ends: C elaborated syntax to syntax
+  (`macros/contract.rs`; FX-26's `macros-facts.fx`, between
+  `macros-exports.fx` and `macros-files.fx`), then read as Herman's form;
+  `macro/addressed` with paths, its letters refused (the kernel's own keep
+  them); `macro` C alone, Herman's under it refused, saying both. Every
+  test's signature moved to C by a script (a part a scope or `defn` names
+  labelled by the first clause's pattern variable there), the recursive
+  ones and a `oneof` with a binding member by hand; Herman's kept where
+  the test is of it (`sig-addressed.fx`, `sig-letters.fx`, the `export`
+  synonym, `desc-delta-mismatch.fx`, `defn-syntax-import.fx`). A macro's
+  binder keeps its signature as written, so a message says it so. Each
+  repeated element's own scope, as `ellipsis-own-scope.fx` needs, was a
+  named node, `(letrec-shape ((pair (each (v @ bvar e @ expr) (bind v in
+  e)))) (_ pair ...))`; now a fact under `...` (below). Inferred
+  signatures are printed in C (2026-11-16, below). *Not yet*: `do` (TODO
+  §223, §289); a repeated part in a repeated part.
+
+## Inferred signatures shown in shapes and facts (2026-11-16)
+
+A signature inferred, Herman's form, is shown in C (`macros/shown.rs`,
+`macros-shown.fx`): each import a `bind` on the part it is on, a named
+node's export an `export` or `export*`, a repeated element's import `(bind
+v in e) ...`, an element's export what a fact's `(v ...)` names, each `mu`
+a `letrec-shape`'s shape. A part is labelled only if a fact or what a use
+defines names it, by the first clause's pattern variable at its place if
+it is free, else `p1`, `p2`, …. What is shown is elaborated back and
+compared with the signature inferred, list tails flattened; if they differ,
+it is shown in Herman's form, so a signature shown in C always means the
+one inferred. Of the test programs' macros, 216 of 223 inferred are shown
+in C (208 of 215 before `(defn (c ...))`, below). The 7 not: an import of
+two rings, `(cage (rho …) (rho …))`, which a `bind`, one level, does not
+say; an export at the top with `defn`, the old synonym's; an import on the
+operands' root, which only a labelled tail could name, `(_ all @ . σ)`; a
+labelled tail that is a list, which the reader reads as the list's parts,
+`(x @ . (a b))` as `(x @ a b)`.
+
+What a use defines, every repetition's, `(defn name (c ...))` (2026-11-16,
+the user's go-ahead): as a fact's `(c ...)`, the list's rib, each element
+exporting its `c`, `define-data`'s constructors, which Herman's form said,
+`(defn ((path #:a) dvar) ((path #:d) rib))`, and C could not; a template
+using `define-data` now sees the constructors its use defines
+(`defn-every.fx`). Elaborated first, its elements' exports before the
+facts'. Refused: `(x ...)` of a label not repeated, a repeated label named
+bare, `((m (macro …)) ...)` (not yet).
+
+Found doing it, both front ends: a list by ellipsis whose elements export
+was checked wrongly where a template writes its elements out, `(my-let ((a
+1) (b 2)) …)`, refused "the signature says a value's binder is here": the
+list's type, `(mu l (union () (export (elem . l) (rho (A rib) (D rib)))))`,
+kept each element's export said from the element, right where the element
+is given by ellipsis (its own region) and wrong where it is written out,
+inside the pair's region. Now the pair exports the element's entries said
+from the pair's root, `(A …)`, then the rest's (`seq_members`, FX-26's
+`seq-body`), as an address is from its region's root; `seq_of` gives the
+element's export back for ellipsis (`ellipsis-written-out.fx`).
+
+Found doing it: `(v ...)` named by two facts, as `letrec` needs, `(bind (f
+...) in bs) (bind (f ...) in body)`, made each element export `f` twice,
+and its signature was refused. Now an element exports each label once,
+however many facts name it (`facts-every-twice.fx`).
+
+## Decided: facts under an ellipsis, each repetition's (2026-11-15)
+
+The user's question: shapes now name parts in their middle (`x @ σ`), so
+why must a fact that speaks inside a repeated part name that part's shape
+(`ellipsis-own-scope.fx`'s `pair` node)? Because a fact outside a list by
+ellipsis names its labels only all together, `(x ...)`, every
+repetition's; `(bind v in e)` there would not say whether `e` is one
+repetition's or all of them, and is refused.
+
+Terms, by an example. In `(_ ((v @ bvar init @ expr step @ expr) ...) …)`
+the repeated part is `(v @ bvar init @ expr step @ expr)`; each repetition
+of it is an **element**, the sequence of them the **list**. In a use
+`(do ((i 0 (+ i 1)) (j 10 (- j 1))) …)` the list is `((i 0 (+ i 1)) (j 10
+(- j 1)))`, its first element `(i 0 (+ i 1))`. In Herman's system an
+element is a region of its own: an annotation's addresses inside it are
+from the element's root, so it names the element's parts alone.
+
+The user's answer to the question is R7RS's own: a fact followed by `...`
+holds of each repetition, as a template's part does, its labels repeated
+once named bare, each repetition's.
+
+```scheme
+(macro (_ (v @ bvar e @ expr) ...) expr
+  (bind v in e) ...)                ; each e sees its own v
+```
+
+Under `k` ellipses, a label repeated `k` times is named bare (each
+repetition's), one repeated fewer is the one around it, and `(x ...)` is
+every repetition's of what is repeated once more.
+
+Two steps, the first all notation:
+
+1. **A fact under `...` whose labels are all one element's.** It is
+   elaborated into the element: an import on the part it names, addressed
+   from the element's root, as Herman's form says it already (`((bvar
+   (import expr (rho ((path #:a) var)))) ...)`). The named node
+   `ellipsis-own-scope.fx` needed is no longer needed. *Built*
+   (2026-11-15), both front ends (`each_bound`, FX-26's `each-bound`): a
+   fact followed by `...` is each repetition's, a `bind` of one list's
+   element's labels, elaborated into the element before what it exports;
+   one that names what is outside its repetition refused, "not yet (TODO
+   §289)"; an `export` under `...` refused (a list exports every
+   repetition's, `(export (x ...))`); under two `...`, not yet. A plain
+   fact naming a repeated label bare says both ways. Tests:
+   `macros/ellipsis-own-scope.fx`, `ellipsis-every-scope.fx`,
+   `facts-each-*.fx`.
+2. **A fact under `...` that also names what is outside its element**:
+   every repetition's `(v ...)`, or a label of the list's region.
+   Scheme's `do` is the case: each `step` sees every `v`, no `init` does,
+
+   ```scheme
+   (macro (_ ((v @ bvar init @ expr step @ expr) ...) (test @ expr res @ expr ...)
+             body @ expr ...)
+          expr
+     (bind (v ...) in step) ...
+     (bind (v ...) in test) …)
+   ```
+
+   which Herman's form cannot say: an import inside an element is
+   addressed from the element's root, and what the whole list gives is
+   one region up; an import on the whole list puts `init` in scope too
+   (TODO §223). It needs an import addressed from an outer region's root,
+   carried down into the element (our aligner's imports already pair a
+   binding with the node its addresses are from: that node an outer
+   region's). Its scope is still the walk's, of written bindings. *Not
+   yet*: TODO §289.
+
+**A named shape's insides stay its own** (decided with the user): a fact
+outside a `letrec-shape`'s node reaches what it gives only through its
+`export` or `export*`, as a module's names are its interface, so a shape
+may be shared without its users depending on how it is built inside; and
+"every `x` in `s`" under recursion is one `x` an unfolding, at depths that
+nest, so saying them all is the choice of one level or nested
+(shadowing) that `export` against `export*` writes, which reaching inside
+would make unsaid.
+
+## Fresh names per form, and the expander's state between forms (2026-11-16)
+
+Kayak's port of the FX-26 expander caches each top-level form's
+expansion (its `INCR_IMPED.md`, entries 1 and 2), which program-wide
+numbering defeated: a form's fresh names were `%x:N`, `N` counting every
+name made since the program began, so editing an early form renamed the
+binders of every later one, and no two forms could be expanded apart.
+
+**Fresh names.** Each top-level form is begun (`Macros::form_begin`;
+FX-26's `form-begin!`, `macros-fresh.fx`) before anything of it is
+expanded or defined, a `hide` and each of its forms, a module file's own
+forms each: its names are `%x:K.N` (and `%h:…:K.N`, `%a:K.N`,
+`%template:m:K.N`, a renamed captor `%x~K.N`), `N` counted from 1 within
+the form. `K` is a hash of what was written, below 2³¹ − 1, of its
+symbols' and strings' characters (`string-hash`) and its shape, any other
+atom its kind alone, alike in both front ends (`syn_hash`, `syn-hash`);
+and, past the first form of that hash, how many came before it, `H-1`,
+`H-2`. So no two forms' keys are one, a hash's collision included, and so
+neither are their names, by construction; a form's names are of it and
+the macros it uses alone, unless an identical form (or a colliding one)
+comes before it. A module file's own forms are keyed apart, `mH`, with a
+count of hashes of their own, the program's put back after
+(`in_file_scope`; `fresh-scope-begin!`). A session keeps the hashes seen
+in its state after each form, where it kept the count (`by-state`).
+
+**What carries from one form to the next.** Audited in FX-26 (the Rust
+expander keeps the same in `Macros`):
+- *Carried, kept per state for a session*: the macros defined, the load
+  definitions, the globals, the trailmarks, the phase-1 forms and the
+  procedural transformers (`by-state`, the transformers added now: a
+  state read again had a later form's transformer of the same name), the
+  hashes seen; the shapes (`shapes-by-state`).
+- *Carried, only growing, keys never reused*: the `mu` table and the
+  `(macro …)` binders' signatures (by index, from stored signatures), the
+  trailmarks' numbers (identity alone), the expansions and their numbers,
+  the source keys, the trusted sources, the definition environments by
+  expansion, the aliases defined. Safe for a session read again; for a
+  cache, inputs: the expansion numbers and source keys are in a form's
+  output (its positions, the aliases' names `%~N:x`), so a cached
+  expansion is renumbered or replayed at the same counts (TODO §290).
+- *Scratch*, reset before it is read: the nodes, the inference tables,
+  the transcription's own, the shaper's arrays, the limits.
+
+Found by the audit, and fixed: what a form keeps within itself, as at any
+form's start, whatever a failure before left (`form-begun!`, and
+`Macros::form_begin` alike): the macros an expansion defined, which a
+module file's own expansion left to the loading form, refused in a
+session where an earlier entry defined a global of that name ("`clamp` is
+defined already": `repl_macros.rs`, `a_files_own_made_macro_is_not_the_loaders`);
+and the flags of one walk, one template's check and one fact's shape
+(`program-walk`, `heads-on`, `checking`, `open`), which a failure caught
+in a module file, or ending a session's entry, could leave set.

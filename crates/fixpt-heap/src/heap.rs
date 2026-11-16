@@ -331,6 +331,11 @@ pub(crate) fn gen_of(i: usize) -> u8 {
 // A suffix ref holds its owner's word index in 34 bits (`value.rs`): a
 // larger reservation would corrupt them, so it fails to build instead.
 const _: () = assert!(MEM_WORDS < 1 << crate::value::SUFFIX_OWNER_BITS);
+/// The cards the write barrier may make dirty between two collections, for
+/// a nursery of `words` (`Heap::card_budget`): half its words, in cards.
+const fn card_budget_of(words: usize) -> i64 {
+    ((words / 2) >> young::CARD_SHIFT) as i64
+}
 /// How many words the nursery takes before a safepoint collects it: 8 MB.
 /// Measured on the front end's self-compile (`docs/performance.md`); from
 /// 1M words up the times were about the same.
@@ -411,6 +416,22 @@ pub struct Heap {
     /// transformer while its half-built program holds constants. Growing
     /// never moves anything, so those `Value`s stay valid.
     inhibited: u32,
+    /// While positive, a collection is of the nursery alone, which moves
+    /// nothing older; a major one due waits, and asked for is a minor one
+    /// (in a heap with no nursery, none at all, the heap grows). For the
+    /// Rust front end's syntax, which is tenured ([`tenure_enter`]) and
+    /// held raw while it is lent, across a procedural macro's transformer
+    /// (`fixpt_fx26::heap_syn`; `TODO.md` §278).
+    ///
+    /// [`tenure_enter`]: Heap::tenure_enter
+    young_only: u32,
+    /// While positive, what is allocated is in the old space, not the
+    /// nursery, its cards marked as a spill's are ([`young_only_enter`]).
+    ///
+    /// [`young_only_enter`]: Heap::young_only_enter
+    tenuring: u32,
+    /// Words allocated in the old space while tenuring.
+    pub words_tenured: u64,
     /// Global variable slots, indexed by a symbol's global-slot field: a
     /// table of chunks (`tables`, `TODO.md` §264).
     globals: tables::Table,
@@ -458,6 +479,9 @@ pub struct Heap {
     /// before the last collection, and `top` after it, to count allocation.
     pub gc_nanos: u64,
     pub words_allocated: u64,
+    /// Words allocated in the old space because the nursery was full
+    /// between two safepoints (`Heap::bump_old`).
+    pub words_spilled: u64,
     top_after_gc: usize,
     /// For the major collections' budget (`major_due`): `top` after the
     /// last; the most found live by one, across its spaces; and the code a
@@ -474,6 +498,17 @@ pub struct Heap {
     generational: bool,
     nursery_top: usize,
     nursery_words: usize,
+    /// The cards the write barrier may yet make dirty before a minor
+    /// collection is due (`TODO.md` §276): half a nursery's words of cards
+    /// after each collection, one less for each card a store of a young
+    /// value into an older area finds clean (`Heap::barrier_card`), so that
+    /// a minor collection's scan of the remembered set costs at most about
+    /// half its nursery's copy. Machine code counts by the same rule.
+    card_budget: i64,
+    /// Where the nursery ends, its words' most (`NATIVE_STACK_BASE`; less
+    /// in a test): past it an allocation goes to the old space
+    /// (`Heap::bump_old`).
+    nursery_end: usize,
     /// One byte per card of 64 words of `mem`: 1 where a store may have put
     /// a young reference since the last collection (the remembered set).
     /// Native code marks it at every store, whatever it stores.
@@ -569,7 +604,11 @@ impl Heap {
         if fixed && !at_fixed {
             FIXED_TAKEN.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        let mut mem = mem.or_else(|| fixpt_memmgmt::Words::new(MEM_WORDS)).expect("address space for the heap");
+        // Elsewhere at a multiple of a chunk of the generation table, as
+        // `FIXED_BASE` is: machine code finds a word's generation by its
+        // address (`gen_table_address`), which is its index's only so.
+        let mut mem = mem.or_else(|| fixpt_memmgmt::Words::new_aligned(MEM_WORDS, 8 << GEN_SHIFT)).expect("address space for the heap");
+        assert!((mem.words().as_ptr() as usize).is_multiple_of(8 << GEN_SHIFT), "the heap at a multiple of a generation chunk");
         // Each page of the semispaces is written as a collection first
         // copies there: in 4 KiB pages, a tenth of the front end's loading
         // was the system's faults (`docs/performance.md`).
@@ -599,6 +638,9 @@ impl Heap {
                 s
             },
             inhibited: 0,
+            young_only: 0,
+            tenuring: 0,
+            words_tenured: 0,
             globals: tables::Table::default(),
             symbols: tables::Table::default(),
             tables: tables::Area::default(),
@@ -616,6 +658,7 @@ impl Heap {
             words_copied: 0,
             gc_nanos: 0,
             words_allocated: 0,
+            words_spilled: 0,
             top_after_gc: 0,
             top_after_major: 0,
             peak_live: 0,
@@ -624,6 +667,8 @@ impl Heap {
             generational: nursery_words > 0,
             nursery_top: NURSERY_BASE,
             nursery_words: nursery_words.max(1024),
+            nursery_end: NATIVE_STACK_BASE,
+            card_budget: card_budget_of(nursery_words.max(1024)),
             cards: fixpt_memmgmt::Words::new(young::CARDS / 8).expect("address space for the card table"),
             old_cards: fixpt_memmgmt::Words::new(young::OLDER_CARDS / 8).expect("address space for the second card table"),
             static_code_slots: Vec::new(),
@@ -709,27 +754,73 @@ impl Heap {
     pub fn slot(&self, rel: usize) -> Value {
         Value(self.word(rel))
     }
-    /// A value stored into word `rel` of an object: the write barrier
-    /// marks its card when it puts into an area what is in an area
-    /// collected more often (`older_to_younger`).
-    #[inline]
+    /// A value stored into word `rel` of an object, with the write barrier
+    /// (`TODO.md` §276) in its two parts, as every machine splits it: the
+    /// test made in line ([`barrier_needs_heap`](Heap::barrier_needs_heap),
+    /// which machine code makes as its own, `fixpt_native::x86_64::stored`),
+    /// and, where it says so, the rest, out of line
+    /// ([`barrier_slow`](Heap::barrier_slow), where machine code calls in).
+    #[inline(always)]
     pub fn set_slot(&mut self, rel: usize, v: Value) {
         self.set_word(rel, v.raw());
-        // An older place made to refer to something younger: by their
-        // generations, one byte each (`GEN`). The place's first: one in the
-        // nursery, as most are, is older than nothing, so one byte says so.
-        let to = gen_of(rel);
-        if to & GEN_MASK != GEN_YOUNG && v.is_ref() {
-            let from = gen_of(self.ref_ix(v));
-            if to & GEN_MASK > from & GEN_MASK {
-                self.older_to_younger(rel, to, from, v);
-            }
+        if self.barrier_needs_heap(rel, v) {
+            self.barrier_slow(rel, v);
         }
     }
 
-    /// [`set_slot`](Heap::set_slot) of `v`, of generation `from`, at word
-    /// `rel`, of the older generation `to`: what the barrier does then.
-    #[inline]
+    /// The write barrier's test, made in line, the same on every machine:
+    /// whether a store of `v` at word `rel` needs more than the store. Not
+    /// where the place is young (most are: what was just made); nor where
+    /// `v` is no reference, or a pair's or a bloblet's no younger than the
+    /// place, each generation a byte of the table (`GEN`), its low seven
+    /// bits; nor where `v` is young and the place's card is dirty already.
+    /// A suffix ref's generation is its owner's, which the heap finds, so it
+    /// always needs the rest. (A place in the static area's immutable half,
+    /// whose card nothing marks, reaches the rest whenever it would matter.)
+    #[inline(always)]
+    fn barrier_needs_heap(&self, rel: usize, v: Value) -> bool {
+        let to = gen_of(rel) & GEN_MASK;
+        if to == GEN_YOUNG || !v.is_ref() {
+            return false;
+        }
+        if v.is_suffix_ref() {
+            return true;
+        }
+        let from = gen_of(self.ix(v)) & GEN_MASK;
+        to > from && (from != GEN_YOUNG || !self.card_dirty(rel))
+    }
+
+    /// The write barrier's rest, out of line, where every machine's test
+    /// sends a store (machine code by `barrier_store`, which stores `v`
+    /// first): by the place's generation and the value's, a card marked and
+    /// the budget taken from (`barrier_card`), the second table's card, the
+    /// static code slots, or an immutable place checked (`older_to_younger`).
+    /// Its precondition, that the test said so: in a build with debug
+    /// assertions, checked, so that a machine whose test is not the heap's
+    /// is caught at its first store.
+    #[inline(never)]
+    fn barrier_slow(&mut self, rel: usize, v: Value) {
+        debug_assert!(self.barrier_needs_heap(rel, v), "the barrier's rest reached where its test says nothing is needed: word {rel}, {v:?}");
+        let (to, from) = (gen_of(rel), gen_of(self.ref_ix(v)));
+        if to & GEN_MASK > from & GEN_MASK {
+            self.older_to_younger(rel, to, from, v);
+        }
+    }
+
+    /// For machine code whose write barrier's test sent a store to the heap
+    /// (`TODO.md` §276; `fixpt_native`'s `barrier_store`): `v` stored at the
+    /// word at address `at`, in bytes, and the barrier's rest. Its
+    /// precondition, [`barrier_slow`](Heap::barrier_slow)'s: the machine's
+    /// test, the heap's, said so.
+    pub fn store_at_address(&mut self, at: u64, v: Value) {
+        let rel = (at / 8) as usize - self.base;
+        self.set_word(rel, v.raw());
+        self.barrier_slow(rel, v);
+    }
+
+    /// The barrier's rest of `v`, of generation `from`, at word `rel`, of
+    /// the older generation `to`: what it does by them.
+    #[inline(always)]
     fn older_to_younger(&mut self, rel: usize, to: u8, from: u8, v: Value) {
         // What is immutable and static refers only to what never moves and
         // is never freed: the static area, and code an image brought.
@@ -747,7 +838,7 @@ impl Heap {
         // 5). (No mark for a young object in a heap with no nursery: none
         // is there.)
         match from & GEN_MASK {
-            GEN_YOUNG if self.generational => self.mark_card(rel),
+            GEN_YOUNG if self.generational => self.barrier_card(rel),
             GEN_YOUNG => {}
             GEN_CODE => self.remember_static_code(rel),
             _ => self.mark_old_card(rel),
@@ -812,8 +903,14 @@ impl Heap {
             return at;
         }
         if self.generational {
+            if self.tenuring > 0 {
+                self.words_tenured += n as u64;
+                return self.bump_old_words(n);
+            }
             let at = self.nursery_top;
-            assert!(at + n <= NATIVE_STACK_BASE, "the nursery is full: {n} words more");
+            if at + n > self.nursery_end {
+                return self.bump_old(n);
+            }
             self.nursery_top += n;
             return at;
         }
@@ -2401,6 +2498,47 @@ impl Heap {
         self.inhibited -= 1;
     }
 
+    /// Collections of the nursery alone until the matching
+    /// [`young_only_exit`](Heap::young_only_exit) (`young_only`).
+    pub fn young_only_enter(&mut self) {
+        self.young_only += 1;
+    }
+
+    pub fn young_only_exit(&mut self) {
+        self.young_only -= 1;
+    }
+
+    /// Whether collections are of the nursery alone now.
+    pub fn is_young_only(&self) -> bool {
+        self.young_only > 0
+    }
+
+    /// Allocation in the old space until the matching
+    /// [`tenure_exit`](Heap::tenure_exit) (`tenuring`).
+    #[inline(always)]
+    pub fn tenure_enter(&mut self) {
+        self.tenuring += 1;
+    }
+
+    #[inline(always)]
+    pub fn tenure_exit(&mut self) {
+        self.tenuring -= 1;
+    }
+
+    /// Major collections made (a minor one moves nothing older than the
+    /// nursery).
+    #[inline(always)]
+    pub fn majors(&self) -> u64 {
+        self.gc_count
+    }
+
+    /// Whether reference `v` is to the nursery, which a minor collection
+    /// moves.
+    #[inline(always)]
+    pub fn is_young_ref(&self, v: Value) -> bool {
+        v.is_ref() && v.index() >= self.base && young::is_young(self.ix(v))
+    }
+
     /// Whether collection is held off ([`inhibit_collection`](Heap::inhibit_collection)).
     pub fn collection_inhibited(&self) -> bool {
         self.inhibited > 0
@@ -2458,17 +2596,20 @@ impl Heap {
     /// machine whose roots cost something to gather, which it gathers only
     /// then.
     pub fn collection_due(&mut self) -> bool {
-        if self.inhibited > 0 {
+        if self.inhibited > 0 || (self.young_only > 0 && !self.generational) {
             return false;
         }
-        let full = self.major_due();
+        let full = self.major_due() && self.young_only == 0;
         self.safepoints += 1;
         // The stress policy's (`gc_every`): each period, of safepoints.
         let every = |n: u64| n > 0 && self.safepoints.is_multiple_of(n);
         let (forced, forced_major, forced_code) = (every(self.gc_every), every(self.gc_major_every), every(self.gc_code_every));
-        let nursery_full = self.generational && self.nursery_top - NURSERY_BASE >= self.nursery_words;
+        let nursery_full = self.generational && (self.nursery_top - NURSERY_BASE >= self.nursery_words || self.card_budget <= 0);
         self.due_code = self.code_due() || forced_code;
         self.due_major = full || self.due_code || forced_major || (forced && !self.generational);
+        if self.young_only > 0 {
+            (self.due_code, self.due_major) = (false, false);
+        }
         self.due_major || forced || nursery_full
     }
 
@@ -2654,6 +2795,13 @@ impl Heap {
     /// `code`, a mark and sweep of the code area. Compacts, which is also
     /// what makes a dumped image contiguous and relocation-free.
     fn collect_major(&mut self, extra_roots: &mut [&mut [Value]], code: bool) {
+        // Nothing older than the nursery moves now (`young_only`).
+        if self.young_only > 0 {
+            if self.generational {
+                self.collect_minor(extra_roots);
+            }
+            return;
+        }
         self.assert_not_in_leaf("a major collection");
         let started = std::time::Instant::now();
         // The mutator's phase paused (`TODO.md` §252).
@@ -2693,6 +2841,8 @@ impl Heap {
             trace_code: code,
             crossing: &mut self.crossing,
             last_card: usize::MAX,
+            cards_scanned: 0,
+            barrier_cards: 0,
         };
 
         // `scan` and `c.free` are relative to `to`.
@@ -2881,7 +3031,7 @@ impl Heap {
                 *w = WEAK_DEAD;
             }
         }
-        let Copier { free, new, marked, large_marks, code_marks, .. } = c;
+        let Copier { free, new, marked, large_marks, code_marks, cards_scanned, barrier_cards, .. } = c;
         if code {
             self.sweep_code(&code_marks);
             self.code_live = self.code.used();
@@ -2943,6 +3093,7 @@ impl Heap {
         phase.copied(free as u64);
         // The nursery emptied into the old space; no card of it dirty.
         self.nursery_top = NURSERY_BASE;
+        self.card_budget = card_budget_of(self.nursery_words);
         self.clear_cards(to, to + free);
         self.clear_cards(STATIC_BASE, self.immutable_top);
 
@@ -2957,17 +3108,20 @@ impl Heap {
         let nanos = started.elapsed().as_nanos() as u64;
         self.gc_nanos += nanos;
         self.max_major_nanos = self.max_major_nanos.max(nanos);
-        self.traced("major", self.gc_count, nanos, free, before);
+        self.traced("major", self.gc_count, nanos, free, before, (cards_scanned, barrier_cards));
     }
 
     /// For `FIXPT_GC_TRACE`: a line for the collection just made, of `kind`
     /// and number `n`, which took `nanos` and copied `copied` words, the
-    /// heap having `before` words in use as it started.
-    pub(crate) fn traced(&self, kind: &str, n: u64, nanos: u64, copied: usize, before: usize) {
+    /// heap having `before` words in use as it started, and scanned `cards`
+    /// dirty cards (of 64 words each), the first count every one, the
+    /// second those of the barrier's mark, which the card budget bounds.
+    pub(crate) fn traced(&self, kind: &str, n: u64, nanos: u64, copied: usize, before: usize, cards: (usize, usize)) {
+        let (cards, barrier) = cards;
         if self.trace {
             let m = |w: usize| w as f64 / 1e6;
             eprintln!(
-                "; gc {kind} {n}: {:.2} ms, {:.2} M words copied, {:.2} M in use before, {:.2} M after",
+                "; gc {kind} {n}: {:.2} ms, {:.2} M words copied, {:.2} M in use before, {:.2} M after, {cards} dirty cards, {barrier} the barrier's",
                 nanos as f64 / 1e6,
                 m(copied),
                 m(before),
@@ -2991,7 +3145,7 @@ impl Heap {
     /// Rust machine.) 0 while the stress policy is on (`gc_every`), or
     /// collection is inhibited: then every allocation calls in.
     pub fn inline_limit(&self) -> usize {
-        if self.stressed() || self.inhibited > 0 {
+        if self.stressed() || self.inhibited > 0 || (self.generational && self.card_budget <= 0) {
             0
         } else if self.generational {
             NURSERY_BASE + self.nursery_words
@@ -3706,6 +3860,12 @@ struct Copier<'r> {
     /// the card the last one started in.
     crossing: &'r mut fixpt_memmgmt::Words,
     last_card: usize,
+    /// The dirty cards scanned, of every table: the remembered set's size
+    /// this collection, for `FIXPT_GC_TRACE`.
+    cards_scanned: usize,
+    /// Of those, the first table's of the barrier's mark (`CARD_BARRIER`):
+    /// the card budget spent.
+    barrier_cards: usize,
 }
 
 impl Copier<'_> {
@@ -3943,9 +4103,12 @@ mod gen_tests {
             }
         }
         assert_eq!(areas.last().map(|&(s, n, _)| s + n), Some(MEM_WORDS));
-        // The biased address of the machines: for a heap at any base, the
-        // byte for an address is the one `gen_of` reads for its word.
-        let h = Heap::new();
+        // The biased address of the machines: for a heap at any base it is
+        // given (`FIXED_BASE`, or one `Words::new_aligned` makes), the byte
+        // for an address is the one `gen_of` reads for its word; for a
+        // second heap, not at `FIXED_BASE`, too.
+        let (h, second) = (Heap::new(), Heap::new());
+        assert_eq!(second.base % (1 << GEN_SHIFT), 0, "a second heap at a multiple of a chunk too");
         for &(start, len, _) in &areas {
             for i in [start, start + len / 2, start + len - 1] {
                 let address = (h.base + i) << 3;
@@ -3953,6 +4116,72 @@ mod gen_tests {
                 assert_eq!(at - GEN.as_ptr() as usize, i >> GEN_SHIFT, "word {i}");
             }
         }
+    }
+
+    /// An allocation where the nursery is full, between two safepoints, in
+    /// the old space (`TODO.md` §275): its cards marked, so that a young
+    /// reference it was made with is moved on by the next minor collection.
+    #[test]
+    fn a_full_nursery_allocates_in_the_old_space() {
+        let mut h = Heap::new();
+        if !h.is_generational() {
+            return;
+        }
+        let young = h.cons(Value::fixnum(7), Value::NULL);
+        h.nursery_end = h.nursery_top + 8;
+        let mut filler = Value::NULL;
+        for _ in 0..4 {
+            filler = h.cons(Value::fixnum(1), filler);
+        }
+        let old = h.cons(young, Value::NULL);
+        assert_ne!(gen_of(h.ref_ix(old)), GEN_YOUNG, "made in the old space");
+        assert!(young::card_marked(&h, h.ix(old)));
+        assert!(h.words_spilled > 0);
+        h.verify_remembered().expect("each young reference in the old space on a dirty card");
+        let mut roots = [old, filler];
+        h.collect_young(&mut [&mut roots]);
+        let (old, filler) = (roots[0], roots[1]);
+        assert_eq!(h.car(h.car(old)), Value::fixnum(7));
+        assert_eq!(h.car(filler), Value::fixnum(1));
+        h.nursery_end = NATIVE_STACK_BASE;
+        let again = h.cons(Value::NULL, Value::NULL);
+        assert_eq!(gen_of(h.ref_ix(again)), GEN_YOUNG, "the nursery, collected, used again");
+    }
+
+    /// The remembered set's budget (`TODO.md` §276): a store of a young
+    /// value onto a clean card of an older area takes one; onto a dirty
+    /// card, or of an old value, none; spent, a collection is due and
+    /// machine code calls in to allocate; a minor collection restores it.
+    #[test]
+    fn the_barrier_spends_the_card_budget_and_a_collection_restores_it() {
+        let mut h = Heap::new();
+        if !h.is_generational() {
+            return;
+        }
+        h.set_nursery(2048);
+        let budget = card_budget_of(2048);
+        assert_eq!(h.card_budget, budget);
+        let cards = budget as usize + 4;
+        let mut roots = [h.make_vector(cards << young::CARD_SHIFT, Value::NULL)];
+        h.collect_young(&mut [&mut roots]);
+        let old = roots[0];
+        assert_ne!(gen_of(h.ref_ix(old)), GEN_YOUNG);
+        // An old value, and a second store onto a dirty card: free.
+        h.obj_set(old, 0, old);
+        let young = h.cons(Value::NULL, Value::NULL);
+        h.obj_set(old, 0, young);
+        h.obj_set(old, 1, young);
+        assert_eq!(h.card_budget, budget - 1);
+        for c in 1..budget as usize {
+            let young = h.cons(Value::NULL, Value::NULL);
+            h.obj_set(old, c << young::CARD_SHIFT, young);
+        }
+        assert_eq!(h.card_budget, 0);
+        assert!(h.collection_due(), "the budget spent");
+        assert_eq!(h.inline_limit(), 0, "machine code calls in");
+        h.collect_young(&mut [&mut roots]);
+        assert_eq!(h.card_budget, budget);
+        assert!(!h.collection_due());
     }
 
     #[test]

@@ -56,7 +56,7 @@
 ;; `s-typed`, an `expr` or `bvar` with its type or effect written.
 (define-datatype sty
   (s-expr) (s-bvar) (s-id) (s-data) (s-type) (s-label) (s-nil)
-  (s-literal symbol) (s-pair sty sty) (s-import sty bind) (s-export sty bind)
+  (s-literal symbol) (s-pair sty sty) (s-import sty bind) (s-export sty bind) (s-mark symbol int)
   (s-mu int) (s-many sty) (s-union (listof sty acyclic)) (s-typed sty hole)
   ;; An expression that is a lambda, where a form wants one (`letrec`).
   (s-lambda)
@@ -68,7 +68,9 @@
   ;; A module's item, as a program's walk takes one (`scope-forms`): a
   ;; definition, a string (a comment), or an expression run as the module
   ;; is made.
-  (s-item))
+  (s-item)
+  ;; A macro's transformer a template writes (`macros.rs`'s `STy::Rules`).
+  (s-rules))
 (define-type stys (listof sty acyclic))
 
 ;; Each `mu`'s body, by its number: the program's, and every file's
@@ -93,6 +95,21 @@
         #u
         (begin (array-set! to i (array-ref from i)) (copy-stys from to (+ i 1))))))
 (define mu-set! (->* (int sty) unit) (lambda (i t) (array-set! (get mus) i t)))
+;; The trailmarks defined (`macros.rs`'s `Mark`), the last first: each name's
+;; number, 0 where a macro of the name hides one; else the standard ones,
+;; `else` 1 and `=>` 2, which a file sees too.
+(define-type marked (listof (tupleof symbol int) acyclic))
+(define marks (ref marked rs) (new nil))
+(define mark-count (ref int rs) (new 2))
+;; What is said of a name a macro takes for a trailmark that is none.
+(define no-trailmark (->* (string) string)
+  (lambda (n)
+    (string-append "`" n "` names no trailmark here: `(define-syntax " n " (trailmark))`")))
+(define mark-in (->* (symbol marked) int)
+  (lambda (n ms)
+    (cond ((null? ms) (cond ((symbol=? n 'else) 1) ((symbol=? n '=>) 2) (else 0)))
+          ((symbol=? n (extract (car ms) 1)) (extract (car ms) 2))
+          (else (mark-in n (cdr ms))))))
 
 ;;; ------------------------------------------------------------ names
 
@@ -132,21 +149,6 @@
 (define name-in? (->* (symbol names) bool)
   (lambda (n ns) (and (not (null? ns)) (or (symbol=? n (car ns)) (name-in? n (cdr ns))))))
 
-;; Strings, `xs` sorted onto `out`; and joined, `, ` between.
-(define-type strings (listof string acyclic))
-(define sorted-strings (->* (strings strings) strings)
-  (lambda (xs out) (if (null? xs) out (sorted-strings (cdr xs) (inserted (car xs) out)))))
-(define inserted (->* (string strings) strings)
-  (lambda (x ys)
-    (cond ((null? ys) (list x))
-          ((string<? x (car ys)) (cons x ys))
-          ((string=? x (car ys)) ys)
-          (else (cons (car ys) (inserted x (cdr ys)))))))
-(define joined (->* (strings) string)
-  (lambda (ss)
-    (if (null? (cdr ss)) (car ss) (string-append (car ss) ", " (joined (cdr ss))))))
-
-
 ;; Whether typed hole `h` (none or one) has its effect written `pure`.
 (define pure-hole? (->* ((listof hole acyclic)) bool)
   (lambda (h)
@@ -162,25 +164,6 @@
 ;; Whether `i` is one of `is`.
 (define int-in? (->* (int (listof int acyclic)) bool)
   (lambda (i is) (and (not (null? is)) (or (= i (car is)) (int-in? i (cdr is))))))
-
-;;; ------------------------------------------------------------ matching
-
-;; Of union `t`'s members, the one a name is of, in a list of one, if one
-;; is; none else, or if `t` is no union.
-(define name-fit-of (->* (sty) stys)
-  (lambda (t)
-    (tagcase t
-      (s-union (ms)
-        (let ((names (names-of ms))) (if (and (not (null? names)) (null? (cdr names))) names nil)))
-      (else y nil))))
-(define names-of (->* (stys) stys)
-  (lambda (ms)
-    (cond ((null? ms) nil)
-          ((name-kind? (kind-of (unfold (car ms)))) (cons (car ms) (names-of (cdr ms))))
-          (else (names-of (cdr ms))))))
-;; Whether kind `k` is a name's: `bvar`, `dvar`, `id`, `label`.
-(define name-kind? (->* (int) bool)
-  (lambda (k) (or (= k 1) (= k 12) (= k 2) (= k 5))))
 
 ;;; ------------------------------------------------------------ syntax
 
@@ -289,13 +272,21 @@
               (if (= (len args) 3)
                   (let ((body (read-sty fail (nth args 1) named scope))
                         (b (read-bind fail (nth args 2))))
-                    (if (string=? head "import") (s-import body b) (s-export body b)))
+                    (cond ((not (string=? head "import")) (s-export body b))
+                          ((tagcase b (bind-rib (es) (syntax-entry? es)) (else y #f))
+                           (begin (fail-at fail (string-append "a syntax type: a macro's "
+                                                               "binder, `(macro …)`, says what a "
+                                                               "use defines, in what its "
+                                                               "signature makes, `(defn D …)`")
+                                           s)
+                                  (s-import body b)))
+                          (else (s-import body b))))
                   (read-pair fail s parts named scope))))
            ((string=? head "mu") (read-mu fail s named scope))
-           ((string=? head "union")
+           ((or (string=? head "union") (string=? head "oneof"))
             (let ((ms (read-each fail (cdr (proper-items s)) named scope)))
               (begin (if (any-overlap? ms)
-                         (fail-at fail (string-append "a syntax type: a `union`'s members must be "
+                         (fail-at fail (string-append "a syntax type: a `oneof`'s members must be "
                                                       "told apart by their shapes in the source "
                                                       "(an `expr` may be anything)")
                                   s)
@@ -312,9 +303,30 @@
            ((and (string=? head "many") (= (len (proper-items s)) 2))
             (s-many (read-sty fail (nth (proper-items s) 1) named scope)))
            ((and (string=? head "literal") (= (len (proper-items s)) 2))
-            (if (syn-symbol? (nth (proper-items s) 1))
-                (s-literal (syn-symbol (nth (proper-items s) 1)))
-                (begin (fail-at fail "a syntax type: `(literal name)`" s) (s-nil))))
+            (let ((n (nth (proper-items s) 1)))
+              (cond ((not (syn-symbol? n))
+                     (begin (fail-at fail "a syntax type: `(literal name)`" s) (s-nil)))
+                    ;; The kernel's words, as its signatures write them, and
+                    ;; a reserved name; a name a macro matches, a trailmark.
+                    ((and (null? named) (not (reserved-syn? n)))
+                     (begin (fail-at fail (string-append "a syntax type: `(literal " (syn-name n)
+                                                         ")` is a kernel form's word; a name a "
+                                                         "macro's pattern matches is a "
+                                                         "trailmark's, `(trailmark " (syn-name n)
+                                                         ")`")
+                                     s)
+                            (s-nil)))
+                    (else (s-literal (syn-symbol n))))))
+           ((and (string=? head "trailmark") (= (len (proper-items s)) 2))
+            (let ((n (nth (proper-items s) 1)))
+              (cond ((not (syn-symbol? n))
+                     (begin (fail-at fail "a syntax type: `(trailmark name)`" s) (s-nil)))
+                    ((= (mark-in (syn-symbol n) (get marks)) 0)
+                     (begin (fail-at fail (string-append "a syntax type: "
+                                                         (no-trailmark (syn-name n)))
+                                     s)
+                            (s-nil)))
+                    (else (s-mark (syn-symbol n) (mark-in (syn-symbol n) (get marks)))))))
            (else (read-pair fail s parts named scope))))))))
 ;; The items of a list type ending in `σ ...`: the last `σ` repeated
 ;; (`macros.rs`'s `seq`), after the ones before it, each once.
@@ -333,16 +345,26 @@
                    (s-bvar () (s-export elem0 (bind-rib (list (tuple (the addr nil) 1)))))
                    (s-dvar () (s-export elem0 (bind-rib (list (tuple (the addr nil) 4)))))
                    (else y elem0)))
-           (id (mu-new)) (pair (s-pair elem (s-mu id))))
-      (begin
-        (mu-set! id (s-union (tagcase elem
-                               (s-export (b x)
-                                 (list (s-export (s-nil) (bind-rib nil))
-                                       (s-export pair (bind-rib (list (tuple (the addr (list #t)) 2)
-                                                                      (tuple (the addr (list #f))
-                                                                             2))))))
-                               (else y (list (s-nil) pair)))))
-        (s-mu id)))))
+           (id (mu-new)))
+      (begin (mu-set! id (s-union (seq-body elem id))) (s-mu id)))))
+;; List `mu` `id`'s members: `()`, and the pair of `elem` and the list; an element exporting a
+;; rib, the pair its entries from the pair's root, `(A …)`, then the rest's, `(D rib)`: an
+;; element written out is in the pair's region (`macros.rs`'s `seq_members`).
+(define seq-body (->* (sty int) stys)
+  (lambda (elem id)
+    (let ((none (s-export (s-nil) (bind-rib nil))) (d (tuple (the addr (list #f)) 2)))
+      (tagcase elem
+        (s-export (e bd)
+          (tagcase bd
+            (bind-rib (es) (list none (s-export (s-pair e (s-mu id)) (bind-rib (cars-at es d)))))
+            (else y (list none (s-export (s-pair elem (s-mu id))
+                                         (bind-rib (list (tuple (the addr (list #t)) 2) d)))))))
+        (else y (list (s-nil) (s-pair elem (s-mu id))))))))
+(define cars-at (->* (entries (tupleof addr int)) entries)
+  (lambda (es d)
+    (if (null? es) (list d)
+        (cons (tuple (the addr (cons #t (extract (car es) 1))) (extract (car es) 2))
+              (cars-at (cdr es) d)))))
 ;; The type of an element of list type `t`, in a list of one, if a template
 ;; or pattern may give its elements by ellipsis: a `mu` of `()` and of pairs
 ;; of an element and itself, which binds no more than what each element
@@ -534,14 +556,22 @@
                   (case n
                     ((expr) (s-expr)) ((bvar) (s-bvar)) ((id) (s-id)) ((data) (s-data))
                     ((lambda) (s-lambda))
-                    ((type) (s-type)) ((label) (s-label)) ((dvar) (s-dvar)) ((kind) (s-kind))
+                    ;; A description, kinded after expansion as an
+                    ;; expression is typed.
+                    ((desc) (s-type)) ((label) (s-label)) ((dvar) (s-dvar)) ((kind) (s-kind))
                     ((item) (s-item))
+                    ((type)
+                     (begin (fail-at fail (string-append "a syntax type: a part that is a "
+                                                         "description is written `desc`, not "
+                                                         "`type`")
+                                     s)
+                            (s-nil)))
                     (else
                      (begin
                        (fail-at fail (string-append "a syntax type: `" (symbol->string n) "` is "
-                                                    "none (`expr`, `bvar`, `id`, `data`, `type`, "
-                                                    "`label`, `lambda`, `dvar`, `kind`, or a "
-                                                    "`mu`'s variable)")
+                                                    "none (`expr`, `bvar`, `id`, `data`, `desc`, "
+                                                    "`label`, `lambda`, `dvar`, `kind`, `item`, "
+                                                    "or a `mu`'s variable)")
                                 s)
                        (s-nil))))
                   (car t))))))))
@@ -640,13 +670,36 @@
               (cons (tuple (read-addr fail (car parts)) (read-delta fail (nth parts 1)))
                     (read-rib fail (cdr es)))
               (begin (fail-at fail bind-usage (car es)) (the entries nil)))))))
+;; δ, by number: 0 `none`, 1 `var`, 2 `rib`, 3 `env`, 4 `dvar`, 5 `place`;
+;; 100 + k a macro's binder, its signature `(macro σ made)` (`Delta::Syntax`)
+;; the `k`th of `syntax-sigs`, as written.
 (define read-delta (->* (fails syn) int)
   (lambda (fail d)
-    (let ((n (if (syn-symbol? d) (syn-name d) "")))
+    (let ((n (if (syn-symbol? d) (syn-name d) "")) (ds (proper-items d)))
       (cond ((string=? n "none") 0) ((string=? n "var") 1) ((string=? n "rib") 2)
             ((string=? n "env") 3) ((string=? n "dvar") 4) ((string=? n "place") 5)
-            (else (begin (fail-at fail "δ is `none`, `var`, `dvar`, `place`, `rib` or `env`" d)
+            ;; A macro's binder: its kind the macro's signature.
+            ((and (>= (len ds) 3) (syn-symbol? (car ds))
+                  (or (string=? (syn-name (car ds)) "macro/addressed")
+                      (string=? (syn-name (car ds)) "macro")))
+             (let ((k (len (get syntax-sigs))))
+               (begin (set syntax-sigs (append (get syntax-sigs) (list d))) (+ 100 k))))
+            ((and (pair? ds) (syn-symbol? (car ds)) (string=? (syn-name (car ds)) "syntax"))
+             (begin (fail-at fail (string-append "a macro's binder is written with its signature, "
+                                                 "`(macro …)`, not `(syntax …)`")
+                             d)
+                    0))
+            (else (begin (fail-at fail (string-append "δ is `none`, `var`, `dvar`, `place`, "
+                                                      "`rib`, `env` or a macro's signature, "
+                                                      "`(macro σ made)`")
+                                  d)
                          0))))))
+(define syntax-sigs (ref syns-a rs) (new nil))
+;; The signature a macro's binder's δ `d` says, as written.
+(define syntax-sig-of (->* (int) syn) (lambda (d) (nth (get syntax-sigs) (- d 100))))
+;; Whether one of entries `es` is a macro's binder's.
+(define syntax-entry? (->* (entries) bool)
+  (lambda (es) (and (not (null? es)) (or (>= (extract (car es) 2) 100) (syntax-entry? (cdr es))))))
 ;; An address, `A`s and `D`s read right to left, or `()`, none: its steps,
 ;; first first.
 (define read-addr (->* (fails syn) addr)
@@ -654,12 +707,23 @@
     (let ((name (if (syn-symbol? a) (syn-name a) "")))
       (cond
         ((syn-nil? a) nil)
+        ;; `(path #:a #:d …)`: its steps from the root, first first.
+        ((let ((ps (proper-items a))) (and (pair? ps) (syn-symbol? (car ps))
+                                           (string=? (syn-name (car ps)) "path")))
+         (path-steps fail (cdr (proper-items a))))
         ((and (> (string-length name) 0) (a-or-d? name 0)) (steps name 0 nil))
-        (else
-         (begin (fail-at fail (string-append "an address is a word of `A` (car) and `D` (cdr), "
-                                             "read right to left")
-                         a)
-                (the addr nil)))))))
+        (else (begin (fail-at fail path-usage a) (the addr nil)))))))
+(define path-usage string
+  (string-append "an address is `(path #:a #:d …)`, its steps from the root, `#:a` the car "
+                 "and `#:d` the cdr"))
+(define path-steps (->* (fails syns-a) addr)
+  (lambda (fail ks)
+    (if (null? ks)
+        nil
+        (let ((k (keyword-name (car ks))))
+          (cond ((string=? k "a") (cons #t (path-steps fail (cdr ks))))
+                ((string=? k "d") (cons #f (path-steps fail (cdr ks))))
+                (else (begin (fail-at fail path-usage (car ks)) (the addr nil))))))))
 (define a-or-d? (->* (string int) bool)
   (lambda (s i)
     (or (= i (string-length s))
@@ -779,22 +843,29 @@
     (and (not (null? ms)) (or (overlap? a (car ms) depth) (any-overlaps-of? a (cdr ms) depth)))))
 ;; A kind's number, for the cases of `overlap-base?`: 0 expr, 1 bvar, 2 id,
 ;; 3 data, 4 type, 5 label, 6 nil, 7 literal, 8 pair, 9 anything else, 10
-;; lambda, 11 defn, 12 dvar, 13 kind, 14 item.
+;; lambda, 11 defn, 12 dvar, 13 kind, 14 item, 15 trailmark.
 (define kind-of (->* (sty) int)
   (lambda (t)
     (tagcase t
       (s-expr () 0) (s-bvar () 1) (s-id () 2) (s-data () 3) (s-type () 4) (s-label () 5)
       (s-nil () 6) (s-literal (n) 7) (s-pair (a d) 8) (s-lambda () 10) (s-defn () 11)
-      (s-dvar () 12) (s-kind () 13) (s-item () 14) (else y 9))))
+      (s-dvar () 12) (s-kind () 13) (s-item () 14) (s-mark (n i) 15) (s-rules () 16)
+      (else y 9))))
 ;; Whether `k` is a kind of no parts: one of what `(Expr | Id | Data | Type
 ;; | Label | Bvar | Dvar | Kind | Lambda | Defn)` names in `macros.rs`.
 (define simple-kind? (->* (int) bool) (lambda (k) (or (< k 6) (> k 9))))
 (define literal-of (->* (sty) symbol)
   (lambda (t) (tagcase t (s-literal (n) n) (else y (string->symbol "")))))
+(define mark-of (->* (sty) int) (lambda (t) (tagcase t (s-mark (n i) i) (else y 0))))
 (define overlap-base? (->* (sty sty int) bool)
   (lambda (a b depth)
     (let ((ka (kind-of a)) (kb (kind-of b)))
       (cond
+        ;; A trailmark is itself: no expression, datum, binder or other
+        ;; trailmark; an `id` may be any name.
+        ((and (= ka 15) (= kb 15)) (= (mark-of a) (mark-of b)))
+        ((or (and (= ka 15) (= kb 2)) (and (= ka 2) (= kb 15))) #t)
+        ((or (= ka 15) (= kb 15)) #f)
         ((and (= ka 7) (or (= kb 0) (binder-kind? kb))) #f)
         ((and (= kb 7) (or (= ka 0) (binder-kind? ka))) #f)
         ;; A lambda is a list: no name, `()` or label, and any list.
@@ -818,7 +889,7 @@
         ((and (or (binder-kind? ka) (= ka 2)) (or (binder-kind? kb) (= kb 2))) #t)
         (else #f)))))
 ;; Whether kind `k` is a binder's, `bvar` or `dvar`; one any syntax may be
-;; of, `expr`, `data`, `type`, `kind` or `defn`.
+;; of, `expr`, `data`, `desc`, `kind` or `defn`.
 (define binder-kind? (->* (int) bool) (lambda (k) (or (= k 1) (= k 12))))
 (define any-kind? (->* (int) bool)
   (lambda (k) (or (= k 0) (= k 3) (= k 4) (= k 11) (= k 13) (= k 14))))
@@ -828,61 +899,12 @@
     (and (not (null? ms))
          (or (any-overlaps-of? (car ms) (cdr ms) 6) (any-overlap? (cdr ms))))))
 
-;; Whether `s` has the shape of `t`, in `mode` (0 a pattern, 1 a template,
-;; 2 a use, 3 a program's form after expansion): a pattern variable in a
-;; template (`pvar?` says 1 for a name's, 2 for another's, 0 for none) fits
-;; anything but, if it is a name, a list's shape; any name in a pattern
-;; fits anything. No deeper than `fits-depth` lists: a `union`'s members
-;; differ within `overlap?`'s depth, and a long list is not looked through
-;; at each of its parts (`macros.rs`'s `FITS_DEPTH`).
-(define fits-depth int 8)
-(define fits? (->* (sty syn int (subr pure (symbol) int)) bool)
-  (lambda (t s mode pvar?) (fits-within? t s mode pvar? fits-depth)))
-(define fits-within? (->* (sty syn int (subr pure (symbol) int) int) bool)
-  (lambda (t s mode pvar? depth)
-    (let ((u (unfold t)) (x (if (>= mode 2) (the syns-a nil) (ellipsis-of s)))
-          (program? (= mode 3)))
-      (if (not (null? x))
-          ;; `(p ...)`, where a list of elements `p` fits may be.
-          (let ((e (seq-elem (peel t))))
-            (and (not (null? e)) (fits-within? (car e) (car x) mode pvar? depth)))
-      (if (and (syn-symbol? s)
-               (or (and (= mode 0) (not (= (kind-of u) 7)) (not (string=? (syn-name s) "_"))
-                        (not (string=? (syn-name s) "...")))
-                   (and (= mode 1) (> (pvar? (syn-symbol s)) 0)
-                        (not (and (= (pvar? (syn-symbol s)) 1)
-                                  (or (= (kind-of u) 8) (= (kind-of u) 6) (= (kind-of u) 10)))))))
-          #t
-          (tagcase u
-            (s-union (ms) (any-fits? ms s mode pvar? depth))
-            (s-pair (a d)
-              (let ((parts (split s)))
-                (and (not (null? parts))
-                     (or (= depth 0)
-                         (and (fits-within? a (car parts) mode pvar? (- depth 1))
-                              (fits-within? d (nth parts 1) mode pvar? (- depth 1)))))))
-            (s-nil () (syn-nil? s))
-            (s-literal (n) (and (syn-symbol? s) (symbol=? (syn-symbol s) n)))
-            ;; A program's binder: any name the checkers let it bind.
-            (s-bvar () (and (syn-symbol? s) (or program? (not (reserved-syn? s)))))
-            (s-dvar () (and (syn-symbol? s) (or program? (not (reserved-syn? s)))))
-            (s-id () (syn-symbol? s))
-            (s-label () (or (syn-keyword? s) (and (>= mode 2) (syn-symbol? s))
-                            (and program? (syn-number? s))))
-            (s-expr () (and (or program? (not (reserved-syn? s))) (not (syn-nil? s))))
-            (s-lambda () (lambda-shaped? s))
-            (s-defn () (not (null? (split s))))
-            (else y #t)))))))
-(define any-fits? (->* (stys syn int (subr pure (symbol) int) int) bool)
-  (lambda (ms s mode pvar? depth)
-    (and (not (null? ms))
-         (or (fits-within? (car ms) s mode pvar? depth) (any-fits? (cdr ms) s mode pvar? depth)))))
-
 ;; Whether two types are the same, structurally (a `mu` by its number).
 (define sty=? (->* (sty sty) bool)
   (lambda (a b)
     (tagcase a
       (s-literal (n) (tagcase b (s-literal (m) (symbol=? n m)) (else y #f)))
+      (s-mark (n i) (= i (mark-of b)))
       (s-pair (x y) (tagcase b (s-pair (p q) (and (sty=? x p) (sty=? y q))) (else z #f)))
       (s-import (x p) (tagcase b (s-import (y q) (and (sty=? x y) (bind=? p q))) (else z #f)))
       (s-export (x p) (tagcase b (s-export (y q) (and (sty=? x y) (bind=? p q))) (else z #f)))
@@ -921,8 +943,15 @@
         (null? fs)
         (and (not (null? fs))
              (addr=? (extract (car es) 1) (extract (car fs) 1))
-             (= (extract (car es) 2) (extract (car fs) 2))
+             (delta=? (extract (car es) 2) (extract (car fs) 2))
              (entries=? (cdr es) (cdr fs))))))
+;; Whether two δs say the same: two macros' binders, by what their
+;; signatures write (`bind_same`).
+(define delta=? (->* (int int) bool)
+  (lambda (d e)
+    (or (= d e)
+        (and (>= d 100) (>= e 100)
+             (string=? (show-syn (syntax-sig-of d)) (show-syn (syntax-sig-of e)))))))
 (define addr=? (->* (addr addr) bool)
   (lambda (a b)
     (if (null? a)
@@ -968,19 +997,3 @@
 (define any-sub? (->* (sty stys assumed) bool)
   (lambda (a ms more)
     (and (not (null? ms)) (or (sub? a (car ms) more) (any-sub? a (cdr ms) more)))))
-;; A signature's `(-> σ made)`: `σ`, and what it makes, 0 an expression,
-;; `expr`, 1 definitions, `defn`, 2 a description, `type`; else itself, an
-;; expression's.
-(define signature-made (->* (fails syn) (tupleof syn int))
-  (lambda (fail s)
-    (let ((items (proper-items s)))
-      (if (and (= (len items) 3) (syn-symbol? (car items)) (string=? (syn-name (car items)) "->"))
-          (let ((made (if (syn-symbol? (nth items 2)) (syn-name (nth items 2)) "")))
-            (cond ((string=? made "defn") (tuple (nth items 1) 1))
-                  ((string=? made "type") (tuple (nth items 1) 2))
-                  ((string=? made "expr") (tuple (nth items 1) 0))
-                  (else (begin (fail-at fail (string-append "a signature `(-> σ made)` makes "
-                                                            "`expr`, `defn` or `type`")
-                                        (nth items 2))
-                               (tuple s 0)))))
-          (tuple s 0)))))

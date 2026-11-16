@@ -10,20 +10,26 @@
 //!
 //! Raw values: the heap collects only at safepoints, never in an
 //! allocation, so a reading, an expansion and a parse hold them ([`Rd`],
-//! [`Mk`]); what lasts past code that runs is held by a handle.
+//! [`Mk`]); what lasts past code that runs is held by a handle. And what
+//! is made is tenured, in the old space ([`Mk`]), while lent
+//! ([`with_syntax`]) a collection is of the nursery alone, so a raw value
+//! held across a procedural macro's transformer, which may collect, is
+//! still good (`docs/research/typed-macros.md`, "Decided: transformers in
+//! the front end's heap", decision 3).
 
 use fixpt_heap::layout::kind;
 use fixpt_heap::{Heap, ObjType, Value};
 use fixpt_read::{Build, Datum, FileId, Interner, Num, Place, Span, Sym};
 
-/// A piece of `syn`, in the heap; and, in a build with debug assertions,
-/// the heap's collections when it was taken, so that one held past a
-/// collection is caught where it is used, not read as what moved there.
+/// A piece of `syn`, in the heap's old space; and, in a build with debug
+/// assertions, the heap's major collections when it was taken, so that one
+/// held past one is caught where it is used, not read as what moved there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Syn(pub Value, Era);
 
-/// How many collections the heap had made when a [`Syn`] was taken: a
-/// build with debug assertions's, nothing in another.
+/// How many major collections the heap had made when a [`Syn`] was taken:
+/// a build with debug assertions's, nothing in another. A minor one moves
+/// nothing tenured.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Era {
     #[cfg(debug_assertions)]
@@ -35,7 +41,7 @@ impl Era {
     fn of(_heap: &Heap) -> Era {
         Era {
             #[cfg(debug_assertions)]
-            n: _heap.collections(),
+            n: _heap.majors(),
         }
     }
 }
@@ -48,11 +54,15 @@ impl Syn {
     }
 
     /// Its value, which `heap` holds still: a panic, in a build with debug
-    /// assertions, if a collection came since it was taken.
+    /// assertions, if a major collection came since it was taken, or if it
+    /// is in the nursery, which a minor one moves.
     #[inline(always)]
     fn value(self, _heap: &Heap) -> Value {
         #[cfg(debug_assertions)]
-        assert_eq!(self.1.n, _heap.collections(), "a piece of syntax held past a collection: hold it by a handle (`Kept`)");
+        {
+            assert_eq!(self.1.n, _heap.majors(), "a piece of syntax held past a major collection: hold it by a handle (`Kept`)");
+            assert!(!_heap.is_young_ref(self.0), "a piece of syntax in the nursery: syntax is made tenured (`Mk`), FX-26's copied there (`adopted`)");
+        }
         self.0
     }
 }
@@ -125,6 +135,11 @@ pub struct SymTable {
     /// The slots of the forms held in this heap ([`Form`]): those whose
     /// last copy dropped, let go at the next lending, and those let go.
     forms: std::rc::Rc<FormSlots>,
+    /// Which vector its held syntax is in ([`Kept`], [`Form`]): 0 the
+    /// heap's own, `%syntax-kept`; else one of its own, `%syntax-kept:N`,
+    /// which [`kept_release`] lets go whole (a fresh checker's in its
+    /// session's heap, `Fx26Session::fresh`).
+    kept: u32,
 }
 
 /// The slots of a heap's forms ([`SymTable::forms`]).
@@ -135,6 +150,17 @@ struct FormSlots {
 }
 
 impl SymTable {
+    /// A table whose held syntax is in a vector of its own (`kept`).
+    pub fn with_own_kept() -> SymTable {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        SymTable { kept: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), ..SymTable::default() }
+    }
+
+    /// Which vector its held syntax is in.
+    pub fn kept_id(&self) -> u32 {
+        self.kept
+    }
+
     /// The heap's symbol of `s`, `interner`'s: interned, and noted.
     /// Heap symbol `v` noted, as the checker's: of syntax a builder did
     /// not make ([`adopted`]).
@@ -370,41 +396,43 @@ impl<'a> Rd<'a> {
             Shallow::List(items, None) if items.is_empty() => V::Nil,
             Shallow::List(items, tail) => V::List { items, tail },
             Shallow::Vector(items) => V::Vector(items),
-            Shallow::Atom => {
-                let h = self.heap;
-                let d = self.atom(s).expect("an atom");
-                if d == Value::TRUE || d == Value::FALSE {
-                    V::Bool(d == Value::TRUE)
-                } else if d.is_char() {
-                    V::Char(d.as_char())
-                } else if d.is_fixnum() {
-                    V::Number(Num::Int(d.as_fixnum()))
-                } else if h.is_a(d, ObjType::Symbol) {
-                    V::Symbol(self.sym_of(d))
-                } else if h.is_a(d, ObjType::String) {
-                    V::Str(h.string_to_rust(d))
-                } else if h.is_a(d, ObjType::Bytevector) {
-                    V::Bytevector((0..h.bytevector_len(d)).map(|i| h.bytevector_ref(d, i)).collect())
-                } else if h.is_a(d, ObjType::Flonum) {
-                    V::Number(Num::Real(h.flonum_value(d)))
-                } else if h.is_a(d, ObjType::Bignum) {
-                    // As the Rust reader has an integer: a word's if it
-                    // fits one, a fixnum's or not.
-                    let w = fixpt_runtime::write_value(h, d);
-                    if let Ok(n) = w.parse::<i64>() {
-                        return V::Number(Num::Int(n));
-                    }
-                    let (negative, digits) = match w.strip_prefix('-') {
-                        Some(x) => (true, x.to_string()),
-                        None => (false, w.clone()),
-                    };
-                    V::Number(Num::Big { negative, digits, radix: 10 })
-                } else if h.is_keyword(d) {
-                    V::Keyword(self.sym_of(h.keyword_symbol(d)))
-                } else {
-                    unreachable!("an atom FX-26 does not read: {}", fixpt_runtime::write_value(h, d))
-                }
+            Shallow::Atom => self.atom_view(self.atom(s).expect("an atom")),
+        }
+    }
+
+    /// Atom `d`, a datum FX-26 reads, its symbols noted, looked at.
+    fn atom_view(self, d: Value) -> V {
+        let h = self.heap;
+        if d == Value::TRUE || d == Value::FALSE {
+            V::Bool(d == Value::TRUE)
+        } else if d.is_char() {
+            V::Char(d.as_char())
+        } else if d.is_fixnum() {
+            V::Number(Num::Int(d.as_fixnum()))
+        } else if h.is_a(d, ObjType::Symbol) {
+            V::Symbol(self.sym_of(d))
+        } else if h.is_a(d, ObjType::String) {
+            V::Str(h.string_to_rust(d))
+        } else if h.is_a(d, ObjType::Bytevector) {
+            V::Bytevector((0..h.bytevector_len(d)).map(|i| h.bytevector_ref(d, i)).collect())
+        } else if h.is_a(d, ObjType::Flonum) {
+            V::Number(Num::Real(h.flonum_value(d)))
+        } else if h.is_a(d, ObjType::Bignum) {
+            // As the Rust reader has an integer: a word's if it
+            // fits one, a fixnum's or not.
+            let w = fixpt_runtime::write_value(h, d);
+            if let Ok(n) = w.parse::<i64>() {
+                return V::Number(Num::Int(n));
             }
+            let (negative, digits) = match w.strip_prefix('-') {
+                Some(x) => (true, x.to_string()),
+                None => (false, w.clone()),
+            };
+            V::Number(Num::Big { negative, digits, radix: 10 })
+        } else if h.is_keyword(d) {
+            V::Keyword(self.sym_of(h.keyword_symbol(d)))
+        } else {
+            unreachable!("an atom FX-26 does not read: {}", fixpt_runtime::write_value(h, d))
         }
     }
 }
@@ -543,6 +571,124 @@ pub fn datum_of(heap: &Heap, s: Value) -> Value {
     heap.product_field(p, heap.bloblet_len(p) - 3)
 }
 
+/// Whether `d` is an atom FX-26 reads, as [`Rd::atom_view`] looks at one.
+fn is_read_atom(heap: &Heap, d: Value) -> bool {
+    d == Value::TRUE || d == Value::FALSE || d.is_char() || d.is_fixnum() || heap.is_keyword(d)
+        || [ObjType::Symbol, ObjType::String, ObjType::Bytevector, ObjType::Flonum, ObjType::Bignum].iter().any(|t| heap.is_a(d, *t))
+}
+
+/// Datum `v` of heap `from` copied into heap `to`, what the reader makes
+/// of its text, written, read there: symbols and keywords by their names,
+/// numbers by their values. Nothing collects as it is made (`Heap`
+/// allocates, never collects), so neither `v` nor what is made moves
+/// meanwhile. A procedural macro's datum given to the transformers' session
+/// and its answer given back, between heaps, no text between (`TODO.md`
+/// §280). Or why it is no datum: a part of it is not.
+pub fn copy_datum(from: &Heap, v: Value, to: &mut Heap) -> Result<Value, String> {
+    if v.is_pair() {
+        let (mut items, mut x) = (Vec::new(), v);
+        while x.is_pair() {
+            items.push(copy_datum(from, from.car(x), to)?);
+            x = from.cdr(x);
+        }
+        let mut out = copy_datum(from, x, to)?;
+        for i in items.into_iter().rev() {
+            out = to.cons(i, out);
+        }
+        return Ok(out);
+    }
+    if from.is_a(v, ObjType::Vector) {
+        let items = (0..from.obj_len(v)).map(|i| copy_datum(from, from.obj_ref(v, i), to)).collect::<Result<Vec<_>, _>>()?;
+        let out = to.make_vector(items.len(), Value::FALSE);
+        for (i, x) in items.into_iter().enumerate() {
+            to.obj_set(out, i, x);
+        }
+        return Ok(out);
+    }
+    if v == Value::NULL || v == Value::TRUE || v == Value::FALSE || v.is_char() || v.is_fixnum() {
+        return Ok(v);
+    }
+    if !is_read_atom(from, v) {
+        return Err(format!("`{}` is no datum", fixpt_runtime::write_value(from, v)));
+    }
+    Ok(if from.is_a(v, ObjType::Symbol) {
+        to.intern(&from.symbol_name(v))
+    } else if from.is_keyword(v) {
+        let sym = to.intern(&from.symbol_name(from.keyword_symbol(v)));
+        to.make_keyword(sym)
+    } else if from.is_a(v, ObjType::String) {
+        to.make_string(&from.string_to_rust(v))
+    } else if from.is_a(v, ObjType::Bytevector) {
+        to.make_bytevector(&(0..from.bytevector_len(v)).map(|i| from.bytevector_ref(v, i)).collect::<Vec<u8>>())
+    } else if from.is_a(v, ObjType::Flonum) {
+        fixpt_runtime::num_in_heap(to, &Num::Real(from.flonum_value(v)))
+    } else {
+        // A bignum, by its digits, as the reader makes one.
+        let w = fixpt_runtime::write_value(from, v);
+        let (negative, digits) = match w.strip_prefix('-') {
+            Some(x) => (true, x.to_string()),
+            None => (false, w.clone()),
+        };
+        fixpt_runtime::num_in_heap(to, &Num::Big { negative, digits, radix: 10 })
+    })
+}
+
+/// Datum `v`, of the heap lent, as syntax, each part at `at`: what
+/// [`read_syn_unplaced`] of its text, written, makes, placed there
+/// (`procedural::placed`); with no text between. What a procedural macro's
+/// transformer gave, called in the heap its use's syntax is in (`TODO.md`
+/// §278). Or why it is no datum the reader makes: a part of it is not.
+pub fn syn_of_datum(v: Value, at: At, interner: &mut Interner) -> Result<Syn, String> {
+    fixpt_memmgmt::lend::with_lent_pair::<Heap, SymTable, _>(|heap, syms| {
+        // Its symbols noted first, as the reader's builder notes each it
+        // makes: `Mk` holds the names, not to be added to meanwhile.
+        fn note(heap: &Heap, syms: &mut SymTable, v: Value, interner: &mut Interner) -> Result<(), String> {
+            let mut v = v;
+            while v.is_pair() {
+                note(heap, syms, heap.car(v), interner)?;
+                v = heap.cdr(v);
+            }
+            if heap.is_a(v, ObjType::Vector) {
+                return (0..heap.obj_len(v)).try_for_each(|i| note(heap, syms, heap.obj_ref(v, i), interner));
+            }
+            if v == Value::NULL {
+                return Ok(());
+            }
+            if !is_read_atom(heap, v) {
+                return Err(format!("`{}` is no datum", fixpt_runtime::write_value(heap, v)));
+            }
+            if heap.is_a(v, ObjType::Symbol) {
+                syms.note(heap, v, interner);
+            } else if heap.is_keyword(v) {
+                syms.note(heap, heap.keyword_symbol(v), interner);
+            }
+            Ok(())
+        }
+        note(heap, syms, v, interner)?;
+        // Nothing collects as it is made (`Mk` allocates, never collects), so
+        // `v` and its parts stay where they are.
+        fn build(mk: &mut Mk<'_>, v: Value, at: At) -> Syn {
+            if mk.heap.is_a(v, ObjType::Vector) {
+                let items: Vec<Syn> = (0..mk.heap.obj_len(v)).map(|i| build(mk, mk.heap.obj_ref(v, i), at)).collect();
+                return mk.vector(at, &items);
+            }
+            if !v.is_pair() && v != Value::NULL {
+                let view = mk.rd().atom_view(v);
+                return mk.atom(at, &view);
+            }
+            let (mut items, mut x) = (Vec::new(), v);
+            while x.is_pair() {
+                items.push(build(mk, mk.heap.car(x), at));
+                x = mk.heap.cdr(x);
+            }
+            let tail = (x != Value::NULL).then(|| build(mk, x, at));
+            mk.list(at, &items, tail)
+        }
+        let mut mk = Mk::new(heap, interner, syms);
+        Ok(build(&mut mk, v, at))
+    })
+}
+
 // ----------------------------------------------------------------- building
 
 /// What syntax is made with: the heap, and the checker's names (which a
@@ -561,6 +707,8 @@ impl<'a> Mk<'a> {
 
     /// Making, with no names: of lists and vectors, and atoms not symbols.
     fn with(heap: &'a mut Heap, interner: Option<&'a Interner>, syms: &'a mut SymTable) -> Mk<'a> {
+        // What it makes, in the old space, until it drops.
+        heap.tenure_enter();
         let now = heap.collections();
         let tags = match syms.tags {
             Some((n, tags)) if n == now => tags,
@@ -794,6 +942,12 @@ impl<'a> Mk<'a> {
     }
 }
 
+impl Drop for Mk<'_> {
+    fn drop(&mut self) {
+        self.heap.tenure_exit();
+    }
+}
+
 const ATOM: usize = 0;
 const LST: usize = 1;
 const DOTTED: usize = 2;
@@ -860,17 +1014,82 @@ impl Build for HeapSyn<'_> {
 /// `f`, with `heap` and `syms` lent to it (`fixpt_memmgmt::lend`): where
 /// [`Syn`]'s methods reach them, a front end's phase.
 pub fn with_syntax<R>(heap: &mut Heap, syms: &mut SymTable, f: impl FnOnce() -> R) -> R {
-    // The forms let go since the last: their slots emptied, to be held
-    // again.
+    lending_begun(heap, syms);
+    let r = fixpt_memmgmt::lend::lend_pair(heap, syms, f);
+    heap.young_only_exit();
+    r
+}
+
+/// [`with_syntax`] of `rt`'s heap, and `rt` lent with it, its owner
+/// ([`fixpt_memmgmt::lend::lend_owned`]): so that code inside may run code
+/// in `rt` ([`with_runtime`]), between its uses of the syntax, never during
+/// one. A session's checker's (`Fx26Session::checking`).
+pub fn with_syntax_in<R>(rt: &mut fixpt_runtime::Runtime, syms: &mut SymTable, f: impl FnOnce() -> R) -> R {
+    lending_begun(&mut rt.heap, syms);
+    let r = fixpt_memmgmt::lend::lend_owned(rt, |rt: &mut fixpt_runtime::Runtime| &mut rt.heap, syms, f);
+    rt.heap.young_only_exit();
+    r
+}
+
+/// What a lending of `heap` begins with: the forms let go since the last
+/// their slots emptied, to be held again; and collections of the nursery
+/// alone, its syntax held raw, so that nothing tenured moves until it ends.
+fn lending_begun(heap: &mut Heap, syms: &mut SymTable) {
     let dropped = std::mem::take(&mut *syms.forms.dropped.borrow_mut());
     if !dropped.is_empty() {
-        let v = kept_vector(heap);
+        let v = kept_vector(heap, syms.kept);
         for &i in &dropped {
             heap.obj_set(v, i, Value::FALSE);
         }
         syms.forms.free.borrow_mut().extend(dropped);
     }
-    fixpt_memmgmt::lend::lend_pair(heap, syms, f)
+    heap.young_only_enter();
+}
+
+/// `f` of the runtime whose heap the syntax lent is in, if it was lent with
+/// it ([`with_syntax_in`]): no syntax read or made meanwhile, which a
+/// borrow of the heap would be (refused, a panic). Each raw `Syn` held
+/// across it stays good: what `f`'s code collects is the nursery alone.
+pub fn with_runtime<R>(f: impl FnOnce(&mut fixpt_runtime::Runtime) -> R) -> Option<R> {
+    fixpt_memmgmt::lend::with_owner::<Heap, SymTable, fixpt_runtime::Runtime, R>(f)
+}
+
+/// A minor collection of the heap lent, now, if `FIXPT_LENT_COLLECT=1`:
+/// for the tests, where a procedural macro's transformer's call will be
+/// able to collect (`TODO.md` §278). Only in a heap whose roots are its
+/// own (a checker's, not a session's, whose runtime has more).
+pub fn collect_young_if_asked() {
+    if lent_collect_asked() {
+        heap(|h| h.collect_young(&mut []));
+    }
+}
+
+/// [`collect_young_if_asked`], `v` rooted across it: its place after.
+pub fn collect_young_if_asked_keeping(v: Value) -> Value {
+    if !lent_collect_asked() {
+        return v;
+    }
+    heap(|h| {
+        let base = h.push_root(v);
+        h.collect_young(&mut []);
+        let v = h.root_at(base);
+        h.pop_roots_to(base);
+        v
+    })
+}
+
+/// [`collect_young_if_asked`] of `heap`, a session's runtime's, the
+/// runtime borrowed from the syntax's lending ([`with_runtime`]), every
+/// value its caller holds rooted.
+pub fn collect_young_if_asked_in(heap: &mut Heap) {
+    if lent_collect_asked() {
+        heap.collect_young(&mut []);
+    }
+}
+
+fn lent_collect_asked() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("FIXPT_LENT_COLLECT").is_ok_and(|v| v == "1"))
 }
 
 /// Whether syntax may be read and made now ([`with_syntax`]).
@@ -891,6 +1110,10 @@ pub fn mk<R>(interner: &Interner, f: impl FnOnce(&mut Mk) -> R) -> R {
 
 /// The heap lent, as [`with_syntax`] lends it.
 #[inline(always)]
+pub(crate) fn with_heap<R>(f: impl FnOnce(&mut Heap) -> R) -> R {
+    heap(f)
+}
+
 fn heap<R>(f: impl FnOnce(&mut Heap) -> R) -> R {
     fixpt_memmgmt::lend::with_lent_pair::<Heap, SymTable, R>(|heap, _| f(heap))
 }
@@ -929,6 +1152,12 @@ impl Syn {
     /// It, looked at.
     pub fn view(self) -> V {
         rd(|r| r.view(self))
+    }
+
+    /// Its plain datum, the heap's value: what it reads as, its places and
+    /// expansions not in it. Raw: good while its syntax is (`Syn::value`).
+    pub fn plain(self) -> Value {
+        rd(|r| r.datum(self))
     }
 
     /// What it is, looked at no deeper ([`Shape`]).
@@ -1111,35 +1340,53 @@ pub fn at_of(s: Span) -> At {
 }
 
 /// A piece of syntax held past code that runs: its place in a vector the
-/// heap holds as a global, `%syntax-kept`, which a collection updates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Kept(usize);
+/// heap holds as a global, `%syntax-kept` (or its table's own, `SymTable`'s
+/// `kept`, which it says), which a collection updates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Kept(usize, u32);
 
 const KEPT: &str = "%syntax-kept";
 
 impl Kept {
     /// `s`, held.
     pub fn new(s: Syn) -> Kept {
-        heap(|heap| {
+        fixpt_memmgmt::lend::with_lent_pair::<Heap, SymTable, _>(|heap, syms| {
             let v = s.value(heap);
-            Kept(kept_push(heap, v))
+            Kept(kept_push(heap, syms.kept, v), syms.kept)
         })
     }
 
-    /// What is held.
+    /// What is held: refused in another table's lending.
     pub fn get(self) -> Syn {
-        heap(|heap| {
-            let kept = kept_vector(heap);
+        fixpt_memmgmt::lend::with_lent_pair::<Heap, SymTable, _>(|heap, syms| {
+            assert_eq!(syms.kept, self.1, "syntax kept by another table's checker");
+            let kept = kept_vector(heap, self.1);
             let v = heap.obj_ref(kept, self.0);
             Syn::of(heap, v)
         })
     }
 }
 
-/// The vector the held syntax is in, `%syntax-kept`'s value, made the
-/// first time: slot 0 says how many slots are taken.
-fn kept_vector(heap: &mut Heap) -> Value {
-    let sym = heap.intern(KEPT);
+/// The global holding vector `id` of held syntax ([`SymTable`]'s `kept`).
+fn kept_name(id: u32) -> String {
+    if id == 0 { KEPT.to_string() } else { format!("{KEPT}:{id}") }
+}
+
+/// Vector `id` of held syntax let go whole: its table's checker is done,
+/// none of its syntax held any more (`Fx26Session::fresh`).
+pub fn kept_release(heap: &mut Heap, id: u32) {
+    assert_ne!(id, 0, "the heap's own vector of held syntax");
+    if let Some(sym) = heap.interned(&kept_name(id)) {
+        let slot = heap.symbol_global_slot(sym);
+        heap.set_global(slot, Value::FALSE);
+    }
+}
+
+/// The vector the held syntax of table `id` is in, its global's value
+/// ([`kept_name`]), made the first time: slot 0 says how many slots are
+/// taken.
+fn kept_vector(heap: &mut Heap, id: u32) -> Value {
+    let sym = heap.intern(&kept_name(id));
     let slot = heap.symbol_global_slot(sym);
     let v = heap.global(slot);
     if heap.is_a(v, ObjType::Vector) {
@@ -1153,8 +1400,8 @@ fn kept_vector(heap: &mut Heap) -> Value {
 
 /// `x` held in a slot of its own, the vector grown if it is full: the
 /// slot's number.
-fn kept_push(heap: &mut Heap, x: Value) -> usize {
-    let mut v = kept_vector(heap);
+fn kept_push(heap: &mut Heap, id: u32, x: Value) -> usize {
+    let mut v = kept_vector(heap, id);
     let n = heap.obj_ref(v, 0).as_fixnum() as usize;
     if n + 1 >= heap.obj_len(v) {
         let len = heap.obj_len(v);
@@ -1163,7 +1410,7 @@ fn kept_push(heap: &mut Heap, x: Value) -> usize {
             let y = heap.obj_ref(v, i);
             heap.obj_set(w, i, y);
         }
-        let sym = heap.intern(KEPT);
+        let sym = heap.intern(&kept_name(id));
         let slot = heap.symbol_global_slot(sym);
         heap.set_global(slot, w);
         v = w;
@@ -1207,11 +1454,11 @@ impl Form {
             let freed = syms.forms.free.borrow_mut().pop();
             let slot = match freed {
                 Some(i) => {
-                    let kept = kept_vector(heap);
+                    let kept = kept_vector(heap, syms.kept);
                     heap.obj_set(kept, i, v);
                     i
                 }
-                None => kept_push(heap, v),
+                None => kept_push(heap, syms.kept, v),
             };
             Form(std::rc::Rc::new(Held { slot, at, slots: syms.forms.clone() }))
         })
@@ -1221,7 +1468,7 @@ impl Form {
     pub fn get(&self) -> Syn {
         fixpt_memmgmt::lend::with_lent_pair::<Heap, SymTable, _>(|heap, syms| {
             assert!(std::rc::Rc::ptr_eq(&syms.forms, &self.0.slots), "a form of another heap's syntax");
-            let kept = kept_vector(heap);
+            let kept = kept_vector(heap, syms.kept);
             let v = heap.obj_ref(kept, self.0.slot);
             Syn::of(heap, v)
         })
@@ -1243,6 +1490,11 @@ impl Form {
 /// reads as what a builder made; or why not, an atom FX-26 does not read.
 pub fn adopted(v: Value, interner: &mut Interner) -> Result<Syn, String> {
     fixpt_memmgmt::lend::with_lent_pair::<Heap, SymTable, _>(|heap, syms| {
+        // Copied into the old space, what is in the nursery, as syntax is
+        // made: symbols shared, which are the heap's by identity.
+        heap.tenure_enter();
+        let (v, _) = heap.copy_within(v, |h, x| !h.is_young_ref(x) || (x.is_bloblet() && (h.is_a(x, ObjType::Symbol) || h.is_keyword(x))));
+        heap.tenure_exit();
         let s = Syn::of(heap, v);
         let mut todo = vec![s];
         while let Some(x) = todo.pop() {

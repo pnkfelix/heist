@@ -130,10 +130,11 @@ pub fn canonical_checked(r: Checked26) -> Checked26 {
 
 /// Whether two checkers' errors are one: their messages, where each is
 /// said, and the uses of macros that made the text there, each where it is
-/// (not the numbers the two expanders gave their expansions).
+/// and whether its clause was checked once (not the numbers the two
+/// expanders gave their expansions).
 pub fn same_error(a: &crate::FxError, b: &crate::FxError) -> bool {
     let place = |s: fixpt_read::Span| (s.file, s.start, s.end);
-    let uses = |s: fixpt_read::Span| fixpt_read::expansion_trace(s).into_iter().map(|u| (u.name, place(u.at))).collect::<Vec<_>>();
+    let uses = |s: fixpt_read::Span| fixpt_read::expansion_trace(s).into_iter().map(|u| (u.name, place(u.at), u.typed)).collect::<Vec<_>>();
     a.message == b.message && place(a.span) == place(b.span) && uses(a.span) == uses(b.span)
 }
 
@@ -144,11 +145,15 @@ pub fn both_checkers(s: &mut Fx26Session, text: &str) -> R<(Checked26, Checked26
     // With `FIXPT_TIME_PHASES` set, how long each checker took.
     let timing = std::env::var_os("FIXPT_TIME_PHASES").is_some();
     let started = std::time::Instant::now();
-    let mut c = s.fresh_checker();
-    let rust = canonical_checked(check_with_rust_checker(&mut c, text));
     // The Rust checker first, so that the FX-26 front end can be told what
-    // each top-level `include` gives, which only a checker knows.
-    tell_front_end(&mut c, text);
+    // each top-level `include` gives, which only a checker knows; of the
+    // session's heap, its transformers in the session's phase-1 namespace,
+    // which the FX-26 one's are called in too.
+    let rust = s.fresh(|mut c| {
+        let rust = canonical_checked(check_with_rust_checker(&mut c, text));
+        tell_front_end(&mut c, text);
+        rust
+    });
     let between = std::time::Instant::now();
     let fx26 = canonical_checked(s.check_with_own_checker(text)?);
     if timing {

@@ -9,17 +9,22 @@
 ;;; expander's parts are one.
 
 (module-parameters ((rs region) (re region) (rm region) (rc region) (rp region)))
-(define exports-module ((proj (load-module "fx26:macros-exports.fx") rs re rm rc rp)))
+(define facts-module ((proj (load-module "fx26:macros-facts.fx") rs re rm rc rp)))
+(define exports-module (with facts-module exports-module))
+(import facts-module contract? elaborated)
 (define align-module (with exports-module align-module))
 (define types-module (with align-module types-module))
 (define parser-module (with types-module parser-module))
 (define reader-types (with parser-module reader-types))
 (import reader-types (type syn))
 (import parser-module syn-start syn-end syn-symbol? syn-name syn-symbol len nth datatype?
-        expand-datatype (type syns-a names loaded-file) (effect parses))
-(import types-module fail-at split syn-nil? reserved? reserved-syn? read-sty signature-made kind-of
-        (type fails sty))
-(import align-module nnodes node-syn node-core node-kids k-pvar defined (type clauses))
+        mk-list mk-symbol expand-datatype syn-string? (type syns-a names loaded-file)
+        (effect parses))
+(import types-module fail-at split syn-nil? reserved? reserved-syn? read-sty kind-of syn-keyword?
+        keyword-name show-syn marks mark-count no-trailmark proper-items s-export bind-rib
+        path-usage syntax-sig-of (type fails sty entries))
+(import align-module nnodes node-syn node-core node-kids k-pvar defined mark-now syntax-read!
+        syntax-sig-read (type clauses macro-env))
 
 ;; The name the importer has macro `n` by, of `m`'s, in a list of one.
 (define internal-of
@@ -39,6 +44,12 @@
       (and (not (null? items)) (syn-symbol? (car items))
            (or (string=? (syn-name (car items)) "define-syntax")
                (string=? (syn-name (car items)) "define-syntax-rec"))))))
+;; Whether `s` is a `begin-for-syntax`, phase 1's forms (`macros-procedural.fx`).
+(define for-syntax? (->* (syn) bool)
+  (lambda (s)
+    (let ((items (proper s)))
+      (and (not (null? items)) (syn-symbol? (car items))
+           (string=? (syn-name (car items)) "begin-for-syntax")))))
 ;; The macros `s`, a `define-syntax` or a `define-syntax-rec`, defines.
 (define syntax-names (->* (syn) names)
   (lambda (s)
@@ -125,12 +136,13 @@
           ((and (string=? (extract (car fs) 4) path) (> (extract (car fs) 2) 0))
            (the files (list (car fs))))
           (else (loaded-path path (cdr fs))))))
-;; A file's macros, each with whether it is hidden, in order.
+;; A file's macros, each with whether it is hidden, in order; and its
+;; `begin-for-syntax`es among them, in force for the macros after each.
 (define-type file-macro (tupleof syn bool))
 (define file-syntax (->* (syns-a) (listof file-macro acyclic))
   (lambda (forms)
     (cond ((null? forms) nil)
-          ((defines-syntax? (car forms))
+          ((or (defines-syntax? (car forms)) (for-syntax? (car forms)))
            (cons (tuple (car forms) #f) (file-syntax (cdr forms))))
           ((hide-form? (car forms))
            (append (hidden-syntax (cdr (proper (car forms)))) (file-syntax (cdr forms))))
@@ -148,7 +160,8 @@
 (define file-items (->* (syns-a) syns-a)
   (lambda (forms)
     (cond ((null? forms) nil)
-          ((or (defines-syntax? (car forms)) (hide-form? (car forms))) (file-items (cdr forms)))
+          ((or (defines-syntax? (car forms)) (for-syntax? (car forms)) (hide-form? (car forms)))
+           (file-items (cdr forms)))
           ((datatype? (car forms))
            (append (expand-datatype (car forms)) (file-items (cdr forms))))
           (else (cons (car forms) (file-items (cdr forms)))))))
@@ -168,7 +181,8 @@
             ((string=? head "define-rec")
              (names-shown (cdr forms) (append (rec-names (cdr items)) vs) ts))
             ((string=? head "define-generative")
-             (names-shown (cdr forms) (append (generative-values named) vs) (append named ts)))
+             (names-shown (cdr forms) (append (generative-values named (drop-n items 3)) vs)
+                          (append named ts)))
             ((or (string=? head "define-type") (string=? head "define-effect"))
              (names-shown (cdr forms) vs (append named ts)))
             (else (names-shown (cdr forms) vs ts)))))))
@@ -185,14 +199,19 @@
           ((and (not (null? (proper (car bs)))) (syn-symbol? (car (proper (car bs)))))
            (cons (syn-symbol (car (proper (car bs)))) (rec-names (cdr bs))))
           (else (rec-names (cdr bs))))))
-;; A generative type's conversions, `up-name` and `down-name`.
-(define generative-values (->* (names) names)
-  (lambda (ns)
-    (if (null? ns)
+;; A generative type's conversions: the names `rest`, its form's parts
+;; after its type, give (`#:seal mk #:unseal get`; the parser's
+;; `generative-conversions` says what is wrong with them).
+(define generative-values (->* (names syns-a) names)
+  (lambda (ns rest) (if (null? ns) nil (given-conversions rest))))
+(define given-conversions (->* (syns-a) names)
+  (lambda (rest)
+    (if (or (null? rest) (null? (cdr rest)))
         nil
-        (let ((n (symbol->string (car ns))))
-          (list (string->symbol (string-append "up-" n))
-                (string->symbol (string-append "down-" n)))))))
+        (let ((more (given-conversions (cdr (cdr rest)))))
+          (if (syn-symbol? (car (cdr rest))) (cons (syn-symbol (car (cdr rest))) more) more)))))
+(define drop-n (->* (syns-a int) syns-a)
+  (lambda (xs k) (if (or (= k 0) (null? xs)) xs (drop-n (cdr xs) (- k 1)))))
 (define macro-names (->* ((listof file-macro acyclic)) names)
   (lambda (ms)
     (if (null? ms)
@@ -265,9 +284,9 @@
 
 ;;; ------------------------------------------------------------ a macro written
 
-;; A `syntax-rules`' literals, `lits`, each a name the signature has written
-;; as it is, `(literal name)`, where the pattern has it; and no other: of
-;; the pattern's nodes from `i`.
+;; A `syntax-rules`' trailmarks, `lits`, each a name the signature writes,
+;; `(trailmark name)`, where the pattern has it; and no other: of the
+;; pattern's nodes from `i`.
 (define literals-said (->* (fails names int) unit)
   (lambda (fail lits i)
     (if (= i (get nnodes))
@@ -275,29 +294,32 @@
         (let ((s (node-syn i)))
           (begin
             (if (syn-symbol? s)
-                (let ((lit (= (kind-of (node-core i)) 7))
-                      (n (syn-symbol s)))
+                (let* ((k (kind-of (node-core i))) (lit (or (= k 7) (= k 15)))
+                       (n (syn-symbol s)))
                   (cond
-                    ((and lit (not (name-in? n lits)) (not (reserved? (syn-name s))))
-                     (fail-at fail (string-append "`" (syn-name s) "` is written as it is in the "
-                                                  "signature, `(literal " (syn-name s) ")`, and is "
-                                                  "not among the `syntax-rules` literals")
+                    ((and (= k 15) (not (name-in? n lits)))
+                     (fail-at fail (string-append "`" (syn-name s) "` is the trailmark the "
+                                                  "signature writes here, `(trailmark " (syn-name s)
+                                                  ")`, and is not among the `syntax-rules`' "
+                                                  "`#:trailmarks`")
                               s))
                     ((and (not lit) (tagcase (node-kids i) (k-pvar (m) #t) (else y #f))
                           (name-in? n lits))
-                     (fail-at fail (string-append "`" (syn-name s) "` is among the `syntax-rules` "
-                                                  "literals, and the signature has a part here, "
-                                                  "not `(literal " (syn-name s) ")`")
+                     (fail-at fail (string-append "`" (syn-name s) "` is among the `syntax-rules`' "
+                                                  "`#:trailmarks`, and the signature has a part "
+                                                  "here, not `(trailmark " (syn-name s) ")`")
                               s))
                     (else #u)))
                 #u)
             (literals-said fail lits (+ i 1)))))))
 ;; A macro's definition as written (`macros.rs`'s `written`).
 (define define-usage string
-  "`(define-syntax name [signature] (syntax-rules (literal …) ((_ . pattern) template) …))`")
+  (string-append "`(define-syntax name [signature] (syntax-rules [#:trailmarks (name …)] "
+                 "((_ . pattern) template) …))`"))
 (define rec-usage string
-  "`(define-syntax-rec (name [signature] (syntax-rules (literal …) clause …)) …)`")
-(define rules-usage string "`(syntax-rules (literal …) ((_ . pattern) template) …)`")
+  "`(define-syntax-rec (name [signature] (syntax-rules [#:trailmarks (name …)] clause …)) …)`")
+(define rules-usage string
+  "`(syntax-rules [#:trailmarks (name …)] ((_ . pattern) template) …)`")
 ;; A macro as its `define-syntax` writes it: its name, its signature if
 ;; written (none or one), its `syntax-rules`' literals and clauses, and the
 ;; form (or `define-syntax-rec`'s member) it is in.
@@ -339,6 +361,8 @@
       (cond
         ((or (not (syn-symbol? name)) (reserved-syn? name))
          (begin (fail-at fail (string-append usage ": a macro's name, not a form's") name) none))
+        ((and (= (len rest) 1) (trailmark? (car rest)))
+         (begin (fail-at fail "a trailmark is defined alone, by `define-syntax`" at) none))
         ((and (= (len rest) 1) (rules? (car rest)))
          (rules-written fail (syn-symbol name) nil (car rest) at))
         ((and (= (len rest) 2) (rules? (nth rest 1)))
@@ -351,17 +375,93 @@
         (else (begin (fail-at fail usage at) none))))))
 (define rules-written (->* (fails symbol syns-a syn syn) written)
   (lambda (fail n sig rules at)
-    (let ((parts (proper rules)))
-      (if (null? (cdr parts))
-          (begin (fail-at fail rules-usage rules) (tuple n sig (the names nil) (the syns-a nil) at))
-          (let ((lits (nth parts 1)))
-            (tuple n sig (literals-of fail lits) (cdr (cdr parts)) at))))))
-(define literals-of (->* (fails syn) names)
-  (lambda (fail lits)
-    (cond ((syn-nil? lits) nil)
-          ((and (not (null? (proper lits))) (all-names? (proper lits)))
-           (names-of-syns (proper lits)))
-          (else (begin (fail-at fail "a `syntax-rules`' literals are a list of names" lits) nil)))))
+    (let* ((rp (rules-parts fail (cdr (proper rules)) rules)) (lits (extract rp 1))
+           (unbound (names-only-unmarked lits)))
+      (begin
+        ;; Each of its `#:trailmarks` bound to one where it is defined.
+        (if (null? unbound)
+            #u
+            (fail-at fail (no-trailmark (symbol->string (car unbound))) at))
+        (tuple n sig lits (extract rp 2) at)))))
+(define names-only-unmarked (->* (names) names)
+  (lambda (ns)
+    (cond ((null? ns) nil)
+          ((= (mark-now (car ns)) 0) (list (car ns)))
+          (else (names-only-unmarked (cdr ns))))))
+;; A `syntax-rules`' parts after its head: the names its `#:trailmarks (name
+;; …)` lists, if it has one, and its clauses; a `()` or a list of names
+;; first, R7RS's literals, refused, saying how it is written now
+;; (`macros.rs`'s `rules_parts`).
+(define rules-parts (->* (fails syns-a syn) (tupleof names syns-a))
+  (lambda (fail parts rules)
+    (let ((none (tuple (the names nil) (the syns-a nil))))
+      (cond
+        ((null? parts) (begin (fail-at fail rules-usage rules) none))
+        ((and (syn-keyword? (car parts)) (string=? (keyword-name (car parts)) "trailmarks")
+              (not (null? (cdr parts))))
+         (let ((ns (proper (nth parts 1))))
+           (if (and (not (null? ns)) (all-names? ns))
+               (tuple (names-of-syns ns) (cdr (cdr parts)))
+               (begin (fail-at fail (string-append "a `syntax-rules`' `#:trailmarks` are a list "
+                                                   "of names, one or more")
+                               (nth parts 1))
+                      none))))
+        ((syn-keyword? (car parts)) (begin (fail-at fail rules-usage (car parts)) none))
+        ((syn-nil? (car parts))
+         (begin (fail-at fail (string-append "a `syntax-rules` has no list of literals: drop the "
+                                             "`()` (names its patterns match are written "
+                                             "`#:trailmarks (name …)`)")
+                         (car parts))
+                none))
+        ((and (not (null? (proper (car parts)))) (all-names? (proper (car parts))))
+         (begin (fail-at fail (string-append "a `syntax-rules`' names its patterns match are its "
+                                             "trailmarks: `#:trailmarks " (show-syn (car parts))
+                                             "`, each defined `(define-syntax name (trailmark))`")
+                         (car parts))
+                none))
+        (else (tuple (the names nil) parts))))))
+;; A trailmark's definition, `(define-syntax name (trailmark ["where it
+;; belongs"]))`: its transformer, in a list of one (`macros.rs`'s `Mark`).
+(define trailmark? (->* (syn) bool)
+  (lambda (t)
+    (let ((items (proper t)))
+      (and (not (null? items)) (syn-symbol? (car items))
+           (string=? (syn-name (car items)) "trailmark")))))
+(define trailmark-form (->* (syn) syns-a)
+  (lambda (form)
+    (let ((items (proper form)))
+      (if (and (= (len items) 3) (string=? (head-name form) "define-syntax")
+               (trailmark? (nth items 2)))
+          (list (nth items 2))
+          nil))))
+;; Trailmark `form` defined, apart from the macros, which no longer have its
+;; name: its name.
+(define define-trailmark (->* (fails syn) names)
+  (lambda (fail form)
+    (let* ((name (nth (proper form) 1)) (t (nth (proper form) 2)) (said (cdr (proper t))))
+      (cond
+        ((or (not (syn-symbol? name)) (reserved-syn? name))
+         (begin (fail-at fail (string-append define-usage ": a macro's name, not a form's") name)
+                nil))
+        ((not (or (null? said) (and (null? (cdr said)) (syn-string? (car said)))))
+         (begin (fail-at fail "`(trailmark)`, or `(trailmark \"where it belongs\")`" t) nil))
+        (else
+         (begin
+           (set defined (macros-but (syn-symbol name) (get defined)))
+           (set mark-count (+ (get mark-count) 1))
+           (set marks (cons (tuple (syn-symbol name) (get mark-count)) (get marks)))
+           (list (syn-symbol name))))))))
+(define macros-but (->* (symbol macro-env) macro-env)
+  (lambda (n ms)
+    (cond ((null? ms) nil)
+          ((symbol=? n (extract (car ms) 1)) (macros-but n (cdr ms)))
+          (else (cons (car ms) (macros-but n (cdr ms)))))))
+;; Macros `ns` defined: a trailmark of a name of theirs no longer is one.
+(define hide-marks! (->* (names) unit)
+  (lambda (ns)
+    (if (null? ns)
+        #u
+        (begin (set marks (cons (tuple (car ns) 0) (get marks))) (hide-marks! (cdr ns))))))
 (define all-names? (->* (syns-a) bool)
   (lambda (xs) (or (null? xs) (and (syn-symbol? (car xs)) (all-names? (cdr xs))))))
 (define names-of-syns (->* (syns-a) names)
@@ -371,9 +471,41 @@
 ;; description).
 (define-type signed (tupleof syns-a sty int))
 (define signature-of (->* (fails syn) signed)
-  (lambda (fail s)
-    (let* ((poly (signature-poly fail s)) (made (signature-made fail (extract poly 2))))
-      (tuple (extract poly 1) (read-sty fail (extract made 1) nil nil) (extract made 2)))))
+  (lambda (fail s0)
+    (let* ((poly0 (signature-poly fail s0))
+           ;; In shapes and facts: elaborated to Herman's form, which is read.
+           (poly (if (contract? (extract poly0 2))
+                     (tuple (extract poly0 1) (elaborated fail (extract poly0 2)))
+                     poly0))
+           (sig (extract poly 2)) (sigs (proper-items sig))
+           (lettered (if (and (pair? sigs) (syn-symbol? (car sigs))
+                              (string=? (syn-name (car sigs)) "macro/addressed"))
+                         (lettered-in sig)
+                         nil))
+           (said (if (null? lettered)
+                     #u
+                     (fail-at fail (string-append "`" (show-syn (car lettered)) "` is an address "
+                                                  "in Herman's letters: " path-usage)
+                              (car lettered))))
+           (made (signature-made fail (extract poly 2)))
+           (t (read-sty fail (extract made 1) nil nil)))
+      (begin
+        ;; Each macro it says a use defines, its signature read now.
+        (tagcase t
+          (s-export (b x) (tagcase x (bind-rib (es) (syntax-sigs-read! fail es)) (else y #u)))
+          (else y #u))
+        (tuple (extract poly 1) t (extract made 2))))))
+(define syntax-sigs-read! (->* (fails entries) unit)
+  (lambda (fail es)
+    (cond ((null? es) #u)
+          ((and (>= (extract (car es) 2) 100) (null? (syntax-sig-read (extract (car es) 2))))
+           (let ((r (signature-of fail (syntax-sig-of (extract (car es) 2)))))
+             (begin (if (null? (extract r 1))
+                        (syntax-read! (extract (car es) 2) (extract r 2) (extract r 3))
+                        (fail-at fail "a `(macro σ made)` entry's signature has no `poly`, not yet"
+                                 (syntax-sig-of (extract (car es) 2))))
+                    (syntax-sigs-read! fail (cdr es)))))
+          (else (syntax-sigs-read! fail (cdr es))))))
 (define written-names (->* (writtens) names)
   (lambda (ws) (if (null? ws) nil (cons (extract (car ws) 1) (written-names (cdr ws))))))
 ;; A signature's `(poly ((name kind) …) σ)`: its binders and `σ`; else none
@@ -414,10 +546,98 @@
                                                                  (extract s 1) (extract s 3)))
                                      (get defined)))
                   (cons (the signed-opt (list s)) (signed-each fail (cdr ws))))))))))
-;; How macro `n`'s refusal is said, its signature inferred, `shown`.
+;; Operands `body` of a signature whose result is `made`, `(defn entry …)`:
+;; `body`, defining `entries`, `(export body (rho entry …))`.
+(define defined-in (->* (fails syn syn syns-a) syn)
+  (lambda (fail body made entries)
+    (let ((bs (proper-items body)) (a (syn-start made)) (b (syn-end made)))
+      (cond ((null? entries) body)
+            ((and (pair? bs) (syn-symbol? (car bs)) (string=? (syn-name (car bs)) "export"))
+             (begin (fail-at fail (string-append "what a use defines is said once, in what it "
+                                                 "makes, `(defn (ℓ δ) …)`, not by an `export` "
+                                                 "around its parts too")
+                             body)
+                    body))
+            (else (let ((rho (mk-list (cons (mk-symbol "rho" a b) entries) a b)))
+                    (mk-list (list (mk-symbol "export" a b) body rho) a b)))))))
+;; An address of signature `s` written as Herman's letters, `AAD`, in a list
+;; of one: the kernel's own signatures keep them, a program's write `(path
+;; …)` (`macros.rs`'s `lettered`).
+(define lettered-in (->* (syn) syns-a)
+  (lambda (s)
+    (let* ((items (proper-items s))
+           (head (if (and (pair? items) (syn-symbol? (car items))) (syn-name (car items)) ""))
+           (here (cond ((or (string=? head "rho") (string=? head "defn"))
+                        (lettered-entries (cdr items)))
+                       ((and (or (string=? head "at") (string=? head "shape")) (= (len items) 2)
+                             (letters? (nth items 1)))
+                        (list (nth items 1)))
+                       (else nil))))
+      (if (null? here) (lettered-each items) here))))
+(define lettered-each (->* (syns-a) syns-a)
+  (lambda (xs)
+    (if (null? xs)
+        nil
+        (let ((r (lettered-in (car xs)))) (if (null? r) (lettered-each (cdr xs)) r)))))
+(define lettered-entries (->* (syns-a) syns-a)
+  (lambda (es)
+    (cond ((null? es) nil)
+          ((and (pair? (proper-items (car es))) (letters? (car (proper-items (car es)))))
+           (list (car (proper-items (car es)))))
+          (else (lettered-entries (cdr es))))))
+(define letters? (->* (syn) bool)
+  (lambda (a) (and (syn-symbol? a) (letters-from? (syn-name a) 0))))
+(define letters-from? (->* (string int) bool)
+  (lambda (n i)
+    (or (= i (string-length n))
+        (and (or (char=? (string-ref n i) #\A) (char=? (string-ref n i) #\D))
+             (letters-from? n (+ i 1))))))
+;; How macro `n`'s refusal is said, its signature inferred, `shown`, not
+;; fitting its clauses: refused, said so on a line of its own, then what was
+;; inferred and how one is written (`macros.rs`'s `refused_inferred`).
 (define said-fail (->* (fails string string) fails)
   (lambda (fail n shown)
     (lambda ((m string) (a int) (b int))
-      (fail (string-append m "; `" n "`'s signature, inferred, is `" shown
-                           "`: write one if it means another")
+      (fail (string-append "`" n "` is refused: no signature is written, and the one inferred "
+                           "from its clauses does not fit them: " m "\n  inferred: " shown
+                           "\n  write one: (define-syntax " n " SIGNATURE (syntax-rules …))")
             a b))))
+;; A signature in Herman's form, `(macro/addressed σ made)`, as one in shapes
+;; and facts is elaborated to: `σ`, and what it makes, 0 an expression,
+;; `expr`, 1 definitions, `defn`, 2 a description, `desc`. `(macro/addressed
+;; σ (defn (ℓ δ) …))`: definitions, `(export σ (rho (ℓ δ) …))`
+;; (`macros.rs`'s `signature`).
+(define signature-made (->* (fails syn) (tupleof syn int))
+  (lambda (fail s)
+    (let ((items (proper-items s)))
+      (if (and (= (len items) 3) (syn-symbol? (car items))
+               (string=? (syn-name (car items)) "macro/addressed"))
+          (let* ((m (nth items 2)) (ms (proper-items m))
+                 (made (cond ((syn-symbol? m) (syn-name m))
+                             ((and (pair? ms) (syn-symbol? (car ms))
+                                   (string=? (syn-name (car ms)) "defn"))
+                              "(defn")
+                             (else ""))))
+            (cond ((string=? made "defn") (tuple (nth items 1) 1))
+                  ((string=? made "(defn") (tuple (defined-in fail (nth items 1) m (cdr ms)) 1))
+                  ((string=? made "desc") (tuple (nth items 1) 2))
+                  ((string=? made "expr") (tuple (nth items 1) 0))
+                  (else (begin (fail-at fail (string-append "what a signature's uses make is "
+                                                            "`expr`, `defn`, `(defn D …)` or "
+                                                            "`desc`")
+                                        (nth items 2))
+                               (tuple s 0)))))
+          (let ((h (if (and (pair? items) (syn-symbol? (car items))) (syn-name (car items)) "")))
+            (begin (fail-at fail (cond ((string=? h "->")
+                                        (string-append "a macro's signature is `(macro (_ part …) "
+                                                       "made fact …)`: `->` is a procedure's type"))
+                                       ((string=? h "macro")
+                                        (string-append "a signature in shapes and facts is `(macro "
+                                                       "(_ part …) made fact …)`; Herman's, "
+                                                       "`(macro/addressed σ made)`"))
+                                       (else
+                                        (string-append "a signature is `(macro (_ part …) made "
+                                                       "fact …)`, what its uses make written: "
+                                                       "`expr`, `defn`, `(defn D …)` or `desc`")))
+                            s)
+                   (tuple s 0)))))))

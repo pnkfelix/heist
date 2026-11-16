@@ -28,7 +28,8 @@ pub const RUNTIME: &str = include_str!("runtime.scm");
 /// lent for its syntax (`Checker::with_heap`). Apart from the session, so
 /// that `f` may borrow the session's other fields.
 pub(crate) fn checking<T>(checker: &mut Checker, scheme: &mut crate::front::Front, f: impl FnOnce(&mut Checker) -> T) -> T {
-    let heap = &mut scheme.runtime_unrooted().heap;
+    let rt = scheme.runtime_unrooted();
+    let heap = &mut rt.heap;
     // Before the outermost, a collection if one is due, as a checker's own
     // heap has (`Checker::syn`): else what the Rust checker leaves, which
     // only FX-26 code's safepoints would collect, grows the heap without
@@ -38,7 +39,9 @@ pub(crate) fn checking<T>(checker: &mut Checker, scheme: &mut crate::front::Fron
     if !checker.syntax_lent() && heap.collection_due() {
         heap.collect_due(&mut []);
     }
-    checker.with_heap(heap, f)
+    // The runtime lent with it: a procedural macro's transformer runs there
+    // (`phase1.rs`; `TODO.md` §278).
+    checker.with_runtime(rt, f)
 }
 
 /// What the front end written in FX-26 is given of a form: a text, or the
@@ -116,6 +119,8 @@ pub struct Fx26Session {
     globals_effects: bool,
     /// Whether re-runs wait (`set_defer_reruns`).
     defer_reruns: bool,
+    /// How many entries are running, one inside another (`expansion`).
+    entries_running: u32,
     /// Whether the FX-26 checker holds aside its last check's breaks
     /// (`Session::hold_breaks`).
     breaks_held: bool,
@@ -420,10 +425,13 @@ pub fn load_reader_alone(scheme: &mut Session) -> Result<(), String> {
 }
 
 /// The reader and parser's text: the front end's files to `reader.fx`,
-/// the eager reader's among them.
+/// the eager reader's among them, and `reader-alone.fx`.
 fn reader_text() -> String {
     let parser = crate::FRONT_END_FILES.iter().position(|(n, _)| *n == "reader.fx").expect("listed");
-    crate::FRONT_END_FILES[..=parser].iter().map(|(_, t)| *t).collect::<Vec<_>>().join("\n")
+    let mut texts: Vec<&str> = crate::FRONT_END_FILES[..=parser].iter().map(|(_, t)| *t).collect();
+    // Its parser and entry points, which the conductor has otherwise.
+    texts.push(crate::READER_ALONE);
+    texts.join("\n")
 }
 
 /// The eager reader's licence (`Checker::reader_licence`), checked of the
@@ -1296,6 +1304,7 @@ impl Fx26Session {
         scheme.runtime_unrooted().stage_lower = Some(crate::stage::lower_staged);
         scheme.runtime_unrooted().stage_check = Some(crate::stage::check_staged);
         scheme.runtime_unrooted().sessions = Some(crate::sessions::op);
+        scheme.runtime_unrooted().procedural = Some(crate::phase1::call_procedural);
         // The front end run as register code (`front_end_compiled`), read
         // back from its cache, on the hand register machine (where no
         // machine code runs, the cellular machine written in Rust): lowered,
@@ -1333,6 +1342,7 @@ impl Fx26Session {
             native_fx: None,
             globals_effects: true,
             defer_reruns: false,
+            entries_running: 0,
             breaks_held: false,
             own_made: false,
             own_begun: false,
@@ -1521,6 +1531,38 @@ impl Fx26Session {
     /// outcome per form still to run; the abbreviations are done in the
     /// first pass and have none. Redefinition is as at the REPL.
     pub fn run_forms(&mut self, forms: &[Form]) -> R<Vec<R<Outcome>>> {
+        self.expansion(|s| s.run_forms_expanded(forms))
+    }
+
+    /// `f`, an entry of this session's (`run_forms`, `run_each`, `run`, or
+    /// what its driver checks, `checking`), where its forms are expanded: the
+    /// front end ready first, for a phase-1 namespace to be made of it. An
+    /// expansion is a program's, or a REPL entry's, from its reading on
+    /// (`read_program`, `read_entry`, which end the one before: `phase1.rs`;
+    /// the user's, 2026-11-15): its reading and the runs of its forms, in
+    /// which the expander written in FX-26 calls what the Rust one defined.
+    fn expansion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        // What a namespace is made of, ready before anything is expanded: the
+        // front end (which a session that does not lower its forms loads for
+        // its first anyway) and the standard environment as it reads it. A
+        // lowering session has none, and its transformers run apart.
+        if self.entries_running == 0 && self.strategy != Strategy::Lower && self.own_pieces().is_ok() {
+            let _ = self.standard26();
+        }
+        self.entries_running += 1;
+        let out = f(self);
+        self.entries_running -= 1;
+        out
+    }
+
+    /// A program's text, read: a new expansion, the phase-1 namespace of
+    /// the one before ended ([`Self::expansion`]); its forms.
+    pub fn read_program(&mut self, file: FileId, text: &str) -> R<Vec<Form>> {
+        crate::phase1::Phase1::end_current(self.scheme.runtime_unrooted());
+        self.checking(|c| c.read_in(file, text))
+    }
+
+    fn run_forms_expanded(&mut self, forms: &[Form]) -> R<Vec<R<Outcome>>> {
         self.checker.fasls = self.reads_fasls();
         let done = checking(&mut self.checker, &mut self.scheme, |c| c.declare_ahead(forms))?;
         // The type definitions, declared ahead, are the pieces written in
@@ -1538,14 +1580,33 @@ impl Fx26Session {
                 }
             }
         }
-        // What the reader made of a `define-generative` declared ahead (its
-        // `up-` and `down-`, which have its span) the pieces written in
-        // FX-26 made of it themselves, above, in its context. (A datatype's
-        // constructors they are given as the reader made them.)
-        let ahead: Vec<Span> = checking(&mut self.checker, &mut self.scheme, |c| {
-            let generative = |f: &Form| c.head_of(f).is_some_and(|h| c.interner.name(h) == "define-generative");
-            forms.iter().zip(&done).filter(|(f, d)| **d && generative(f)).map(|(f, _)| f.span()).collect()
+        // What the reader made of a `define-generative` declared ahead, its
+        // conversions, the pieces written in FX-26 made of it themselves,
+        // above, in its context: by their names (`generative_parts`), not
+        // their places, which a macro's use gives every form it makes.
+        // (A datatype's constructors they are given as the reader made them.)
+        let ahead: Vec<Sym> = checking(&mut self.checker, &mut self.scheme, |c| {
+            let generative = |c: &Checker, f: &Form| c.head_of(f).is_some_and(|h| c.interner.name(h) == "define-generative");
+            let mut names = Vec::new();
+            for (f, d) in forms.iter().zip(&done) {
+                if !*d || !generative(c, f) {
+                    continue;
+                }
+                let parts = c.syn(|c| {
+                    let items = f.get().list().unwrap_or_default();
+                    c.generative_parts(&items, f.span()).map(|(_, _, s, u)| (s.sym(), u.sym()))
+                });
+                if let Ok((Some(s), Some(u))) = parts {
+                    names.extend([s, u]);
+                }
+            }
+            names
         });
+        let conversion = |c: &mut Checker, f: &Form| {
+            let items = c.items_of(f).unwrap_or_default();
+            let is_define = items.first().and_then(|h| c.sym_of(h)).is_some_and(|h| c.interner.name(h) == "define");
+            is_define && items.get(1).and_then(|n| c.sym_of(n)).is_some_and(|n| ahead.contains(&n))
+        };
         // The program's `.fasl`, if it has a fresh one: its procedures'
         // definitions read from it, the rest of its forms run here.
         let fasl = match self.program_file.clone() {
@@ -1555,7 +1616,7 @@ impl Fx26Session {
         let mut outs = Vec::new();
         for (i, (f, done)) in forms.iter().zip(done).enumerate() {
             if !done {
-                self.own_made = self.strategy != Strategy::Lower && ahead.contains(&f.span());
+                self.own_made = self.strategy != Strategy::Lower && checking(&mut self.checker, &mut self.scheme, |c| conversion(c, f));
                 let out = match fasl.as_ref().and_then(|p| Some((p, p.defs.get(&i)?))) {
                     Some((p, group)) => self.run_program_def(f, group, p).map(|o| vec![o]),
                     None => {
@@ -1595,6 +1656,10 @@ impl Fx26Session {
     /// (`include_forms`), each run as one, so that each front end is given
     /// them, until one fails; of any other form, its own.
     pub fn run_each(&mut self, form: &Form) -> R<Vec<Outcome>> {
+        self.expansion(|s| s.run_each_expanded(form))
+    }
+
+    fn run_each_expanded(&mut self, form: &Form) -> R<Vec<Outcome>> {
         let Some(forms) = checking(&mut self.checker, &mut self.scheme, |c| c.include_forms(form))? else { return Ok(vec![self.run(form)?]) };
         // Of a module that gives nothing, or `(include m (except name …))`
         // of all it gives (`import-with-syntax` of a file of macros alone,
@@ -1620,6 +1685,10 @@ impl Fx26Session {
     /// Checking comes first either way, so a form that does not check does
     /// not run.
     pub fn run(&mut self, form: &Form) -> R<Outcome> {
+        self.expansion(|s| s.run_expanded(form))
+    }
+
+    fn run_expanded(&mut self, form: &Form) -> R<Outcome> {
         self.checker.fasls = self.reads_fasls();
         // `(compile-file "path")`: the file's `.fasl` made, as `fixpt
         // compile-file` makes it (`compile_file`).
@@ -3460,6 +3529,15 @@ impl Fx26Session {
         Ok(h)
     }
 
+    /// A phase-1 namespace in this session's runtime (`phase1.rs`): the
+    /// front end loaded and the standard environment read first, as the
+    /// namespace's front end is made of the one and given the other.
+    pub fn phase1(&mut self) -> R<crate::phase1::Phase1> {
+        self.own_pieces()?;
+        self.standard26()?;
+        crate::phase1::Phase1::new(self.scheme.runtime_unrooted()).map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e))
+    }
+
     /// What `stage` checks and compiles with, as this program's forms are
     /// (`stage.rs`), once the standard environment is read: where the
     /// front end is compiled.
@@ -3537,10 +3615,38 @@ impl Fx26Session {
     /// `f` on this session's checker, with the session's heap lent for its
     /// syntax ([`checking`]).
     pub fn checking<T>(&mut self, f: impl FnOnce(&mut Checker) -> T) -> T {
-        checking(&mut self.checker, &mut self.scheme, f)
+        // An entry: what it reads is expanded (a program's macros are
+        // expanded as it is read), its phase-1 namespace its own.
+        self.expansion(|s| checking(&mut s.checker, &mut s.scheme, f))
     }
 
-    /// A checker with no program in it yet, set as this session's is.
+    /// `f` of a checker with no program in it yet, set as this session's is
+    /// ([`Self::fresh_checker`]), its syntax in this session's heap and the
+    /// session's runtime lent around `f`: so that its procedural macros'
+    /// transformers run in the session's phase-1 namespace, which the
+    /// expander written in FX-26 calls them in too (`phase1.rs`; `TODO.md`
+    /// §280). A program's expansion: the namespace of the one before ended
+    /// first. What it held of its syntax let go after, whole.
+    pub fn fresh<T>(&mut self, f: impl FnOnce(Checker) -> T) -> T {
+        let mut c = self.fresh_checker();
+        c.in_session_heap();
+        let kept = c.own_kept();
+        crate::phase1::Phase1::end_current(self.scheme.runtime_unrooted());
+        let out = self.expansion(|s| {
+            let rt = s.scheme.runtime_unrooted();
+            if rt.heap.collection_due() {
+                rt.heap.collect_due(&mut []);
+            }
+            c.in_runtime(rt, f)
+        });
+        crate::heap_syn::kept_release(&mut self.scheme.runtime_unrooted().heap, kept);
+        out
+    }
+
+    /// A checker with no program in it yet, set as this session's is, of a
+    /// heap of its own: its procedural macros' transformers run in the
+    /// transformers' session. Where a session's runtime cannot be lent
+    /// around its uses ([`Self::fresh`] otherwise).
     pub fn fresh_checker(&self) -> Checker {
         let mut c = Checker::with_convention(if self.native_convention { crate::ast::Conv::Native } else { crate::ast::Conv::Cellular });
         c.globals_effects = self.globals_effects;
@@ -4490,7 +4596,10 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
         self.entries.push((self.session_text.chars().count(), name.to_string()));
         self.session_text.push_str(text);
         self.session_text.push('\n');
-        checking(&mut self.checker, &mut self.scheme, |c| c.read_in_from(FileId(0), &self.session_text, start))
+        // A new expansion (`expansion`), the namespace of the one before ended.
+        crate::phase1::Phase1::end_current(self.scheme.runtime_unrooted());
+        let whole = self.session_text.clone();
+        self.expansion(|s| checking(&mut s.checker, &mut s.scheme, |c| c.read_in_from(FileId(0), &whole, start)))
     }
 
     /// `text` read as the next entry would be, the session left as it was
@@ -4530,7 +4639,7 @@ fn names_its_word(c: &Checker, mut x: crate::ast::ExpId) -> bool {
     /// definitions may refer to each other in any order: see
     /// `Checker::declare_ahead`.
     pub fn run_program(&mut self, text: &str) -> R<Result<String, String>> {
-        let forms = checking(&mut self.checker, &mut self.scheme, |c| c.read_in(FileId(0), text))?;
+        let forms = self.read_program(FileId(0), text)?;
         let mut last = Ok(String::new());
         for out in self.run_forms(&forms)? {
             let out = out?;
@@ -4682,7 +4791,7 @@ mod built_in_tests {
     /// module file is read on every other machine (`TODO.md` §248).
     #[test]
     fn a_built_in_files_own_macros_are_expanded_and_left_out() {
-        let text = "(hide (define-syntax twice (expr) (syntax-rules () ((_ e) (let ((v e)) (+ v v))))))\n(define four int (twice 2))\n";
+        let text = "(hide (define-syntax twice (macro (_ expr) expr) (syntax-rules ((_ e) (let ((v e)) (+ v v))))))\n(define four int (twice 2))\n";
         let mut c = Checker::new();
         let load = built_in_load_of("fx26:own.fx", text, Span::new(FileId(0), 0, 0), &mut c).expect("reads").expect("a load");
         assert!(load.expanded, "{}", load.text);

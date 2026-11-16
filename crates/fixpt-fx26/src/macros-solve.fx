@@ -1,12 +1,14 @@
 ;;; Typed hygienic macros, in FX-26: what a signature inferred says of the
 ;;; scopes, from where the templates place each part (`infer.rs`'s
 ;;; `solve`), and the iterations to the signature that says the same twice
-;;; (`infer`). On top of `macros-show.fx`, how one is written, and through
+;;; (`infer`). On top of `macros-shown.fx`, how one is shown, and through
 ;;; it `macros-infer.fx`, which it gives on (`infer-module`), so that
 ;;; `macros.fx` takes one instance of each through it.
 
 (module-parameters ((rs region) (re region) (rm region) (rc region) (rp region)))
-(define show-module ((proj (load-module "fx26:macros-show.fx") rs re rm rc rp)))
+(define shown-module ((proj (load-module "fx26:macros-shown.fx") rs re rm rc rp)))
+(define show-module (with shown-module show-module))
+(import shown-module in-shapes)
 (define infer-module (with show-module infer-module))
 (define files-module (with infer-module files-module))
 (define align-module (with files-module align-module))
@@ -15,7 +17,7 @@
 (define reader-types (with parser-module reader-types))
 (import reader-types atom lst dotted (type syn))
 (import parser-module syn-start syn-end syn-symbol? syn-name syn-symbol len nth mk-list
-        mk-symbol syn-datums syn->datum (type syns-a names))
+        mk-symbol syn-datums syn->datum parse-tag p-ok p-err pfail-at (type syns-a names))
 (import types-module fail-at split show-syn kind-of mu-body proper-items
         s-expr s-bvar s-id s-data s-type s-label s-nil s-literal s-pair s-import s-export s-mu
         s-many s-union s-typed s-lambda s-defn s-dvar s-kind bind-rib bind-cage ring-rib ring-at
@@ -31,6 +33,14 @@
 (import show-module show-sty sig-text shown)
 (define exports-module (with files-module exports-module))
 (import exports-module (type exported))
+
+;; Signature `sig`, inferred for a macro whose clauses are `cs`, as a message says it: in shapes
+;; and facts, labelled by its first clause's pattern, if one says it; else in Herman's form
+;; (`macros.rs`'s `shown_inferred`).
+(define sig-shown (->* (syns-a syn) string)
+  (lambda (cs sig)
+    (let ((c (in-shapes sig (if (null? cs) nil (list (car cs))))))
+      (sig-text (if (null? c) sig (car c))))))
 
 ;;; ------------------------------------------------------------ scopes
 
@@ -693,7 +703,7 @@
 ;;; ------------------------------------------------------------ inferring
 
 ;; The signatures of macros `us`, defined together, inferred: each as
-;; written, `(-> σ defn)` and `(-> σ type)` for what makes definitions or a
+;; written, `(macro σ defn)` and `(macro σ desc)` for what makes definitions or a
 ;; description (`infer.rs`'s `infer`).
 (define infer (->* (fails unsigneds) syns-a)
   (lambda (fail us)
@@ -702,17 +712,92 @@
       (begin
         (set defined saved)
         (made-sigs sigs makes us)))))
+;; A signature of unsigned macro `u`'s clauses' shapes whole, `(union σ₁
+;; …)`, each clause's inferred alone (`macros.rs`'s `by_clauses`): for when
+;; the one inferred of them together, position by position, does not fit
+;; them. None for one clause, clauses that make different things, or one
+;; not inferred alone.
+(define by-clauses (->* (unsigned) syns-a)
+  (lambda (u)
+    (let ((cs (extract u 3)) (a (syn-start (extract u 4))) (b (syn-end (extract u 4))))
+      (if (or (null? cs) (null? (cdr cs)))
+          nil
+          (let ((ms (clause-sigs u cs)))
+            (if (or (null? ms) (not (same-made? (cdr ms) (made-of (car ms)))))
+                nil
+                (let ((union (mk-list (cons (mk-symbol "oneof" a b) (sig-bodies ms)) a b)))
+                  ;; What it makes a word: `expr`, `defn` or `desc`.
+                  (if (string=? (made-of (car ms)) "")
+                      nil
+                      (list (mk-list (list (mk-symbol "macro/addressed" a b) union
+                                           (mk-symbol (made-of (car ms)) a b))
+                                     a b))))))))))
+;; Each of clauses `cs`'s signature, inferred alone; none if one is not.
+(define clause-sigs (->* (unsigned syns-a) syns-a)
+  (lambda (u cs)
+    (if (null? cs)
+        nil
+        (let ((one (infer-caught (list (tuple (extract u 1) (extract u 2) (list (car cs))
+                                              (extract u 4))))))
+          (if (null? one)
+              nil
+              (let ((rest (clause-sigs u (cdr cs))))
+                (if (and (null? rest) (not (null? (cdr cs)))) nil (cons (car one) rest))))))))
+(define caught-sigs (ref syns-a rs) (new nil))
+;; `infer` of `us`, none if it fails: the macros defined as they were.
+(define infer-caught (->* (unsigneds) syns-a)
+  (lambda (us)
+    (let* ((saved (get defined))
+           (r (prompt parse-tag (begin (set caught-sigs (infer pfail-at us)) (p-ok nil))
+                      (lambda (r) r))))
+      (begin (set defined saved)
+             (tagcase r (p-err (m x y) (the syns-a nil)) (p-ok (ts) (get caught-sigs)))))))
+;; What a signature says its macro makes: `defn`, `type`, or "" (an
+;; expression); and its operands' part.
+(define arrow-parts (->* (syn) syns-a)
+  (lambda (s)
+    (let ((ps (proper-items s)))
+      (if (and (= (len ps) 3) (syn-symbol? (car ps))
+               (string=? (syn-name (car ps)) "macro/addressed"))
+          ps
+          nil))))
+(define made-of (->* (syn) string)
+  (lambda (s) (let ((ps (arrow-parts s))) (if (null? ps) "" (syn-name (nth ps 2))))))
+(define same-made? (->* (syns-a string) bool)
+  (lambda (ms k) (or (null? ms) (and (string=? (made-of (car ms)) k) (same-made? (cdr ms) k)))))
+(define sig-bodies (->* (syns-a) syns-a)
+  (lambda (ms)
+    (if (null? ms)
+        nil
+        (cons (let ((ps (arrow-parts (car ms)))) (if (null? ps) (car ms) (nth ps 1)))
+              (sig-bodies (cdr ms))))))
 (define made-sigs (->* (syns-a ints unsigneds) syns-a)
   (lambda (sigs makes us)
     (if (null? sigs)
         nil
         (let* ((u (car us)) (a (syn-start (extract u 4))) (b (syn-end (extract u 4))))
-          (cons (if (= (car makes) 0)
-                    (car sigs)
-                    (mk-list (list (mk-symbol "->" a b) (car sigs)
-                                   (mk-symbol (if (= (car makes) 1) "defn" "type") a b))
-                             a b))
+          (cons (cond ((= (car makes) 1) (defn-arrow (car sigs) a b))
+                      (else (mk-list (list (mk-symbol "macro/addressed" a b) (car sigs)
+                                           (mk-symbol (if (= (car makes) 0) "expr" "desc") a b))
+                                     a b)))
                 (made-sigs (cdr sigs) (cdr makes) (cdr us)))))))
+;; The signature of operands `s` making definitions, as written: `(macro σ (defn
+;; (ℓ δ) …))` of `(export σ (rho (ℓ δ) …))`, else `(-> s defn)` (`macros.rs`'s
+;; `defn_arrow`).
+(define defn-arrow (->* (syn int int) syn)
+  (lambda (s a b)
+    (let* ((ps (proper-items s))
+           (rho (if (and (= (len ps) 3) (head-is? s "export") (head-is? (nth ps 2) "rho"))
+                    (proper-items (nth ps 2))
+                    nil)))
+      (if (null? rho)
+          (mk-list (list (mk-symbol "macro/addressed" a b) s (mk-symbol "defn" a b)) a b)
+          (let ((made (mk-list (cons (mk-symbol "defn" a b) (cdr rho)) a b)))
+            (mk-list (list (mk-symbol "macro/addressed" a b) (nth ps 1) made) a b))))))
+(define head-is? (->* (syn string) bool)
+  (lambda (s h)
+    (let ((ps (proper-items s)))
+      (and (pair? ps) (syn-symbol? (car ps)) (string=? (syn-name (car ps)) h)))))
 (define clause-usage string "a clause is `((_ . pattern) template)`")
 (define rules-of (->* (fails unsigneds int) rules)
   (lambda (fail us mi)

@@ -661,8 +661,10 @@ pub struct Checker {
     /// The definitions out of date (`defer_reruns`): each one's names, and
     /// the names it uses that were defined again since, at new globals.
     pub(crate) outdated: Vec<(Vec<Sym>, Vec<Sym>)>,
-    /// Whether naming a global reads its binding, `(read (globals g))`, as
-    /// the language will say once every program says so (off until then).
+    /// Whether naming a global reads its binding, `(read (globals g))`, in
+    /// the effect of the code that names it: on, as the language says; off
+    /// in a runtime's session (`sessions.rs`), whose steps' types say they
+    /// read the session.
     pub globals_effects: bool,
     /// Whether to keep the operand types of standard operations
     /// instantiated (`NodeFacts::operand_types`): for measuring what types
@@ -1203,6 +1205,55 @@ impl Checker {
         let mut w = world.borrow_mut();
         (w.lending, w.syms) = (false, syms);
         r
+    }
+
+    /// [`Checker::with_heap`] of `rt`'s heap, `rt` lent with it, so that
+    /// a procedural macro's transformer runs in `rt`, between the checker's
+    /// uses of its syntax (`heap_syn::with_syntax_in`).
+    pub fn with_runtime<T>(&mut self, rt: &mut fixpt_runtime::Runtime, f: impl FnOnce(&mut Self) -> T) -> T {
+        let world = self.macros.withs.world.clone();
+        let mut syms = {
+            let mut w = world.borrow_mut();
+            if w.lending {
+                drop(w);
+                return f(self);
+            }
+            assert!(w.session, "a checker of its own heap");
+            w.lending = true;
+            std::mem::take(&mut w.syms)
+        };
+        let r = crate::heap_syn::with_syntax_in(rt, &mut syms, || f(self));
+        let mut w = world.borrow_mut();
+        (w.lending, w.syms) = (false, syms);
+        r
+    }
+
+    /// `f` of this checker, a session's, with `rt`'s heap lent for its
+    /// syntax and `rt` with it ([`Checker::with_runtime`]), given to `f` to
+    /// keep or drop: a fresh checker of the session's (`Fx26Session::fresh`).
+    pub fn in_runtime<T>(self, rt: &mut fixpt_runtime::Runtime, f: impl FnOnce(Checker) -> T) -> T {
+        let world = self.macros.withs.world.clone();
+        let mut syms = {
+            let mut w = world.borrow_mut();
+            assert!(w.session && !w.lending, "a session's checker, its syntax not lent");
+            w.lending = true;
+            std::mem::take(&mut w.syms)
+        };
+        let r = crate::heap_syn::with_syntax_in(rt, &mut syms, || f(self));
+        let mut w = world.borrow_mut();
+        (w.lending, w.syms) = (false, syms);
+        r
+    }
+
+    /// Its syntax held from now on in a vector of its own in the heap it is
+    /// lent (`heap_syn::SymTable::with_own_kept`), which its user lets go
+    /// whole when it is done (`heap_syn::kept_release`): that vector's id.
+    /// Before any of its syntax is held.
+    pub fn own_kept(&mut self) -> u32 {
+        let mut w = self.macros.withs.world.borrow_mut();
+        assert!(!w.lending, "not while its syntax is lent");
+        w.syms = crate::heap_syn::SymTable::with_own_kept();
+        w.syms.kept_id()
     }
 
     /// A checker with the initial environment of `crate::standard`.

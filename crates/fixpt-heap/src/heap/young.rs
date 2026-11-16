@@ -30,6 +30,17 @@ use crate::{HashMap, HashSet};
 /// `i >> CARD_SHIFT`.
 pub(super) const CARD_SHIFT: usize = 6;
 const CARD_WORDS: usize = 1 << CARD_SHIFT;
+/// A dirty card's byte: the write barrier's mark, made where the card was
+/// clean, one of the card budget spent (`Heap::barrier_card`).
+const CARD_BARRIER: u8 = 1;
+/// A dirty card's byte: any other mark (allocation in the old space, a
+/// spill's or what is tenured; what was put there with no barrier), made
+/// only where the card was clean, and none of the budget spent. A card goes
+/// from clean to one of the two and back to clean only when it is scanned,
+/// so the cards of the barrier's mark a collection finds are the budget it
+/// spent, whatever order the stores and the allocation came in. The barrier
+/// in machine code tests for any mark, as `Heap::barrier_card` does.
+const CARD_OTHER: u8 = 2;
 /// Cards over the whole of the heap's memory (the table's bytes, and the
 /// crossing map's, which knows the semispaces' and the static area's).
 pub(super) const CARDS: usize = MEM_WORDS >> CARD_SHIFT;
@@ -70,10 +81,62 @@ pub(super) fn card_marked(h: &Heap, rel: usize) -> bool {
 }
 
 impl Heap {
-    /// The card of word `rel` marked: a young reference may be there.
+    /// `n` words in the old space, for an allocation where the nursery is
+    /// full: it collects only at a safepoint, and code that allocates
+    /// between two may make more than the nursery holds (`TODO.md` §275;
+    /// an expansion, which holds raw syntax, `fixpt_fx26::heap_syn`). What
+    /// fills the words may be young, written with no barrier, so each of
+    /// their cards is marked, a dirty card only scanned; and the crossing
+    /// map told where they start, as a promotion tells it. The next minor
+    /// collection takes the old space's top as it finds it.
+    pub(super) fn bump_old(&mut self, n: usize) -> usize {
+        self.words_spilled += n as u64;
+        self.bump_old_words(n)
+    }
+
+    /// `n` words in the old space, as [`bump_old`](Heap::bump_old)
+    /// places them, uncounted; their cards marked, not the barrier's mark
+    /// (`CARD_OTHER`).
+    pub(super) fn bump_old_words(&mut self, n: usize) -> usize {
+        if self.top + n > self.active + self.semi {
+            self.grow(self.top - self.active + n);
+        }
+        let (lo, at) = (self.active, self.top);
+        self.top += n;
+        let mut last = match at > lo {
+            true if (1..=CARD_WORDS).contains(&(byte(&self.crossing, (at - 1) >> CARD_SHIFT) as usize)) => (at - 1) >> CARD_SHIFT,
+            _ => usize::MAX,
+        };
+        cross(&mut self.crossing, &mut last, at, n);
+        for card in at >> CARD_SHIFT..=(at + n - 1) >> CARD_SHIFT {
+            mark_other(&mut self.cards, card);
+        }
+        at
+    }
+
+    /// Whether the card of word `rel` is dirty (`Heap::barrier_needs_heap`).
+    #[inline(always)]
+    pub(super) fn card_dirty(&self, rel: usize) -> bool {
+        byte(&self.cards, rel >> CARD_SHIFT) != 0
+    }
+
+    /// The write barrier's mark, a young value stored at word `rel` of an
+    /// older area: its card, and one less of the budget if it was clean
+    /// (`Heap::card_budget`). Machine code does the same: where its card is
+    /// clean, it leaves the store to this.
+    #[inline(always)]
+    pub(super) fn barrier_card(&mut self, rel: usize) {
+        if byte(&self.cards, rel >> CARD_SHIFT) == 0 {
+            set_byte(&mut self.cards, rel >> CARD_SHIFT, CARD_BARRIER);
+            self.card_budget -= 1;
+        }
+    }
+
+    /// The card of word `rel` marked: a young reference may be there; not
+    /// the barrier's mark (`CARD_OTHER`).
     #[inline(always)]
     pub(super) fn mark_card(&mut self, rel: usize) {
-        set_byte(&mut self.cards, rel >> CARD_SHIFT, 1);
+        mark_other(&mut self.cards, rel >> CARD_SHIFT);
     }
 
     /// The second table's card of word `rel`, of an area older than the old
@@ -131,6 +194,7 @@ impl Heap {
         assert!(words > 0 || self.nursery_top == NURSERY_BASE, "the nursery is collected before it is turned off");
         self.generational = words > 0;
         self.nursery_words = words.max(1024);
+        self.card_budget = super::card_budget_of(self.nursery_words);
     }
 
     /// Words in the nursery now.
@@ -196,6 +260,8 @@ impl Heap {
             trace_code: false,
             crossing: &mut self.crossing,
             last_card,
+            cards_scanned: 0,
+            barrier_cards: 0,
         };
         macro_rules! fwd {
             ($v:expr) => {{
@@ -244,7 +310,7 @@ impl Heap {
         }
         super::update_weak(mem, self.base, &mut self.weak, NURSERY_BASE, true);
         super::update_weak_pairs(mem, self.base, &c.weak_pairs, NURSERY_BASE, true);
-        let free = c.free;
+        let (free, cards) = (c.free, (c.cards_scanned, c.barrier_cards));
         self.top = old_top + free;
         assert!(self.top - self.active <= MAX_SEMI_WORDS, "the old space is full");
         // Past the semispace (one made small): room for the next nursery's
@@ -253,6 +319,7 @@ impl Heap {
             self.grow(self.top - self.active + self.nursery_words);
         }
         self.nursery_top = NURSERY_BASE;
+        self.card_budget = super::card_budget_of(self.nursery_words);
         self.minor_count += 1;
         self.words_copied += free as u64;
         self.minor_words_copied += free as u64;
@@ -262,7 +329,7 @@ impl Heap {
         self.gc_nanos += nanos;
         self.minor_nanos += nanos;
         self.max_minor_nanos = self.max_minor_nanos.max(nanos);
-        self.traced("minor", self.minor_count, nanos, free, before);
+        self.traced("minor", self.minor_count, nanos, free, before, cards);
         self.provenance_swept();
     }
 
@@ -376,6 +443,8 @@ pub(super) fn scan_dirty_cards(cards: &mut fixpt_memmgmt::Words, mem: &mut [u64]
         if byte(cards, card) == 0 && !older.as_ref().is_some_and(|o| o.dirty(false, card)) {
             continue;
         }
+        c.cards_scanned += 1;
+        c.barrier_cards += usize::from(byte(cards, card) == CARD_BARRIER);
         let mut kept = false;
         let (clo, chi) = (card << CARD_SHIFT, ((card + 1) << CARD_SHIFT).min(hi));
         // The object that covers the card's first word: from the last
@@ -526,6 +595,14 @@ impl OlderScan<'_> {
     }
 }
 
+/// Card `card` marked `CARD_OTHER`, unless it is dirty already.
+#[inline(always)]
+fn mark_other(cards: &mut fixpt_memmgmt::Words, card: usize) {
+    if byte(cards, card) == 0 {
+        set_byte(cards, card, CARD_OTHER);
+    }
+}
+
 /// From `card`, on an eight's boundary, how many cards before `end` are
 /// clean in `cards`, eight at a time, if any: what a minor collection, which
 /// scans only the first table's, skips, over one borrow of the table (the
@@ -563,6 +640,8 @@ pub(super) fn scan_code_cards(cards: &mut fixpt_memmgmt::Words, mem: &mut [u64],
         if byte(cards, this) == 0 && !older.dirty(false, this) {
             continue;
         }
+        c.cards_scanned += 1;
+        c.barrier_cards += usize::from(byte(cards, this) == CARD_BARRIER);
         let mut kept = false;
         let (clo, chi) = (this << CARD_SHIFT, (this + 1) << CARD_SHIFT);
         // From the last object that starts at or before the card.

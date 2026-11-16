@@ -10,20 +10,33 @@
 ;;; gives on (`solve-module`), for `macros.fx`.
 
 (module-parameters ((rs region) (re region) (rm region) (rc region) (rp region)))
-(define solve-module ((proj (load-module "fx26:macros-solve.fx") rs re rm rc rp)))
+(define contracts-module ((proj (load-module "fx26:macros-contracts.fx") rs re rm rc rp)))
+(define solve-module (with contracts-module solve-module))
 (define infer-module (with solve-module infer-module))
 (define files-module (with infer-module files-module))
 (define align-module (with files-module align-module))
+(define exports-module (with files-module exports-module))
+(define match-module (with exports-module match-module))
 (define types-module (with align-module types-module))
 (define parser-module (with types-module parser-module))
+(define scopes-module (with exports-module scopes-module))
 (define reader-types (with parser-module reader-types))
 (import reader-types atom lst dotted vec (type syn))
 (import parser-module syn-start syn-end syn-symbol? syn-name syn-symbol syn-datums syn->datum
-        syn-expansion len (type syns-a))
-(import types-module reserved? desc-word? type-form? kernel-sigs kernel-definitions s-expr
-        (type fails sty))
-(import align-module macro? defined def-env-top
-        (type macro clauses def-env def-envs macro-env scopes))
+        syn-expansion len parse-tag p-ok p-err (type syns-a names presult))
+(import types-module reserved? desc-word? type-form? kernel-sigs kernel-definitions s-expr s-defn
+        marks (type fails sty marked))
+(import align-module macro? defined def-env-top align node-syn node-kids nnodes makes pvar? split
+        nth k-form nodes-reset! node-core node-hole env-empty env-levels lv-rib lv-earlier k-pvar
+        k-binder k-ref program-walk
+        (type macro clause clauses def-env def-envs macro-env scopes pvars levels found))
+(import files-module signature-of)
+(import contracts-module contract-renames renamed-use contract-held defined-held syn-same?
+        made-syntax-reset! made-syntax-add! made-syntax-count made-syntax-taken! syntax-held
+        (type renames))
+(import types-module fail-at)
+(import match-module same-atom?)
+(import exports-module heads-checked)
 
 
 ;;; ------------------------------------------------------------ the programs
@@ -36,31 +49,33 @@
           ((string=? n "sc-macro-transformer") 1)
           ((string=? n "rsc-macro-transformer") 2)
           (else -1))))
-;; The type a transformer of style `s` is checked at.
-(define style-type (->* (int) string)
-  (lambda (s)
-    (if (= s 0)
-        (string-append "(subr spin (datum (subr pure (symbol) symbol) "
-                       "(subr spin (symbol symbol) bool)) datum)")
-        "(subr spin (datum symbol) datum)")))
-;; `code` with the prelude's procedures bound around it, as locals.
-(define helpers (->* (string) string)
-  (lambda (code)
-    (string-append "(let ((make-syntactic-closure %make-syntactic-closure) "
-                   "(identifier? %identifier?) (identifier=? %identifier=?)) "
-                   code ")")))
-;; The program that checks a transformer.
-(define checked-text (->* (int string) string)
-  (lambda (s code)
-    (string-append "(begin (the " (style-type s) " " (helpers code) ") #u)")))
-;; The program that runs one on `form` (as text), in expansion `made`.
-(define applied-text (->* (int string string int) string)
-  (lambda (s code form made)
-    (let ((head (string-append "((the " (style-type s) " " (helpers code) ") (quote " form ") ")))
-      (cond ((= s 0)
-             (string-append head "(%er-renamer " (int->string made) ") %er-compare)"))
-            ((= s 1) (string-append head "(quote %env:use))"))
-            (else (string-append head "(quote %env:macro))"))))))
+;; The request that defines a transformer, `code`, where its macro is
+;; defined: checked at its style's type and compiled, once, for its uses to
+;; call (`procedural::define`, which the Rust expander calls itself).
+(define checked-text (->* (int string (listof string acyclic)) string)
+  (lambda (s code fs)
+    (string-append "%define " (int->string s) " " (int->string (length fs)) "\n"
+                   (forms-given fs) code)))
+;; Phase-1 forms `fs`, each its length in characters on a line of its own
+;; and its text, as a request gives them (`procedural::asked`).
+(define forms-given (->* ((listof string acyclic)) string)
+  (lambda (fs)
+    (if (null? fs)
+        ""
+        (string-append (int->string (string-length (car fs))) "\n" (car fs)
+                       (forms-given (cdr fs))))))
+;; The request that checks phase-1 forms `fs`, in force from a
+;; `begin-for-syntax` on.
+(define forms-text (->* ((listof string acyclic)) string)
+  (lambda (fs) (string-append "%forms " (int->string (length fs)) "\n" (forms-given fs))))
+;; The request that runs one on `form` (as text), in expansion `made`: the
+;; transformer checked and compiled at its first use, then called
+;; (`procedural::apply`, which the Rust expander calls itself).
+(define applied-text (->* (int string string int (listof string acyclic)) string)
+  (lambda (s code form made fs)
+    (string-append "%apply " (int->string s) " " (int->string made) " "
+                   (int->string (string-length code)) " " (int->string (length fs)) "\n"
+                   (forms-given fs) code form)))
 ;; The runtime's answer to `code`: what it gave (`=`), or why not (`!`),
 ;; in a sum.
 (define run (->* (string) (sumof (ok string) (failed string)))
@@ -152,6 +167,138 @@
     (if (= i (array-length from))
         #u
         (begin (array-set! to i (array-ref from i)) (copy-sources from to (+ i 1))))))
+;;; ------------------------------------------------------------ contracts
+
+;; A use `s` of procedural macro `name`, in expansion `made`: expanded, and
+;; held to its contract if it has one (`Macros::contract_expanded`;
+;; `typed-macros.md`, "Decided: procedural macros checked by their
+;; contracts"): the use aligned with it; then, unless
+;; `FIXPT_MACRO_CONTRACTS=0`, the transformer run on it and on it with each
+;; binder's name fresh throughout its scope, the second's fresh names where
+;; their binders' scopes are (placement), and, named back, the first
+;; (commutation). The first is the expansion. Of a contract that makes
+;; definitions, the expansion is definitions, and defines of the use's names
+;; exactly those it says (`defined-held`); a name it defines is a binder,
+;; renamed as any other.
+(define procedural-expanded (->* (fails symbol syn int) syn)
+  (lambda (fail name s made)
+    (let* ((shown (string-append "a use of `" (symbol->string name) "`: "))
+           (in-use (lambda ((m string) (a int) (b int)) (fail (string-append shown m) a b)))
+           (at-use (lambda ((m string) (a int) (b int))
+                     (fail (string-append shown m) (syn-start s) (syn-end s))))
+           (m (car (macro-of-defined name (get defined))))
+           (sig (extract m 1))
+           (defn (= (extract m 4) 1))
+           (contract (extract (car (procedural-of name)) 4))
+           (operands (nth (split s) 1)))
+      (if (not contract)
+          (expand-procedural fail name s made)
+          (begin
+            (nodes-reset!)
+            (align in-use 2 (the pvars nil) sig operands -1 nil)
+            (let ((out (expand-procedural fail name s made)))
+              (if (= (get contracts) 0)
+                  out
+                  (let* ((held (if defn
+                                   (begin (defined-held at-use sig operands out made)
+                                          (nodes-reset!)
+                                          (align in-use 2 (the pvars nil) sig operands -1 nil))
+                                   0))
+                         (r (contract-renames in-use sig operands)) (fresh (extract r 2)))
+                    (if (null? fresh)
+                        out
+                        (let ((out2 (expand-procedural fail name
+                                                       (renamed-use in-use s (extract r 1)) made)))
+                          (begin (contract-held in-use s out out2 fresh made
+                                                (if defn (s-defn) (s-expr)))
+                                 out)))))))))))
+(define macro-of-defined (->* (symbol macro-env) (listof macro acyclic))
+  (lambda (n ms)
+    (cond ((null? ms) nil)
+          ((symbol=? n (extract (car ms) 1)) (list (extract (car ms) 2)))
+          (else (macro-of-defined n (cdr ms))))))
+;;; ------------------------------------------------------------ uses checked once
+
+;; A template's checked uses (`Clause::checked_uses`), by where each starts:
+;; each list its alignment (`template-actions`, just made) met as a use of a
+;; macro, its operands aligned with that one's signature; and each use of
+;; `name`, the macro being defined, whose operands fit its signature `sig`,
+;; tried apart, the pattern's variables `ps` as theirs, so that no
+;; definition is refused for one (`typed-macros.md`, "Decided: a use a
+;; template made is not aligned again").
+(define checked-uses (->* (symbol sty pvars) (listof int acyclic))
+  (lambda (name sig ps) (append (get heads-checked) (checked-from 0 (get nnodes) name sig ps nil))))
+(define checked-from (->* (int int symbol sty pvars (listof int acyclic)) (listof int acyclic))
+  (lambda (i n name sig ps out)
+    (if (= i n)
+        out
+        (let* ((s (node-syn i)) (parts (split s))
+               (h (if (or (null? parts) (not (syn-symbol? (car parts)))
+                          (pvar? (syn-symbol (car parts)) ps)
+                          (tagcase (node-kids i) (k-form (x) #f) (else y #t)))
+                      nil
+                      (list (syn-symbol (car parts)))))
+               (checked (and (not (null? h))
+                             (if (macro? (car h))
+                                 (or (= (makes (car h)) 0) (= (makes (car h)) 1))
+                                 (and (symbol=? (car h) name)
+                                      (fits-apart? sig (nth parts 1) ps))))))
+          (checked-from (+ i 1) n name sig ps (if checked (cons (syn-start s) out) out))))))
+(define fits-apart? (->* (sty syn pvars) bool)
+  (lambda (sig operands ps)
+    (tagcase (prompt parse-tag (begin (align pfail-apart 1 ps sig operands -1 nil) (p-ok nil))
+                     (lambda ((r presult)) r))
+      (p-err (why a b) #f)
+      (else y #t))))
+(define pfail-apart (->* (string int int) void)
+  (lambda (message a b) (abort-current-continuation parse-tag (p-err message a b))))
+;; Each key's part made at a template's checked use, by key, from
+;; `source-base`: what it makes fits its macro's signature.
+(define trusts (ref (arrayof bool rs) rs) (new (make-array 1024 #f)))
+;; Key `a`, made for template place `ta` of clause `c` by expansion `made`:
+;; trusted if `ta` is a checked use's.
+(define trust-if! (->* (clause int int int) unit)
+  (lambda (c ta a made)
+    (if (and (> made 0) (int-in? ta (extract c 8)))
+        (let ((i (- a source-base)))
+          (begin
+            (if (>= i (array-length (get trusts)))
+                (let ((bigger (the (arrayof bool rs) (make-array (* 2 (+ i 1)) #f))))
+                  (begin (copy-trusts (get trusts) bigger 0) (set trusts bigger)))
+                #u)
+            (array-set! (get trusts) i #t)))
+        #u)))
+(define copy-trusts (->* ((arrayof bool rs) (arrayof bool rs) int) unit)
+  (lambda (from to i)
+    (if (= i (array-length from))
+        #u
+        (begin (array-set! to i (array-ref from i)) (copy-trusts from to (+ i 1))))))
+(define int-in? (->* (int (listof int acyclic)) bool)
+  (lambda (x xs) (and (not (null? xs)) (or (= x (car xs)) (int-in? x (cdr xs))))))
+(define trusted-key? (->* (int) bool)
+  (lambda (k)
+    (let ((i (- k source-base)))
+      (and (>= i 0) (< i (array-length (get trusts))) (array-ref (get trusts) i)))))
+;; A use `s`'s operands aligned with its macro's signature `sig`, failing by
+;; `in-use`; not where the use is trusted (`trusted-key?`), unless
+;; `FIXPT_MACRO_RECHECK` asks, and then a refusal is the binding-shape
+;; check's fault, said so.
+(define use-aligned! (->* (fails syn sty syn) unit)
+  (lambda (in-use s sig operands)
+    (let ((trusted (trusted-key? (syn-start s))))
+      (if (and trusted (= (get recheck) 0))
+          #u
+          (begin
+            (align (if trusted
+                       (lambda ((msg string) (a int) (b int))
+                         (in-use (string-append msg " (a use a template made, which its macro's "
+                                                "definition found fits: a fault in the "
+                                                "binding-shape check, not in the program)")
+                                 a b))
+                       in-use)
+                   2 (the pvars nil) sig operands -1 nil)
+            #u)))))
+
 ;; How many keys have been made: the next one's number, from `source-base`.
 (define sources-made (->* () int) (lambda () (get nsources)))
 ;; Key `k`'s template place and expansion; a place that is no key, itself
@@ -374,13 +521,16 @@
               (opened-each fail (cdr xs) inner outer free made)))))
 
 ;; Whether `n` is a keyword's name, which nothing binds: a form's, a
-;; description's word, a macro's (`Macros::expand_procedural`'s).
+;; description's word, a macro's definition's, a macro's
+;; (`Macros::procedural_opened`'s).
 (define keyword-name? (->* (fails string) bool)
   (lambda (fail n)
     (or (reserved? n) (desc-word? n #t) (type-form? n)
         (named? n (kernel-sigs fail)) (named? n (kernel-definitions fail))
         (string=? n "else") (string=? n "=>") (string=? n "quote") (string=? n "quasiquote")
         (string=? n "unquote") (string=? n "unquote-splicing")
+        ;; A macro's definition's words (`transformer_word`).
+        (string=? n "syntax-rules") (string=? n "trailmark") (>= (style-named n) 0)
         (macro? (string->symbol n)))))
 (define named? (->* (string (listof (tupleof symbol sty) acyclic)) bool)
   (lambda (n ns)
@@ -436,31 +586,76 @@
 
 ;; Each procedural macro, by its name: its style, and its transformer as
 ;; text; the last defined first.
-(define procedurals (ref (listof (tupleof symbol int string def-env) acyclic) rs) (new nil))
-(define procedural-of (->* (symbol) (listof (tupleof int string def-env) acyclic))
-  (lambda (n) (procedural-in n (get procedurals))))
+;; And whether its signature is written, its contract
+;; (`procedural::Procedural::contract`).
+(define-type procedural (tupleof symbol int string def-env bool (listof string acyclic)))
+(define procedurals (ref (listof procedural acyclic) rs) (new nil))
+;; The phase-1 forms in force (`begin-for-syntax`'s texts, in order), each
+;; transformer defined now running where they are (`phase1.rs`): its own,
+;; the sixth of its `procedural`.
+(define phase1-forms (ref (listof string acyclic) rs) (new nil))
+(define phase1-forms-now (->* () (listof string acyclic)) (lambda () (get phase1-forms)))
+(define phase1-forms! (->* ((listof string acyclic)) unit) (lambda (fs) (set phase1-forms fs)))
+;; Both, as a session's state after a form keeps them (`by-state`): a state
+;; read again has its own transformers, not a later form's of their names.
+(define-type phase1-state (tupleof (listof string acyclic) (listof procedural acyclic)))
+(define phase1-state-now (->* () phase1-state)
+  (lambda () (tuple (get phase1-forms) (get procedurals))))
+(define phase1-state! (->* (phase1-state) unit)
+  (lambda (s) (begin (set phase1-forms (extract s 1)) (set procedurals (extract s 2)))))
+(define phase1-none? (->* () bool)
+  (lambda () (and (null? (get phase1-forms)) (null? (get procedurals)))))
+;; `(begin-for-syntax form …)`, `s`: its forms in force from now on, checked,
+;; compiled and run in their namespace now, so that one refused is refused
+;; here, as the Rust expander refuses it (`Macros::for_syntax`).
+(define for-syntax! (->* (fails syn) unit)
+  (lambda (fail s)
+    (let ((fs (append (get phase1-forms)
+                      (syns-texts (tagcase s (lst (items d a b x) (cdr items)) (else y nil))))))
+      (tagcase (run (forms-text fs))
+        (ok v (set phase1-forms fs))
+        (failed why
+          (fail (string-append "`begin-for-syntax`: " why) (syn-start s) (syn-end s)))))))
+(define syns-texts (->* (syns-a) (listof string acyclic))
+  (lambda (xs) (if (null? xs) nil (cons (syn-text (car xs)) (syns-texts (cdr xs))))))
+(define procedural-of
+  (->* (symbol) (listof (tupleof int string def-env bool (listof string acyclic)) acyclic))
+  (lambda (n)
+    ;; Only while `defined` has it so (it, not `procedurals`, is what a
+    ;; state saves and gives back, `macros-at!`): one that makes `3`, or one
+    ;; of a contract, which has no clauses; a `syntax-rules` macro since
+    ;; defined of the name is not one.
+    (let ((m (macro-of-defined n (get defined))))
+      (if (and (not (null? m)) (or (= (extract (car m) 4) 3) (null? (extract (car m) 2))))
+          (procedural-in n (get procedurals))
+          nil))))
 (define procedural-in
-  (->* (symbol (listof (tupleof symbol int string def-env) acyclic))
-       (listof (tupleof int string def-env) acyclic))
+  (->* (symbol (listof procedural acyclic))
+       (listof (tupleof int string def-env bool (listof string acyclic)) acyclic))
   (lambda (n ps)
     (cond ((null? ps) nil)
           ((symbol=? n (extract (car ps) 1))
-           (list (tuple (extract (car ps) 2) (extract (car ps) 3) (extract (car ps) 4))))
+           (list (tuple (extract (car ps) 2) (extract (car ps) 3) (extract (car ps) 4)
+                        (extract (car ps) 5) (extract (car ps) 6))))
           (else (procedural-in n (cdr ps))))))
-;; `(define-syntax name (STYLE proc))`, its parts: the name, the style and
-;; the procedure, in a list of one; none if `form` is not one.
-(define procedural-form (->* (syn) (listof (tupleof syn int syn) acyclic))
+;; `(define-syntax name [σ] (STYLE proc))`, its parts: the name, the style,
+;; the procedure, and its contract if written; in a list of one; none if
+;; `form` is not one.
+(define procedural-form (->* (syn) (listof (tupleof syn int syn syns-a) acyclic))
   (lambda (form)
     (tagcase form
       (lst (items d a b x)
-        (if (and (= (len items) 3) (string=? (head-of items) "define-syntax"))
-            (tagcase (car (cdr (cdr items)))
-              (lst (parts d2 a2 b2 x2)
-                (let ((s (style-named (head-of parts))))
-                  (if (and (>= s 0) (= (length parts) 2))
-                      (list (tuple (car (cdr items)) s (car (cdr parts))))
-                      nil)))
-              (else y nil))
+        (if (and (or (= (len items) 3) (= (len items) 4))
+                 (string=? (head-of items) "define-syntax"))
+            (let ((t (if (= (len items) 4) (nth items 3) (nth items 2)))
+                  (sig (if (= (len items) 4) (list (nth items 2)) nil)))
+              (tagcase t
+                (lst (parts d2 a2 b2 x2)
+                  (let ((s (style-named (head-of parts))))
+                    (if (and (>= s 0) (= (length parts) 2))
+                        (list (tuple (car (cdr items)) s (car (cdr parts)) sig))
+                        nil)))
+                (else y nil)))
             nil))
       (else y nil))))
 ;; `(define-syntax name (STYLE proc))`, `form`, defined, its transformer
@@ -470,19 +665,36 @@
 (define define-procedural (->* (fails syn def-env) (listof symbol acyclic))
   (lambda (fail form e)
     (let* ((p (car (procedural-form form))) (name (extract p 1)) (code (extract p 3))
-           (text (syn-text code)))
+           (text (syn-text code))
+           ;; Its contract: an expression's or definitions', of untyped parts, yet.
+           (signed (if (null? (extract p 4)) nil (list (signature-of fail (car (extract p 4))))))
+           (sig (if (null? signed) (s-expr) (extract (car signed) 2))))
       (cond
         ((or (not (syn-symbol? name)) (reserved? (syn-name name)))
          (begin (fail "a macro's name, not a form's" (syn-start name) (syn-end name)) nil))
+        ((and (not (null? signed))
+              (or (not (null? (extract (car signed) 1))) (= (extract (car signed) 3) 2)))
+         (begin (fail-at fail (string-append "`" (syn-name name) "`'s contract: a procedural "
+                                             "macro's is an expression's or definitions', of "
+                                             "untyped parts, not yet another")
+                         (car (extract p 4)))
+                nil))
         (else
-         (tagcase (run (checked-text (extract p 2) text))
+         (tagcase (run (checked-text (extract p 2) text (get phase1-forms)))
            (ok v
              (begin
                (set procedurals
-                    (cons (tuple (syn-symbol name) (extract p 2) text e) (get procedurals)))
+                    (cons (tuple (syn-symbol name) (extract p 2) text e (not (null? signed))
+                                 (get phase1-forms))
+                          (get procedurals)))
+               ;; With a contract, a macro by its signature (an expression's or definitions'),
+               ;; which a template's alignment takes as a `syntax-rules`
+               ;; one's; with none, one that makes `3`, whose binding
+               ;; structure nothing says.
                (set defined
                     (cons (tuple (syn-symbol name)
-                                 (the macro (tuple (s-expr) (the clauses nil) (the syns-a nil) 3)))
+                                 (the macro (tuple sig (the clauses nil) (the syns-a nil)
+                                                   (if (null? signed) 3 (extract (car signed) 3)))))
                           (get defined)))
                (list (syn-symbol name))))
            (failed why
@@ -497,17 +709,50 @@
     (let* ((p (car (procedural-of name))) (style (extract p 1))
            (a (syn-start s)) (b (syn-end s))
            (in-use (lambda ((m string))
-                    (fail (string-append "a use of `" (symbol->string name) "`: " m) a b))))
-      (tagcase (run (applied-text style (extract p 2) (syn-text s) made))
+                    (fail (string-append "a use of `" (symbol->string name) "`: " m) a b)))
+           (opened (lambda ((at syn))
+                     (keywords fail (cond ((= style 1) (closed fail at #t made))
+                                          ((= style 2) (closed fail at #f made))
+                                          (else at))))))
+      ;; In the expansion's phase-1 namespace, on the use's datum, the one
+      ;; the Rust expander calls it in (`phase1.rs`): what it gives made
+      ;; syntax at the use's place, no text between; apart, by text, where
+      ;; the runtime has none.
+      (tagcase (%macros:call-procedural style (extract p 2) (syn->datum s) made (extract p 5))
+        (ok d (opened (syn-of-datum d (new-source-key a made) (new-source-key b made) made)))
         (failed why (begin (in-use (string-append "its transformer: " why)) s))
-        (ok out
-          (let ((read (read-answer out (new-source-key a made) (new-source-key b made) made)))
-            (if (null? read)
-                (begin (in-use (string-append "its transformer gave `" out "`, not one form")) s)
-                (let ((opened (cond ((= style 1) (closed fail (car read) #t made))
-                                    ((= style 2) (closed fail (car read) #f made))
-                                    (else (car read)))))
-                  (keywords fail opened)))))))))
+        (apart u
+          (tagcase (run (applied-text style (extract p 2) (syn-text s) made (extract p 5)))
+            (failed why (begin (in-use (string-append "its transformer: " why)) s))
+            (ok out
+              (let ((read (read-answer out (new-source-key a made) (new-source-key b made) made)))
+                (if (null? read)
+                    (begin (in-use (string-append "its transformer gave `" out "`, not one form"))
+                           s)
+                    (opened (car read)))))))))))
+;; Datum `d` as syntax, each part at `a`..`b` of expansion `x`: what
+;; `read-answer` of its text makes, with no text between (`heap_syn`'s
+;; `syn_of_datum`, the Rust expander's).
+(define syn-of-datum (->* (datum int int int) syn)
+  (lambda (d a b x)
+    (cond ((vector? d)
+           (vec (syns-of-datum (datum-vector->list d) a b x) d a b x))
+          ((pair? d) (syn-of-list d nil a b x))
+          ((null? d) (lst nil d a b x))
+          (else (atom d a b x)))))
+(define syn-of-list (->* (datum syns-a int int int) syn)
+  (lambda (whole out a b x) (syn-of-rest whole whole out a b x)))
+;; The list `whole`, its parts before `l` made, newest first, `out`.
+(define syn-of-rest (->* (datum datum syns-a int int int) syn)
+  (lambda (whole l out a b x)
+    (if (pair? l)
+        (syn-of-rest whole (cdr l) (cons (syn-of-datum (car l) a b x) out) a b x)
+        (if (null? l)
+            (lst (reverse out) whole a b x)
+            (dotted (reverse out) (syn-of-datum l a b x) whole a b x)))))
+(define syns-of-datum (->* (datum int int int) syns-a)
+  (lambda (l a b x)
+    (if (pair? l) (cons (syn-of-datum (car l) a b x) (syns-of-datum (cdr l) a b x)) nil)))
 
 ;;; ------------------------------------------------------------ definition environments
 
@@ -522,17 +767,21 @@
 ;; A module file's own macros' scope begun: none of these macros, nor any
 ;; procedural, defined, and macros defined where the file's items are; what
 ;; was, given back, for `file-scope-end!` (`Macros::in_file_scope`).
-(define-type scope-saved (tupleof macro-env (listof (tupleof symbol int string def-env) acyclic)
-                                  def-env))
+(define-type scope-saved
+  (tupleof macro-env (listof procedural acyclic) def-env marked (listof string acyclic)))
 (define file-scope-begin! (->* () scope-saved)
   (lambda ()
-    (let ((saved (tuple (get defined) (get procedurals) (get def-env-now))))
+    (let ((saved (tuple (get defined) (get procedurals) (get def-env-now) (get marks)
+                        (get phase1-forms))))
       (begin (set defined nil) (set procedurals nil) (set def-env-now (tuple 2 'within nil))
+             (set phase1-forms nil)
+             (set marks nil)
              saved))))
 (define file-scope-end! (->* (scope-saved) unit)
   (lambda (s)
     (begin (set defined (extract s 1)) (set procedurals (extract s 2))
-           (set def-env-now (extract s 3)))))
+           (set def-env-now (extract s 3)) (set marks (extract s 4))
+           (set phase1-forms (extract s 5)))))
 ;; Where the macro each expansion's aliases are of was defined, by the
 ;; expansion's number, the last first; a template's check is expansion 0
 ;; (`macros.rs`'s `Withs::def_envs`). Given to the resolution after expansion
@@ -542,3 +791,181 @@
 (define def-env! (->* (int def-env) unit)
   (lambda (k h) (set def-envs (cons (tuple k h) (get def-envs)))))
 (define def-envs-given (->* () def-envs) (lambda () (get def-envs)))
+;; `s`, each part at `a`..`b` of expansion `x`: a hole's call, where the
+;; template has the hole.
+(define respanned (->* (syn int int int) syn)
+  (lambda (s a b x)
+    (tagcase s
+      (lst (items d c e y) (lst (respanned-each items a b x) d a b x))
+      (dotted (items tail d c e y)
+        (dotted (respanned-each items a b x) (respanned tail a b x) d a b x))
+      (vec (items d c e y) (vec (respanned-each items a b x) d a b x))
+      (atom (d c e y) (atom d a b x)))))
+(define respanned-each (->* (syns-a int int int) syns-a)
+  (lambda (xs a b x)
+    (if (null? xs) nil (cons (respanned (car xs) a b x) (respanned-each (cdr xs) a b x)))))
+;; `s`, each part of it at a key of its own for its place, in expansion
+;; `made`.
+(define in-expansion (->* (syn int) syn)
+  (lambda (s made)
+    (let ((a (source-key (syn-start s) made)))
+      (tagcase s
+        (lst (items d c e x)
+          (let* ((xs (each-in items made)) (b (source-key e made))) (lst xs d a b made)))
+        (dotted (items tail d c e x)
+          (let* ((xs (each-in items made)) (tl (in-expansion tail made)) (b (source-key e made)))
+            (dotted xs tl d a b made)))
+        (vec (items d c e x)
+          (let* ((xs (each-in items made)) (b (source-key e made))) (vec xs d a b made)))
+        (atom (d c e x) (atom d a (source-key e made) made))))))
+(define each-in (->* (syns-a int) syns-a)
+  (lambda (xs made)
+    (if (null? xs) nil (cons (in-expansion (car xs) made) (each-in (cdr xs) made)))))
+
+;;; ------------------------------------------------------------ expansions that do not end
+
+;; The uses of macros the expansion is inside, the innermost first: each
+;; its macro, its form, and how many parts the form has, -1 if it was not
+;; counted; and how many there are (`macros.rs`'s `Withs::chain`).
+(define-type link (tupleof symbol syn int))
+(define chain (ref (listof link acyclic) rs) (new nil))
+(define chain-depth (ref int rs) (new 0))
+;; The uses one form's expansion may expand, and how deep, each in the
+;; expansion of the one before (`macros.rs`'s `limits`).
+;; The limits of one form's expansion, read as it begins (`macros.rs`'s
+;; `limits`): 10000 and 1000, or as `FIXPT_MACRO_USES` and
+;; `FIXPT_MACRO_DEPTH` set them.
+(define max-uses (ref int rs) (new 10000))
+(define max-depth (ref int rs) (new 1000))
+;; Whether a use a template made is aligned again, 1, or not, 0
+;; (`FIXPT_MACRO_RECHECK`; `use-aligned!`); whether a procedural macro's
+;; expansions are held to its contract (`FIXPT_MACRO_CONTRACTS`).
+(define recheck (ref int rs) (new 0))
+(define contracts (ref int rs) (new 1))
+;; Limit `name`, `USES` or `DEPTH`, as the runtime reads it; -1 where the
+;; value set is none, said at `s`.
+(define limit-of (->* (fails syn string) int)
+  (lambda (fail s name)
+    (let* ((a (%macros:limit name)) (rest (substring a 1 (string-length a))))
+      (if (char=? (string-ref a 0) #\=)
+          (parse-nat rest 10)
+          (begin (fail-at fail rest s) -1)))))
+;; One form's expansion begun, at `s`: its chain empty, its limits read.
+;; The uses it may expand, or -1 where a limit set is none.
+(define chain-begun! (->* (fails syn) int)
+  (lambda (fail s)
+    (let* ((u (limit-of fail s "USES")) (d (if (< u 0) -1 (limit-of fail s "DEPTH")))
+           (r (if (< d 0) -1 (limit-of fail s "RECHECK")))
+           (c (if (< r 0) -1 (limit-of fail s "CONTRACTS"))))
+      (begin (set chain nil) (set chain-depth 0)
+             (set max-uses u) (set max-depth d) (set recheck r) (set contracts c)
+             (if (< c 0) -1 u)))))
+(define use-left! (->* () unit)
+  (lambda () (begin (set chain (cdr (get chain))) (set chain-depth (- (get chain-depth) 1)))))
+;; A use of `n`, `s`, about to be expanded, `fuel` uses left: entered in the
+;; chain; or refused where a limit is reached, the fuel spent or the depth,
+;; saying why (`limit-failed`). Nothing more is looked at here
+;; (`Macros::enter`, `TODO.md` §231). Whether it is entered.
+(define use-entered? (->* (fails symbol syn int) bool)
+  (lambda (fail n s fuel)
+    (let ((ls (get chain)) (shown (string-append "`" (symbol->string n) "`")))
+      (cond
+        ((= fuel 0)
+         (limit-failed fail n s ls (string-append "this macro's expansion does not end: "
+                                                  (int->string (get max-uses))
+                                                  " uses expanded in one form, the last of "
+                                                  shown (inside-said ls 4 ""))))
+        ((= (get chain-depth) (get max-depth))
+         (limit-failed fail n s ls
+                       (string-append "this macro's expansion does not end: its uses are "
+                                      (int->string (get max-depth)) " deep, each in the "
+                                      "expansion of the one before, the last of " shown
+                                      (inside-said ls 4 ""))))
+        (else
+         (begin (set chain (cons (tuple n s -1) ls))
+                (set chain-depth (+ (get chain-depth) 1))
+                #t))))))
+;; A limit reached at use `s` of `n`, inside `ls`: `why`, unless the chain
+;; says better, its outermost use that is, part by part, one of the same
+;; macro it is inside: "this use of `m` is one it was expanded from,
+;; unchanged[, through …]", at that use (`Macros::limit_error`). #f.
+(define limit-failed (->* (fails symbol syn (listof link acyclic) string) bool)
+  (lambda (fail n s ls why)
+    (let ((r (first-repeat (sized (cons (tuple n s -1) ls)))))
+      (begin
+        (if (null? r)
+            (fail-at fail why s)
+            (fail-at fail (string-append "this use of `" (symbol->string (extract (car r) 2))
+                                         "` is one it was expanded from, unchanged"
+                                         (through-said (extract (car r) 3))
+                                         ": its expansion would never end")
+                     (extract (car r) 1)))
+        #f))))
+;; `ls` (innermost first), each use's parts counted once where a use of its
+;; macro is around it, -1 where none is.
+(define sized (->* ((listof link acyclic)) (listof link acyclic))
+  (lambda (ls)
+    (if (null? ls)
+        nil
+        (let ((n (extract (car ls) 1)) (s (extract (car ls) 2)))
+          (cons (tuple n s (if (link-of? n (cdr ls)) (syn-size s) -1)) (sized (cdr ls)))))))
+;; The outermost use of `ls` (innermost first, each sized) that is one of
+;; those around it: it, its macro and the macros passed, in a list of one.
+(define first-repeat (->* ((listof link acyclic)) (listof (tupleof syn symbol names) acyclic))
+  (lambda (ls)
+    (if (null? ls)
+        nil
+        (let ((outer (first-repeat (cdr ls))))
+          (if (not (null? outer))
+              outer
+              (let* ((n (extract (car ls) 1)) (s (extract (car ls) 2)) (size (extract (car ls) 3))
+                     (back (if (< size 0) nil (came-back n s size (cdr ls) nil))))
+                (if (null? back) nil (list (tuple s n (car back))))))))))
+(define link-of? (->* (symbol (listof link acyclic)) bool)
+  (lambda (n ls)
+    (and (not (null? ls)) (or (symbol=? n (extract (car ls) 1)) (link-of? n (cdr ls))))))
+;; The macros of the uses inside the one in `ls` that `s` is, of `n` and
+;; `size` parts, innermost first, in a list of one; none if it is none.
+(define came-back
+  (->* (symbol syn int (listof link acyclic) names) (listof names acyclic))
+  (lambda (n s size ls passed)
+    (cond ((null? ls) nil)
+          ((and (symbol=? n (extract (car ls) 1))
+                (= size (if (< (extract (car ls) 3) 0) (syn-size (extract (car ls) 2))
+                            (extract (car ls) 3)))
+                (syn-same? (extract (car ls) 2) s))
+           (list passed))
+          (else (came-back n s size (cdr ls) (cons (extract (car ls) 1) passed))))))
+;; `, through `a`, `b``: the macros passed, outermost first, each once.
+(define through-said (->* (names) string)
+  (lambda (ns)
+    (if (null? ns) "" (string-append ", through " (names-said (reverse (each-once ns nil)))))))
+(define each-once (->* (names names) names)
+  (lambda (ns seen)
+    (cond ((null? ns) seen)
+          ((name-seen? (car ns) seen) (each-once (cdr ns) seen))
+          (else (each-once (cdr ns) (cons (car ns) seen))))))
+(define name-seen? (->* (symbol names) bool)
+  (lambda (n ns) (and (not (null? ns)) (or (symbol=? n (car ns)) (name-seen? n (cdr ns))))))
+(define names-said (->* (names) string)
+  (lambda (ns)
+    (if (null? (cdr ns))
+        (string-append "`" (symbol->string (car ns)) "`")
+        (string-append "`" (symbol->string (car ns)) "`, " (names-said (cdr ns))))))
+;; `, inside `a`, `b``: the macros of the `k` innermost uses of `ls`.
+(define inside-said (->* ((listof link acyclic) int string) string)
+  (lambda (ls k out)
+    (if (or (null? ls) (= k 0))
+        out
+        (inside-said (cdr ls) (- k 1)
+                     (string-append out (if (string=? out "") ", inside " ", ") "`"
+                                    (symbol->string (extract (car ls) 1)) "`")))))
+;; How many parts syntax `s` has, each list, pair's tail and atom one.
+(define syn-size (->* (syn) int)
+  (lambda (s)
+    (tagcase s
+      (lst (items d a b x) (+ 1 (sizes items)))
+      (dotted (items tail d a b x) (+ 1 (+ (sizes items) (syn-size tail))))
+      (else y 1))))
+(define sizes (->* (syns-a) int)
+  (lambda (xs) (if (null? xs) 0 (+ (syn-size (car xs)) (sizes (cdr xs))))))

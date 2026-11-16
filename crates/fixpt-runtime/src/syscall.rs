@@ -24,6 +24,38 @@ pub struct Syscall {
 /// or why not, out (`%fx26-expand-procedural`).
 pub static PROCEDURAL: std::sync::OnceLock<fn(&str) -> Result<String, String>> = std::sync::OnceLock::new();
 
+/// A limit of macro expansion (`TODO.md` §231), `name` `USES` (the uses
+/// one form's expansion may expand, 10000 unless said) or `DEPTH` (how
+/// deep they may be, each in the expansion of the one before, 1000 unless
+/// said), as `FIXPT_MACRO_<name>` sets it in the process's environment
+/// (set empty, unsaid): read here for both front ends, so that they agree
+/// and say alike why a value is no limit.
+pub fn macro_limit(name: &str) -> Result<usize, String> {
+    // `RECHECK`: whether a use a template made is aligned with its
+    // signature again, 0 (no, the default) or 1 (`typed-macros.md`,
+    // "Decided: a use a template made is not aligned again").
+    let (default, least, most) = match name {
+        "USES" => (10_000, 1, 1_000_000_000),
+        "DEPTH" => (1_000, 1, 1_000_000_000),
+        "RECHECK" => (0, 0, 1),
+        // `CONTRACTS`: whether a procedural macro's expansion is held to its
+        // contract, 1 (the default) or 0 (`typed-macros.md`, "Decided:
+        // procedural macros checked by their contracts").
+        "CONTRACTS" => (1, 0, 1),
+        _ => return Err(format!("no limit of macro expansion is named `{name}`")),
+    };
+    let var = format!("FIXPT_MACRO_{name}");
+    match std::env::var_os(&var) {
+        None => Ok(default),
+        Some(v) if v.to_str().is_some_and(|s| s.trim().is_empty()) => Ok(default),
+        Some(v) => match v.to_str().map(str::trim).and_then(|s| s.parse::<usize>().ok()) {
+            Some(n) if (least..=most).contains(&n) => Ok(n),
+            _ if matches!(name, "RECHECK" | "CONTRACTS") => Err(format!("`{var}` is `{}`: it is 0 or 1", v.to_string_lossy())),
+            _ => Err(format!("`{var}` is `{}`: a limit of macro expansion is a whole number from 1 to 1000000000", v.to_string_lossy())),
+        },
+    }
+}
+
 /// The most arguments a syscall takes.
 pub const MAX_ARGS: usize = 6;
 
