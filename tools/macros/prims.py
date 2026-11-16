@@ -11,7 +11,7 @@ from rewrite import Out, kept_comments_ok, one_line, uses_name, bare_keyword
 
 NAME = 'def-prim'
 DEF = ("(define-syntax def-prim\n"
-       "  (syntax-rules () ((_ n lo hi (a) body) (s7-prim! n lo hi (lambda ((a s7-values)) body)))))\n")
+       "  (syntax-rules ((_ n lo hi (a) body) (s7-prim! n lo hi (lambda ((a s7-values)) body)))))\n")
 
 
 def match(n):

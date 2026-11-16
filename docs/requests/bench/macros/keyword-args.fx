@@ -10,9 +10,9 @@
 ;;    such uses alone; the CFA, ratfink and casing have loops that pass
 ;;    `fields` or bind `region`.
 (define-syntax loop
-  (syntax-rules ()
+  (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax when (syntax-rules () ((_ c e ...) (if c (begin e ...) 0))))
+(define-syntax when (syntax-rules ((_ c e ...) (if c (begin e ...) 0))))
 (define plain (letrec ((go (subr spin (int) int) (lambda (fields) fields))) (go 3)))
 (define as-binder (loop go spin ((fields int 3)) int fields))
 (define as-init (let ((fields 3)) (loop go spin ((a int fields)) int a)))

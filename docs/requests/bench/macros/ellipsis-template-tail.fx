@@ -4,5 +4,5 @@
 ;; The template puts (else d) after an ellipsis, which R7RS allows; the
 ;; message does not say that is what is wrong.
 (define-syntax string-case
-  (syntax-rules () ((_ s d (k e) ...) (let ((v s)) (cond ((string=? v k) e) ... (else d))))))
+  (syntax-rules ((_ s d (k e) ...) (let ((v s)) (cond ((string=? v k) e) ... (else d))))))
 (write-out (string-case "b" "?" ("a" "A") ("b" "B")))

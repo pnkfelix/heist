@@ -6,7 +6,7 @@
 ;;    of the shapes this part may have`; still so on eed406e0
 ;;    (`keyword-args.fx`).
 (define-syntax loop
-  (syntax-rules ()
+  (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
 (define plain (subr spin (int) int)
   (lambda (n) (letrec ((fields (subr spin (int int) int) (lambda (i a) (if (= i 0) a (fields (- i 1) (+ a i)))))) (fields n 0))))

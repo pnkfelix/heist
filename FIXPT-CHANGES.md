@@ -8,7 +8,25 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 196dd2a8 (2026-11-14), pulled from GitHub: our
+- Fixpt `main` at f9001a3d (2026-11-16), pulled from GitHub: macros'
+  signatures in shapes and facts, `(macro (_ part …) made fact …)`;
+  `syntax-rules`' literals are trailmarks, `#:trailmarks (name …)`, and
+  R7RS's empty `()` of literals is refused; macros that define macros,
+  `begin-for-syntax`, procedural macros' transformers run in a phase-1
+  namespace and checked by contracts; `define-generative` names its
+  conversions; fresh names per form; the write barrier and nursery
+  reworked. Heist dropped the `()` from its 88 `syntax-rules` in FX-26
+  (70 in its programs, 18 in the repros; not `s7st/prelude.fx`'s, which
+  are Scheme), and in
+  `tools/macros/`'s templates; the repros `ellipsis-pattern-tail.fx` and
+  `literal-overlap.fx` write `#:trailmarks (else)`, `works.fx` its
+  signature as `(macro …)`. `fixpt/` is Fixpt's tree exactly. After
+  `fixpt prewarm` and `bin/heist-compile --force all` (16.7 s, from 24),
+  all 209 tests pass, with dumps (10.0 s) and without (24.5 s);
+  ratfink's corpus 123 of 124, playback 12 of 12, its FX-26 tests'
+  reports unchanged. The `.fasl` format's size (`fixpt-fasl-run.md`) is
+  untouched, and `ratfink/no-fasl` stays.
+- Before: Fixpt `main` at 196dd2a8 (2026-11-14), pulled from GitHub: our
   `fixpt-fasl-run.md` fixed (the reader scanned the text for ASCII once
   a node), and the FX-26 front end's spans in characters. Ratfink run
   without its dump: 6.6 s, from minutes. Its `main.fasl` (6 MB, for

@@ -26,9 +26,9 @@
 
 ;; Macros: each file defines its own, for now (docs/macros.md).
 (define-syntax loop
-  (syntax-rules ()
+  (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax unless (syntax-rules () ((_ c e ...) (if c #u (begin e ...)))))
+(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
 
 "What a turn may do: read, allocate (an actor spawned, a closure made),
 loop, and nothing another could see."

@@ -19,10 +19,10 @@ from sx import Src, is_list, head, walk
 from survey import loop_match
 
 DEFS = {
-    'when': "(define-syntax NAME (syntax-rules () ((_ c e ...) (if c (begin e ...) #u))))\n",
-    'unless': "(define-syntax NAME (syntax-rules () ((_ c e ...) (if c #u (begin e ...)))))\n",
+    'when': "(define-syntax NAME (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))\n",
+    'unless': "(define-syntax NAME (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))\n",
     'loop': ("(define-syntax NAME\n"
-             "  (syntax-rules ()\n"
+             "  (syntax-rules\n"
              "    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))\n"),
 }
 ORDER = ['loop', 'when', 'unless']

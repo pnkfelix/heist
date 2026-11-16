@@ -11,9 +11,9 @@
 
 ;; Macros: each file defines its own, for now (docs/macros.md).
 (define-syntax iterate
-  (syntax-rules ()
+  (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax unless (syntax-rules () ((_ c e ...) (if c #u (begin e ...)))))
+(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-join)
       (define kit-numbers (load-module "../kit/numbers.fx"))

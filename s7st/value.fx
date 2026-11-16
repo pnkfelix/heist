@@ -25,12 +25,12 @@
 
 ;; Macros, for all of s7st's and the CFA's files (docs/macros.md).
 (define-syntax iterate
-  (syntax-rules ()
+  (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax when (syntax-rules () ((_ c e ...) (if c (begin e ...) #u))))
-(define-syntax unless (syntax-rules () ((_ c e ...) (if c #u (begin e ...)))))
+(define-syntax when (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
+(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
 (define-syntax def-prim
-  (syntax-rules () ((_ n lo hi (a) body) (s7-prim! n lo hi (lambda ((a s7-values)) body)))))
+  (syntax-rules ((_ n lo hi (a) body) (s7-prim! n lo hi (lambda ((a s7-values)) body)))))
 
 "What the reader does: reads, writes and allocates at @sc (its spans,
 what it makes), and loops."

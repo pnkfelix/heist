@@ -3,7 +3,8 @@
 Status: open. 1(a) done in Fixpt 5983942d (2026-11-11) for module files
 without module parameters, and in eed406e0 (2026-11-11) for those with
 them; 1(b) refused cleanly, the panic gone; a file of macros alone
-imported; item 6's keywords in part (below). Drafted
+imported; item 6's keywords in part (below); item 3's literals, with
+a signature written, in f9001a3d (2026-11-16). Drafted
 2026-11-09 by Heist, against Fixpt 07b0d743. While
 surveying where Heist's FX-26 code could use macros, we wrote macros for
 it and probed what the macro system can and cannot do. These are the
@@ -92,11 +93,19 @@ e) …)`, and recurse over the clauses.
   `(else d)` and `(k e)` are refused (`literal-overlap.fx`), although
   `else` is a declared literal; R7RS tries clauses in order. We would
   like a literal to tell clauses apart, or clauses tried in order.
+
+  **On f9001a3d** (2026-11-16): a literal is a trailmark,
+  `(syntax-rules #:trailmarks (else) …)`, and `(trailmark else)` is told
+  apart from `data` in a signature. With `(macro (_ (many expr) (oneof
+  ((trailmark else) expr) (expr expr)) ...) expr)` written,
+  `literal-overlap.fx` works; inferred, it is refused as the recursion
+  below is.
 - **A two-clause recursion is inferred as a non-contractive `mu`.** The
   base case `(_ v d)` with the step `(_ v d (k e) c ...)` gets ``a
   `mu`'s variable is used where no pair is around it``
   (`infer-recursive.fx`). The signature `((many expr) expr (expr expr)
-  ...)`, written by hand, works. The refusal could suggest that
+  ...)`, written by hand, works (since f9001a3d, `(macro (_ (many expr)
+  expr (expr expr) ...) expr)`). The refusal could suggest that
   signature, or at least say which part needs one.
 
 ## 4. Field labels in templates, and tagcase clauses passed through

@@ -41,9 +41,9 @@
 
 ;; Macros: each file defines its own, for now (docs/macros.md).
 (define-syntax loop
-  (syntax-rules ()
+  (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax when (syntax-rules () ((_ c e ...) (if c (begin e ...) #u))))
+(define-syntax when (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
