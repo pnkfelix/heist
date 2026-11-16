@@ -18,7 +18,9 @@
 (import types-module fail-at split (type fails))
 (import align-module defined macro-of pvar-of atm-var lv-rib
         (type macro clause clauses pvars levels atms))
-(import macros-module transcribe checking fresh-count list-at bound-of def-env! (type binds))
+(import macros-module transcribe checking list-at bound-of def-env! (type binds))
+(define fresh-module (with macros-module fresh-module))
+(import fresh-module fresh-tag)
 
 ;;; ------------------------------------------------------------ checking templates
 
@@ -31,7 +33,9 @@
 ;; of the procedure's `plambda`. Checked as any definition is.
 (define template-checks (->* (fails symbol) syns-a)
   (lambda (fail n)
-    (let ((m (car (macro-of n (get defined))))) (checks-of fail n m (extract m 2)))))
+    ;; A trailmark has no templates.
+    (let ((m (macro-of n (get defined))))
+      (if (null? m) nil (checks-of fail n (car m) (extract (car m) 2))))))
 (define checks-of (->* (fails symbol macro clauses) syns-a)
   (lambda (fail n m cs)
     (cond ((null? cs) nil)
@@ -60,8 +64,7 @@
 ;; A name made fresh: `prefix` and the count.
 (define fresh-symbol (->* (string) symbol)
   (lambda (prefix)
-    (begin (set fresh-count (+ (get fresh-count) 1))
-           (string->symbol (string-append prefix (int->string (get fresh-count)))))))
+    (string->symbol (string-append prefix (fresh-tag)))))
 ;; Where pattern variable `n` is in clause `c`'s pattern (else the pattern).
 (define pattern-place (->* (clause symbol) syn)
   (lambda (c n)

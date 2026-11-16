@@ -4362,6 +4362,39 @@ leaves: definitions of types and effects (binders of types, item 8); a
 template's sight of what another such macro's use defines (an `export` in
 its signature); typed parts, its template checked once; uses in a
 module's items; names a template constructs (`make-point`), if wanted.
+Binders of descriptions' second stage (2026-11-14): a macro making a
+`define-generative` met its conversions' computed names, `up-t`; the
+form revisited with the user, `docs/research/generative-types.md` §7
+(decided: the conversions named where the type is defined, `#:seal mk
+#:unseal get`, ordinary bindings, required at once, no warning period:
+the user's). Built 2026-11-14, both front ends, a macro making it too
+(§7.6 there); Heist and Kayak rewrite their definitions, `#:seal up-t
+#:unseal down-t`. `moduleof` in templates, whose items' names are
+labels and binders at once: decided and built 2026-11-14, both front ends,
+the label written as a keyword apart from its binder, `(abs #:t u type)`
+(`typed-macros.md`, "a `moduleof`'s label and binder written apart"). A
+file's macro's descriptions with binders of their own or a use's parts:
+built 2026-11-14, both front ends, each name the template writes free read
+as the file has it, one at a time. Left of the second stage: a template's
+`moduleof` of several names in one `abs`, or a constructor's parameters
+(`(abs #:f f (=> (type) type))` says the same).
+The typed tier's promise (2026-11-14, the user's): its expansions are
+always checked (the compilers read what the checkers find in them), and
+an error in a part a checked clause made is said to be a broken promise,
+the checker's fault (`typed-macros.md`, "Typed holes"). Left of it: typed
+parts in macros that make definitions (a module of the template's
+definitions as the check's stand-in, to design); typed and untyped parts
+in one macro. Built (2026-11-14, the user's "Go for it"): for every macro,
+a use a template made where its definition aligned it with the used
+macro's signature is not aligned again at expansion (Herman's
+substitution; `typed-macros.md`, "Decided: a use a template made is not
+aligned again", the argument and what it relies on), the macro's own
+uses tried apart with its own signature so that no definition is refused
+for one; both front ends; `FIXPT_MACRO_RECHECK=1` aligns them again, a
+refusal then said a fault in the binding-shape check. §231's `count`
+5000 deep: the Rust checker 31.5 s to 1.9, FX-26's 24.2 to 4.3; what is
+left, the copies §275 (c) would share. Test: `fixpt-cli/tests/macro_trust.rs`,
+every macro, procedural and imported macro program the same rechecked.
 
 ## 183. Keywords, `#:tag`, for tags and labels (the user's, 2026-10-30)
 Keywords as values done (2026-10-30, `docs/fx26.md`, "Keywords"): `#:name`
@@ -5384,6 +5417,15 @@ name)` (`macros/with-value.fx`, which binds by `define` instead).
   application.
 - Showing the signature inferred without a refusal: the REPL, `fixpt
   check`.
+- Clauses whose shapes overlap, as `syntax-rules` tries them in order:
+  built 2026-11-14 as a signature of a member per clause, `(clauses σ₁
+  …)`, and taken out the same day (`typed-macros.md`, "Rejected: a
+  signature per clause": a use's binding structure is its syntax's and its
+  signature's, never its clause's). Inferred instead where shape tells the
+  clauses apart, a `oneof` of their whole shapes (`union` now written
+  `oneof`); overlapping clauses that place parts differently, refused. The
+  literal that overlaps a datum (`else` in Heist's `string-cases`): by
+  trailmarks, built (`typed-macros.md`, "Trailmarks").
 
 ## 222. A `syntax-rules`' literals matched by meaning (found 2026-11-08)
 
@@ -5411,7 +5453,7 @@ scope of every `v` and its signature says its own alone:
   (((export (bvar expr (import expr (rho (A var)))) (rho (A var))) ...)
    (import (expr expr) (rho (A rib)))
    (import expr (rho (A rib))))
-  (syntax-rules ()
+  (syntax-rules
     ((_ ((v init step) ...) (test res) body)
      (letrec ((loop (subr spin (int int) int)
                     (lambda ((v int) ...) (if test res (begin body (loop step ...))))))
@@ -5535,6 +5577,34 @@ program's own definitions (phases); contracts, checked at each expansion
 (the note's proposal); a transformer run each use is checked again each
 use, which a definition's compiled transformer kept would not need.
 
+
+Contracts (2026-11-14, the user's: "take the syntax-rules shapes on
+macros and apply them to procedural macros", checked as expansion
+commuting with α-renaming): built, both front ends. A contract is the
+signature, as `syntax-rules` writes it; the use aligned with it; each
+expansion run again with the use's binders fresh through their scopes,
+held to placement and commutation, by default (`FIXPT_MACRO_CONTRACTS=0`
+not). `typed-macros.md`, "Decided: procedural macros checked by their
+contracts". Next there: contracts for macros that make definitions or
+descriptions; then the transformer in the front end's heap, phases kept
+apart by namespace, and `for-syntax` imports (decided with the user, in
+that order; the user's, 2026-11-14: the heap first, since it settles what
+a transformer sees).
+
+A transformer compiled once (2026-11-14, the heap's first step): each use
+used to run, in the transformers' session, `((the T code) (quote form)
+…)`, the transformer's whole text checked and compiled again. Now
+`procedural::define` defines it there where its macro is defined (in place
+of the check that compiled it and threw it away; the user's question), a
+global of its style's type, `%transformer:k`, keyed by its style and text
+(both front ends define each macro: the second finds the first), and
+`procedural::apply` calls it on each use's form; the expander written in FX-26 asks for the same by its
+`%macros:expand-procedural`, requests (`%define STYLE`, the text; `%apply
+STYLE MADE LENGTH`, the text, the form) in place of programs, so both front ends run the one
+compiled transformer. `procedural/returns-its-input.fx` (1000 runs before
+its limit) 0.95 s to 0.53. What is left of each run is the call's own
+program, read, checked and compiled, and the answer printed and read back:
+what the transformer in the front end's heap would save.
 ## 229. ~~A quoted list's length is how deep every phase recurses~~ (found and done 2026-11-09)
 
 Both parsers rewrote `'(a b c …)` as `(cons a (cons b (cons c … nil)))`, so
@@ -5557,14 +5627,18 @@ a table hashed by a datum's interned parts, as the heap does (0.4 s).
 Left: the datum boundary for procedural transformers (§228) can hand these
 constants over as they are.
 
-Left from the stack work: the methods `frame-debt.txt` lists, the recursive
-first (`sub_rules`, `show_ty_body`, `unify`, `module_items_from`,
-`synth_module_items`); and the checker written in FX-26, whose depth is each
-machine's.
+Left from the stack work: the checker written in FX-26, whose depth is each
+machine's. (The frame debts are taken out, 2026-11-15: at opt-level 1 in a
+debug build they held nothing the stack budgets do not.)
 
 ## 230. Debugging a procedural macro: what channels to give (the user's, 2026-11-09)
 
-To discuss, not decided. A transformer is a pure subroutine from datum to
+Decided (the user, 2026-11-14): both an expander trace and notes. A
+switch outside the transformer (an environment variable, a REPL command
+naming macros) makes the expander say each call's input and output datum
+with its place; and a transformer may return notes of its own beside its
+output, which the expander shows when asked. Not built. Was: to discuss.
+A transformer is a pure subroutine from datum to
 datum (§228): no I/O, no global state it may write, and its input a
 datum, so there is no 3-D syntax either. Every way a Schemer would see a
 transformer's intermediate steps, or just print while debugging one, is
@@ -5575,9 +5649,97 @@ output datum, say, behind a flag), an effect that only a debugging build
 grants, a transformer returning its notes beside its output, or something
 else. No shape is chosen yet.
 
-## 231. Catching obvious macro mistakes, a transformer that never ends (the user's, 2026-11-09)
+## 231. ~~Catching obvious macro mistakes, a transformer that never ends~~ (the user's, 2026-11-09; built 2026-11-14)
 
-To discuss, not decided. An `sc-macro-transformer` can easily return its
+Decided (the user, 2026-11-14): a cycle check, with fuel behind it. Each
+expansion chain keeps the (macro, form) pairs it has expanded; a use that
+comes back to one is refused, naming the macro, its definition and the
+chain; and a depth limit, its message naming the macro and the last
+uses, catches what changes each time. No static analysis yet.
+
+Built, both front ends (`Macros::enter`; `macros-procedural.fx`'s
+`use-entered?`). The chain is the uses an expansion is inside, at its
+place or within what a use made; a use the same, part by part, as one of
+them of the same macro is refused at once, "this use of `m` is one it
+was expanded from, unchanged[, through `pong`]: its expansion would never
+end", the notes below it the expansions it is in, which name the
+definition's templates (expansion is deterministic, a transformer pure,
+so the same use expands the same way again). A form is counted, its
+parts, only where a use of its macro is around it, and compared part by
+part only with one as large, so a use that changes each time costs a
+count. Behind it, as before, 10000 uses for one form (now said: "…
+10000 uses expanded in one form, the last of `t`, inside `t`, …"), and a
+depth of 1000, each use in the expansion of the one before ("its uses are
+1000 deep, …"). A use quoted in the output, `(quote ,form)`, is not
+expanded, so not one that comes back. Tests: `macros/loop-*.fx`,
+`procedural/returns-its-input.fx`, `quotes-its-input.fx`. Not yet: a
+form with a vector, a real, a ratio or a bytevector in it is never the
+same as another, atoms compared as a pattern matches them (such a use is
+caught by the depth instead).
+
+Looked for only when a limit is reached (the user's, 2026-11-14, on
+why a long list recursed over costs n² parts counted; built the same
+day): `Macros::enter` (`use-entered?`) keeps the chain and its counts and
+nothing more, and where the fuel is spent or the depth reached,
+`limit_error` (`limit-failed`) looks along the chain for its outermost use
+that is, part by part, one of the same macro it is inside: the use the
+check at each use refused, refused so, with the same message at the same
+place; else the limit's. Sound for the reason the check at each use was:
+expansion deterministic, a transformer pure (the user's), so a use that
+came back unchanged is still in the chain when the limit is reached, and
+the first such is the first the eager check met. Each entry's parts
+counted once there. What it costs: a loop runs to the limit first
+(`procedural/returns-its-input.fx` 0.95 s, from 0.11, its transformer run
+1000 times); what it saves: every expansion's count of its uses' parts.
+Brent's method and fingerprints (below) no longer needed for it.
+
+Both limits set by the environment (the user's, 2026-11-14: "I cannot
+predict how downstream consumers might use macros"): `FIXPT_MACRO_DEPTH`
+and `FIXPT_MACRO_USES`, each a whole number from 1 to 1000000000, set
+empty as unsaid, read for both front ends by one function
+(`fixpt_runtime::syscall::macro_limit`; FX-26's `%macros:limit`) as each
+form's expansion begins; another value refused at the form, "`FIXPT_MACRO_DEPTH`
+is `abc`: a limit of macro expansion is a whole number from 1 to
+1000000000". Tests: `fixpt-cli/tests/macro_limits.rs`. `%macros:limit`
+is the expander's own way in, so that a switch could set a limit later;
+a program reads the environment with `get-environment-variable`, of the
+effect `(io env-read)` (the user's, 2026-11-14; nothing sets a variable,
+which in Rust is unsafe while another thread may read them; tests:
+`fixpt-cli/tests/environment.rs`).
+
+Deeper than 1000 was slow (measured 2026-11-14, `(count 0 x …)`, one use
+per element, each dropping one: `fixpt check`, release): FX-26's checker
+0.75, 7.4, 56 s at 500, 1000, 2000 deep, nearly cubic; 5000 deep past
+300 s; 20000 deep the nursery full ("the nursery is full: 2 words more",
+a panic). Found (`FIXPT_GC_TRACE`, and `perf` with `FIXPT_PERF_MAP`): each
+minor collection copied nearly all of its nursery, 5.4 G words in all at
+2000 deep, of `append` in `addr+`, from `fill-shape`: a use aligned with
+its signature (mode 2) gave each node its path from the root, a list
+part's as long as where it is, made by appending, so O(n²) for a use of
+n parts. A use's paths are never read (`first-match` matches its syntax,
+and the nodes are reset before the next), so now none, in both front ends
+(the Rust aligner's a `Vec<bool>` cloned per part, the same, cheaper).
+After: FX-26 0.24, 0.93, 4.0, 26 s at 500, 1000, 2000, 5000 deep; Rust
+0.36, 1.4, 5.6, 35 s; both quadratic, what a use checked whole against
+its signature costs (`fits_rest`, `fits-within?`, and `mark_of`'s
+hashing); the collector 0.5 s of it at 2000, from 31 s. Not yet: the
+crash at 20000 deep, a panic where the heap should fail the run saying
+so; a program's walk (mode 3) in Rust still clones each part's path (FX-26
+keeps it innermost step first, one pair a step).
+
+If deeper chains matter (the user's, 2026-11-14, weighed): the chain
+holds no copies, each entry a use the expander is still inside, so its
+storage is the recursion's; what costs is looking at each new use's form,
+in its size, which makes a form that grows each time quadratic. Two ways,
+not taken yet: Brent's cycle finding along the path of uses (each use
+compared with one checkpoint ancestor, moved as the depth since it
+doubles; a loop starting after μ uses, of period λ, caught within about
+2(μ+λ), so later, and "through …" from the period found), which saves the
+scan of same-macro ancestors but not the look at the form; and a
+fingerprint, each part's hash and size made once as syntax is read or
+transcribed, so a use's costs nothing, after which the depth could be
+10000 again (both front ends' syntax builders).
+Was: to discuss. An `sc-macro-transformer` can easily return its
 input `expr` as it is. The expander then expands the same form again,
 forever. Ruling out "the output contains the input" is too strong:
 `` `(quote ,expr) `` puts `expr` in the output legitimately, since it is
@@ -6712,3 +6874,444 @@ task itself was preempted, which is why a spinning first task let a
 sleeper wake. Now `main-wait` fires what is due each time round
 (`processes.fx`); op 30 returns at once when nothing waits on a timer, the
 input or a process. Test: `processes/race-deadline.fx`.
+
+## 271. A top-level `define-generative` run form by form (found 2026-11-14)
+
+`fixpt eval "(define-generative meters int) (define d meters (up-meters 5))
+(down-meters d)"` says the checkers disagree: the FX-26 checker refuses
+`up-meters`'s definition (`a meters is expected here, and this is a
+int`), not seeing it as the type's own conversion. The same text as a
+whole program (`fixpt check`, `fixpt run`) is taken, both agreeing. Found
+on fd18a6ec too, before heap syntax: not new. A guess: run form by form,
+the conversions' definitions reach the FX-26 checker apart from the
+`define-generative` that marks them its own (`k-inside`, set where the
+form is declared), or after the mark is taken. The REPL is likely the
+same. Not yet looked into.
+
+## 272. Two macros' `mu` signatures of one list, written from opposite ends, not taken (found 2026-11-14; *resolved* 2026-11-15: the signature was wrong)
+
+*Resolved* (2026-11-15, the user asking whether the recursive types' comparison is at fault): it is not. The signature below says the list's binders one rib, `(rho (AA var) (D rib))`; but each binder is in the scope of what comes after it, which may bind its name again, a ribcage, `(cage (at D) (rho (AA var)))`, as the signatures inferred say. Written so, from either end, both written or either inferred, they are taken, in both front ends: one list read from its two ends is one type, its `mu`s compared unrolled. The refusals below were right. Tests: `macros/rec-alternating*.fx`.
+
+Even/odd macros whose binding toggles, `define-syntax-rec`, run inferred
+(`=> 3`):
+
+```scheme
+(define-syntax-rec
+  (bnd (syntax-rules
+         ((_ () body) body)
+         ((_ ((x e) . rest) body) (let ((x e)) (seq rest body)))))
+  (seq (syntax-rules
+         ((_ () body) body)
+         ((_ (e . rest) body) (begin e (bnd rest body))))))
+(bnd ((a 1) (+ a 0) (b (+ a 1)) (+ b 0)) (+ a b))
+```
+
+Written, `bnd`'s list as `(mu b (oneof (export () (rho)) (export ((bvar
+expr) . (import (oneof (export () (rho)) (export (expr . b) (rho (D
+rib)))) (rho (AA var)))) (rho (AA var) (D rib)))))` and `seq`'s the same
+from its own end (`(mu s …)`, the expression first), each body `(import
+expr (rho (A rib)))`, as `fun.fx` writes formals: both written, `bnd`'s
+template is refused (`body` is placed in the scope of other bindings
+than its signature says it is); one written and one inferred, `rest` is
+placed where its syntax type is not one the form takes there. A guess:
+two `mu`s compared without unrolling, so one list read from its two ends
+is two types; or the signature above is wrong. Not yet looked into. A
+`define-syntax-rec` whose signatures cannot be written is a gap either
+way: a test of it, inferred and written, when fixed.
+
+## 273. A macro's signature shown (found 2026-11-14)
+
+§221's item, again: no command shows a macro's signature, written or inferred; the inferred
+one is printed only where it is refused. Wanted: the REPL (a `,sig m`)
+and `fixpt check` showing it, both front ends' the same text. Beside
+§230's expander trace.
+
+## 274. Trailmarks: what is not yet (2026-11-14)
+
+Built (`typed-macros.md`, "Trailmarks"). Not yet:
+
+- A trailmark used where an expression is, `(+ else 1)`: both checkers say
+  "unbound variable `else`"; the design says "`else` is a trailmark, not
+  an expression: " and where it belongs (its string, which the Rust side
+  keeps, `Mark::said`, and FX-26's does not yet). Both checkers told of
+  the trailmarks for it.
+- The kernel forms' `else` and `=>` told by binding, not name, by both
+  parsers (a `cond` where `else` is a variable reads it as one).
+- `string-cases`' signature inferred: a `mu` of the clauses' list (§272's
+  kind), and a pattern's `c ...` read against a `mu`'s list.
+- Heist and Kayak rewritten: every `syntax-rules ()` refused until then.
+
+## 275. One form's expansion fills the syntax heap's nursery: a panic (found 2026-11-14)
+
+`(count 0 x …)` 20000 deep (TODO §231's measure; `FIXPT_MACRO_DEPTH`
+raised) ends in "the nursery is full: 2 words more", a panic in
+`Heap::bump`, after 88 s and 8.9 GB, from the Rust expander
+(`transcribe` → `heap_syn::Mk::list` → `Heap::cons`). The syntax heap
+collects only at safepoints, never in an allocation (`heap_syn.rs`), and
+one form's expansion has none, so everything it makes is kept until it
+ends; a generational heap's nursery is at most 2^30 words
+(`NURSERY_MAX`), and past it `bump` asserts. Not the nursery's size
+(2000 deep with `FIXPT_NURSERY=50000` runs). Why so much: each step's
+use is made anew, its list's items copied from the rest a pattern
+variable took (`(count (+ n 1) . xs)`, a `lst` of items, each piece's
+plain datum beside it made from its parts'), so n uses each a part
+shorter make O(n²) words.
+
+(a) built (2026-11-14, the user's "I like your solution"): where the
+nursery is full, `Heap::bump` allocates in the old space
+(`Heap::bump_old`), each card the object covers marked and the crossing
+map told, `Heap::words_spilled` counting; test
+`a_full_nursery_allocates_in_the_old_space`. 20000 deep now runs until
+memory: 488 s, killed at the 32 GB cap the run had, everything the one
+form's expansion made kept. (b) and (c) are what would bound it.
+
+To decide (the user's question, 2026-11-14: do we build new syntax, or
+keep a template and its bindings until expansion ends): (a) at the
+least, no panic: an allocation where the nursery is full and nothing may
+collect goes to the old space, each card it covers marked (a dirty card
+only scanned more), or the run fails saying so; (b) a safepoint between
+uses, the form held by a handle (`Kept`), so that what an expansion made
+and no longer holds is collected; (c) syntax shared, not copied: a rest
+that a template writes whole kept as one piece (a `dotted` whose tail is
+the bound list), or a template and its bindings kept until read, which
+both front ends' syntax and their readers of it would have to take. And
+the uses a checked template makes need no check of their own (Herman's:
+each part is of an operand that fit), which with (c) would make this
+macro linear; §182's typed tier is where that argument belongs.
+
+## 276. A minor collection's cost bounded by the remembered set (the user's, 2026-11-14)
+
+The card table (64-word cards) is bounded only by the old space: a minor
+collection scans each dirty card, so its cost can grow as the tenured
+space does, not as the nursery. Wanted: promote, collect the nursery,
+before the dirty cards make a minor collection costly. `FIXPT_GC_TRACE`
+now says each collection's dirty cards. Measured on §231's deep macro,
+2000 deep: at most 1856 a collection (about 119 k words, an eighth of the
+nursery), on average 115 before §231's fix, 360 after. Two ways, to
+choose: (A) feedback, no change to the barrier: where the last minor
+collection scanned more than half a nursery's words of cards, the next
+comes sooner (the allocation limit lowered); a bound on average only.
+(B) the barrier counts each card it makes dirty, and past half a
+nursery's words asks for a collection at the next safepoint (the
+allocation limit set to the top; the preemption poll for a loop that
+stores and does not allocate): a bound by construction, at a load, test
+and branch for each store that marks a card, in `Heap::mark_card` and
+each machine's stores (x86_64, arm64, the cellular and direct
+backends). Chosen (the user, 2026-11-14): (B), one rule on every machine
+so that they collect at the same points, the native barriers made to
+mark as `Heap::set_slot` does (a card for a young value stored into an
+older area, the second table for an old one into the static or code
+area, the static code slots for code into the static area), not every
+store's card; thread-local counts, summed at safepoints, later.
+
+Built (2026-11-14) for every machine on x86_64: `Heap::card_budget`,
+half a nursery's words of cards, one less for each clean card the
+barrier's mark makes dirty (`barrier_card`), a collection due and
+`inline_limit` 0 when it is spent, restored by each collection. Machine
+code tests as `set_slot` does (`x86_64::stored`; FX-26's `x86-stored`
+the same bytes, its oracle test): the place young, the value no
+reference, or no younger, or young onto a dirty card, and it stores
+inline; else the heap stores it (`State::barrier`, `barrier_store`,
+`Heap::store_at_address`), every caller-saved register kept, and the
+allocation limit it gives written back. At every x86_64 site of the
+cellular, register-code and direct compilers, Rust's and FX-26's, and the
+stencils' `global!`. Test: `fixpt-cli/tests/remembered_set.rs`, on each
+of the twelve machines no minor collection scanning more than the budget
+(32 cards for a nursery of 4096 words, which each reaches). The cards
+it counts are those of the barrier's mark (2026-11-15): a card's byte is
+`CARD_BARRIER` where the barrier made it dirty and spent the budget,
+`CARD_OTHER` where anything else did (allocation in the old space, a
+spill's or the Rust front end's syntax tenured, §278; what was put there
+with no barrier), each only onto a clean card, so the order of a store
+and an allocation on one card does not matter; `FIXPT_GC_TRACE` gives
+both counts. An arm64 barrier, which marks unconditionally, will need to
+test first, as x86_64's does.
+
+Not yet: arm64 (the user's choice, 2026-11-14: x86_64 merged first). Its
+barriers still mark every store's card and count none, so the budget
+there is spent only by the Rust machines' stores; correct, a card marked
+too many only scanned. Its `stored`, Rust's and FX-26's, would be held
+equal byte for byte here, but no arm64 code runs on this machine: to be
+run on one before it merges. Found on the way: the machines never
+collected at the same points (they allocate differently: 330 to 518
+minor collections of one program at a 4096-word nursery), so one rule
+makes the budget the same everywhere, not the points; and
+`FIXPT_GC_SUMMARY`'s minor-collection time on the FX-26 machines came to
+nearly the whole run's (4.6 s of 4.7) where `FIXPT_GC_TRACE` says 0.01 ms
+each, to look into.
+
+The barrier in Rust split as machine code splits it (the user's,
+2026-11-14: so that a newcomer sees the two parts, and each has its
+invariants): `Heap::set_slot`, `#[inline(always)]`, the store and the
+test made in line, `barrier_needs_heap` (`#[inline(always)]`), which is
+`x86_64::stored`'s exactly; where it says so, the rest, `barrier_slow`
+(`#[inline(never)]`), its precondition the test's answer, checked in a
+build with debug assertions, so that a machine whose test is not the
+heap's is caught at its first store. Machine code's call in,
+`store_at_address`, stores and goes to the rest directly, its test made
+already. Found on the way: a heap not at `FIXED_BASE` was only
+page-aligned, and machine code finds a word's generation by its address
+shifted by 30, the heap by its index shifted by 27, which agree only at a
+multiple of a chunk (the edge test failed now and then, run beside
+others); a heap elsewhere is now reserved at a multiple of a chunk
+(`Words::new_aligned`), and the test makes a second heap to check it.
+Beside it, the skim over clean cards is the
+old space's size over 512, bounded by a summary table if it ever shows.
+
+## 277. ~~Nested calls of `append` checked in time exponential in their depth~~ (found 2026-11-14; fixed the same day)
+
+Both checkers. `(append (cons 0 nil) (append (cons 1 nil) … nil))`, n
+deep, in one lambda: the FX-26 checker 0.009, 0.012, 0.025, 0.105,
+0.93 s at depths 4, 6, 8, 10, 12, about three times longer for each
+level; the Rust checker 0.005, 0.006, 0.011, 0.030, 0.105 s. Found when
+`x86_64.fx`'s `x86-stored` (TODO §276), 17 deep, took the check of
+`x86_64.fx` from 0.03 s past 300 s, and the front end compiling itself
+(`bootstrap`'s fixpoints, `checker`'s every program, `made_code`) on the
+machines slower than native from seconds to over ten minutes.
+
+An implementation bug, not the type system's (the user's question: a
+design flaw, a bug, or between). Narrowed (2026-11-14): nested `cons`,
+`+`, a monomorphic procedure, a `plambda` over a type, and one over a
+region and a type as `append`'s is, all flat at every depth; a
+monomorphic `vsubr` (`string-append`) flat; `append` of one argument,
+`(append (append … nil))`, exponential. So a polymorphic `vsubr` alone.
+The rule is the usual one: a polymorphic callee's arguments synthesized
+to instantiate it, then held to its instance, each argument looked at
+once, which `synth_subr_call` (`k-app-args`) does for a `subr` by taking
+what was found (`done`). Its `vsubr` case, written apart, never took
+them: it checked each argument again against the element type, so each
+level looked at what is below it twice. Fixed in both: the one step for
+an argument, found or checked, `Infer::argument` (`k-app-arg`), taken by
+both cases; 30 deep now 0.005 s and 0.010 s. The other users of `done`
+(`allof`'s calls, `instantiated`, the shapes' errors) take from it.
+Between design and bug only in that "each argument once" was the
+callers' convention, which one case did not keep; now the one function
+for an argument is what both cases call. Test:
+`tests/programs/listof/append-nested-deep.fx`, 40 deep.
+
+## 278. A transformer's call may collect: the Rust front end's syntax tenured (the user's, 2026-11-14)
+
+Running a procedural macro's transformer in the front end's heap (§228,
+being built) was first to inhibit collection for each call, the Rust
+expander holding raw `Syn` (`heap_syn.rs`'s header): a stopgap, since a
+transformer that allocates much grows the heap without reclaiming
+anything until it returns. `heap-syntax.md`'s decision 1 had said
+handles across code that runs, a transformer's call named; but traced
+(2026-11-14), the frames that can reach a call are the expander's seven
+(`expand`, `expand_top`, `expand_in`, `expand_defn`, `expand_use`,
+`expand_procedural`, `contract_expanded`) and above them some fifty entry
+points holding a program's forms raw, each a hole if missed.
+
+Decided (the user's, 2026-11-14): syntax allocated in the old space, and
+while it is lent collections of the nursery alone, which move nothing
+tenured; a major one due waits for the lending's end. `typed-macros.md`,
+"Decided: transformers in the front end's heap", decision 3 and stage 1.
+Left, if `FIXPT_GC_TRACE` shows majors deferred long or the old space
+growing much in lendings: a space of syntax's own (static ≫ code ≫ tables
+≫ syntax ≫ old ≫ nursery), so that a major collection may run in one.
+
+Stage 1 built (2026-11-14, branch `shared-heap`); its card marks counted
+apart from the barrier's (2026-11-15, §276). Stage 2 narrowed (the
+user's, 2026-11-15): a session's checker's syntax is in its session's
+runtime's heap already (`Checker::in_session_heap`), and is the one whose
+transformers will run there (stages 4, 5); every other checker keeps a
+heap of its own, its transformers run in the transformers' session, the
+datum copied from heap to heap, not as text (§280).
+
+## 279. A session made without copying the front end's image (2026-11-15)
+
+Each `Fx26Session` copies the native front end's image (72 MB, mapped
+from `~/.cache/fixpt`) into its own heap (`Heap::splice_image_from`,
+relocated) and scans it whole for what moves (`remember_moving`, the top
+of a profile of `fixpt run` of one line: about half the session's
+making, with the copy's page faults). Measured: about 16 ms and 40 MB of
+RSS a session on a quiet machine; in a release suite (2026-11-15, counted
+by a temporary hook, not committed) about 10,000 sessions, about 220 s
+summed over 32 threads, at most some 7 s of the 80 s: the first of each
+process 45 ms on average (2,957 of them, most the CLI tests' `fixpt`
+processes), a later one 11 ms. To weigh: the image mapped at one fixed
+address every heap leaves free, read-only and shared (no relocation, no
+copy, no scan: its references to what moves remembered in the image
+itself), or one position-independent. A design in `fixpt-heap`'s layout,
+to discuss before building. It would also make §280's runtimes cheap.
+
+## 280. Runtimes for the checkers that have none (2026-11-15)
+
+Every checker a runtime (`typed-macros.md`, decision 1) was tried
+unshared (2026-11-15): a session of each checker's own, made at its first
+lending (its construction's syntax, the standard types', in a heap of its
+own, let go). Release suite 79 s to 171 s, debug 142 s to 390 s: a
+session per checker, and the corpus tests make one per program (`fixpt
+check` of one program made 5 sessions, where it made 2: 0.12 s to 0.19).
+Reverted; left for later:
+- ~~`Fx26Session::fresh_checker`'s checkers (`compare`, `query`,
+  `check_reps`, `spec_tests`) on their session's runtime~~: done
+  (2026-11-15): `Fx26Session::fresh` gives `f` a checker of the session's
+  heap, the runtime lent around it (`Checker::in_runtime`), a program's
+  expansion; its held syntax in a vector of its own
+  (`SymTable::with_own_kept`; a `Kept` says whose), let go whole after
+  (`heap_syn::kept_release`). So `fixpt check` and the comparisons call
+  both checkers' transformers in one namespace (`tests/phase1.rs`). Left
+  of its own heap: `compare::both_compilers_declining`, whose checker the
+  Rust compiler is given outside a lending, and which runs none.
+- The runtime's sessions' checkers (`sessions.rs`) in `rt`'s heap,
+  their checks lent it (`tried` has `rt`).
+- `Checker::new()`'s: a runtime of the thread's, or of each, once §279
+  makes a session cheap.
+- ~~The expander written in FX-26 defining in phase 1 itself~~: done
+  (2026-11-15, branch `per-instance-parser`): each front end's reader and
+  parser made by the conductor, its own (`reader.fx` had made one, which
+  every front end used); `typed-macros.md`, stage 5.
+- Meanwhile their transformers run in the transformers' session, a
+  phase-1 namespace of its own runtime, the datum copied from heap to heap
+  and back (built 2026-11-15, stage 6), as a lowering session's
+  (`Strategy::Lower`, no phase 1, its front end not compiled) and the
+  FX-26 expander's where its session's namespace has not the transformer.
+
+## 281. A major collection during a transformer's call: young-only mode taken out? (the user's question, 2026-11-15)
+
+While syntax is lent, collections are of the nursery alone (§278,
+`Heap::young_only_enter`), so that the expander's raw `Syn`, held by its
+frames and the some fifty entry points above them, stays good through a
+transformer's call; a major collection due waits for the lending's end.
+Taking the mode out would let a long transformer's run collect the old
+space, but a major collection moves every tenured object, the syntax
+among them, so one of these would be needed instead:
+- handles throughout, every frame that can reach a call holding its
+  syntax rooted (weighed and left in §278: the fifty entry points);
+- a space of syntax's own, between the tables and the old space, that a
+  major collection of the old space does not move: its own collection, a
+  remembered set of what it refers to younger, a generation, a barrier
+  case (§278's way out);
+- syntax pinned where it is by the major collection, awkward in a copying
+  one, and in effect the space above without its bookkeeping.
+The mode itself is small (two counters, a branch in `collection_due`,
+`collect_major`, `bump`). To look into: whether majors deferred during
+lendings show (`FIXPT_GC_TRACE`, a major due at a lending's end), and
+how long and how much the old space grows meanwhile; if they do, the
+syntax space.
+
+## 282. Each front end's state in a region of its own, so that the types say no front end shares another's (the user's, 2026-11-15)
+
+Every front end instance (`conductor.fx`'s `make-front-end`: `stage`'s, a
+runtime session's, a phase-1 namespace's) keeps its reader's, parser's and
+checker's state in the same named regions, `@s @e @m @c @p` and `@t`. So a
+front end that used another's parser (as every one used `reader.fx`'s
+until 2026-11-15, §280) is as well typed as one that makes its own: the
+effects say what kind of state is touched, not whose. Instead of a tidy
+rule naming the stateful instances (weighed and left): `make-front-end`
+over a fresh region for its state, its reader, parser and checker made in
+it, and its result's latent effect licensed as `licence.rs` licenses the
+eager reader's, its own region and what it is given alone. A front end
+that reached another's state would touch a region it does not own, and be
+refused. Mostly mechanical, but wide: the front end's files name their
+regions in effect annotations throughout, and each module maker's region
+arguments would take the state's.
+## 283. Phase 1 as Flatt's: a module's compile-time instance shared, and transformers that write it (the user's, 2026-11-15: less expressive first)
+
+`begin-for-syntax` (2026-11-15) runs each transformer in a namespace made
+for the phase-1 forms in force where it was defined, and a transformer's
+type allows it to read phase 1's globals and nothing more. Flatt's
+"Composable and Compilable Macros: You Want It When?" (ICFP 2002,
+`~/Dev/LangPlay/papers/`) agrees on what is fresh (each compilation's
+compile-time code run afresh) and kept apart (each phase's instances), but
+shares more: a module `require-for-syntax`ed by two in one compilation is
+one instance there, and a transformer may write its state, as his
+`define-record` does (`register-def`, a compile-time table later
+expansions read). Wanted, if programs need it: a namespace per expansion
+holding each module's instance once, by module (not a namespace per list
+of forms), and a transformer's effect that may write phase-1 state, the
+contracts' determinism argued again for it.
+
+## 284. Delimiters a programmer chooses, in place of anonymous and points-free conventions (the user's, 2026-11-15: revisit later)
+
+A macro whose template is a `syntax-rules` of its own takes R7RS's rule for
+now: every `...` in a template is the outer macro's, and the inner's is
+written `(... ...)`. The user would rather revisit this and other choices
+that lean on anonymous, positional or points-free notation (`...` itself,
+signatures' addresses `AD`, `_` for a pattern's head): their own leaning is
+toward delimiters the programmer names, as a shell's here-document's
+`<<END`. Candidates when this is taken up: an ellipsis named per
+`syntax-rules`, which R7RS itself allows (`(syntax-rules ::: (literal …)
+rule …)`, §4.3.2), so that an inner macro's names its own, parts named in
+signatures in place of addresses, and how each reads in both front ends.
+## 285. A template that defines a procedural macro: its use's parts at phase 1 (the user's, 2026-11-15)
+
+A template's `define-syntax` defines a `syntax-rules` macro only, for now
+("a procedural one's transformer is phase 1's code, not yet in a
+template"); a transformer's output may define either. The user's point:
+phases are a tower (Flatt's), so a phase-0 template may make phase-1 code.
+Wanted: the template's own code in the transformer checked at phase 1, its
+free names the outer macro's phase-1 namespace's (its `begin-for-syntax`
+forms), none of the phase-0 names the template binds; and a use's part
+placed there only where the signature says that part is phase-1 code (say
+`(expr #:phase 1)`), since its author wrote it at phase 0, in the use's
+scope. A transformer inside a transformer, phase 2, waits with §283.
+`typed-macros.md`, "Decided: what a definition macro defines, said in what
+it makes".
+
+## 286. Macros as operands: `(macro σ made)` on the left of a signature (the user's, 2026-11-15: not yet, nothing to rule it out)
+
+A truly higher-order signature: a part a use gives that is a macro of a
+signature, which the template uses. Its notation is there already: a
+macro's binder's kind is its signature, `(ℓ (macro σ made))`, so `(macro σ
+made)` as a part would say a part is one. What it needs: what a use is
+checked for about the macro it gives (its own signature the one said, as
+`syntax_held` holds a defined one), and a template's uses of it aligned
+by `σ`, which the fixed point of heads by scope already does for a macro a
+nested use defines (`typed-macros.md`, "Decided: a template's heads read by
+their scope, to a fixed point"). `(macro σ made)` is refused in an import
+"not yet", never by the grammar.
+
+## 287. A module file's own top level using a macro-defining macro (found 2026-11-15; its own use tested 2026-11-16, its export open)
+
+A file's top-level `define-syntax`es are its macros (`import_file_macros`
+collects them by their forms, `file_own_expanded_syn`), but a macro a
+use of a macro-defining macro makes at the file's top level is made by an
+expansion, not written. Tested (2026-11-16, both front ends, every
+machine): the file's own later forms see it (`import-with-syntax/own.fx`,
+`clamp`, its `limit` the file's). Not exported: a program that imports the
+file with `import-with-syntax` and uses `clamp` is refused, "unbound
+variable `clamp`", in both front ends alike. To decide: export it, as a
+written one is (hidden if its use is in a `hide`), or refuse its use from
+outside saying where it is made, not that it is unbound.
+
+## 288. The old `(macro (export σ β) defn)` taken out (2026-11-15)
+
+Stage 1 of "Decided: what a definition macro defines, said in what it
+makes" (`typed-macros.md`) moved what a use defines into the result,
+`(macro σ (defn (ℓ δ) …))`, and kept `(export σ (rho …))` around the parts
+with `defn` read the same, "for a while", both at once refused. The rewrite
+scripts of 2026-11-15 left it where tests write it (`defn-export-given.fx`
+keeps one on purpose). Take it out: refuse it saying how it is written now,
+the test of the synonym made the test of that refusal, both front ends.
+
+## 289. A fact under `...` that names what is outside its repetition: imports from an outer region's root (the user's, 2026-11-15)
+
+Facts under an ellipsis (`typed-macros.md`, "Decided: facts under an
+ellipsis, each repetition's") hold of each repetition; those whose labels
+are all one element's are built, elaborated into the element. Wanted: one
+that also names what is outside its element, every repetition's `(v ...)`
+or a label of the list's region, as Scheme's `do` needs (each `step` sees
+every `v`, no `init` does: §223), `(bind (v ...) in step) ...`. Herman's
+form cannot say it: an import inside an element is addressed from the
+element's root. Underneath, an import whose addresses are from an outer
+region's root, carried down into the element: the aligner's imports are
+already a binding paired with the node its addresses are from
+(`Node::imports`, FX-26's `with-import`), so that node an outer region's,
+the elaboration saying which; its scope still the walk's, of written
+bindings, and the shadow restriction as for any import. Both front ends,
+and `do` written as a test, both checkers.
+
+## 290. The expander's other program-wide numbers, for a form's expansion cached (Kayak's `INCR_IMPED.md`, 2026-11-16)
+
+Fresh names are numbered within each form (`typed-macros.md`, "Fresh
+names per form"). Still program-wide, and in a form's output: the
+expansions' numbers (in positions, and in aliases' names `%~N:x`) and the
+source keys (`source-base` and on); and the `mu` table, a signature's
+`mu`s by index into it, which a macro could keep as its own. And a
+session's texts placed one after another by length (`Session::eval_base`,
+its REPL's text one), where a module file's places are its own from its
+load's base, whatever the size of those before. Each, when a cache of
+Kayak's needs it.
+

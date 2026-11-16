@@ -45,7 +45,8 @@ pub enum Top {
     /// `(define-type (name (param kind) …) …)`: a parametric abbreviation.
     DefineTypeFamily { name: Sym },
     /// `(define-generative name rep)`: a new type.
-    DefineGenerative { name: Sym },
+    /// Its conversions too, as its form names them (`generative_parts`).
+    DefineGenerative { name: Sym, seal: Sym, unseal: Sym },
     /// `(define-effect name …)`: an abbreviation for an effect.
     DefineEffect { name: Sym, effect: Effect },
     /// `(define-convention name clause …)`: a name for the native
@@ -734,6 +735,10 @@ impl Checker {
                 macros.extend(names_of(self, &f));
                 continue;
             }
+            // Phase 1's: no item of the module's.
+            if f.head_sym().is_some_and(|h| self.interner.name(h) == "begin-for-syntax") {
+                continue;
+            }
             match f.list().as_deref() {
                 Some([h, items @ ..]) if h.sym().is_some_and(|h| self.interner.name(h) == "hide") && items.iter().any(|i| defines_syntax(self, i)) => {
                     macros.extend(items.iter().filter(|i| defines_syntax(self, i)).flat_map(|i| names_of(self, i)));
@@ -934,7 +939,18 @@ impl Checker {
         if !forms.iter().any(|f| macro_of(f) || hidden(f)) {
             return Ok(forms);
         }
-        let kinds: Vec<u8> = forms.iter().map(|f| if head(f).as_deref() == Some("module-parameters") || shape(f) { 0 } else if macro_of(f) { 1 } else if head(f).as_deref() == Some("hide") { 2 } else { 3 }).collect();
+        let kinds: Vec<u8> = forms
+            .iter()
+            .map(|f| match head(f).as_deref() {
+                Some("module-parameters") => 0,
+                _ if shape(f) => 0,
+                _ if macro_of(f) => 1,
+                Some("hide") => 2,
+                // Phase 1's forms, in force for the file's macros after them.
+                Some("begin-for-syntax") => 4,
+                _ => 3,
+            })
+            .collect();
         let marks: Vec<Vec<bool>> = forms.iter().map(|f| f.list().map(|l| l.iter().map(macro_of).collect()).unwrap_or_default()).collect();
         let mut macros = std::mem::take(&mut self.macros);
         let mut interner = std::mem::take(&mut self.interner);
@@ -948,6 +964,9 @@ impl Checker {
             };
             let mut out = Vec::new();
             for ((f, kind), marks) in forms.into_iter().zip(kinds).zip(marks) {
+                // As the program's forms (`expand_forms_syn`), a `hide`'s
+                // and each of its forms'.
+                m.form_begin(&f, &interner);
                 match kind {
                     0 => out.push(f),
                     1 => {
@@ -958,6 +977,7 @@ impl Checker {
                         let items = f.list().expect("a `hide`");
                         let mut kept = vec![items[0]];
                         for (i, is_macro) in items.iter().zip(marks).skip(1) {
+                            m.form_begin(i, &interner);
                             if is_macro {
                                 m.define(i, &mut interner)?;
                                 kept.push(*i);
@@ -966,6 +986,10 @@ impl Checker {
                             }
                         }
                         out.push(Syn::lst(f.at(), kept));
+                    }
+                    4 => {
+                        m.for_syntax(&f, &mut interner)?;
+                        out.push(f);
                     }
                     _ => expanded(m, &f, &mut out, &mut interner)?,
                 }
@@ -982,12 +1006,28 @@ impl Checker {
     pub(crate) fn expand_forms_syn(&mut self, forms: Vec<Syn>) -> R<Vec<Syn>> {
         let mut out = Vec::new();
         for f in forms {
+            // Its key, which the names its expansion makes carry
+            // (`Macros::form_begin`), a `hide`'s and each of its forms'.
+            self.macros.form_begin(&f, &self.interner);
             // `(hide form …)`: its forms, as if written there, a program
             // exporting nothing to hide them from.
             if let Some([h, items @ ..]) = f.list().as_deref()
                 && h.sym().is_some_and(|h| self.interner.name(h) == "hide")
             {
                 out.extend(self.expand_forms_syn(items.to_vec())?);
+                continue;
+            }
+            // `(begin-for-syntax form …)`: phase 1's, its forms in force for
+            // the transformers defined after it; nothing of the program's.
+            if f.head_sym().is_some_and(|h| self.interner.name(h) == "begin-for-syntax") {
+                self.syn(|c| {
+                    let mut macros = std::mem::take(&mut c.macros);
+                    let mut interner = std::mem::take(&mut c.interner);
+                    let r = macros.for_syntax(&f, &mut interner);
+                    c.macros = macros;
+                    c.interner = interner;
+                    r
+                })?;
                 continue;
             }
             // `(import-with-syntax lib)`: the file's macros defined, and the
@@ -1012,7 +1052,7 @@ impl Checker {
             }
             // A macro defined, or each use of one expanded
             // (`crate::macros`): before anything else sees the form.
-            for f in self.macro_expanded(f)? {
+            for f in self.macro_expanded(f, &out)? {
                 self.note_load_def(&f);
                 if self.expand_generative(&f, &mut out)? {
                     continue;
@@ -1102,7 +1142,8 @@ impl Checker {
             let listed = f.list();
             let head = listed.as_deref().and_then(|l| l.first()).and_then(|h| h.sym()).map(|h| self.interner.name(h).to_string());
             match head.as_deref() {
-                Some("define-syntax" | "define-syntax-rec") => macros.push((f, false)),
+                // Its phase-1 forms too, in order among them, for its macros.
+                Some("define-syntax" | "define-syntax-rec" | "begin-for-syntax") => macros.push((f, false)),
                 Some("hide") => {
                     for item in f.list().as_deref().unwrap_or_default().iter().skip(1) {
                         if syntax_names(item, &self.interner).is_some() {
@@ -1189,7 +1230,7 @@ impl Checker {
     /// templates, once, there, expanded (`Macros::template_checks`); or
     /// `form` with the uses of the macros defined in it expanded
     /// (`crate::macros`).
-    fn macro_expanded(&mut self, form: Syn) -> R<Vec<Syn>> {
+    fn macro_expanded(&mut self, form: Syn, before: &[Syn]) -> R<Vec<Syn>> {
         let names = syntax_names(&form, &self.interner);
         let defines = names.is_some();
         for (n, _) in names.unwrap_or_default() {
@@ -1223,8 +1264,21 @@ impl Checker {
                 fs.iter().map(|f| macros.sealed_written(f, &mut interner).and_then(|f| macros.aliases_resolved(&f, &mut interner))).collect()
             })
         };
+        // A macro its expansion defined, of a global's name, one before or
+        // one the forms before it in the program define: refused there, as
+        // the expander written in FX-26 refuses it, which expands a form
+        // only once those before it are read.
+        let made = std::mem::take(&mut macros.withs.made_syntax);
         c.macros = macros;
         c.interner = interner;
+        let earlier = |c: &Self, n: Sym| before.iter().any(|f| c.defined_names_syn(f).contains(&n));
+        let r = r.and_then(|out| match made.iter().find(|(n, ..)| c.global_type(*n).is_some() || earlier(c, *n)) {
+            Some((n, ..)) => Err(Self::macro_over_global(&c.interner, *n, form.span())),
+            None => Ok(out),
+        });
+        if r.is_err() {
+            c.macros.made_undone(made);
+        }
         r
         })
     }
@@ -1273,8 +1327,9 @@ impl Checker {
 
     /// `(define-generative head rep)`: the form itself, which the checker
     /// alone reads, and its two conversions, each the identity:
-    /// `(define up-name (poly (param …) (subr pure (rep) (name p …))) (lambda (x) x))`
-    /// and `down-name` the other way. `false` if `form` is something else.
+    /// `(define seal (poly (param …) (subr pure (rep) (name p …))) (lambda (x) x))`
+    /// and `unseal` the other way, named as the form names them
+    /// (`Checker::generative_parts`). `false` if `form` is something else.
     fn expand_generative(&mut self, form: &Syn, out: &mut Vec<Syn>) -> R<bool> {
         let listed = form.list();
         let items = listed.as_deref().unwrap_or_default();
@@ -1283,24 +1338,21 @@ impl Checker {
         }
         let span = form.span();
         let usage = "`(define-generative name type)` or `(define-generative (name (param kind) …) type)`";
-        let [_, head, rep] = &items[..] else {
-            return Err(FxError::at(span, usage));
-        };
+        let (head, rep, up, down) = self.generative_parts(items, span)?;
+        let (head, rep) = (&head, &rep);
         let listed = head.list();
         let (name, params) = match listed.as_deref() {
             Some([n, ps @ ..]) => (n.clone(), Some(ps.to_vec())),
             _ => (head.clone(), None),
         };
-        let Some(n) = name.sym() else {
+        if name.sym().is_none() {
             return Err(FxError::at(span, usage));
-        };
-        let n = self.interner.name(n).to_string();
+        }
         let mut sym = |s: &str| Syn::named(span, s, &mut self.interner);
         let list = |items: Vec<Syn>| {
             if items.is_empty() { Syn::nil(span) } else { Syn::lst(span, items) }
         };
         let (define, poly, subr, pure, lambda, x) = (sym("define"), sym("poly"), sym("subr"), sym("pure"), sym("lambda"), sym("x"));
-        let (up, down) = (sym(&format!("up-{n}")), sym(&format!("down-{n}")));
         // The binders, variance left out, and the type as it is used.
         let (binders, used) = match &params {
             Some(ps) => {
@@ -1575,17 +1627,14 @@ impl Checker {
                 Ok(Top::DefineConvention { name })
             }
             Some("define-generative") => {
-                let [_, head, rep] = items else {
-                    return Err(FxError::at(form.span(), "`(define-generative name type)` or `(define-generative (name (param kind) …) type)`"));
-                };
-                let name = self.define_generative(head, rep)?;
+                let (head, rep, seal, unseal) = self.generative_parts(items, form.span())?;
+                let name = self.define_generative(&head, &rep)?;
                 // Only its own conversions, which follow, see inside it.
                 let which = crate::ast::last_id(self.generatives.len(), "generative types");
-                for side in ["up-", "down-"] {
-                    let n = self.interner.intern(&format!("{side}{}", self.interner.name(name)));
-                    self.inside.push((n, which));
-                }
-                Ok(Top::DefineGenerative { name })
+                let (seal, unseal) = (seal.sym().expect("a name"), unseal.sym().expect("a name"));
+                self.inside.push((seal, which));
+                self.inside.push((unseal, which));
+                Ok(Top::DefineGenerative { name, seal, unseal })
             }
             Some("define-type") => {
                 let [_, name, def] = items else {
@@ -2505,7 +2554,7 @@ fn uses_one_of(s: &Syn, macros: &[Sym]) -> Option<(fixpt_read::Span, Sym)> {
 
 /// The macros `s` defines, each with its name's place, if it is a
 /// `define-syntax` or a `define-syntax-rec`.
-fn syntax_names(s: &Syn, interner: &fixpt_read::Interner) -> Option<Vec<(Sym, Span)>> {
+pub(crate) fn syntax_names(s: &Syn, interner: &fixpt_read::Interner) -> Option<Vec<(Sym, Span)>> {
     let listed = s.list();
     let items = listed.as_deref()?;
     let named = |n: &Syn| n.sym().map(|m| (m, n.span()));

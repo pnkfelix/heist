@@ -39,13 +39,46 @@ fn a_files_macro_makes_definitions() {
     }
 }
 
+/// A file's macro that defines a macro: the defined macro's free names the
+/// file's, where the macro that defines it is defined.
+#[test]
+fn a_files_macro_defines_a_macro_of_its_names() {
+    for m in MACHINES {
+        let (out, err) = eval(m, "main-defines-macro.fx");
+        assert!(out.lines().last().is_some_and(|l| l.starts_with("13 : int")), "{m}: {out}{err}");
+    }
+}
+
 /// A module file's own macros, used in it (`binding-shapes.md`, step 3;
 /// Heist's (a)): their templates' free names the file's items, hidden or
 /// not, a binder around a use that would capture one renamed; and where
 /// the file is imported, as before.
 #[test]
 fn a_file_uses_its_own_macros() {
-    for (name, want) in [("main-own.fx", "(3 10 8 8) : "), ("main-within.fx", "32 : int"), ("main-procedural.fx", "66 : int")] {
+    for (name, want) in [("main-own.fx", "(3 10 8 8 10) : "), ("main-within.fx", "32 : int"), ("main-procedural.fx", "66 : int")] {
+        for m in MACHINES {
+            let (out, err) = eval(m, name);
+            assert!(out.lines().last().is_some_and(|l| l.starts_with(want)), "{name} on {m}: {out}{err}");
+        }
+    }
+}
+
+/// A file's phase-1 forms (`begin-for-syntax`) are its own macros': its
+/// `scale` for its macro, the importer's own `scale` for the importer's.
+#[test]
+fn a_files_phase_1_is_its_own() {
+    for m in MACHINES {
+        let (out, err) = eval(m, "main-for-syntax.fx");
+        assert!(out.lines().last().is_some_and(|l| l.starts_with("1044 : ")), "{m}: {out}{err}");
+    }
+}
+
+/// A file's trailmark (`typed-macros.md`, "Trailmarks"): a use
+/// writes it by the name the importer has it by, and the file's templates
+/// write it whatever the importer takes.
+#[test]
+fn a_files_trailmark_is_its_own() {
+    for (name, want) in [("main-marks.fx", "(9 7) : "), ("main-marks-only.fx", "7 : int")] {
         for m in MACHINES {
             let (out, err) = eval(m, name);
             assert!(out.lines().last().is_some_and(|l| l.starts_with(want)), "{name} on {m}: {out}{err}");
@@ -65,6 +98,20 @@ fn only_and_except_take_macros_and_names_alike() {
     }
 }
 
+/// A file's macro's descriptions with a binder of their own or a part a
+/// use gives in them: each name the template writes free read as the file
+/// has it, one at a time, its binders renamed, the use's parts as they are
+/// where it is used (`typed-macros.md`, "Decided: macros come with a file").
+#[test]
+fn a_files_macros_descriptions_hold_their_binders_and_a_uses_parts() {
+    for (name, want) in [("main-poly.fx", "4 : int"), ("main-pairs.fx", "16 : int")] {
+        for m in MACHINES {
+            let (out, err) = eval(m, name);
+            assert!(out.lines().last().is_some_and(|l| l.starts_with(want)), "{name} on {m}: {out}{err}");
+        }
+    }
+}
+
 #[test]
 fn what_cannot_be_imported_is_refused() {
     let cases = [
@@ -75,7 +122,6 @@ fn what_cannot_be_imported_is_refused() {
         ("main-not-load.fx", "takes a name defined as `(load-module \"path\")`"),
         ("main-only-not-given.fx", "unbound variable `limit`"),
         ("main-only-hidden.fx", "`twice` is nothing `lib` gives"),
-        ("main-poly.fx", "a file's macro's description with a binder of its own or a part a use gives in it: not yet"),
         ("main-imports-in-file.fx", "`import-with-syntax` in a module file: not yet"),
     ];
     for (name, why) in cases {

@@ -251,6 +251,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // its last form's value or `!` and why not out. It only computes, and
     // gives the same for the same text.
     ("%macros:expand-procedural", "(subr spin (string) string)"),
+    // A transformer called on a use's datum in the expansion's phase-1
+    // namespace (`phase1.rs`): its style, text, the datum, the expansion, and
+    // the phase-1 forms in force where it was defined.
+    ("%macros:call-procedural", "(subr spin (int string datum int (listof string acyclic)) (sumof (ok datum) (failed string) (apart unit)))"),
+    ("%macros:limit", "(subr spin (string) string)"),
     ("list-dir", "(poly ((r region)) (subr (maxeff (io fs-read) (alloc r)) (string) (sumof (names (listof string r)) (failed io-error))))"),
     // Heist's (`FIXPT-CHANGES.md` F3): the checker's type of the innermost
     // expression of a program text at a character (`typeat.rs`). Reading the
@@ -343,6 +348,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // and a link's target.
     ("file-info", "(subr (io fs-read) (string) (sumof (info (productof (kind (sumof (file unit) (directory unit) (symlink unit) (other unit))) (size int) (modified int) (mode int))) (failed io-error)))"),
     ("read-symlink", "(subr (io fs-read) (string) (sumof (target string) (failed io-error)))"),
+    ("get-environment-variable", "(subr (io env-read) (string) (sumof (value string) (unset unit) (not-text unit)))"),
     ("write-file", "(poly ((r region)) (subr (maxeff (io fs-write) (read r)) (string (bytevectorof r)) (sumof (done unit) (failed io-error))))"),
     // The heap dumped, and the procedure a resumed run starts by calling
     // (`fixpt resume`, `TODO.md` §189). It is not called here, so its
@@ -549,6 +555,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("datum-list", "(poly ((r region)) (subr (read r) ((listof datum r)) datum))"),
     ("datum-dotted", "(poly ((r region)) (subr (read r) ((listof datum r) datum) datum))"),
     ("datum-list->vector", "(subr pure (datum) datum)"),
+    // A vector datum's items, a list datum: `datum-list->vector`'s inverse.
+    ("datum-vector->list", "(subr pure (datum) datum)"),
     ("datum-list->bytevector", "(subr pure (datum) datum)"),
     ("datum-byte?", "(subr pure (datum) bool)"),
     // A bytevector datum's length and bytes, which `bytevector?` narrows
@@ -853,7 +861,12 @@ pub fn standard_text() -> String {
         crate::check::TYPEBOUND,
     ]
         .iter()
-        .map(|d| format!("(define-generative {d})\n"))
+        // Its conversions named as they were (`docs/research/generative-types.md`
+        // §7): the type's name, a declaration's first word.
+        .map(|d| {
+            let n = d.trim_start_matches('(').split_whitespace().next().expect("a name");
+            format!("(define-generative {d} #:seal up-{n} #:unseal down-{n})\n")
+        })
         .collect::<String>()
         + &crate::check::STANDARD_TYPES.iter().map(|(n, t)| format!("(define-type {n} {t})\n")).collect::<String>();
     decl + &ENTRIES.iter().map(|(n, t)| format!("({n} {t})\n")).collect::<String>()

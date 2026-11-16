@@ -501,7 +501,7 @@ fn open(t: &STy) -> bool {
 
 impl Macros {
     /// The signatures of macros `us`, defined together, inferred: each as
-    /// written, `(-> σ defn)` and `(-> σ type)` for what makes definitions
+    /// written, `(macro σ defn)` and `(macro σ desc)` for what makes definitions
     /// or a description.
     pub(super) fn infer(&mut self, us: &[Unsigned], interner: &mut Interner) -> R<Vec<Syn>> {
         let usage = "a clause is `((_ . pattern) template)`";
@@ -533,11 +533,9 @@ impl Macros {
             .zip(&makes)
             .zip(us)
             .map(|((s, m), u)| match m {
-                Makes::Expr => s,
-                _ => {
-                    let made = if *m == Makes::Defn { "defn" } else { "type" };
-                    Syn::lst(u.span, vec![Syn::named(u.span, "->", interner), s, Syn::named(u.span, made, interner)])
-                }
+                Makes::Expr => Syn::lst(u.span, vec![Syn::named(u.span, super::ADDRESSED, interner), s, Syn::named(u.span, "expr", interner)]),
+                Makes::Defn => super::defn_arrow(s, u.span, interner),
+                Makes::Type => Syn::lst(u.span, vec![Syn::named(u.span, super::ADDRESSED, interner), s, Syn::named(u.span, "desc", interner)]),
             })
             .collect())
     }
@@ -716,14 +714,7 @@ impl Macros {
                     (None, STy::Dvar) => Rc::new(STy::Export(elem, Bind::Rib(vec![(Vec::new(), Delta::Dvar)]))),
                     _ => elem,
                 };
-                let pair = Rc::new(STy::Pair(elem.clone(), Rc::new(STy::Mu(id))));
-                let body = if matches!(&*elem, STy::Export(..)) {
-                    let none = Rc::new(STy::Export(Rc::new(STy::Nil), Bind::Rib(Vec::new())));
-                    vec![none, Rc::new(STy::Export(pair, Bind::Rib(vec![(vec![true], Delta::Rib), (vec![false], Delta::Rib)])))]
-                } else {
-                    vec![Rc::new(STy::Nil), pair]
-                };
-                self.mus[id] = Rc::new(STy::Union(body));
+                self.mus[id] = Rc::new(STy::Union(crate::macros::seq_members(&elem, id)));
                 Rc::new(STy::Mu(id))
             }
             Shape::Union(ms) => {
@@ -774,7 +765,7 @@ impl Macros {
             };
             pvars.insert(n, PInfo { core, declared: Vec::new(), many: false, hole: None, depth: parts.depth[&(c, n)] });
         }
-        let mut t = Aligner { m: self, interner, mode: Mode::Template, pvars: &pvars, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new() };
+        let mut t = Aligner { m: self, interner, mode: Mode::Template, pvars: &pvars, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new() };
         let ty = Rc::new(match made {
             Makes::Defn => STy::Defn,
             Makes::Type => STy::Type,
@@ -1163,13 +1154,17 @@ impl Macros {
             STy::Bvar => sym("bvar", interner),
             STy::Id => sym("id", interner),
             STy::Data => sym("data", interner),
-            STy::Type => sym("type", interner),
+            STy::Type => sym("desc", interner),
             STy::Label => sym("label", interner),
             STy::Dvar => sym("dvar", interner),
             STy::Kind => sym("kind", interner),
             STy::Defn => sym("defn", interner),
+            STy::Rules => unreachable!("no signature's"),
             STy::Nil => Syn::nil(at),
-            STy::Literal(n) => Syn::lst(at, vec![sym("literal", interner), Syn::symbol(at, *n, interner)]),
+            // A `syntax-rules`' trailmark, inferred as a word its pattern
+            // writes; a reserved name, a kernel form's word.
+            STy::Literal(n) if super::reserved(interner.name(*n)) && !super::STANDARD_MARKS.iter().any(|(m, _)| *m == interner.name(*n)) => Syn::lst(at, vec![sym("literal", interner), Syn::symbol(at, *n, interner)]),
+            STy::Literal(n) | STy::Mark(n, _) => Syn::lst(at, vec![sym("trailmark", interner), Syn::symbol(at, *n, interner)]),
             STy::Pair(..) => {
                 let mut items = Vec::new();
                 let mut cur = t.clone();
@@ -1203,7 +1198,7 @@ impl Macros {
             }
             STy::Typed(b, _) => self.shown_sty(b, at, interner, names),
             STy::Union(ms) => {
-                let mut items = vec![sym("union", interner)];
+                let mut items = vec![sym("oneof", interner)];
                 for m in ms {
                     items.push(self.shown_sty(m, at, interner, names));
                 }
@@ -1235,16 +1230,29 @@ impl Macros {
         let tail = |d: &Rc<STy>| matches!(&**d, STy::Mu(j) if *j == id);
         match (&**nil, &**pair) {
             (STy::Nil, STy::Pair(e, d)) if tail(d) && !matches!(&**e, STy::Bvar | STy::Dvar | STy::Export(..)) => Some(e.clone()),
-            (STy::Export(n, Bind::Rib(none)), STy::Export(p, Bind::Rib(both))) if matches!(&**n, STy::Nil) && none.is_empty() && *both == vec![(vec![true], Delta::Rib), (vec![false], Delta::Rib)] => {
+            (STy::Export(n, Bind::Rib(none)), STy::Export(p, Bind::Rib(both))) if matches!(&**n, STy::Nil) && none.is_empty() => {
                 let STy::Pair(e, d) = &**p else { return None };
                 if !tail(d) {
                     return None;
                 }
-                match &**e {
-                    STy::Export(x, Bind::Rib(es)) if matches!(&**x, STy::Bvar) && *es == vec![(Vec::new(), Delta::Var)] => Some(x.clone()),
-                    STy::Export(x, Bind::Rib(es)) if matches!(&**x, STy::Dvar) && *es == vec![(Vec::new(), Delta::Dvar)] => Some(x.clone()),
-                    STy::Export(..) => Some(e.clone()),
+                // An element's own export not a rib's: the pair's the
+                // element's, whole.
+                if matches!(&**e, STy::Export(..)) {
+                    return (*both == vec![(vec![true], Delta::Rib), (vec![false], Delta::Rib)]).then(|| e.clone());
+                }
+                // A rib's: its entries the pair's, from the pair's root,
+                // then the rest's (`seq_members`).
+                let (last, own) = both.split_last()?;
+                if *last != (vec![false], Delta::Rib) {
+                    return None;
+                }
+                let own: Vec<(Addr, Delta)> = own.iter().map(|(a, d)| match a.split_first() {
+                    Some((true, r)) => Some((r.to_vec(), d.clone())),
                     _ => None,
+                }).collect::<Option<_>>()?;
+                match (&**e, &own[..]) {
+                    (STy::Bvar, [(a, Delta::Var)]) | (STy::Dvar, [(a, Delta::Dvar)]) if a.is_empty() => Some(e.clone()),
+                    _ => Some(Rc::new(STy::Export(e.clone(), Bind::Rib(own)))),
                 }
             }
             _ => None,
@@ -1258,7 +1266,7 @@ impl Macros {
 /// run into its elements.
 pub(super) fn sig_text(s: &Syn, interner: &Interner) -> String {
     let V::List { items, tail } = &s.view() else { return s.written(interner) };
-    let words = ["import", "export", "union", "mu", "many", "literal"];
+    let words = ["import", "export", "union", "oneof", "mu", "many", "literal", "trailmark"];
     let mut out = String::from("(");
     for (k, i) in items.iter().enumerate() {
         if k > 0 && tail.is_none() && i.sym().is_some_and(|w| words.contains(&interner.name(w))) {
@@ -1280,18 +1288,28 @@ pub(super) fn sig_text(s: &Syn, interner: &Interner) -> String {
 
 fn shown_bind(b: &Bind, at: At, interner: &mut Interner) -> Syn {
     let sym = |s: &str, i: &mut Interner| Syn::named(at, s, i);
+    // `(path #:a #:d …)`, its steps from the root, first first.
     let addr = |a: &Addr, i: &mut Interner| {
         if a.is_empty() {
             Syn::nil(at)
         } else {
-            let w: String = a.iter().rev().map(|s| if *s { 'A' } else { 'D' }).collect();
-            Syn::named(at, &w, i)
+            let mut items = vec![sym("path", i)];
+            for s in a {
+                let k = i.intern(if *s { "a" } else { "d" });
+                items.push(Syn::new(at, crate::heap_syn::V::Keyword(k), i));
+            }
+            Syn::lst(at, items)
         }
     };
     let rib = |es: &[(Addr, Delta)], i: &mut Interner| {
         let mut items = vec![sym("rho", i)];
         for (a, d) in es {
+            if let Delta::Syntax(k) = d {
+                items.push(Syn::lst(at, vec![addr(a, i), k.get()]));
+                continue;
+            }
             let d = match d {
+                Delta::Syntax(_) => unreachable!("shown above"),
                 Delta::None => "none",
                 Delta::Var => "var",
                 Delta::Dvar => "dvar",
@@ -1325,20 +1343,6 @@ fn shown_bind(b: &Bind, at: At, interner: &mut Interner) -> Syn {
 mod tests {
     use super::*;
 
-    fn literals(s: &Syn, interner: &Interner, out: &mut Vec<Sym>) {
-        if let Some([h, n]) = s.list().as_deref()
-            && h.sym().is_some_and(|h| interner.name(h) == "literal")
-            && let Some(n) = n.sym()
-        {
-            out.push(n);
-            return;
-        }
-        if let V::List { items, tail } = &s.view() {
-            for i in items.iter().chain(tail.as_ref()) {
-                literals(i, interner, out);
-            }
-        }
-    }
 
     /// Each macro of the tests' programs whose signature is written, its
     /// signature inferred from its clauses alone, against the written one.
@@ -1361,7 +1365,7 @@ mod tests {
                 if !items.first().and_then(|h| h.sym()).is_some_and(|h| interner.name(h) == "define-syntax") || items.len() != 4 {
                     continue;
                 }
-                let Some(rules) = items[3].list() else { continue };
+                let Some(rules) = items[3].list().filter(|r| r.first().and_then(|h| h.sym()).is_some_and(|h| interner.name(h) == "syntax-rules")) else { continue };
                 let name = items[1].sym().unwrap();
                 let file = path.file_name().unwrap().to_string_lossy().to_string();
                 let label = format!("{file} {}", interner.name(name));
@@ -1372,14 +1376,15 @@ mod tests {
                     continue;
                 }
                 let mut w = m.shown_sty(&sty, f.at(), &mut interner, &mut Vec::new());
-                if defn || desc {
-                    let made = if defn { "defn" } else { "type" };
-                    w = Syn::lst(f.at(), vec![Syn::named(f.at(), "->", &mut interner), w, Syn::named(f.at(), made, &mut interner)]);
+                if defn {
+                    w = crate::macros::defn_arrow(w, f.at(), &mut interner);
+                } else {
+                    let made = if desc { "desc" } else { "expr" };
+                    w = Syn::lst(f.at(), vec![Syn::named(f.at(), crate::macros::ADDRESSED, &mut interner), w, Syn::named(f.at(), made, &mut interner)]);
                 }
                 let w = w.written(&interner);
-                let mut lits = Vec::new();
-                literals(&items[2], &interner, &mut lits);
-                let u = Unsigned { name, lits, clauses: rules[2..].to_vec(), span: f.at() };
+                let Ok((lits, clauses)) = crate::macros::rules_parts(&rules[1..], f.at(), &interner) else { continue };
+                let u = Unsigned { name, lits, clauses, span: f.at() };
                 match m.infer(&[u], &mut interner) {
                     Ok(s) => {
                         let i = s[0].written(&interner);

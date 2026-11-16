@@ -13,10 +13,10 @@
 (import reader-types atom lst dotted (type syn))
 (import parser-module syn-symbol? syn-name mk-list mk-symbol syn-datums syn->datum
         (type syns-a))
-(import types-module show-syn kind-of mu-body
+(import types-module show-syn kind-of mu-body reserved-sym? s-mark
         s-expr s-bvar s-id s-data s-type s-label s-nil s-literal s-pair s-import s-export s-mu
         s-many s-union s-typed s-lambda s-defn s-dvar s-kind bind-rib bind-cage ring-rib ring-at
-        (type addr entries ring rings bind sty stys))
+        syntax-sig-of (type addr entries ring rings bind sty stys))
 (import infer-module open?)
 
 ;;; ------------------------------------------------------------ written
@@ -31,17 +31,22 @@
     (let ((sym (lambda ((s string)) (mk-symbol s a b))))
       (tagcase t
         (s-expr () (sym "expr")) (s-lambda () (sym "lambda")) (s-bvar () (sym "bvar"))
-        (s-id () (sym "id")) (s-data () (sym "data")) (s-type () (sym "type"))
+        (s-id () (sym "id")) (s-data () (sym "data")) (s-type () (sym "desc"))
         (s-label () (sym "label")) (s-dvar () (sym "dvar")) (s-kind () (sym "kind"))
-        (s-defn () (sym "defn")) (s-item () (sym "item"))
+        (s-defn () (sym "defn")) (s-item () (sym "item")) (s-rules () (sym "rules"))
         (s-nil () (mk-list nil a b))
-        (s-literal (n) (mk-list (list (sym "literal") (atom n a b 0)) a b))
+        ;; A `syntax-rules`' trailmark, inferred as a word its pattern
+        ;; writes; a reserved name but the standard trailmarks, a kernel
+        ;; form's word.
+        (s-literal (n)
+          (mk-list (list (sym (if (word? n) "literal" "trailmark")) (atom n a b 0)) a b))
+        (s-mark (n i) (mk-list (list (sym "trailmark") (atom n a b 0)) a b))
         (s-pair (x y) (show-pair t nil a b))
         (s-import (x bd) (mk-list (list (sym "import") (show-sty x a b) (show-bind bd a b)) a b))
         (s-export (x bd) (mk-list (list (sym "export") (show-sty x a b) (show-bind bd a b)) a b))
         (s-many (x) (mk-list (list (sym "many") (show-sty x a b)) a b))
         (s-typed (x h) (show-sty x a b))
-        (s-union (ms) (mk-list (cons (sym "union") (show-each ms a b)) a b))
+        (s-union (ms) (mk-list (cons (sym "oneof") (show-each ms a b)) a b))
         (s-mu (id) (show-mu id a b))))))
 (define show-each (->* (stys int int) syns-a)
   (lambda (ms a b) (if (null? ms) nil (cons (show-sty (car ms) a b) (show-each (cdr ms) a b)))))
@@ -124,21 +129,41 @@
       (s-export (n none)
         (tagcase pair-m
           (s-export (p both)
-            (if (and (= (kind-of n) 6) (no-entries? none) (both-ribs? both))
+            (if (and (= (kind-of n) 6) (no-entries? none))
                 (tagcase p
                   (s-pair (e d)
                     (if (tail-of? id d)
                         (tagcase e
-                          (s-export (x bd)
-                            (cond ((and (= (kind-of x) 1) (self-entry? bd 1)) (list x))
-                                  ((and (= (kind-of x) 12) (self-entry? bd 4)) (list x))
-                                  (else (list e))))
-                          (else y nil))
+                          ;; An element's own export not a rib's: the pair's the element's.
+                          (s-export (x bd) (if (both-ribs? both) (list e) nil))
+                          (else y (rebased-elem e both)))
                         nil))
                   (else y nil))
                 nil))
           (else y nil)))
       (else y nil))))
+;; Element `e` of a list whose pair exports `both`, the element's entries from the pair's root,
+;; then the rest's, `(D rib)` (`seq-body`), in a list of one (`infer.rs`'s `seq_elem`).
+(define rebased-elem (->* (sty bind) stys)
+  (lambda (e both)
+    (tagcase both
+      (bind-rib (es)
+        (let ((own (own-of es)))
+          (cond ((null? own) nil)
+                ((and (= (kind-of e) 1) (self-entry? (bind-rib (car own)) 1)) (list e))
+                ((and (= (kind-of e) 12) (self-entry? (bind-rib (car own)) 4)) (list e))
+                (else (list (s-export e (bind-rib (car own))))))))
+      (else y nil))))
+(define own-of (->* (entries) (listof entries acyclic))
+  (lambda (es)
+    (cond ((null? es) nil)
+          ((null? (cdr es)) (if (entry-is? (car es) (list #f) 2) (list (the entries nil)) nil))
+          ((and (not (null? (extract (car es) 1))) (car (extract (car es) 1)))
+           (let ((r (own-of (cdr es))))
+             (if (null? r)
+                 nil
+                 (list (cons (tuple (cdr (extract (car es) 1)) (extract (car es) 2)) (car r))))))
+          (else nil))))
 (define no-entries? (->* (bind) bool)
   (lambda (bd) (tagcase bd (bind-rib (es) (null? es)) (else y #f))))
 (define both-ribs? (->* (bind) bool)
@@ -184,18 +209,23 @@
     (if (null? es)
         nil
         (cons (mk-list (list (show-addr (extract (car es) 1) a b)
-                             (mk-symbol (delta-name (extract (car es) 2)) a b))
+                             (let ((d (extract (car es) 2)))
+                               (if (>= d 100) (syntax-sig-of d) (mk-symbol (delta-name d) a b))))
                        a b)
               (show-entries (cdr es) a b)))))
 (define delta-name (->* (int) string)
   (lambda (d)
     (cond ((= d 0) "none") ((= d 1) "var") ((= d 2) "rib") ((= d 3) "env") ((= d 4) "dvar")
           (else "place"))))
+;; `(path #:a #:d …)`, its steps from the root, first first.
 (define show-addr (->* (addr int int) syn)
-  (lambda (x a b) (if (null? x) (mk-list nil a b) (mk-symbol (addr-letters x "") a b))))
-(define addr-letters (->* (addr string) string)
-  (lambda (x out)
-   (if (null? x) out (addr-letters (cdr x) (string-append (if (car x) "A" "D") out)))))
+  (lambda (x a b)
+    (if (null? x) (mk-list nil a b) (mk-list (cons (mk-symbol "path" a b) (path-keys x a b)) a b))))
+(define path-keys (->* (addr int int) syns-a)
+  (lambda (x a b)
+    (if (null? x)
+        nil
+        (cons (atom (symbol->keyword (if (car x) 'a 'd)) a b 0) (path-keys (cdr x) a b)))))
 
 ;; Signature `s` as a message says it (`infer.rs`'s `sig_text`): each
 ;; annotation, `union`, `mu`, `many` or literal that is a list's rest after
@@ -211,8 +241,13 @@
   (lambda (s)
     (and (syn-symbol? s)
          (let ((n (syn-name s)))
-           (or (string=? n "import") (string=? n "export") (string=? n "union") (string=? n "mu")
+           (or (string=? n "import") (string=? n "export") (string=? n "union") (string=? n "oneof")
+               (string=? n "mu") (string=? n "trailmark")
                (string=? n "many") (string=? n "literal"))))))
+;; Whether `n` is a kernel form's word, as a signature shows it: reserved,
+;; and not one of the standard trailmarks, `else` and `=>`.
+(define word? (->* (symbol) bool)
+  (lambda (n) (and (reserved-sym? n) (not (symbol=? n 'else)) (not (symbol=? n '=>)))))
 ;; Items `xs`, the first first (`first`); a word of `sig-word?` past the
 ;; first, and a proper list's, starts its rest.
 (define sig-items (->* (syns-a bool int int) string)

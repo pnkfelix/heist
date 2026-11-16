@@ -37,11 +37,29 @@ fn located(name: &str, text: &str, e: &fixpt_fx26::FxError) -> String {
         return e.message.to_string();
     }
     let mut out = format!("{}: {}", place(name, text, e.span), e.message);
+    let trace = fixpt_read::expansion_trace(e.span);
+    out.push_str(&promise_broken(&trace));
     // Text a macro's template made: each use that made it, innermost first.
-    for use_ in fixpt_read::expansion_trace(e.span) {
+    for use_ in trace {
         out.push_str(&format!("\n  in the expansion of `{}` at {}", use_.name, place(name, text, use_.at)));
     }
     out
+}
+
+/// Where an error is in what a typed macro's clause made, checked once
+/// where it was defined (`Expansion::typed`): a line saying that its check
+/// promised otherwise, so the fault is the checker's, not the program's
+/// (`docs/research/typed-macros.md`, "Typed holes": the expansions' check a
+/// safety net that tests the promise). The innermost such macro's. Else
+/// nothing.
+fn promise_broken(trace: &[fixpt_read::Expansion]) -> String {
+    match trace.iter().find(|u| u.typed) {
+        Some(u) => format!(
+            "\n  a broken promise: `{}` is a typed macro, its template checked once where it is defined, so what it makes should check; this is a fault in the checker, not in the program",
+            u.name
+        ),
+        None => String::new(),
+    }
 }
 
 /// `e`, an error in what the REPL read, said where it is in the session's
@@ -57,7 +75,9 @@ fn located_in(session: &Fx26Session, name: &str, text: &str, e: &fixpt_fx26::FxE
         format!("{n}:{line}:{col}")
     };
     let mut out = format!("{}: {}", at(e.span), e.message);
-    for use_ in fixpt_read::expansion_trace(e.span) {
+    let trace = fixpt_read::expansion_trace(e.span);
+    out.push_str(&promise_broken(&trace));
+    for use_ in trace {
         out.push_str(&format!("\n  in the expansion of `{}` at {}", use_.name, at(use_.at)));
     }
     out
@@ -103,7 +123,7 @@ fn report(c: &Checker, top: &Top) -> String {
         }
         Top::DefineType { name, ty } => format!("{} = {}", c.interner.name(*name), c.show_definition(*ty)),
         Top::DefineTypeFamily { name } => format!("{}: a type with parameters", c.interner.name(*name)),
-        Top::DefineGenerative { name } => format!("{}: a new type", c.interner.name(*name)),
+        Top::DefineGenerative { name, .. } => format!("{}: a new type", c.interner.name(*name)),
         Top::DefineEffect { name, effect } => format!("{} = {}", c.interner.name(*name), c.show_effect(effect)),
         Top::DefineConvention { name } => format!("{}: the native convention", c.interner.name(*name)),
     }
@@ -482,7 +502,7 @@ pub fn repl(backend: Backend) -> i32 {
                 }
                 continue;
             }
-            match answer_query(&session, &sources, arg) {
+            match answer_query(&mut session, &sources, arg) {
                 Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
                 Err(e) => println!("; {e}"),
             }
@@ -975,7 +995,7 @@ fn run_files_in(session: &mut Fx26Session, files: &[String], args: &[String]) ->
                 return 1;
             }
         };
-        let forms = match session.checking(|c| c.read_in(FileId(0), &text)) {
+        let forms = match session.read_program(FileId(0), &text) {
             Ok(forms) => forms,
             Err(e) => {
                 eprintln!("fixpt: read error: {}", located(f, &text, &e));
@@ -1063,11 +1083,11 @@ pub fn query_files(backend: Backend, paths: &[String], query: &str) -> i32 {
             }
         }
     }
-    let session = match start(backend) {
+    let mut session = match start(backend) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    match answer_query(&session, &sources, query) {
+    match answer_query(&mut session, &sources, query) {
         Ok(lines) => {
             lines.iter().for_each(|l| println!("{l}"));
             0
@@ -1082,10 +1102,9 @@ pub fn query_files(backend: Backend, paths: &[String], query: &str) -> i32 {
 /// `query` asked of `sources`, checked again as `session`'s checker is
 /// set: a line for each answer, definite ones first, or a line saying
 /// there are none.
-fn answer_query(session: &Fx26Session, sources: &[fixpt_fx26::query::Source], query: &str) -> Result<Vec<String>, String> {
+fn answer_query(session: &mut Fx26Session, sources: &[fixpt_fx26::query::Source], query: &str) -> Result<Vec<String>, String> {
     let (q, around) = fixpt_fx26::query::parse(query)?;
-    let mut p = fixpt_fx26::query::load(session.fresh_checker(), sources)?;
-    let hits = p.answer(&q, around.as_deref())?;
+    let hits = session.fresh(|c| fixpt_fx26::query::load(c, sources)?.answer(&q, around.as_deref()))?;
     if hits.is_empty() {
         return Ok(vec![format!("; no definition answers `{}`", query.trim())]);
     }
@@ -1248,11 +1267,13 @@ pub fn check_reps(backend: Backend, name: &str, text: &str, readable: bool) -> i
         Err(code) => return code,
     };
     session.checker.base_dir = std::path::Path::new(name).parent().map(|d| d.to_path_buf());
-    let mut c = session.fresh_checker();
-    let (rust, refused) = fixpt_fx26::compare::rust_reps(&mut c, text);
     // The FX-26 checker's, if it takes the whole program, told of the
     // `include`s as `both_checkers` tells it.
-    fixpt_fx26::compare::tell_front_end(&mut c, text);
+    let (rust, refused) = session.fresh(|mut c| {
+        let reps = fixpt_fx26::compare::rust_reps(&mut c, text);
+        fixpt_fx26::compare::tell_front_end(&mut c, text);
+        reps
+    });
     let ours = match session.check_with_own_checker(text) {
         Ok(Ok(_)) => session.own_checked_reps().unwrap_or_default(),
         _ => Vec::new(),
@@ -1464,7 +1485,7 @@ impl GcStats {
 }
 
 fn eval_program_in(session: &mut Fx26Session, name: &str, text: &str, raw: bool) -> i32 {
-    let forms = match session.checking(|c| c.read_in(FileId(0), text)) {
+    let forms = match session.read_program(FileId(0), text) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("fixpt: read error: {}", located(name, text, &e));
@@ -1591,7 +1612,7 @@ pub fn eval(backend: Backend, text: &str) -> i32 {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let forms = match session.checking(|c| c.read_in(FileId(0), text)) {
+    let forms = match session.read_program(FileId(0), text) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("fixpt: read error: {}", located("<argument>", text, &e));
@@ -1970,12 +1991,37 @@ mod speculative {
         assert_eq!(lines[1..], ["  in the expansion of `add-one` at p.fx:11:12", "  in the expansion of `twice-add` at p.fx:12:1"]);
     }
 
+    /// An error in what a typed macro's clause made, which its check once,
+    /// where it was defined, promised would check, is said to be the
+    /// checker's fault (`typed-macros.md`, "Typed holes", the user's
+    /// 2026-11-14); one in what an untyped macro made, or in a use's own
+    /// expression, is the program's, as before.
+    #[test]
+    fn an_error_a_typed_macro_made_is_a_broken_promise() {
+        let text = "(foo 1) (trusty #t)";
+        let error_in = |typed: bool| {
+            let made = fixpt_read::record_expansion("trusty", fixpt_read::Span::new(FileId(0), 8, 19), None, typed);
+            let mut span = fixpt_read::Span::new(FileId(0), 1, 4);
+            span.expansion = made;
+            located("p.fx", text, &fixpt_fx26::FxError::at(span, "argument 1 is a bool, where a int is expected"))
+        };
+        let typed = error_in(true);
+        assert!(typed.contains("a broken promise: `trusty` is a typed macro") && typed.contains("in the expansion of `trusty`"), "{typed}");
+        let untyped = error_in(false);
+        assert!(!untyped.contains("broken promise") && untyped.contains("in the expansion of `trusty`"), "{untyped}");
+        // A use's expression held to its hole's type: the program's error.
+        let text = include_str!("../../fixpt-fx26/tests/programs/macros/typed-contract.fx");
+        let e = session().run_program(text).err().expect("refused");
+        let said = located("p.fx", text, &e);
+        assert!(said.contains("a int is expected here") && !said.contains("broken promise"), "{said}");
+    }
+
     /// A macro defined in what is typed is used there, and is not defined
     /// once it is gone (`typed-macros.md`, item 6).
     #[test]
     fn a_macro_typed_is_defined_for_it_alone() {
         let mut s = session();
-        let n = notes_in(&mut s, "(define-syntax m (expr) (syntax-rules () ((_ e) e))) (m 5)");
+        let n = notes_in(&mut s, "(define-syntax m (macro (_ expr) expr) (syntax-rules ((_ e) e))) (m 5)");
         assert!(n.iter().all(|n| !n.error), "{n:?}");
         assert!(notes_in(&mut s, "(m 5)").first().is_some_and(|n| n.error));
     }

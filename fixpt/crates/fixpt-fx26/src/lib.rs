@@ -535,6 +535,9 @@ pub const MACROS_INFER: &str = include_str!("macros-infer.fx");
 /// A signature inferred, as written and as a message says it
 /// (`macros/infer.rs`'s `shown_sty`, `sig_text`), on top of [`MACROS_INFER`].
 pub const MACROS_SHOW: &str = include_str!("macros-show.fx");
+/// A signature inferred shown in shapes and facts, if one says it
+/// (`macros/shown.rs`), on top of [`MACROS_SHOW`].
+pub const MACROS_SHOWN: &str = include_str!("macros-shown.fx");
 
 /// Signatures inferred: the scopes and the iterations (`macros/infer.rs`'s
 /// second half), on top of [`MACROS_SHOW`].
@@ -542,6 +545,9 @@ pub const MACROS_SOLVE: &str = include_str!("macros-solve.fx");
 /// Procedural macros, a prototype (`TODO.md` §228), on top of
 /// [`MACROS_SOLVE`].
 pub const MACROS_PROCEDURAL: &str = include_str!("macros-procedural.fx");
+/// A procedural macro's contract checked at a use, under [`MACROS_PROCEDURAL`],
+/// on top of [`MACROS_SOLVE`].
+pub const MACROS_CONTRACTS: &str = include_str!("macros-contracts.fx");
 
 /// A use matched against a clause's pattern (`macros.rs`'s `matches`).
 pub const MACROS_MATCH: &str = include_str!("macros-match.fx");
@@ -550,6 +556,10 @@ pub const MACROS_MATCH: &str = include_str!("macros-match.fx");
 /// nested uses bind (`macros.rs`'s `exports`, `binders_under`).
 pub const MACROS_EXPORTS: &str = include_str!("macros-exports.fx");
 
+/// A signature in shapes and facts elaborated to Herman's form
+/// (`macros/contract.rs`'s), on top of [`MACROS_EXPORTS`].
+pub const MACROS_FACTS: &str = include_str!("macros-facts.fx");
+
 /// What the expander reads of a file's macros and of the forms ahead, which
 /// holds no state of its own (`macros.rs`'s `import_file_macros`).
 pub const MACROS_FILES: &str = include_str!("macros-files.fx");
@@ -557,6 +567,8 @@ pub const MACROS_FILES: &str = include_str!("macros-files.fx");
 /// Each typed macro's templates checked once, where it is defined
 /// (`macros.rs`'s `template_checks`), on top of [`MACROS`].
 pub const MACROS_TEMPLATES: &str = include_str!("macros-templates.fx");
+/// The names the expander makes fresh, numbered within each top-level form.
+pub const MACROS_FRESH: &str = include_str!("macros-fresh.fx");
 
 /// A file's macros, which `import-with-syntax` brings (`macros.rs`'s
 /// `define_file`), on top of [`MACROS_TEMPLATES`].
@@ -827,10 +839,15 @@ fn conductor_offset(at: usize) -> usize {
 /// [`FRONT_END_FILES`].
 pub const READER: &str = include_str!("reader.fx");
 
+/// What [`READER`] is followed by where it is loaded alone, not the whole
+/// front end (`session.rs`'s `reader_text`): its parser, which the
+/// conductor makes for each front end otherwise, and its entry points.
+pub const READER_ALONE: &str = include_str!("reader-alone.fx");
+
 /// The module files built in, each loaded by the one after
 /// (`(load-module "fx26:name")`, [`built_in_module`]), the last by
 /// [`READER`]: the reader and the parser, of the reader's regions.
-pub const FRONT_END_MODULES: [(&str, &str); 225] = [
+pub const FRONT_END_MODULES: [(&str, &str); 229] = [
     ("eager-reader-types.fx", EAGER_READER_TYPES),
     ("eager-reader-states.fx", EAGER_READER_STATES),
     ("syn.fx", SYN),
@@ -901,13 +918,17 @@ pub const FRONT_END_MODULES: [(&str, &str); 225] = [
     ("macros-shapes.fx", MACROS_SHAPES),
     ("macros-match.fx", MACROS_MATCH),
     ("macros-exports.fx", MACROS_EXPORTS),
+    ("macros-facts.fx", MACROS_FACTS),
     ("macros-files.fx", MACROS_FILES),
     ("macros-infer.fx", MACROS_INFER),
     ("macros-show.fx", MACROS_SHOW),
+    ("macros-shown.fx", MACROS_SHOWN),
     ("macros-solve.fx", MACROS_SOLVE),
     ("macros-procedural.fx", MACROS_PROCEDURAL),
+    ("macros-contracts.fx", MACROS_CONTRACTS),
     ("macros.fx", MACROS),
     ("macros-templates.fx", MACROS_TEMPLATES),
+    ("macros-fresh.fx", MACROS_FRESH),
     ("macros-imports.fx", MACROS_IMPORTS),
     ("eval-types.fx", EVAL_TYPES),
     ("eval-values.fx", EVAL_VALUES),
@@ -1185,6 +1206,7 @@ pub mod cellular;
 pub mod debts;
 pub mod fasl;
 pub mod rust_facts;
+pub mod phase1;
 pub mod sessions;
 pub(crate) mod sessions26;
 pub mod stage;
