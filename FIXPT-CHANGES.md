@@ -8,7 +8,15 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at f9001a3d (2026-11-16), pulled from GitHub: macros'
+- Fixpt `main` at 05854885 (2026-11-16), pulled from GitHub: two
+  commits toward caching expansions (TODO §290): recursive syntax types
+  as values, not indices into one table, and a procedural macro's
+  aliases named per form. Heist needed no change. `fixpt/` is Fixpt's
+  tree exactly. After `fixpt prewarm` and `bin/heist-compile --force
+  all`, all 209 tests pass, with dumps (9.9 s) and without (22.1 s);
+  ratfink's corpus 123 of 124, playback 12 of 12, its FX-26 tests'
+  reports unchanged; the macro repros as before.
+- Before: Fixpt `main` at f9001a3d (2026-11-16), pulled from GitHub: macros'
   signatures in shapes and facts, `(macro (_ part …) made fact …)`;
   `syntax-rules`' literals are trailmarks, `#:trailmarks (name …)`, and
   R7RS's empty `()` of literals is refused; macros that define macros,
