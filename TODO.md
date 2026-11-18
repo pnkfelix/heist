@@ -7309,6 +7309,11 @@ with `defn` read the same, "for a while", both at once refused. The rewrite
 scripts of 2026-11-15 left it where tests write it (`defn-export-given.fx`
 keeps one on purpose). Take it out: refuse it saying how it is written now,
 the test of the synonym made the test of that refusal, both front ends.
+Done 2026-11-18: `(macro/addressed (export σ (rho (ℓ δ) …)) defn)` refused,
+"the `rho`'s entries go in the `defn`" (`old_defn_export`;
+`old-defn-export?`), `defn-export-given.fx` the test of it. An `export` of
+another binding around the parts with `defn` (a ribcage's, which `(defn
+…)` cannot say, and which an inferred signature is shown with) is kept.
 
 ## 289. A fact under `...` that names what is outside its repetition: imports from an outer region's root (the user's, 2026-11-15)
 
@@ -7343,6 +7348,12 @@ driver says which it needs. And a session's texts placed one after
 another by length (`Session::eval_base`, its REPL's text one), where a
 module file's places are its own from its load's base, whatever the size
 of those before. Each, when a cache of Kayak's needs it.
+Found 2026-11-18 (§294): a place's file number is the FX-26 front end's,
+counted within one handing of forms from 1, where the session's sources
+(`Session::source`, the debugger's lines) and the Rust checker count files
+session-wide: two numberings, which agree only where a session reads its
+files in one handing. One numbering, the same in both parsers and kept by
+a `.fasl` (a table of its files), is what §294's places wait on.
 
 
 ## 291. An instance's macros given on, and a module item's label apart from its binder (found 2026-11-17, building `binding-shapes.md`'s step 4 (c))
@@ -7684,6 +7695,16 @@ three causes, the first fixed, two to discuss.
   file's its own and each of theirs, whatever read them; to settle first,
   the path a transitive load is written by, as the file's loader finds it
   from the file's own directory (a load's path is its own file's now).
+  Done 2026-11-18 (the user's choice of routes, over paths closed): a
+  file's loads are its own, read from source or from a `.fasl`
+  (`parse_load_kept` gives a `.fasl`'s read its frame too), and a type or
+  maker names a load's load by its route, `%fasl-dep:i.j…`, the `j`th load
+  of its `i`th (`fasl::route_name`, `fasl_routes`), which the loader
+  follows through each load's own (`routes_resolved`). `layer3.fasl`'s
+  type names `layer1.fx`'s module `%fasl-dep:0.0`; ratfink's `main.fasl`
+  the same loads, type and maker compiled alone or after `fx26.fx`, 505,352
+  bytes either way. Tests: fasl.rs (a load of a load named by its route;
+  a `.fasl` keeps its loads whatever was compiled before it).
 - **Places in code numbered by the session.** A place in register code
   is `1_000_000_000 * (file - 1000) + char`, the file by the order the
   checker read it (`files_read`); so `main.fasl` compiled after `fx26.fx`
@@ -7691,6 +7712,26 @@ three causes, the first fixed, two to discuss.
   `.fasl` read where files were read in another order may name another
   file in a place it reports. §290's kind of number: a `.fasl` would keep
   its places by a table of its own files, renumbered where it is read.
+  Tried 2026-11-18 (the user's way: no renumbering, the `.fasl` a table
+  of the numbers its places use to their files' paths, which a loader
+  registers as its code's source, `crate::sources`, each loaded register
+  word's source set to it; the word's source made four fixed bytes for
+  that), and stopped, not committed (the patch kept, the session's
+  scratchpad `q2-places-wip.patch`). What it found: a place's file number
+  is not the Rust checker's (`files_read`, session-wide) but the front end
+  written in FX-26's, by the files read in one handing of forms, from 1
+  (`syn.rs`'s `LOAD_BASE_STEP * read`): `compile-file other.fx helper.fx`
+  places both files' code in "file 1". So such a table must be made of
+  that handing's own list of files (`syn.rs`), not `Checker::file_paths`;
+  and within one session two files read in different handings may share a
+  number, while its source (`Session::source`) is keyed by the Rust
+  checker's: likely wrong lines in a session already, where its files are
+  read across forms (the jit-lines tests read all in one; not shown yet).
+  And a native `.fasl`'s code is kept as compiled, so no lines are made for
+  it where it is read at all: a place in a `.fasl` matters only where its
+  words are compiled as it is loaded (`--cellular`, or the other
+  convention). Left for §290: one numbering of files for places, the two
+  parsers' the same, before a `.fasl` keeps them.
 
 Measured: `main.fasl` about 505 KB either way (was 5,984,499 bytes
 compiled with `fx26.fx`); `fixpt run ratfink.fx` 0.72 s from it, 0.77 s
@@ -7806,3 +7847,37 @@ To make what a `with` brings into scope obvious, where today a body
    Kayak's compiler, 122 in Kayak's tests. Left to look at apart:
    `include`, which brings a module's names into a module's items, and a
    template's `with`.
+
+## 297. Byte-identical `.fasl`s, for hermetic builds (the user's, 2026-11-18: later, if wanted)
+
+A `.fasl` now says the same thing whatever else its `compile-file`
+compiled (§294: its loads, type and maker), but not in the same bytes:
+numbers of the compiling session's stay in it, the places' files (§290,
+§294) and the image's digest that follows from them. Nothing depends on
+the bytes, so this is not wanted now (the user's: extra complexity and
+overhead not needed yet). It may be the right answer for hermetic or
+reproducible builds: then an option of `compile-file`, or a variable of
+the environment, asking that a `.fasl` hold nothing of its session's,
+each such number made the file's own as it is written.
+
+## 298. A parameter chain importing macros compiled in time doubling with each file; a `.fasl` whose load cannot be made refused (Heist's report, 2026-11-18)
+
+Done 2026-11-18. (1) Each file of a chain, each taking those before it as
+module parameters and importing a file's macros, took about twice as long
+as the one before (10 files 2.6 s, 0.09 s each with its own copy of the
+macro; Heist's `eldoc.fx`, 12 parameters, out of memory at 16 GB): the
+parser written in FX-26 is handed, for a file that imports macros, the
+forms of each file a form before made (`macros-imports.fx`'s `file-of`),
+and `syn.rs`'s `supply_loaded_in` read each such file and supplied its
+loads again at every file that loaded it, `f0.fx` read 1,042 times for 8
+files. Now once a handing (`Seen::forms_read`): 10 files 0.17 s, 20 files
+0.70 s. A file is still read again in each handing (each form's), so the
+time is about the square of the chain's length, small at these sizes.
+(2) A `.fasl` an older fixpt wrote recorded a load in another file's
+spelling (`editor/buffer.fasl`, `macros.fx`, `kit/lists.fx`'s), as a
+`.fasl` read while another file was read gave that file its loads, fixed
+by §294's routes (each file's loads its own); and a `.fasl` whose load
+cannot be made from its directory was refused, "cannot read `macros.fx`",
+until deleted by hand. Now it is stale, its file read from source
+(`fasl_load`). Tests: fasl.rs (a parameter chain importing macros compiles
+in its length; a `.fasl` whose load cannot be made is stale).
