@@ -10,10 +10,9 @@
 ;;; `(kbd "C-x C-f")` turns Emacs's notation into a list of keys, and
 ;;; `key->string` turns one back.
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 
 (define-type key (oneof char symbol))
 (define-type keys (listof key acyclic))

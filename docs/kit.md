@@ -8,6 +8,9 @@ FX-26 has no standard library beyond Fixpt's primitives (`fixpt/TODO.md`
     (define lists (load-module "../kit/lists.fx"))
     (import lists map filter list-sort)
 
+`kit/macros.fx` holds the macros Heist's files shared by copying: `loop`,
+`iterate`, `when`, `unless` (`docs/macros.md`, "Where they are defined").
+
 What needs the runtime (identity tables, a generic `equal?`, `write` of any
 value, control, I/O) is Fixpt's to give, and is not here.
 

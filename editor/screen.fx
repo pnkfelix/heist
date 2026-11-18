@@ -10,10 +10,9 @@
 ;;; Faces are symbols. `face-sgr` gives the SGR parameters that draw one
 ;;; ("1" bold, "7" reverse, "38;5;n" a color).
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 
 (define-type face symbol)
 "Columns `start` to `end` of a row, drawn in `face`."

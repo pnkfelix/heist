@@ -26,15 +26,39 @@ which is a tag of s7st's values. A name in quoted data does not count.
 
 ## Where they are defined
 
-- **A module file** defines the macros it uses, after its header
-  comment (and its `module-parameters`), under the line
-  `;; Macros: each file defines its own, for now`. Fixpt can't yet
-  import a macro into a module file: `import-with-syntax` there is
-  refused, "not yet" (`docs/requests/fixpt-macros-from-heist.md`, 1(b)).
-  When it can, the definitions could move to kit.
+- **kit/macros.fx** defines `loop`, `iterate` (`loop` by another name),
+  `when` and `unless`, each with its signature written (its contract:
+  `loop`'s facts innermost scope first). A module file imports the ones it
+  uses, in a `hide` so that it does not give them on:
+
+  ```scheme
+  ;; Macros: kit's (docs/macros.md).
+  (hide (define kit-macros (load-module "../kit/macros.fx"))
+        (import-with-syntax kit-macros (only loop unless)))
+  ```
+
+  Since Fixpt 6e8aa8a4 a module file can. Today only the files without
+  module parameters do: `editor/` base, core, keys, regexp, rope, screen;
+  `combo/sat.fx`; `casing/casing.fx`.
+- **A module file with module parameters** defines the macros it uses
+  itself, under the line `;; Macros: each file defines its own, for now`.
+  Compiling a chain of such files that each import is exponential in its
+  length on Fixpt 6f7bd739 (`eldoc.fx`, 12 parameters, ran out of heap;
+  `docs/requests/fixpt-macro-imports.md` §1). So does `kit/lists.fx`,
+  whose import as `"macros.fx"` made other files' `.fasl`s record that path
+  where it names nothing (§2). When Fixpt fixes these, the copies can go:
+  every one has kit's text, but `ratfink/eval.fx`'s `if-so`, `when` by
+  another name, as `havoc!` has a parameter `when`, which, since Fixpt
+  272aebcf, shadows the macro.
 - **s7st and the CFA** are programs whose files share a top level, so
   `s7st/value.fx`, first in both, defines theirs for all of them. They
-  use `iterate`, since three of s7st's files have a variable `loop`.
+  use `iterate`, since three of s7st's files have a variable `loop`. A
+  program's `import-with-syntax` reads its path from the current
+  directory (`should-work.md` §13), and `bin/s7st` and `bin/cfa` run in
+  the user's, so they don't import kit's yet.
+
+`tools/macros/rewrite.py` counts a file's kit import as defining what it
+names, and adds a macro it needs to the import's `only`.
 
 ## What is not rewritten, and why
 

@@ -11,7 +11,9 @@ module file is changed only if it is shorter for it. Without `--write`,
 says what it would do. Where the file (or the program) defines some of
 these macros already, it uses them, and adds the others' definitions after
 its last `define-syntax`; a file that defines only other macros is left as
-it is.
+it is. A file that imports kit's macros (kit/macros.fx: `loop`, `iterate`,
+`when`, `unless`) has those it imports, and takes more by naming them in
+its import's `only`.
 """
 import sys, os, re
 sys.path.insert(0, os.path.dirname(__file__))
@@ -33,6 +35,16 @@ NAMES = {'loop': ['loop', 'iterate', 'repeat'], 'when': ['when', 'if-so'], 'unle
 
 def def_of(k, name):
     return DEFS[k].replace('NAME', name)
+
+
+# kit/macros.fx's, and a file's import of them.
+KIT_GIVES = {'loop', 'iterate', 'when', 'unless'}
+KIT_IMPORT = re.compile(r'\(import-with-syntax kit-macros \(only ([^()]*)\)\)')
+
+
+def kit_names(text):
+    m = KIT_IMPORT.search(text)
+    return set(m.group(1).split()) if m else set()
 
 
 DEFS_HEAD = ";; Macros: each file defines its own, for now (docs/macros.md).\n"
@@ -270,7 +282,7 @@ def choose_name(texts, k):
 def defined(texts):
     """The macros the files define already, each kind by its name."""
     return {k: name for k in ORDER for name in NAMES[k]
-            if any(def_of(k, name) in t for t in texts)}
+            if any(def_of(k, name) in t or name in kit_names(t) for t in texts)}
 
 
 def after_defs(text, enabled):
@@ -278,7 +290,16 @@ def after_defs(text, enabled):
     `define-syntax`."""
     if not enabled:
         return text
-    at = max(f[2] for f in Src(text).forms if head(f) == 'define-syntax') + 1
+    m = KIT_IMPORT.search(text)
+    if m:
+        more = [NAME_OF[k] for k in ORDER if k in enabled and NAME_OF[k] in KIT_GIVES]
+        names = ' '.join(m.group(1).split() + more)
+        text = text[:m.start(1)] + names + text[m.end(1):]
+        enabled = [k for k in enabled if NAME_OF[k] not in KIT_GIVES]
+        if not enabled:
+            return text
+    defs = [f[2] for f in Src(text).forms if head(f) == 'define-syntax']
+    at = (max(defs) if defs else KIT_IMPORT.search(text).end() + 1) + 1
     return text[:at] + ''.join(def_of(k, NAME_OF[k]) for k in ORDER if k in enabled) + text[at:]
 
 

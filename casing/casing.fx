@@ -8,10 +8,9 @@
 ;;;                   (20 if not said; 0, none) Its module files are
 ;;; made once, in order, from those before them (as combo/combo.fx makes
 ;;; combo).
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 
 (define m-sat (load-module "../combo/sat.fx"))
 (define m-circuit ((load-module "circuit.fx") m-sat))

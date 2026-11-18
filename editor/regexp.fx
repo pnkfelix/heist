@@ -21,10 +21,9 @@
 ;;; so that backing out of a match undoes nothing. A module of no state:
 ;;; (define rx (load-module "regexp.fx")).
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax iterate
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only iterate)))
 
 "An expression's tree. A repetition's `high` is -1 for no limit; a test is
 one of bol eol bot eot word-boundary not-word-boundary word-start

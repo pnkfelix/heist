@@ -9,10 +9,9 @@
 ;;; a position, is one walk down the tree. Lines are numbered from 0.
 ;;; An AVL tree by height; leaves hold up to `leaf-size` characters.
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 
 "The tree. A rope is immutable data, so it is transmissible: an
 analysis in another process can be sent one."
