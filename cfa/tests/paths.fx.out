@@ -1,0 +1,5 @@
+paths.fx:143-144: n: int
+paths.fx:163-175: calls inc
+paths.fx:171-174: inc: inc
+paths.fx:191-197: calls inc
+[exit 0]

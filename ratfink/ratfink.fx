@@ -21,4 +21,4 @@
 (define m-main ((load-module "main.fx") m-core m-term m-value m-print m-syntax m-numbers m-reader m-machine m-prims m-hashtables m-ports m-prelude m-library m-smt m-eval m-playback m-check m-fx26))
 (import m-core (effect rf-eff))
 (define main (subr rf-eff () int)
-  (lambda () ((with m-main ratfink-main) (the (listof string acyclic) (args)))))
+  (lambda () (m-main::ratfink-main (the (listof string acyclic) (args)))))

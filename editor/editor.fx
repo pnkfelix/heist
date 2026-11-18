@@ -16,4 +16,4 @@
 (define m-cfa ((load-module "cfa.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme))
 (define m-eval ((load-module "eval.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))
 (define m-main ((load-module "main.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme m-cfa))
-(define main (with m-main main))
+(define main m-main::main)

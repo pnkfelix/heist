@@ -17,4 +17,4 @@
 (define m-smtlib ((load-module "smtlib.fx") m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt))
 (define m-serve ((load-module "serve.fx") m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt m-smtlib))
 (define m-main ((load-module "main.fx") m-sat m-rat m-dimacs m-elim m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt m-smtlib m-serve))
-(define main (with m-main main))
+(define main m-main::main)

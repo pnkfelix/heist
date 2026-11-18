@@ -193,13 +193,21 @@ to a lambda making `(sum tag (product (1 p1) … (n pn)))`."
       (k-bind (cf-global-var tag)
               (k-lam (cf-add-lambda (product (span (fx-span file x)) (name tag) (params params) (rest -1) (body body))))))))
 
+"A path's last name: `m::x` (`(with m x)`) and `a::b::x` are `x`, by name,
+as `(with m x)` is; any other name itself."
+(define* fx-path-last (subr spin (string) string)
+  (lambda (n)
+    (iterate go spin ((i int (- (string-length n) 2))) string
+      (cond ((< i 1) n)
+            ((and (char=? (string-ref n i) #\:) (char=? (string-ref n (+ i 1)) #\:)) (substring n (+ i 2) (string-length n)))
+            (else (go (- i 1)))))))
 (define-rec
   ;; Form `x` of file `file`, in scope `env`, as core.
   (fx-core (subr fx-eff (int syn scope) core)
     (lambda (file x env)
       (tagcase x
         (atom (d a b xpn)
-          (let ((n (fx-sym x)))
+          (let ((n (fx-path-last (fx-sym x))))
             (cond ((string=? n "") (k-const (cf-kind (fx-literal-kind x))))
                   ((>= (scope-var env n) 0) (cf-ref (scope-var env n) n (fx-span file x)))
                   ((cf-global-defined? n) (cf-ref (cf-global-var n) n (fx-span file x)))
