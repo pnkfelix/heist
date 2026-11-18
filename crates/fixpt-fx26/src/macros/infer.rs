@@ -21,6 +21,7 @@
 //! decides which macros need none written, never what is safe.
 
 use super::{ellipsis, exports, normal, reserved, split, Addr, Aligner, Atom, Bind, Delta, Env, Kids, Level, Macro, Macros, Mode, Ns, PInfo, Ring, STy};
+use super::paths::Path;
 use crate::error::{FxError, R};
 use fixpt_read::{Interner, Sym};
 use crate::heap_syn::{At, Syn, V};
@@ -287,14 +288,22 @@ impl Parts {
             return Ok(id);
         }
         // Each shape the patterns have here, in the order first written.
+        #[derive(PartialEq)]
+        enum Tag {
+            Nil,
+            Pair,
+            Seq,
+            Var,
+            Lit(Sym),
+        }
         let tag = |c: &Class| match c {
-            Class::Nil => 0,
-            Class::Pair(..) => 1,
-            Class::Seq(_) => 2,
-            Class::Var(_) | Class::Wild => 3,
-            Class::Lit(n) => 4 + n.0 as usize,
+            Class::Nil => Tag::Nil,
+            Class::Pair(..) => Tag::Pair,
+            Class::Seq(_) => Tag::Seq,
+            Class::Var(_) | Class::Wild => Tag::Var,
+            Class::Lit(n) => Tag::Lit(*n),
         };
-        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut groups: Vec<(Tag, Vec<usize>)> = Vec::new();
         for (k, c) in classes.iter().enumerate() {
             match groups.iter_mut().find(|(t, _)| *t == tag(c)) {
                 Some((_, g)) => g.push(k),
@@ -783,7 +792,7 @@ impl Macros {
             Makes::Type => STy::Type,
             Makes::Expr => STy::Expr,
         });
-        let root = t.align(&ty, template, None, Vec::new())?;
+        let root = t.align(&ty, template, None, Path::ROOT)?;
         let (mut found, mut seqs) = (Vec::new(), Vec::new());
         t.walk(root, &Env::default(), false, 0, &mut found, &mut seqs)?;
         let mut out = Vec::new();
@@ -1371,8 +1380,8 @@ mod tests {
     /// structure, no table's numbers: `TODO.md` §290).
     #[test]
     fn a_signature_is_of_what_is_written_alone() {
-        let mut interner = Interner::default();
         let (mut heap, mut syms) = (fixpt_heap::Heap::unfixed(), crate::heap_syn::SymTable::default());
+        let mut interner = Interner::of_names(heap.names());
         crate::heap_syn::with_syntax(&mut heap, &mut syms, || {
             let text = "(macro (_ . (mu es (union (expr) (expr . es)))) expr) (macro (_ expr . (mu es (union () (expr . es)))) expr)";
             let forms = crate::heap_syn::read_syn_side(text, &mut interner).unwrap();
@@ -1398,8 +1407,8 @@ mod tests {
         let (mut same, mut other, mut failed) = (Vec::new(), Vec::new(), Vec::new());
         for path in &names {
             let text = std::fs::read_to_string(path).unwrap();
-            let mut interner = Interner::default();
             let (mut heap, mut syms) = (fixpt_heap::Heap::unfixed(), crate::heap_syn::SymTable::default());
+            let mut interner = Interner::of_names(heap.names());
             crate::heap_syn::with_syntax(&mut heap, &mut syms, || {
             let Ok(forms) = crate::heap_syn::read_syn_side(&text, &mut interner) else { return };
             let mut m = Macros::default();

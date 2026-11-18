@@ -887,7 +887,7 @@ fn dump_bytes(heap: &mut fixpt_heap::Heap, standard: fixpt_heap::Value, start: f
     let mut entries = Vec::new();
     for n in Fx26Session::FRONT_ENTRIES {
         let sym = heap.intern(&format!("fx26-native:{n}"));
-        let v = heap.global(heap.symbol_global_slot(sym));
+        let v = heap.global_of(sym);
         if v.is_unbound() {
             heap.pop_roots_to(base);
             return Err("the front end is not loaded".into());
@@ -1034,8 +1034,8 @@ fn set_entries(heap: &mut fixpt_heap::Heap, pieces: fixpt_heap::Value, entries: 
     for (i, name) in entries.iter().enumerate() {
         let piece = heap.product_field(pieces, i + 1);
         let sym = heap.intern(&format!("{native}{name}"));
-        let slot = heap.symbol_global_slot(sym);
-        heap.set_global(slot, piece);
+        let slot = heap.symbol_ref(sym);
+        heap.set_global_at(&slot, piece);
     }
 }
 
@@ -1280,8 +1280,8 @@ impl Fx26Session {
                 let b = fixpt_heap::Mapped::open(&path).ok()?;
                 let (pieces, start) = load_native_front_end_keeping(&k, heap, &b)?;
                 let sym = heap.intern(DUMP_START);
-                let slot = heap.symbol_global_slot(sym);
-                heap.set_global(slot, start);
+                let slot = heap.symbol_ref(sym);
+                heap.set_global_at(&slot, start);
                 return Some(pieces);
             }
             let text = register_text(&crate::front_end(), &Self::FRONT_ENTRIES);
@@ -1324,8 +1324,9 @@ impl Fx26Session {
             scheme.runtime_unrooted().call_native.get_or_insert(fixpt_native::direct::call_native);
             scheme.runtime_unrooted().adapt.get_or_insert(fixpt_native::direct::adapt);
         }
-        let mut checker = if native { Checker::with_convention(crate::ast::Conv::Native) } else { Checker::new() };
-        checker.in_session_heap();
+        // Its syntax in the session's heap, of its names, from the start.
+        let conv = if native { crate::ast::Conv::Native } else { crate::ast::Conv::Cellular };
+        let checker = Checker::in_heap(conv, &mut scheme.runtime_unrooted().heap);
         Ok(Fx26Session {
             checker,
             scheme,
@@ -2454,10 +2455,9 @@ impl Fx26Session {
         }
         let text = std::fs::read_to_string(&at).map_err(|e| format!("cannot read `{path}`: {e}"))?;
         // A file of one expression, not an item, is a `load-input`'s.
-        let mut interner = fixpt_read::Interner::new();
-        let one_exp = crate::heap_syn::aside(|| -> Result<bool, String> {
-            let forms = crate::heap_syn::read_syn_side(&text, &mut interner).map_err(|e| format!("in `{path}`: {}", e.message))?;
-            Ok(matches!(&forms[..], [one] if !crate::parse::is_item_form(one, &interner)))
+        let one_exp = crate::heap_syn::aside(|names| -> Result<bool, String> {
+            let forms = crate::heap_syn::read_syn_side(&text, names).map_err(|e| format!("in `{path}`: {}", e.message))?;
+            Ok(matches!(&forms[..], [one] if !crate::parse::is_item_form(one, names)))
         })?;
         let loader = if one_exp { "load-input" } else { "load-module" };
         let load = format!("({loader} {})", crate::fasl::string_literal(path));
@@ -2479,14 +2479,23 @@ impl Fx26Session {
         // Either named by the standard type abbreviations it uses, as the
         // file sees them.
         self.checker.fasl_aliases_begin(self.checker.fasl_standard_aliases());
-        let made = match checking(&mut self.checker, &mut self.scheme, |c| c.read_in(FileId(0), text)) {
-            Ok(forms) if input => {
-                checking(&mut self.checker, &mut self.scheme, |c| {
-                    let maker = if one_exp { forms.first().cloned() } else { c.syn(|c| c.modules_made(&forms.iter().map(Form::get).collect::<Vec<_>>()).map(Form::new)) };
-                    maker.and_then(|m| c.fasl_made(name, &m)).unwrap_or_default()
+        // Its text read as it is, nothing expanded: the maker is its
+        // parameters and the rest as written. Not read as a program's forms
+        // are (`read_in`), which would define its macros at the session's
+        // top level, for the next file compiled to see (TODO §294: a file's
+        // own `iterate` taken for one of these, its read refused, and its
+        // whole type written instead of its maker's).
+        let made = match input {
+            true => checking(&mut self.checker, &mut self.scheme, |c| {
+                c.syn(|c| {
+                    let forms = c.read_plain(text).ok()?;
+                    let maker = if one_exp { forms.first().cloned() } else { c.modules_made(&forms) };
+                    maker.map(Form::new)
                 })
-            }
-            _ => String::new(),
+                .and_then(|m| c.fasl_made(name, &m))
+                .unwrap_or_default()
+            }),
+            false => String::new(),
         };
         let ty = match made.is_empty() {
             true => self.checker.fasl_type(name).map_err(|e| format!("`{path}`'s type cannot be kept: {e}")),
@@ -3564,8 +3573,7 @@ impl Fx26Session {
         // (`with_backend_preloaded_in`), kept: nothing is checked yet.
         let conv = if on { crate::ast::Conv::Native } else { crate::ast::Conv::Cellular };
         if self.checker.conv_default != conv {
-            self.checker = Checker::with_convention(conv);
-            self.checker.in_session_heap();
+            self.checker = Checker::in_heap(conv, &mut self.scheme.runtime_unrooted().heap);
         }
         self.checker.globals_effects = self.globals_effects;
         self.checker.defer_reruns = self.defer_reruns;
@@ -3628,8 +3636,10 @@ impl Fx26Session {
     /// §280). A program's expansion: the namespace of the one before ended
     /// first. What it held of its syntax let go after, whole.
     pub fn fresh<T>(&mut self, f: impl FnOnce(Checker) -> T) -> T {
-        let mut c = self.fresh_checker();
-        c.in_session_heap();
+        let conv = if self.native_convention { crate::ast::Conv::Native } else { crate::ast::Conv::Cellular };
+        // Of the session heap's names, whose syntax it reads.
+        let mut c = Checker::in_heap(conv, &mut self.scheme.runtime_unrooted().heap);
+        self.set_fresh(&mut c);
         let kept = c.own_kept();
         crate::phase1::Phase1::end_current(self.scheme.runtime_unrooted());
         let out = self.expansion(|s| {
@@ -3649,10 +3659,15 @@ impl Fx26Session {
     /// around its uses ([`Self::fresh`] otherwise).
     pub fn fresh_checker(&self) -> Checker {
         let mut c = Checker::with_convention(if self.native_convention { crate::ast::Conv::Native } else { crate::ast::Conv::Cellular });
+        self.set_fresh(&mut c);
+        c
+    }
+
+    /// A fresh checker set as this session's is.
+    fn set_fresh(&self, c: &mut Checker) {
         c.globals_effects = self.globals_effects;
         c.base_dir = self.checker.base_dir.clone();
         c.syscalls = self.checker.syscalls;
-        c
     }
 
     /// The front end's entry points the Rust side calls by name
@@ -3954,7 +3969,7 @@ impl Fx26Session {
         }
         let rt = self.scheme.runtime_unrooted();
         let sym = rt.heap.intern(DUMP_START);
-        let mut start = rt.heap.global(rt.heap.symbol_global_slot(sym));
+        let mut start = rt.heap.global_of(sym);
         if rt.heap.is_interned_symbol(start) {
             let name = rt.heap.symbol_name(start);
             let cell = self.global_cell(&name).map_err(|e| e.message)?.ok_or_else(|| format!("the program defines no `{name}`"))?;
@@ -3976,6 +3991,9 @@ impl Fx26Session {
         // A `load-module`'s path is from where the Rust checker's is.
         crate::syn::set_load_base(self.checker.base_dir.clone());
         crate::syn::set_shared_made(self.shared_made.clone());
+        // The standard bindings' names, which a file's macro may name, as
+        // a module file's `import-with-syntax` reads them.
+        crate::syn::set_standard_names(self.checker.standard_names());
         let fasls = self.checker.shared_files.values().filter_map(|f| Some((f.key.clone(), f.fasl.as_ref()?.1.clone()))).collect();
         crate::syn::set_fasl_used(fasls);
         // The reader lowered is the eager reader's alone, loaded when it is

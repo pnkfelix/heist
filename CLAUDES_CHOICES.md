@@ -4395,3 +4395,69 @@ The user read the paper as supporting the distribution. Mine:
   union's members is a name's, and then matches a name alone, so that a
   variable typed as a name is never given a list; a `label` may also be a
   keyword, so labels are not held to names when matching.
+
+## The process's texts, step 1 of symbol names stored once (2026-11-17)
+
+- **A text's bytes are in memory of `fixpt-memmgmt`'s own**, which only
+  appending a `&str` writes, not in the heap's words: any safe code of
+  `fixpt-heap` may write a heap word, so a `str` view of heap words would
+  rest on that code's discipline, not on construction. A `Text` value is
+  an immediate (subtag 11) carrying the text's number, so nothing of it is
+  in the heap for a collection to move or a write to change. (The user
+  chose one store for the process, deduplicated, over one for each heap.)
+- **An image carries the texts its words name, and their words' places**
+  (a `TEXTS` section, version 12), rather than all the process's texts:
+  a load interns each, and writes a place only where the number here is
+  another; so a load in a process that made the same texts first, in the
+  same order, writes nothing. Code mapped from the file is read-only, so a
+  splice that must write a text's word copies its code instead of mapping
+  it.
+- **Corrected, 2026-11-17: interned symbols' names are not texts.** Step 2
+  made them so (a4be71eb, reverted) on the claim that an interned symbol
+  lives as long as the process; it lives as long as its heap. The store
+  per process was chosen on that claim; it holds nothing now.
+
+## A heap's names, its own (2026-11-17)
+
+- **Names in memory of their own, owned by the heap, not heap objects in
+  its words**: a collection moves objects, and any heap code may write a
+  heap word, so a `&str` over one would rest on discipline. The heap frees
+  a name by a sweep that takes it `&mut` and frees none a holder holds, so
+  a `&str` borrowed from the heap or an interner is sound by construction,
+  and the Rust side's call sites stay as they are.
+- **`Rc`, not `Arc`**: a heap and its interners are one thread's, so a
+  name is read with no lock; a heap is no longer `Send`, which nothing
+  needed.
+- **The names index keyed by the name's FNV hash, not hashed again**, one
+  number for a hash, collisions apart: profiled, SipHash on those keys was
+  1.3% of a run, and an entry for each name of a `Vec` page faults.
+
+## A collection refuses a reference into another heap (2026-11-17)
+
+- **At the collection, before the store**: the one place every reference
+  a heap holds passes through, with one compare where it is classified
+  already; a store's check is left (`TODO.md` §293), its cost on the write
+  barrier to measure. A reference past the heap's memory is a panic, not
+  an error returned: nothing a program does can make one, so one is a bug
+  of the runtime's.
+
+## Gensyms in the heap, and one kind of handle for every symbol (2026-11-17)
+
+- **A symbol stays three fields**, since compiled code reads the hash at
+  its offset; an uninterned one's field 0 is a record (`[name, prefix,
+  seed, handle]`; a prefix alone, the user's: every fresh name's tag is
+  spelled before its seed) instead of its name, so whether a symbol is
+  interned is whether its field 0 is a string. Every uninterned symbol is
+  one, `make_uninterned_symbol`'s too (its name the prefix, no seed).
+- **A gensym's hash is made from its parts**, not its name's text: it is
+  equal to itself alone (the user's choice of identity), so nothing asks
+  it to hash as the interned symbol of its spelling, and the name is not
+  made to hash it.
+- **An uninterned symbol's handle is recorded in its record, as a hint**,
+  taken only if the handle table's entry there is that symbol: so a
+  record copied into another heap or an image, or one whose handle was
+  released, names nothing wrongly, and a release truncates the table
+  without visiting a symbol. Where the record is the static area's, which
+  is not written, the handle is kept beside, by the symbol's address.
+- **A gensym is made outside any region**, as an interned symbol is: no
+  `letregion` discharges making one, so one may outlive any region.

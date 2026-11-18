@@ -30,8 +30,8 @@
 (hide (include check-read-types) (include eager-reader-types) (include parser-types))
 ;; The types it uses of the files before it.
 (import check-types-types a-alloc a-await a-comefrom a-goto a-read a-spin a-io a-init a-send
-        a-receive a-nondet a-stage a-var a-write de ds-eff ds-region ds-var r-const r-frozen
-        r-global r-globals r-heap r-var ty-lam
+        a-receive a-nondet a-stage a-gensym a-var a-write de ds-eff ds-region ds-var r-const
+        r-frozen r-global r-globals r-heap r-var ty-lam
         (type k-atom k-binders k-eff k-names k-ids k-region k-regions k-items k-withins)
         (effect checks kbuilds kreads kstate))
 ;; What it uses of the modules it is given: all of each, hidden.
@@ -358,6 +358,7 @@
                   (("spin") (k-one (a-spin)))
                   (("nondet") (k-one (a-nondet)))
                   (("stage") (k-one (a-stage)))
+                  (("gensym") (k-one (a-gensym)))
                   ;; As a type name is read (`k-type-by-withs`).
                   (else
                    (let* ((r (k-withs-reading sym)) (withs (extract r 1))
@@ -456,13 +457,18 @@
 ;; description function of no parameters giving it.
 (define k-effect-desc (->* (k-eff) int)
   (lambda (e) (k-ty-new (ty-lam nil (de e)))))
-;; `(select m e)` as an effect, in a list: the variable for it.
-(define k-effect-selected (->* (syn k-syns) (listof k-eff acyclic))
-  (lambda (s items)
-    (if (and (= (k-length items) 3) (syn-symbol? (k-nth items 1)) (syn-symbol? (k-nth items 2)))
-        (let ((m (k-toplevel-qualified (syn-head (k-nth items 1)))) (e (syn-head (k-nth items 2))))
+;; `(select m e)` as an effect, in a list: the variable for it; `m` the
+;; module it names, a variable or a path's name (`k-selected-module`), `||`
+;; if none.
+(define k-effect-selected (->* (symbol syn k-syns) (listof k-eff acyclic))
+  (lambda (m s items)
+    (if (and (= (k-length items) 3) (not (symbol=? m '||)) (syn-symbol? (k-nth items 2)))
+        (let ((e (syn-head (k-nth items 2))))
           (the (listof k-eff acyclic) (list (k-one (a-var (k-effect-select m e))))))
-        (begin (k-sfail "`(select module name)`: a module's name, and a component's" s) nil))))
+        (begin (k-sfail (string-append "`(select module name)`: a module's name, or a path to "
+                                       "one, and a component's")
+                        s)
+               nil))))
 
 ;;; ------------------------------------------------------------ types kept as themselves
 

@@ -28,13 +28,16 @@ use crate::value::{
 use crate::{HashMap, HashSet};
 
 mod code;
+mod gensym;
 mod intern;
 mod regions;
 mod splice;
+mod symref;
+pub use symref::SymbolRef;
 mod tables;
 mod young;
 
-use tables::Which;
+use tables::{Place, Which};
 pub use code::CodePart;
 pub use regions::REGION_SLOTS;
 
@@ -399,6 +402,14 @@ pub struct Heap {
 
     /// Explicit roots held by native code across a safepoint.
     roots: Vec<Value>,
+    /// The uninterned symbols the Rust side holds (`SymbolRef`), each in an
+    /// entry of its own (`gensym`): roots, as `roots` are; an entry no ref
+    /// holds let go ([`release_unheld`](Heap::release_unheld)), free then.
+    sym_handles: Vec<Option<Value>>,
+    handle_free: Vec<symref::HandleIx>,
+    /// Their entries, of those whose record is in the static area, which
+    /// is not written (`gensym`): keyed by the symbol, which never moves.
+    static_sym_handles: HashMap<u64, symref::HandleIx>,
     /// Weak references ([`weak_add`](Heap::weak_add)): each collection
     /// moves an entry on with its object, or, if the object died, clears
     /// it (to [`WEAK_DEAD`]). What a collection does not move (the code
@@ -440,23 +451,27 @@ pub struct Heap {
     symbols: tables::Table,
     /// Where an image's chunks of the two tables are (`tables`).
     tables: tables::Area,
-    /// Rust-side name lookup. Keys are plain `String`s, so a collection cannot
-    /// invalidate them.
+    /// The interned symbols' places by their names, the names' texts'
+    /// numbers (`fixpt_memmgmt::texts`): words a collection does not move.
     symbol_index: SymbolIndex,
+    /// The names of its interned symbols, and of any other text it holds
+    /// (`Value::text_numbered`; `fixpt_memmgmt::names`): its own, freed with
+    /// it.
+    names: fixpt_memmgmt::names::Owner,
+    /// How many `SymbolRef`s pin each symbol's place (`symref`).
+    pins: std::rc::Rc<symref::Pins>,
+    /// The places of the symbols table freed (`Value::FREE_PLACE` there),
+    /// to be given again.
+    free_places: Vec<Place>,
+
     /// A heap string's name, gathered to look it up (`intern_string`):
     /// kept, so that a symbol found costs no allocation.
     name_buf: String,
     /// `intern_static`'s: each name's address, and its symbol's index.
-    static_symbols: Vec<(usize, u32)>,
-    /// The symbols an image spliced into an empty heap brought, by their
-    /// names' hashes (`symbol_hash_of`, the symbol's own field), sorted:
-    /// each name looked up there when first asked for and then kept in
-    /// `symbol_index`, rather than every name made a `String` and hashed at
-    /// the load (`TODO.md` §160 item 4; `splice_image`).
-    image_symbols: Vec<(i64, u32)>,
+    static_symbols: Vec<(usize, SymbolRef)>,
     /// The global slot holding the native adapters' shared code, once one
     /// is made (`set_adapter_code`).
-    adapter_slot: Option<usize>,
+    adapter_slot: Option<SymbolRef>,
     /// The count of writes a global's cell made next starts at, by its
     /// name (`plan_global_writes`): what a session plans for a definition,
     /// so that its one write leaves its stamp.
@@ -589,6 +604,16 @@ impl Heap {
         Heap::with_semispace_fixed(DEFAULT_SEMI_WORDS, false)
     }
 
+    /// [`unfixed`](Heap::unfixed), its names `names`, made before it: for an
+    /// interner of them made first (a checker's, whose syntax heap is made
+    /// when first wanted).
+    pub fn unfixed_with_names(names: fixpt_memmgmt::names::Owner) -> Heap {
+        let mut heap = Heap::unfixed();
+        assert_eq!(heap.names.count(), 0, "a heap holds no name when made");
+        heap.names = names;
+        heap
+    }
+
     pub fn with_semispace(semi: usize) -> Heap {
         Heap::with_semispace_fixed(semi, true)
     }
@@ -630,6 +655,9 @@ impl Heap {
             immutable_top: STATIC_BASE,
             static_top: STATIC_MUTABLE_BASE,
             roots: Vec::new(),
+            sym_handles: Vec::new(),
+            handle_free: Vec::new(),
+            static_sym_handles: HashMap::default(),
             weak: Vec::new(),
             weak_free: Vec::new(),
             serial: {
@@ -645,9 +673,12 @@ impl Heap {
             symbols: tables::Table::default(),
             tables: tables::Area::default(),
             symbol_index: SymbolIndex::default(),
+            names: fixpt_memmgmt::names::Owner::new(),
             name_buf: String::new(),
             static_symbols: Vec::new(),
-            image_symbols: Vec::new(),
+            pins: Default::default(),
+            free_places: Vec::new(),
+
             adapter_slot: None,
             planned_writes: HashMap::default(),
             gc_count: 0,
@@ -734,7 +765,7 @@ impl Heap {
     }
     #[inline]
     pub fn symbol_count(&self) -> usize {
-        self.symbols.len
+        self.symbols.len - self.free_places.len()
     }
     #[inline]
     pub fn global_count(&self) -> usize {
@@ -750,6 +781,33 @@ impl Heap {
     fn set_word(&mut self, rel: usize, w: u64) {
         self.mem.words_mut()[rel] = w;
     }
+
+    /// Whether this heap may hold `v` (`TODO.md` §293): no reference, or a
+    /// reference to a word of its memory. A suffix ref's owner is a word
+    /// index of whichever heap reads it, so another heap's cannot be told
+    /// apart by where it points: only one whose owner is no bloblet of this
+    /// heap's whose suffix covers it is caught.
+    pub fn may_hold(&self, v: Value) -> bool {
+        if !v.is_ref() {
+            return true;
+        }
+        if v.is_suffix_ref() {
+            return self.check_ref(v, 0).is_ok();
+        }
+        v.index().wrapping_sub(self.base) < MEM_WORDS
+    }
+
+    /// [`may_hold`](Heap::may_hold), in a debug build: where a value enters
+    /// the heap, a store, a constructor's fields, a root.
+    #[inline(always)]
+    fn debug_held(&self, v: Value) {
+        if cfg!(debug_assertions) && !self.may_hold(v) {
+            another_heaps_stored(v, self.base);
+        }
+        // A text is a symbol's name alone, which the heap writes itself: so
+        // that the names a collection keeps are its symbols' (`weaken_symbols`).
+        debug_assert!(!v.is_text() && v != Value::FREE_PLACE, "{v:?} stored: a text or a free place is a symbol table's alone");
+    }
     #[inline(always)]
     pub fn slot(&self, rel: usize) -> Value {
         Value(self.word(rel))
@@ -762,6 +820,18 @@ impl Heap {
     /// ([`barrier_slow`](Heap::barrier_slow), where machine code calls in).
     #[inline(always)]
     pub fn set_slot(&mut self, rel: usize, v: Value) {
+        self.debug_held(v);
+        self.store_barriered(rel, v);
+    }
+
+    /// `v` stored at word `rel`, through the write barrier, `v` not checked
+    /// (`debug_held`): for what the heap alone writes, a symbol's name (a
+    /// text), a free place's mark. Every store over a word of an object's
+    /// goes through here, an immediate's too: a barrier may need what it
+    /// overwrites (a snapshot at the beginning would record the old value
+    /// if it was a reference), not only what it stores.
+    #[inline(always)]
+    pub(crate) fn store_barriered(&mut self, rel: usize, v: Value) {
         self.set_word(rel, v.raw());
         if self.barrier_needs_heap(rel, v) {
             self.barrier_slow(rel, v);
@@ -813,6 +883,7 @@ impl Heap {
     /// precondition, [`barrier_slow`](Heap::barrier_slow)'s: the machine's
     /// test, the heap's, said so.
     pub fn store_at_address(&mut self, at: u64, v: Value) {
+        self.debug_held(v);
         let rel = (at / 8) as usize - self.base;
         self.set_word(rel, v.raw());
         self.barrier_slow(rel, v);
@@ -957,6 +1028,9 @@ impl Heap {
     /// type's is `8 * len` suffix bytes. Either way the payload starts one
     /// word after the main header, which is all the accessors below rely on.
     pub fn alloc(&mut self, ty: ObjType, len: usize, fill: Value) -> Value {
+        if ty.payload_is_scanned() {
+            self.debug_held(fill);
+        }
         let (fields, bytes) = if ty.payload_is_scanned() { (len, 0) } else { (0, len * 8) };
         assert!(bytes as u64 <= layout::H_BYTES.max(), "an object's suffix is limited to 4 GiB");
         if fields == 0 {
@@ -999,6 +1073,8 @@ impl Heap {
     }
 
     pub fn cons(&mut self, car: Value, cdr: Value) -> Value {
+        self.debug_held(car);
+        self.debug_held(cdr);
         let at = self.bump(2);
         self.set_word(at, car.raw());
         self.set_word(at + 1, cdr.raw());
@@ -2101,9 +2177,9 @@ impl Heap {
                 todo.extend([from.car(v), from.cdr(v)]);
                 continue;
             }
-            if from.is_a(v, ObjType::Symbol) && from.interned(&from.symbol_name(v)).is_some() {
-                let name = from.symbol_name(v);
-                slot.insert(self.intern(&name));
+            if let Some(name) = from.is_interned_symbol(v).then(|| from.symbol_text(v).and_then(|n| from.names.get(n))).flatten() {
+                // Its name this heap's: by its text, the numbers each heap's own.
+                slot.insert(self.intern(name));
                 continue;
             }
             if v == from.code.stub {
@@ -2291,29 +2367,31 @@ impl Heap {
     // ----------------------------------------------------------------- symbols
     /// The symbol `name`, if it has been interned; making none.
     pub fn interned(&self, name: &str) -> Option<Value> {
-        self.symbol_number(name).map(|i| self.table_get(Which::Symbols, i as usize))
+        self.symbol_place(name).map(|i| self.table_get(Which::Symbols, i.index()))
     }
 
-    /// Where `name`'s symbol is in `symbols`, if it is interned: in
-    /// `symbol_index`, or among an image's not yet asked for
-    /// (`image_symbols`).
-    fn symbol_number(&self, name: &str) -> Option<u32> {
-        self.symbol_index.get(name).copied().or_else(|| self.image_symbol(name))
+    /// Where `name`'s symbol is in `symbols`, if it is interned: by its
+    /// name's number, if the heap has the name, making none.
+    fn symbol_place(&self, name: &str) -> Option<Place> {
+        self.symbol_index.get(&self.names.find(name)?).copied()
     }
 
-    /// `name`'s symbol among those an image brought (`image_symbols`): by
-    /// its hash, then its name compared, nothing made.
-    fn image_symbol(&self, name: &str) -> Option<u32> {
-        if self.image_symbols.is_empty() {
-            return None;
-        }
-        let h = symbol_hash_of(name);
-        let from = self.image_symbols.partition_point(|&(k, _)| k < h);
-        self.image_symbols[from..]
-            .iter()
-            .take_while(|&&(k, _)| k == h)
-            .map(|&(_, i)| i)
-            .find(|&i| self.string_is(self.obj_ref(self.table_get(Which::Symbols, i as usize), 0), name))
+    /// Text `v`'s text, if it is a text and a name of this heap's.
+    pub fn text_of(&self, v: Value) -> Option<&str> {
+        self.names.get(self.names.name(v.text_number()?)?)
+    }
+
+    /// The heap's names (`fixpt_memmgmt::names`): what an interner of them
+    /// is made of (`fixpt_read::Interner::of_names`), its `Sym`s their
+    /// numbers, a symbol's ([`symbol_text`](Heap::symbol_text)).
+    pub fn names(&self) -> &fixpt_memmgmt::names::Owner {
+        &self.names
+    }
+
+    /// Interned symbol `sym`'s name: its number in the heap's names.
+    #[inline]
+    pub fn symbol_text(&self, sym: Value) -> Option<fixpt_memmgmt::names::NameId> {
+        self.names.name(self.fixed(sym, 3, 0).text_number()?)
     }
 
     /// Whether string `o` holds `text`, compared in place.
@@ -2334,17 +2412,15 @@ impl Heap {
     /// is kept, one comparison among a few, not by hashing it.
     pub fn intern_static(&mut self, name: &'static str) -> Value {
         let key = name.as_ptr() as usize ^ name.len() << 48;
-        if let Some(&(_, i)) = self.static_symbols.iter().find(|(k, _)| *k == key) {
-            return self.table_get(Which::Symbols, i as usize);
+        if let Some((_, r)) = self.static_symbols.iter().find(|(k, _)| *k == key) {
+            return self.symbol_of(r);
         }
         let v = self.intern(name);
-        let i = self.symbol_number(name).expect("interned just now");
-        self.static_symbols.push((key, i));
+        let r = self.symbol_ref(v);
+        self.static_symbols.push((key, r));
         v
     }
 
-    /// Symbol payload: `[name:String, hash, global-slot]`. The global slot is
-    /// allocated eagerly so a global reference is one array index, not a lookup.
     /// `intern` of the name heap string `s` holds: found without making a
     /// string of Rust's, if it is interned already.
     pub fn intern_string(&mut self, s: Value) -> Value {
@@ -2356,39 +2432,48 @@ impl Heap {
         sym
     }
 
+    /// The interned symbol `name`: `[name, hash, global-slot]`, its name
+    /// a text, a name of the heap's own (`fixpt_memmgmt::names`), kept
+    /// once there as long as the heap keeps it; the global slot allocated
+    /// eagerly, so that a global reference is one array index, not a
+    /// lookup.
     pub fn intern(&mut self, name: &str) -> Value {
-        if let Some(&i) = self.symbol_index.get(name) {
-            return self.table_get(Which::Symbols, i as usize);
-        }
-        // An image's, asked for the first time: kept where it is found next.
-        if let Some(i) = self.image_symbol(name) {
-            self.symbol_index.insert(name.to_string(), i);
-            return self.table_get(Which::Symbols, i as usize);
-        }
-        // As long as the heap lives: not in a region, which may end.
-        let region = self.regions.target.take();
-        let s = self.make_string(name);
-        let sym = self.alloc(ObjType::Symbol, 3, Value::fixnum(0));
-        self.regions.target = region;
-        self.obj_set(sym, 0, s);
-        self.obj_set(sym, 1, Value::fixnum(symbol_hash_of(name)));
-        let slot = self.table_push(Which::Globals, Value::UNBOUND, false);
-        self.obj_set(sym, 2, Value::fixnum(slot as i64));
-        let idx = self.table_push(Which::Symbols, sym, false) as u32;
-        self.symbol_index.insert(name.to_string(), idx);
-        sym
+        let n = self.names.intern(name);
+        self.intern_text(n)
     }
 
-    /// A symbol with this name that is `eq?` to no other — not even to the
-    /// interned symbol of the same name. It has no global slot: it exists to
-    /// carry an identifier's identity into Scheme code (a procedural macro's
-    /// input) and back, never to name a variable at run time.
-    pub fn make_uninterned_symbol(&mut self, name: &str) -> Value {
-        let s = self.make_string(name);
+    /// The interned symbol of the heap's name `n`.
+    pub fn intern_text(&mut self, n: fixpt_memmgmt::names::NameId) -> Value {
+        if let Some(&i) = self.symbol_index.get(&n) {
+            return self.table_get(Which::Symbols, i.index());
+        }
+        let hash = symbol_hash_of(self.names.get(n).expect("a name of the heap's"));
+        // As long as the heap lives: not in a region, which may end.
+        let region = self.regions.target.take();
         let sym = self.alloc(ObjType::Symbol, 3, Value::fixnum(0));
-        self.obj_set(sym, 0, s);
-        self.obj_set(sym, 1, Value::fixnum_wrapping(fnv1a(name) as i64 & i64::MAX));
-        self.obj_set(sym, 2, Value::fixnum(-1));
+        self.regions.target = region;
+        // Its name written as only the heap writes a text: no store refuses
+        // it (`debug_held`).
+        let at = self.payload_base(sym);
+        self.store_barriered(at, Value::text_numbered(n.bits()));
+        self.obj_set(sym, 1, Value::fixnum(hash));
+        // A place freed, else a new one, with its global (unbound, as a
+        // freed place's is).
+        let place = match self.free_places.pop() {
+            Some(p) => {
+                debug_assert!(self.table_get(Which::Globals, p.index()).is_unbound(), "a freed place's global bound");
+                self.table_set(Which::Symbols, p.index(), sym);
+                p
+            }
+            None => {
+                let slot = self.table_push(Which::Globals, Value::UNBOUND, false);
+                let p = Place::new(self.table_push(Which::Symbols, sym, false));
+                debug_assert_eq!(slot, p.index(), "the tables grow together");
+                p
+            }
+        };
+        self.obj_set(sym, 2, Value::fixnum(place.index() as i64));
+        self.symbol_index.insert(n, place);
         sym
     }
 
@@ -2402,33 +2487,80 @@ impl Heap {
         self.interned(name)
     }
 
-    /// Two symbols' names compared, as `string_cmp`, with nothing copied.
-    pub fn symbol_cmp(&self, a: Value, b: Value) -> std::cmp::Ordering {
-        debug_assert!(self.is_a(a, ObjType::Symbol) && self.is_a(b, ObjType::Symbol));
-        self.string_cmp(self.fixed(a, 3, 0), self.fixed(b, 3, 0))
-    }
-        pub fn symbol_name(&self, sym: Value) -> String {
-        debug_assert!(self.is_a(sym, ObjType::Symbol));
-        self.string_to_rust(self.fixed(sym, 3, 0))
-    }
-    /// The string that is symbol `sym`'s name, itself: the symbol's, not
-    /// to be written (`symbol->string` copies it).
-    #[inline]
-    pub fn symbol_name_string(&self, sym: Value) -> Value {
-        debug_assert!(self.is_a(sym, ObjType::Symbol));
-        self.fixed(sym, 3, 0)
-    }
+    /// Interned symbol `sym`'s place, its global's slot: within the heap
+    /// only, for the call it is got in. The Rust side holds a place by a
+    /// [`SymbolRef`] ([`symbol_ref`](Heap::symbol_ref)).
     #[inline(always)]
-    pub fn symbol_global_slot(&self, sym: Value) -> usize {
+    pub(crate) fn symbol_global_slot(&self, sym: Value) -> usize {
         debug_assert!(self.is_a(sym, ObjType::Symbol));
         self.fixed(sym, 3, 2).as_fixnum() as usize
+    }
+
+    /// Symbol `sym`, held while the ref, or a clone, lives: an interned
+    /// one's place pinned, an uninterned one kept (`gensym`).
+    pub fn symbol_ref(&mut self, sym: Value) -> SymbolRef {
+        if self.is_interned_symbol(sym) {
+            return self.pins.pin(symref::Held::Place(Place::new(self.symbol_global_slot(sym))));
+        }
+        let j = self.uninterned_entry(sym);
+        self.pins.pin(symref::Held::Handle(j))
+    }
+
+    /// The symbol `r` holds, which must be of this heap.
+    #[inline]
+    pub fn symbol_of(&self, r: &SymbolRef) -> Value {
+        assert!(r.of(&self.pins), "a symbol ref of another heap");
+        match r.held() {
+            symref::Held::Place(p) => self.table_get(Which::Symbols, p.index()),
+            symref::Held::Handle(j) => self.sym_handles[j.index()].expect("an entry a ref holds"),
+        }
+    }
+
+    /// The place of the interned symbol `r` holds.
+    fn place_of(&self, r: &SymbolRef) -> Place {
+        assert!(r.of(&self.pins), "a symbol ref of another heap");
+        match r.held() {
+            symref::Held::Place(p) => p,
+            symref::Held::Handle(_) => panic!("an uninterned symbol has no global"),
+        }
+    }
+
+    /// How many symbols' places refs pin now.
+    pub fn symbols_pinned(&self) -> usize {
+        self.pins.count()
+    }
+
+    /// Interned symbol `sym`'s global's value (`Value::UNBOUND` if unbound).
+    #[inline]
+    pub fn global_of(&self, sym: Value) -> Value {
+        self.table_get(Which::Globals, self.symbol_global_slot(sym))
+    }
+
+    /// Set interned symbol `sym`'s global.
+    #[inline]
+    pub fn set_global_of(&mut self, sym: Value, v: Value) {
+        let slot = self.symbol_global_slot(sym);
+        self.table_set(Which::Globals, slot, v);
+    }
+
+    /// The global of the symbol `r` holds.
+    #[inline]
+    pub fn global_at(&self, r: &SymbolRef) -> Value {
+        self.table_get(Which::Globals, self.place_of(r).index())
+    }
+
+    /// Set the global of the symbol `r` holds.
+    #[inline]
+    pub fn set_global_at(&mut self, r: &SymbolRef, v: Value) {
+        let p = self.place_of(r);
+        self.table_set(Which::Globals, p.index(), v);
     }
 
     /// The code every adapter to the native convention shares
     /// (`fixpt-native`'s `adapt`), once made: a code bloblet, which never
     /// moves, held in a global of its own, so that it lives as the heap does.
     pub fn adapter_code(&self) -> Option<Value> {
-        self.adapter_slot.map(|s| self.table_get(Which::Globals, s))
+        self.adapter_slot.as_ref().map(|r| self.global_at(r))
     }
     /// The next cell made for global `name` starts its count of writes at
     /// `n` (`layout::cellular::GLOBAL_WRITES`), not 0: a session's plan for
@@ -2448,9 +2580,8 @@ impl Heap {
     }
     pub fn set_adapter_code(&mut self, code: Value) {
         let sym = self.intern("%fx26-adapter-code");
-        let slot = self.symbol_global_slot(sym);
-        self.table_set(Which::Globals, slot, code);
-        self.adapter_slot = Some(slot);
+        self.set_global_of(sym, code);
+        self.adapter_slot = Some(self.symbol_ref(sym));
     }
 
     /// An adapter to the native convention over `f`: a native closure of
@@ -2478,12 +2609,15 @@ impl Heap {
         (native && self.bloblet_slot(v, CLOSURE_WORD) == code).then(|| self.bloblet_slot(v, CLOSURE_FREE0))
     }
 
+    /// The global in slot `slot`: a number a word of code holds beside its
+    /// symbol, which keeps it (else [`global_of`](Heap::global_of),
+    /// [`global_at`](Heap::global_at)).
     #[inline]
-    pub fn global(&self, slot: usize) -> Value {
+    pub(crate) fn global(&self, slot: usize) -> Value {
         self.table_get(Which::Globals, slot)
     }
     #[inline]
-    pub fn set_global(&mut self, slot: usize, v: Value) {
+    pub(crate) fn set_global(&mut self, slot: usize, v: Value) {
         self.table_set(Which::Globals, slot, v);
     }
 
@@ -2546,13 +2680,15 @@ impl Heap {
 
     /// Every Value the heap itself roots, for `sro`.
     pub(crate) fn roots_for_sro(&self) -> Vec<Value> {
-        self.roots.iter().copied().chain(self.table_values(Which::Globals)).chain(self.table_values(Which::Symbols)).collect()
+        let symbols = self.table_values(Which::Symbols);
+        self.roots.iter().copied().chain(self.table_values(Which::Globals)).chain(symbols).chain(self.sym_handles.iter().flatten().copied()).collect()
     }
 
     // ------------------------------------------------------------ native roots
     /// Root `v` for the duration of a native operation that spans a safepoint.
     /// Returns the depth to unwind to.
     pub fn push_root(&mut self, v: Value) -> usize {
+        self.debug_held(v);
         self.roots.push(v);
         self.roots.len() - 1
     }
@@ -2564,6 +2700,7 @@ impl Heap {
         self.roots[depth]
     }
     pub fn set_root_at(&mut self, depth: usize, v: Value) {
+        self.debug_held(v);
         self.roots[depth] = v;
     }
     pub fn pop_roots_to(&mut self, depth: usize) {
@@ -2791,6 +2928,46 @@ impl Heap {
         self.collect_major(extra_roots, false);
     }
 
+    /// The interned symbols only the symbols table may need, each taken out
+    /// of it for a major collection (`Value::FREE_PLACE` in its place), with
+    /// its place and name: one nothing pins (`SymbolRef`), its global unbound,
+    /// that a collection moves (an image's static ones are kept). What the
+    /// collection finds no other way to is freed after
+    /// ([`symbols_weakened`](Heap::symbols_weakened)).
+    fn weaken_symbols(&mut self) -> Vec<(Place, Value, fixpt_memmgmt::names::NameId)> {
+        let mut out = Vec::new();
+        for i in 0..self.symbols.len {
+            let s = self.table_get(Which::Symbols, i);
+            let place = Place::new(i);
+            if s == Value::FREE_PLACE || self.pins.pinned(symref::Held::Place(place)) || !self.table_get(Which::Globals, i).is_unbound() || !self.moves(s) {
+                continue;
+            }
+            let n = self.symbol_text(s).expect("an interned symbol's name");
+            self.table_set(Which::Symbols, i, Value::FREE_PLACE);
+            out.push((place, s, n));
+        }
+        out
+    }
+
+    /// After a major collection: each symbol [`weaken_symbols`] took out
+    /// put back where it is now, or, if nothing reached it (`survived` says
+    /// [`WEAK_DEAD`]), freed: its name no longer its, its place to be given
+    /// again. Then every name no symbol has and no holder holds is freed.
+    ///
+    /// [`weaken_symbols`]: Heap::weaken_symbols
+    fn symbols_weakened(&mut self, weak: Vec<(Place, Value, fixpt_memmgmt::names::NameId)>, survived: Vec<Value>) {
+        for ((place, _, n), now) in weak.into_iter().zip(survived) {
+            if now == WEAK_DEAD {
+                self.symbol_index.remove(&n);
+                self.free_places.push(place);
+            } else {
+                self.table_set(Which::Symbols, place.index(), now);
+            }
+        }
+        let index = &self.symbol_index;
+        self.names.sweep(|n| index.contains_key(&n));
+    }
+
     /// Cheney semispace copy of the old space and the nursery, and, if
     /// `code`, a mark and sweep of the code area. Compacts, which is also
     /// what makes a dumped image contiguous and relocation-free.
@@ -2819,6 +2996,11 @@ impl Heap {
         if code {
             self.tables_all_dirty();
         }
+        // The symbols only the table holds, out of it while the collection
+        // runs: those it finds no other way to are freed after.
+        let weak_symbols = self.weaken_symbols();
+        // And the uninterned symbols no ref holds now, as roots no longer.
+        self.release_unheld();
         let mem = self.mem.words_mut();
         let reaps = self.regions.live.len();
         let arenas: Vec<(usize, usize)> = self.regions.arena_ranges().collect();
@@ -2882,6 +3064,11 @@ impl Heap {
 
         for i in 0..self.roots.len() {
             self.roots[i] = fwd!(self.roots[i]);
+        }
+        for i in 0..self.sym_handles.len() {
+            if let Some(v) = self.sym_handles[i] {
+                self.sym_handles[i] = Some(fwd!(v));
+            }
         }
         // The tables' chunks of the heap's own (`tables`), as roots; the
         // tables area's are scanned below.
@@ -3018,6 +3205,7 @@ impl Heap {
         }
         update_weak(mem, self.base, &mut self.weak, from, false);
         update_weak_pairs(mem, self.base, &c.weak_pairs, from, false);
+        let survived: Vec<Value> = weak_symbols.iter().map(|&(_, s, _)| weak_moved(mem, self.base, s, from, false)).collect();
         // The code area's bloblets never move, so the update above keeps a
         // weak reference to one; one not found live is swept just below (in
         // a code collection: no other knows what is live there).
@@ -3105,6 +3293,7 @@ impl Heap {
         self.outside_taken = 0;
         self.top_after_gc = self.top;
         self.budget_from(free);
+        self.symbols_weakened(weak_symbols, survived);
         let nanos = started.elapsed().as_nanos() as u64;
         self.gc_nanos += nanos;
         self.max_major_nanos = self.max_major_nanos.max(nanos);
@@ -3243,7 +3432,16 @@ impl Heap {
     /// [`copy_out`](Self::copy_out) of a pair or a bloblet pointer.
     #[inline(always)]
     fn copy_out_object(mem: &mut [u64], c: &mut Copier, v: Value) -> Value {
-        let i = v.index() - c.base;
+        // Every reference a collection traces is to this heap's memory: one
+        // past it is another heap's (each heap's memory its own address
+        // space, `MEM_WORDS` words), never followed, nor kept alive, so it
+        // would dangle once that heap is dropped. Refused where it is met,
+        // a minor collection's too, rather than taken for a reference an
+        // ended region left.
+        let i = v.index().wrapping_sub(c.base);
+        if i >= MEM_WORDS {
+            another_heaps(v, c.base);
+        }
         let young = young::is_young(i);
         // A minor collection copies the nursery's objects, and only them.
         if c.minor && !young {
@@ -3423,19 +3621,17 @@ impl Heap {
                 at += n;
             }
         }
-        // The interned symbols and their names first in the immutable half,
-        // together: what a load reads of every symbol (its hash, `splice`)
-        // and of many names (jitdebug's) is then on a few pages, not on
-        // most of the half (the front end's: 153 pages, not 1,604). An
+        // The interned symbols first in the immutable half, together: what
+        // a load reads of every symbol (its name's text and its hash,
+        // `splice`) is then on a few pages, not on most of the half (the
+        // front end's, with their names: 153 pages, not 1,604). An
         // object by a reference to it, as `goes` finds it below.
         let mut first = vec![false; objects.len()];
         let object_of = |i: usize| objects.partition_point(|&(at, _, _)| at < i).checked_sub(1);
-        for sym in self.table_values(Which::Symbols) {
-            for v in [sym, self.obj_ref(sym, 0)] {
-                let i = v.index() - self.base;
-                if let Some(k) = object_of(i).filter(|&k| objects[k].2 == 0 && i <= objects[k].0 + objects[k].1) {
-                    first[k] = true;
-                }
+        for sym in self.symbols() {
+            let i = sym.index() - self.base;
+            if let Some(k) = object_of(i).filter(|&k| objects[k].2 == 0 && i <= objects[k].0 + objects[k].1) {
+                first[k] = true;
             }
         }
         // Each object, where it is and where it goes, by where it is.
@@ -3543,15 +3739,11 @@ impl Heap {
         FIXED_BASE / 8
     }
 
-    /// The interned symbols, in order: a symbol's number its index.
+    /// The interned symbols, in the order of their places.
     pub fn symbols(&self) -> Vec<Value> {
-        self.table_values(Which::Symbols)
+        self.table_values(Which::Symbols).into_iter().filter(|&s| s != Value::FREE_PLACE).collect()
     }
 
-    /// Interned symbol number `i`.
-    pub fn symbol_at(&self, i: usize) -> Value {
-        self.table_get(Which::Symbols, i)
-    }
 
     /// Rebuild a heap from a dumped image. `words` is the live region; the
     /// references inside it are already base-relative, so nothing is relocated.
@@ -3561,7 +3753,7 @@ impl Heap {
         symbols: Vec<Value>,
         roots: Vec<Value>,
     ) -> Result<Heap, String> {
-        Self::from_image_with_code(words.len(), |w| w.copy_from_slice(words), [&[], &[]], Default::default(), globals, symbols, roots, 0, &[])
+        Self::from_image_with_code(words.len(), |w| w.copy_from_slice(words), [&[], &[]], Default::default(), globals, symbols, roots, 0, &[], &Default::default())
     }
 
     /// The same, with the code area an image carries (`image_code`), and
@@ -3577,6 +3769,7 @@ impl Heap {
         roots: Vec<Value>,
         image_base: usize,
         fixups: &[usize],
+        texts: &crate::image::ImageTexts,
     ) -> Result<Heap, String> {
         let mut semi = DEFAULT_SEMI_WORDS;
         while semi < n_words {
@@ -3625,6 +3818,18 @@ impl Heap {
                 *w = relocate(Value(*w)).raw();
             }
         }
+        // Its texts by their numbers here, where any is another.
+        let numbers = texts.numbers(&heap);
+        if let Some(numbers) = &numbers {
+            for &p in &texts.places {
+                let w = match code::part_of(p) {
+                    Some((k, i)) => &mut code[k].0[i],
+                    None => &mut heap.mem.words_mut()[p],
+                };
+                *w = crate::image::retext(numbers, Value(*w))?.raw();
+            }
+        }
+        let retext = |v: Value| numbers.as_ref().map_or(Ok(v), |m| crate::image::retext(m, v));
         heap.top = n_words;
         // What the image holds counts as live, not as allocated.
         heap.budget_from(n_words);
@@ -3632,7 +3837,7 @@ impl Heap {
         heap.cross_all(STATIC_BASE, heap.immutable_top);
         heap.cross_all(STATIC_MUTABLE_BASE, heap.static_top);
         heap.remember_moving(STATIC_MUTABLE_BASE, heap.static_top);
-        heap.roots = roots.into_iter().map(relocate).collect();
+        heap.roots = roots.into_iter().map(|r| retext(relocate(r))).collect::<Result<_, _>>()?;
         heap.code_from_image(code)?;
         // What its code refers to that moves remembered, as by the barrier.
         for (lo, hi) in heap.code.parts.each_ref().map(|p| (p.base, p.top)) {
@@ -3643,15 +3848,20 @@ impl Heap {
         }
         // The tables, the image's: in the tables area.
         for g in globals {
-            heap.table_push(Which::Globals, relocate(g), true);
+            heap.table_push(Which::Globals, retext(relocate(g))?, true);
         }
         for s in symbols {
             heap.table_push(Which::Symbols, relocate(s), true);
         }
         heap.symbol_index = SymbolIndex::with_capacity_and_hasher(heap.symbols.len, Default::default());
         for i in 0..heap.symbols.len {
-            let name = heap.symbol_name(heap.table_get(Which::Symbols, i));
-            heap.symbol_index.insert(name, i as u32);
+            let s = heap.table_get(Which::Symbols, i);
+            if s == Value::FREE_PLACE {
+                heap.free_places.push(Place::new(i));
+                continue;
+            }
+            let n = heap.symbol_text(s).ok_or("an interned symbol named by no text")?;
+            heap.symbol_index.insert(n, Place::new(i));
         }
         heap.code_stub_found();
         Ok(heap)
@@ -3679,6 +3889,12 @@ impl Heap {
                 .map_err(|e| format!("global {i}: {e}"))?;
         }
         for (i, s) in self.table_values(Which::Symbols).into_iter().enumerate() {
+            if s == Value::FREE_PLACE {
+                if !self.table_get(Which::Globals, i).is_unbound() {
+                    return Err(format!("free place {i}'s global is bound"));
+                }
+                continue;
+            }
             if !self.is_a(s, ObjType::Symbol) {
                 return Err(format!("symbol table entry {i} is not a symbol"));
             }
@@ -3893,6 +4109,22 @@ impl Copier<'_> {
     }
 }
 
+/// A store into the heap at `base` of `v`, a reference to none of its words,
+/// or a suffix ref to no byte of its bloblets' (`Heap::debug_held`).
+#[cold]
+#[inline(never)]
+fn another_heaps_stored(v: Value, base: usize) -> ! {
+    panic!("{v:?} stored in the heap at word {base:#x}: a reference to no object of this heap's (another heap's, which nothing here keeps alive, or a suffix ref past its owner)")
+}
+
+/// A collection that met reference `v`, not to the memory of the heap at
+/// `base`: another heap's, or none's (`Heap::copy_out_object`).
+#[cold]
+#[inline(never)]
+fn another_heaps(v: Value, base: usize) -> ! {
+    panic!("a collection traced {v:?}, a reference to no word of this heap's (its memory at word {base:#x}, {MEM_WORDS:#x} words): another heap's object, which nothing here keeps alive")
+}
+
 /// Whether word `i` of the heap's memory is in the static area.
 #[inline(always)]
 pub(crate) fn in_static(i: usize) -> bool {
@@ -3970,18 +4202,23 @@ pub(crate) fn each_field(words: &[u64], at: usize, mut f: impl FnMut(usize, Valu
 /// still write (`TODO.md` §160): each reference to one of its interned
 /// `symbols`, which may be the reader's own. Where in it: the live region's words from
 /// 0, the code area's at their place in the heap's memory.
-pub(crate) fn image_fixups(spaces: &[(usize, &[u64])], symbols: &[Value]) -> Vec<usize> {
+///
+/// And where they hold a text (`Value::text`), whose number is the
+/// process's: a load in another names it by the number it has there.
+pub(crate) fn image_fixups(spaces: &[(usize, &[u64])], symbols: &[Value]) -> (Vec<usize>, Vec<(usize, u32)>) {
     let symbols: HashSet<u64> = symbols.iter().map(|s| s.raw()).collect();
-    let mut out = Vec::new();
+    let (mut out, mut texts) = (Vec::new(), Vec::new());
     let mut note = |at: usize, v: Value| {
         if v.is_ref() && !v.is_suffix_ref() && symbols.contains(&v.raw()) {
             out.push(at);
+        } else if let Some(n) = v.text_number() {
+            texts.push((at, n));
         }
     };
     for &(place, words) in spaces {
         each_field(words, place, &mut note);
     }
-    out
+    (out, texts)
 }
 
 /// Every reference in `words`, a sequence of objects and pairs as a
@@ -4040,8 +4277,8 @@ fn fnv1a(s: &str) -> u64 {
 #[derive(Default)]
 struct WordHasher(u64);
 
-/// The interned symbols' numbers by name (`Heap::symbol_index`).
-type SymbolIndex = std::collections::HashMap<String, u32, std::hash::BuildHasherDefault<WordHasher>>;
+/// The interned symbols' numbers by their names' texts (`Heap::symbol_index`).
+type SymbolIndex = std::collections::HashMap<fixpt_memmgmt::names::NameId, Place, std::hash::BuildHasherDefault<WordHasher>>;
 
 impl std::hash::Hasher for WordHasher {
     fn finish(&self) -> u64 {
@@ -4061,6 +4298,9 @@ impl std::hash::Hasher for WordHasher {
     }
     fn write_u64(&mut self, x: u64) {
         self.0 = (self.0 ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(x as u64);
     }
 }
 

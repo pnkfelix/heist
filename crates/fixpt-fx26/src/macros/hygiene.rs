@@ -11,6 +11,7 @@
 
 use super::procedural::{alias_base, alias_made};
 use super::{Aligner, Atom, Env, Free, Kids, Level, Macros, Mode, Ns, STy};
+use super::paths::Path;
 use crate::error::R;
 use fixpt_read::{Interner, Sym};
 use crate::heap_syn::{At, Syn, V};
@@ -20,7 +21,10 @@ use std::rc::Rc;
 /// Where a macro is defined, what its expansions' aliases are read in: the
 /// top level; a file, `%shared:key` the hidden global every load of it is
 /// and the values its module shows (its other names the standard
-/// environment's, which a file's macro's check has held them to).
+/// environment's, which a file's macro's check has held them to); or, if
+/// `instance`, the importer's instance of the file in place of `%shared:key`
+/// (`binding-shapes.md`, step 4 (c)), a binder at the use that would
+/// capture its name renamed, as for a module file's items below.
 /// Or a module file's items, as the file's own macros see them, which no
 /// qualifier names: an alias becomes the plain name, and a binder at the
 /// use that would capture it is renamed (`Checker::file_own_expanded`).
@@ -28,7 +32,7 @@ use std::rc::Rc;
 pub(crate) enum DefEnv {
     #[default]
     Top,
-    File { shared: Sym, values: Rc<HashSet<Sym>> },
+    File { shared: Sym, values: Rc<HashSet<Sym>>, instance: bool },
     Within,
 }
 
@@ -51,14 +55,14 @@ impl Macros {
         self.ensure_kernel(interner)?;
         let fx = interner.intern("#%fx");
         let none = HashMap::default();
-        let mut parts: Vec<(Vec<bool>, At, Made)> = Vec::new();
+        let mut parts: Vec<(Path, At, Made)> = Vec::new();
         let mut made: Vec<(usize, Made)> = Vec::new();
         let mut defined = Vec::new();
         let mut next_fresh = self.withs.captors;
         let key = self.withs.form_key.clone();
         {
             let mut a = Aligner { m: self, interner, mode: Mode::Program, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new() };
-            let root = a.align(&Rc::new(STy::Item), form, None, Vec::new())?;
+            let root = a.align(&Rc::new(STy::Item), form, None, Path::ROOT)?;
             let mut found = Vec::new();
             a.walk(root, &Env::default(), false, 0, &mut found, &mut Vec::new())?;
             // What the form's definitions bind, the top level's.
@@ -118,26 +122,51 @@ impl Macros {
                 // Where its macro is defined: so written, which nothing
                 // around it captures; in a file's own, the plain name, its
                 // captor at the use renamed.
+                // A binder at the use that would capture `x`, a value's or
+                // `ns`'s, which the macro's expansion names as written:
+                // noted, to be renamed.
+                // Refused where a module's names come first, which may give
+                // it: at the alias, in a module file; an instance's, at the
+                // form, the alias in another file's text.
+                let mut captured = |x: Sym, ns: Ns, inst: bool| -> R<()> {
+                    match innermost(env, x, ns) {
+                        // A `module`'s item, whose name is its label too, is
+                        // not renamed: that would change what the module gives.
+                        Ok(Some(b)) if !top.contains(&b) && within_module(form, &a.nodes[b].path.steps(), a.interner) => {
+                            let span = if inst { form.at() } else { a.nodes[*at].syn.at() };
+                            return Err(crate::error::FxError::at(span, format!("`{}`, which an expansion here names as its macro has it, is bound inside a `module` around the use, where renaming it may change what the module gives: not yet", a.interner.name(x))));
+                        }
+                        Ok(Some(b)) if !top.contains(&b) => {
+                            captors.insert(b);
+                        }
+                        Ok(_) => {}
+                        Err(()) => {
+                            let (span, what) = if inst { (form.at(), "the instance an imported macro names") } else { (a.nodes[*at].syn.at(), "which a macro of this file names") };
+                            return Err(crate::error::FxError::at(span, format!("`{}`, {what}, where a `with` or `include` around its use may give it: not yet", a.interner.name(x))));
+                        }
+                    }
+                    Ok(())
+                };
                 let m = match def_env {
                     Some(DefEnv::Within) => {
-                        let captor = match a.interner.get(base) {
-                            Some(x) => innermost(env, x, ns),
-                            None => Ok(None),
-                        };
-                        match captor {
-                            Ok(Some(b)) if !top.contains(&b) => {
-                                captors.insert(b);
-                            }
-                            Ok(_) => {}
-                            Err(()) => {
-                                let span = a.nodes[*at].syn.at();
-                                return Err(crate::error::FxError::at(span, format!("`{base}`, which a macro of this file names, where a `with` or `include` around its use may give it: not yet")));
-                            }
+                        if let Some(x) = a.interner.get(base) {
+                            captured(x, ns, false)?;
                         }
                         Made::Plain(base.to_string())
                     }
                     None | Some(DefEnv::Top) => top_made(free, ns, base),
-                    Some(DefEnv::File { shared, values }) => match free {
+                    // An instance's value, `(with lib name)`, and its name
+                    // as a type's module, `(select lib T)` (`InstanceType`):
+                    // `lib` the importer's, which nothing at the use captures.
+                    Some(DefEnv::File { shared, values, instance: true }) if free == Free::Toplevel && a.interner.get(base).is_some_and(|v| values.contains(&v)) => {
+                        captured(*shared, Ns::Value, true)?;
+                        Made::Of(*shared, base.to_string())
+                    }
+                    Some(DefEnv::File { shared, instance: true, .. }) if free == Free::Qualified && a.interner.get(base) == Some(*shared) => {
+                        captured(*shared, Ns::Value, true)?;
+                        Made::Plain(base.to_string())
+                    }
+                    Some(DefEnv::File { shared, values, .. }) => match free {
                         Free::Toplevel if a.interner.get(base).is_some_and(|v| values.contains(&v)) => Made::Of(*shared, base.to_string()),
                         Free::Toplevel => Made::Of(fx, base.to_string()),
                         Free::Plain => Made::Plain(base.to_string()),
@@ -152,7 +181,7 @@ impl Macros {
             if !captors.is_empty() {
                 let mut fresh: HashMap<usize, String> = HashMap::default();
                 let mut sorted: Vec<usize> = captors.iter().copied().collect();
-                sorted.sort_by(|x, y| a.nodes[*x].path.iter().map(|s| !s).cmp(a.nodes[*y].path.iter().map(|s| !s)));
+                super::sort_by_path(&mut sorted, |x| a.nodes[x].path, form);
                 for b in sorted {
                     let Kids::Binder(n, _) = a.nodes[b].kids else { unreachable!("a binder") };
                     next_fresh += 1;
@@ -171,7 +200,7 @@ impl Macros {
                 }
                 made.extend(fresh.into_iter().map(|(b, f)| (b, Made::Plain(f))));
             }
-            let at = |k: usize| (a.nodes[k].path.clone(), a.nodes[k].syn.at());
+            let at = |k: usize| (a.nodes[k].path, a.nodes[k].syn.at());
             for (r, m) in made {
                 let (p, sp) = at(r);
                 parts.push((p, sp, m));
@@ -180,7 +209,7 @@ impl Macros {
         self.withs.captors = next_fresh;
         self.withs.shapes.aliases_defined.extend(defined);
         let (with, toplevel) = (interner.intern("with"), interner.intern("#%toplevel"));
-        let mut written: HashMap<Vec<bool>, Syn> = HashMap::default();
+        let mut written: HashMap<Path, Syn> = HashMap::default();
         for (p, span, m) in parts {
             let s = match m {
                 Made::TopDesc(n) => Syn::named(span, &format!("#%toplevel:{n}"), interner),
@@ -196,7 +225,7 @@ impl Macros {
             };
             written.insert(p, s);
         }
-        Ok(written_at(form, &mut Vec::new(), &written))
+        Ok(written_at(form, Path::ROOT, &written))
     }
 }
 
@@ -224,23 +253,37 @@ fn has_alias(s: &Syn, interner: &Interner) -> bool {
     }
 }
 
+/// Whether `path`, in `form`, is inside a `(module …)` of it, not its head
+/// (FX-26's `within-module?`, alike): a binder there may be an item, which
+/// its name labels.
+fn within_module(form: &Syn, path: &[bool], interner: &Interner) -> bool {
+    let (mut s, mut p) = (*form, path);
+    loop {
+        let Some(items) = s.list() else { return false };
+        if !p.is_empty() && items.first().and_then(|h| h.sym()).is_some_and(|h| interner.name(h) == "module") {
+            return true;
+        }
+        let k = p.iter().take_while(|b| !**b).count();
+        let Some(next) = items.get(k).filter(|_| k < p.len()) else { return false };
+        (s, p) = (*next, &p[k + 1..]);
+    }
+}
+
 /// `s`, at `path`, with each part `written` holds at its path written so.
-fn written_at(s: &Syn, path: &mut Vec<bool>, written: &HashMap<Vec<bool>, Syn>) -> Syn {
-    if let Some(w) = written.get(path) {
+fn written_at(s: &Syn, path: Path, written: &HashMap<Path, Syn>) -> Syn {
+    if let Some(w) = written.get(&path) {
         return w.clone();
     }
     match &s.view() {
         V::List { items, tail } => {
-            let depth = path.len();
+            // Each item's path, the car of the cdrs before it.
+            let mut rest = path;
             let mut out = Vec::with_capacity(items.len());
             for i in items {
-                path.push(true);
-                out.push(written_at(i, path, written));
-                path.pop();
-                path.push(false);
+                out.push(written_at(i, rest.push(true), written));
+                rest = rest.push(false);
             }
-            let tail = tail.as_ref().map(|t| written_at(t, path, written));
-            path.truncate(depth);
+            let tail = tail.as_ref().map(|t| written_at(t, rest, written));
             Syn::of_list(s.at(), &out, tail)
         }
         _ => s.clone(),

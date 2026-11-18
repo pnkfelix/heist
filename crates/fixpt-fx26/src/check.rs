@@ -289,6 +289,17 @@ pub struct Generative {
     pub rep: TyId,
 }
 
+/// A binding's anchor (`Checker::name_module`), as a module type of it
+/// has it: the variable, among `skolems`, bound as long as the binding; the
+/// path the type is at, `m` or `m.x`; and the binding's slot in `env`, so
+/// that a value of the type bound otherwise is not taken for the binding.
+#[derive(Clone, Debug)]
+pub(crate) struct Anchor {
+    pub(crate) anchor: DVar,
+    pub(crate) path: String,
+    pub(crate) slot: usize,
+}
+
 pub struct Checker {
     pub arena: Arena,
     pub interner: Interner,
@@ -451,6 +462,18 @@ pub struct Checker {
     /// Of those, the ones made for a module's abstract types as it was
     /// bound (`Checker::name_module`): not forgotten, but kept from leaving.
     pub(crate) module_vars: HashSet<DVar>,
+    /// Each binding's module type that holds a module with abstract types,
+    /// and each a path bound reaches (`Checker::name_module`,
+    /// `Checker::kept_here`): its binding's anchor. Read only where a path
+    /// starts, at a variable, and only if that variable is the binding
+    /// (`Checker::path_base`).
+    pub(crate) module_anchors: HashMap<TyId, Anchor>,
+    /// The abstract types of each module a path from a binding reaches,
+    /// by the binding's anchor and the path, made when it is first read.
+    pub(crate) module_paths: HashMap<(DVar, String), Vec<DVar>>,
+    /// Of each anchor, those variables: bound as long as it, so held to
+    /// its scope where it ends (`Checker::anchored`).
+    pub(crate) anchored_vars: HashMap<DVar, Vec<DVar>>,
     /// The description-function variables that are a module's abstract
     /// type constructors, whose representations no one outside can see:
     /// what is given to one is kept, cautiously, everywhere (`knot_in`).
@@ -612,10 +635,12 @@ pub struct Checker {
     /// driver supplies them to the parser written in FX-26 (`syn.rs`).
     pub(crate) files_read: u32,
     /// Each top-level name defined as `(load-module "path")` so far, its
-    /// path as written: what `(import-with-syntax name)` reads the macros
-    /// of (`import_file_macros`). And how many files have been read so, each
-    /// a file id of its own, apart from the loads'.
-    pub(crate) load_defs: HashMap<Sym, String>,
+    /// path as written, or as an instance of the file, `((proj
+    /// (load-module "path") arg …))`, with whether it is one
+    /// (`binding-shapes.md`, step 4 (c)): what `(import-with-syntax name)`
+    /// reads the macros of (`import_file_macros`). And how many files have
+    /// been read so, each a file id of its own, apart from the loads'.
+    pub(crate) load_defs: HashMap<Sym, (String, bool)>,
     pub(crate) macro_files: u32,
     /// Where a `load-module`'s relative path is from: the program's own
     /// directory, when it was read from a file; else the current one.
@@ -1078,6 +1103,13 @@ pub struct Checked {
     pub exp: ExpId,
 }
 
+/// Where a checker's syntax is: a heap of its own, made of these names, its
+/// interner's, when first wanted; or its session's heap, lent to it.
+enum Home<'h> {
+    Own(fixpt_memmgmt::names::Owner),
+    Session(&'h mut fixpt_heap::Heap),
+}
+
 impl Default for Checker {
     fn default() -> Checker {
         Checker::new()
@@ -1110,7 +1142,9 @@ fn lending<T>(world: &std::rc::Rc<std::cell::RefCell<crate::macros::SynWorld>>, 
     let (mut heap, mut syms) = {
         let mut w = world.borrow_mut();
         w.lending = true;
-        (w.heap.take().unwrap_or_else(|| Box::new(fixpt_heap::Heap::unfixed())), std::mem::take(&mut w.syms))
+        // Of the checker's names, its interner's (`Checker::with_convention`).
+        let heap = w.heap.take().unwrap_or_else(|| Box::new(fixpt_heap::Heap::unfixed_with_names(w.names.take().expect("a checker's names, which its syntax heap is made with"))));
+        (heap, std::mem::take(&mut w.syms))
     };
     if heap.collection_due() {
         heap.collect_due(&mut []);
@@ -1161,22 +1195,6 @@ impl Checker {
         let mut w = world.borrow_mut();
         (w.lending, w.syms) = (false, syms);
         r
-    }
-
-    /// This checker's syntax made, from now on, in the heap of the session
-    /// it is the checker of, which the session lends around each call
-    /// ([`Checker::with_heap`]): so that what it reads and expands is the
-    /// session's to hand to the front end written in FX-26 as it is
-    /// (`docs/research/heap-syntax.md`). Before any of it is kept: the heap
-    /// it was made in, and its symbols' table, go.
-    pub fn in_session_heap(&mut self) {
-        let mut w = self.macros.withs.world.borrow_mut();
-        assert!(!w.lending, "not while its syntax is lent");
-        if let Some(heap) = w.heap.take() {
-            assert_eq!(crate::heap_syn::kept_count(&heap), 0, "syntax kept in the heap a checker was made in");
-        }
-        w.syms = Default::default();
-        w.session = true;
     }
 
     /// Whether this checker's syntax is lent now (inside [`Checker::syn`]
@@ -1265,7 +1283,26 @@ impl Checker {
     /// type that names none has it, the standard environment's included
     /// (a `nativecc` machine's).
     pub fn with_convention(conv: Conv) -> Checker {
-        let mut interner = Interner::new();
+        // Its names made first, its syntax heap made of them when first
+        // wanted: a symbol of its syntax its `Sym` by its number.
+        let names = fixpt_memmgmt::names::Owner::new();
+        let interner = Interner::of_names(&names);
+        Checker::with_interner(conv, interner, Home::Own(names))
+    }
+
+    /// [`with_convention`](Checker::with_convention), its syntax in `heap`,
+    /// its session's, from the start, and its interner of `heap`'s names:
+    /// so that what it reads and expands is the session's to hand to the
+    /// front end written in FX-26 as it is (`docs/research/heap-syntax.md`),
+    /// and a symbol of `heap`'s is its `Sym` by its number. The session
+    /// lends `heap` around each later use ([`Checker::with_heap`]).
+    pub fn in_heap(conv: Conv, heap: &mut fixpt_heap::Heap) -> Checker {
+        let interner = Interner::of_names(heap.names());
+        Checker::with_interner(conv, interner, Home::Session(heap))
+    }
+
+    fn with_interner(conv: Conv, interner: Interner, home: Home) -> Checker {
+        let mut interner = interner;
         let mut arena = Arena::default();
         let mut base = HashMap::default();
         let mut basic = |name: &str| {
@@ -1371,6 +1408,9 @@ impl Checker {
             skolems: Vec::new(),
             to_end_sizes: HashSet::default(),
             module_vars: HashSet::default(),
+            module_anchors: HashMap::default(),
+            module_paths: HashMap::default(),
+            anchored_vars: HashMap::default(),
             abstract_funs: HashSet::default(),
             effect_selects: Vec::new(),
             with_effect_fallback: HashMap::default(),
@@ -1438,6 +1478,29 @@ impl Checker {
             global_slots: HashSet::default(),
             fixed_slots: HashSet::default(),
         };
+        match home {
+            Home::Own(names) => {
+                c.macros.withs.world.borrow_mut().names = Some(names);
+                c.standard();
+            }
+            Home::Session(heap) => {
+                let mut syms = {
+                    let mut w = c.macros.withs.world.borrow_mut();
+                    (w.session, w.lending) = (true, true);
+                    std::mem::take(&mut w.syms)
+                };
+                crate::heap_syn::with_syntax(heap, &mut syms, || c.standard());
+                let mut w = c.macros.withs.world.borrow_mut();
+                (w.lending, w.syms) = (false, syms);
+            }
+        }
+        c
+    }
+
+    /// The standard environment's types and bindings, with its syntax lent
+    /// or a heap of its own to lend.
+    fn standard(&mut self) {
+        let c = self;
         // FX-87's variadic procedure type, `(vsubr E T R)`: the first
         // generative type, in both checkers, whose insides nothing sees
         // (no `up-` or `down-`: a `vsubr` is called with its arguments, not
@@ -1461,7 +1524,12 @@ impl Checker {
         }
         c.standard_len = c.env.len();
         c.standard_dscope = c.dscope.len();
-        c
+    }
+
+    /// `text` read as it is, nothing expanded, as file 0's, with syntax lent
+    /// (`syn`).
+    pub(crate) fn read_plain(&mut self, text: &str) -> R<Vec<crate::heap_syn::Syn>> {
+        self.read(text)
     }
 
     /// `text` read, as file 0's, with syntax lent (`syn`).
@@ -3146,11 +3214,17 @@ impl Checker {
             if self.is_lambda(*init) {
                 self.known.insert((*n, base + i));
             }
-            bound.push((*n, t));
+            // A path to a module keeps the path's types (`module_path_type`).
+            bound.push((*n, t, self.module_path_type(*init)));
         }
         let depth = self.env.len();
         let named = self.skolems.len();
-        for ((n, t), (_, init)) in bound.into_iter().zip(bindings.iter()) {
+        for ((n, t, kept), (_, init)) in bound.into_iter().zip(bindings.iter()) {
+            if let Some((k, at)) = kept {
+                let k = self.kept_here(k, at);
+                self.env.push((n, k));
+                continue;
+            }
             let opened_from = self.skolems.len();
             let opened = self.name_nat(n, t);
             if self.record_types && opened != t {
@@ -3350,6 +3424,12 @@ impl Checker {
     /// Bind `name`, at top level, to a value of type `t`: a global.
     pub(crate) fn push_global(&mut self, name: Sym, t: TyId) {
         let t = self.name_module(name, t);
+        self.push_global_kept(name, t);
+    }
+
+    /// Bind `name`, at top level, to a value of type `t` as it is: a path's
+    /// (`module_path_type`), or one named already.
+    pub(crate) fn push_global_kept(&mut self, name: Sym, t: TyId) {
         self.global_slots.insert(self.env.len());
         self.env.push((name, t));
         self.link_aliases(name);
@@ -5567,7 +5647,7 @@ impl Checker {
                         vs.insert(v);
                     }
                 }
-                Atom::Spin | Atom::Io(_) | Atom::Nondet | Atom::Stage => {}
+                Atom::Spin | Atom::Io(_) | Atom::Nondet | Atom::Stage | Atom::Gensym => {}
             }
         }
     }
@@ -5649,6 +5729,7 @@ pub(crate) fn subst_effect(e: &Effect, map: &HashMap<DVar, D>, arena: &crate::as
             Atom::Io(k) => Effect::atom(Atom::Io(k)),
             Atom::Nondet => Effect::atom(Atom::Nondet),
             Atom::Stage => Effect::atom(Atom::Stage),
+            Atom::Gensym => Effect::atom(Atom::Gensym),
             // An effect function applied: given what it is substituted by,
             // reduced if that is a `dlambda`.
             Atom::App(n) => {
@@ -6379,6 +6460,7 @@ impl BinderEnv {
                     Atom::Receive(x) => Atom::Receive(r(x)),
                     Atom::Nondet => Atom::Nondet,
                     Atom::Stage => Atom::Stage,
+                    Atom::Gensym => Atom::Gensym,
                     Atom::Spin => Atom::Spin,
                     Atom::Io(k) => Atom::Io(k),
                     // Its variable, and what it was given, as named here.

@@ -347,6 +347,16 @@ Symbols have both, as a special case. FX-87 and FX-91 had the general one
   dictionary), gives the existing node or makes one with `unique`; its
   effect `(alloc @uniqueof)` and the table's region's.
 - Weak references, or an interning table keeps every node it made alive.
+- One effect with `gensym`'s (`TODO.md` §292, 2026-11-17): `@uniqueof`
+  and FX-91's `init` are what `gensym` is, an allocation of no region,
+  which no `letregion` discharges and no compiler merges or duplicates;
+  `gensym` the symbol case of `unique`, the atom renamed to fit. Weighed
+  with the user, 2026-11-17: a marker intersection `(and t unique)`
+  instead would have no introduction but a generative one, and every
+  type-directed copy of `t` (`r_const`, `apply`'s sharing, §17) would
+  have to know it; `(uniqueof t)` opaque, represented as a fresh `t`
+  itself where `t` is heap-allocated, costs as little and needs none of
+  them to.
   The heap has them since 2026-10-05 (`Heap::weak_add`, for collecting the
   REPL's code); FX-26 does not yet.
 
@@ -7263,7 +7273,7 @@ nested use defines (`typed-macros.md`, "Decided: a template's heads read by
 their scope, to a fixed point"). `(macro σ made)` is refused in an import
 "not yet", never by the grammar.
 
-## 287. A module file's own top level using a macro-defining macro (found 2026-11-15; its own use tested 2026-11-16, its export open)
+## 287. A module file's own top level using a macro-defining macro (found 2026-11-15; its own use tested 2026-11-16; exported 2026-11-17)
 
 A file's top-level `define-syntax`es are its macros (`import_file_macros`
 collects them by their forms, `file_own_expanded_syn`), but a macro a
@@ -7275,6 +7285,20 @@ file with `import-with-syntax` and uses `clamp` is refused, "unbound
 variable `clamp`", in both front ends alike. To decide: export it, as a
 written one is (hidden if its use is in a `hide`), or refuse its use from
 outside saying where it is made, not that it is unbound.
+
+Decided and built (2026-11-17, the user's: `binding-shapes.md`, step 4):
+exported as a written one is, kept to the file if its use is in a `hide`.
+An importer expands each top-level use of the file's of a macro that
+makes definitions again, in the file's scope as the importer has it
+(`Macros::define_file`'s `FileEntry::Use`; FX-26's `define-form`), its
+form's key the file's apart (`m{F}mm…`, `file_prefix`), and takes the
+macros it makes (`import-with-syntax/makes.fx`). A global of a made
+macro's name defined before the import: FX-26's scan ahead for a later
+form that makes a name a macro (`later-macro-site`, as the Rust checker's
+`defined_before` sees it) does not see one a file's use makes, so FX-26
+holds each macro an import defines to the globals at the import itself
+(`top-made`), refused as the Rust checker refuses it, where the import is
+(`main-makes-global-before.fx`).
 
 ## 288. The old `(macro (export σ β) defn)` taken out (2026-11-15)
 
@@ -7320,3 +7344,355 @@ another by length (`Session::eval_base`, its REPL's text one), where a
 module file's places are its own from its load's base, whatever the size
 of those before. Each, when a cache of Kayak's needs it.
 
+
+## 291. An instance's macros given on, and a module item's label apart from its binder (found 2026-11-17, building `binding-shapes.md`'s step 4 (c))
+
+Step 4 (c) imports the macros of an instance of a file with module
+parameters at a program's top level alone ("(c), as built"). Two things
+wait, each a change of the language to discuss first:
+
+- **Module paths.** For a module file to import an instance's macros and
+  give them on, a template must reach the instance through the file:
+  `(with (with mid lib) x)`, `(select (with mid lib) T)`. `with` and
+  `select` took a variable, and an alias, `(define %inst lib)`, would name
+  the instance's abstract types for itself (`%inst..t`). Done 2026-11-17
+  (the user's go-ahead): paths in `with` and `select`, their abstract
+  types their base's (`mid.lib..t`), kept by a `let` or `define` of a path
+  (`docs/fx26.md`, "A *path* to a module"). Left: a template's `with`
+  takes a module's name alone (`Aligner`'s template `with`;
+  `macros.fx`'s), and a module file's import of an instance, whose
+  values' `include` would be of an item, needs its own form; then the
+  re-export. And `fixpt verify` has no rule for a path: a value a path
+  reaches is, to the checkers, of the path's types (`mid.a..t`), and to
+  the verifier of the module's own abstract `t`, so it refuses such words
+  (`typed_cells.rs`'s `KNOWN_GAPS`: `modules/path-with.fx`,
+  `path-deep.fx`); it never takes one wrongly. Its rule would be the
+  checkers': a value that is a binding's component, by its term (`(field k
+  b)` of the slot or global the binding is), at the binding's names for
+  it.
+- **A module item's label apart from its binder**, as a `moduleof`'s `abs`
+  and `desc` items have (`(abs #:t u type)`): `(define #:limit %limit~… 3)`.
+  With it, a captor that is a `module`'s item could be renamed and keep
+  what the module gives; until then it is refused (`within_module`;
+  `within-module?`), for a file's own macros and an instance's alike.
+
+## 292. Fast, unsynchronized gensyms: a symbol's name filled in when first printed (the user's, 2026-11-17)
+
+Done of it, 2026-11-17: ER's `rename` takes no tag. It gives `%~:x`, and
+the expander makes it `%~K.N:x` in what the transformer gave
+(`procedural::tagged`; FX-26's `tagged`), so a transformer is given
+nothing of the expansion, and the `%apply` request's tag field is `0`:
+Kayak's quadratic ER chains (C446) may key ER requests as it keys
+syntactic closures'. The rest below, the names filled in when printed,
+waits on the `Text` unification (2026-11-17's plan: symbol names in a
+non-moving `Text` area, the `Interner` a view of the heap's symbols).
+
+Step 1 of that, 2026-11-17: the process's texts (`fixpt_memmgmt::texts`),
+UTF-8, each once, never changed, moved or freed, read as `&'static str`;
+a heap's `Text` value an immediate of a text's number (`Value::text`); an
+image's texts section (version 12), its words renumbered where a load's
+process numbers its texts otherwise. Next: a heap symbol's name a `Text`,
+the heap's `symbol_index` by text number (step 2), then the `Interner`'s
+`Sym` a handle into the heap's symbols table, the Rust side holding heap
+symbols and storing no names of its own (step 3), and `SymTable` gone
+(step 4). The texts
+are never freed, so a text is made only of what lives as long as the
+process already, and no primitive makes one.
+
+Redone under the heap's management (the user's design, 2026-11-17: names
+are heap-managed, the collector freeing a name once nothing holds it).
+Step 1, 84d65d27: `fixpt_memmgmt::names`, a heap's names (`Owner`), read
+as `&str` through it or a `Holder`, freed by a sweep that frees nothing
+held. Step 2, 2026-11-17: an interned symbol's name a name of its heap's
+(`Heap::text`, `text_of`, `intern_text`), the symbol index by its
+number, an image's texts numbered in its own order so a heap holding no
+name yet writes none of their words (the front end, at each run: 31.0 ms
+to 31.7 ms), copying to another heap by text; the process's texts store
+removed. Step 3's first part, 2026-11-17: the `Interner` a `Holder` of names
+(`fixpt-read`'s `intern.rs`), its own space or a heap's
+(`Interner::of_names`), a `Sym` a name's number there, uninterned ones
+the interner's own past `1 << 31`, `truncate` letting names go; in a
+debug build a `Sym` carries its space's id, refused by an interner of
+another (which found `ids::form_reading` folding a loaded file's trees,
+read in the form's syntax, with another interner: the form's `Sym`s
+read as other names). The names space in chunks, not 8 GB of address
+space each. Its second, 2026-11-17: a runtime's interner of its heap's
+names (`Runtime::new_preloaded`, `from_heap`), and the FX-26 session's
+checker of the session heap's (`Checker::of_names`), so a name is kept
+once for the heap and both; `SymTable`'s `note` and `heap_symbol` by the
+name's number where the interner is of the heap's names, by its text
+elsewhere (a scratch heap's, a fresh checker's). No printed order
+changed. Step 4, in part, 2026-11-17: every heap made for syntax beside
+its interner made of its names, so its symbols go by number: `aside`
+gives its closure an interner of its scratch heap's names; a checker
+makes its names first, its syntax heap made of them
+(`Heap::unfixed_with_names`); a fresh checker, and one made again for a
+convention, of the session heap's. Its rest, 2026-11-17: one heap for a
+checker and all it reads and expands (the user's: "keep everything in
+one heap"), so `SymTable`'s maps are gone and every symbol of syntax is
+its interner's by its number, asserted. A session's checker is made in
+the session's heap from the start (`Checker::in_heap`; it was made in a
+heap of its own, lent to read the standard environment before its
+names were set, then moved: a checker's interner then not of the heap
+its syntax was first made in). A module file's macros share their
+importer's world, so the handles its macros keep are into the
+importer's heap, not one of their own. An `aside` keeps a heap of its
+own: its readings are a closure's alone, of names of their own, nothing
+of them kept. (Said here before, and wrong: that a module file's world
+blocked this. Its interner was the importer's, but the panic was the
+construction order.) A scratch heap stacked on the session's is what a
+`letreap` is (`Heap::reap_enter`), if one is ever wanted: measured first.
+
+Step 5 (the user's design, 2026-11-18). "Weak but symbols with bound
+globals", as first planned, is unsound: a symbol's place is its identity,
+its global's slot and its handle, and the Rust side kept that number bare
+(`fixpt-engine`'s cached slot of `raise`, unbound while the prelude is
+read; `static_symbols`; the scheduler's; the IR's `GlobalId`), so a place
+freed and given again would be read as another global. The user's rule:
+no number of indefinite extent; an owning handle or a rooted value, and
+a newtype the owning crate alone makes. Its first parts, 2026-11-18: the
+Rust side holds a symbol by a `SymbolRef` (`Heap::symbol_ref`), an
+`Rc`-shared pin of its place, which it reads and sets the global through
+(`global_at`) and never sees; a global it reads once by the symbol
+(`global_of`, `set_global_of`); the raw slot accessors are the heap's
+alone. Code holds the symbol, not its place: the Rust engine's words
+(`GLOBAL k`, `SET_GLOBAL k`, the lowered `[GLOBAL name]`), as cellular
+and native code hold a global's cell, which holds its symbol; the IR's
+`GlobalId` is the global's name (a `Sym`), the expander's environment
+binding globals by name. A name is a `NameId` (`fixpt_memmgmt::names`),
+a space a `SpaceId`, a table's position a `Place` (the heap's); a text
+value is made and read in the heap alone, only as a symbol's name; the
+names index's several-of-a-hash an enum, not a sentinel. The symbols
+table weak, 2026-11-18: at a major collection, a symbol nothing pins, its
+global unbound, that the collection moves, is taken out of the table
+(`Value::FREE_PLACE` there, the heap's alone) and kept only if the
+collection reaches it another way (`weaken_symbols`, `weak_moved`);
+else freed, its place given to the next symbol made (`free_places`),
+and every name no symbol has and no holder holds then swept. A minor
+collection keeps every symbol. An interned symbol's handle pins it. An
+image (version 14) carries free places; a load takes them up, a splice
+skips them. A text or a free place stored anywhere but where the heap
+writes it is refused in a debug build (`debug_held`); the heap's own
+writes of them go through the write barrier unchecked
+(`store_barriered`), never around it: a barrier may need the value
+overwritten (a snapshot at the beginning records it if it was a
+reference), not only the one stored (the user's warning, 2026-11-18).
+Its last part, 2026-11-18: a `SymbolRef` holds an uninterned symbol too,
+in an entry of the table of those held, a root, let go before a
+collection once no ref holds it (`release_unheld`); the numbered handles,
+their marks and `UNINTERNED_HANDLES` gone. A `Sym` stays a number, its
+interner's alone, good while the interner holds it; in a debug build it
+carries the epoch its interner made it in, and one `truncate` let go is
+refused where it is read, though its number is made again (no stale one
+found by the suites). Done but for measuring a long session's reclaim
+(2,000,000 symbols made and dropped: half the peak memory).
+
+Step 2 as first done (a4be71eb, reverted, 2026-11-17): an interned
+symbol's name a text of that store, its `symbol_index` by text number.
+Wrong: an interned symbol lives as long as its heap, not the process, and
+heaps end (sessions, scratch reads, syntax heaps, tests); the tables'
+chunks made at run time are heap objects, so a heap may yet reclaim
+symbols it no longer needs. Its names must be the heap's to free (the
+user's, 2026-11-17: names under the heap's management, as the tables area
+is, not the process's). To redo: where a heap's names live (a non-moving
+area of the heap's own beside the tables area, freed with it, say), and
+how the Rust side reads a name through a handle to a heap symbol while
+the checker holds its heap only on loan. Measured then, for whatever is
+redone: the front end's 9,884 names, interned at its load in 0.65 ms; an
+image numbering its texts from 0 in its order, so a process holding none
+writes none of their words.
+
+Fresh names first (the user's, 2026-11-17): every fresh name is interned
+today, so permanent (measured: about 350 bytes each, four per use of an
+ER `swap!`, two per use of a `syntax-rules` one, linear in uses). They
+become gensyms before the expanders' names reach the texts. Settled with
+the user, 2026-11-17:
+
+- **Identity.** `symbol=?` is identity for every symbol: an interned
+  one's is its name's, a gensym equals itself alone, never an interned
+  symbol of its spelling. An expansion shares its gensyms by tables of
+  its own (FX-26's `fresh`/`fresh-of`; ER's `rename` and `tagged` need
+  one), for lookup, not identity. A gensym is no immutable datum a
+  compiler may rebuild: shared, never remade (`copy_graph` and literals
+  to check). `string->symbol` stays `pure`.
+- **An effect of its own.** The maker is `(subr gensym (string symbol)
+  symbol)` (prefix, seed; a prefix alone, the user's: every fresh name's
+  tag spelled before its seed, `%:K.N:x` for `%x:K.N`): `gensym` a
+  nullary effect, as `alloc` for the optimizers (no call duplicated or
+  merged, an unused one dropped, reordered freely), but of no region, so
+  no `letregion` discharges it.
+- **Seeded, named lazily.** A gensym records its prefix and seed; its
+  pretty name (`display`, `symbol->string`) is built from them when
+  first asked for, deterministic, from no counter. Its hash is computed
+  when it is made, without building the name.
+- **Uniform handles.** The Rust side holds one kind of handle, an entry
+  of the heap's symbols table, which each symbol records (one canonical
+  handle a symbol). An interned symbol's entry is permanent; a gensym's
+  is made the first time it crosses to Rust, the table traced as roots,
+  and released when the session drops its forms.
+- **Round trips (Chez's `#{pretty unique}`).** By default no unique name
+  is made: `write` gives `#{pretty}`, one `read` of a datum makes one
+  gensym of each, an image's gensyms are its own, and each load or read
+  makes new ones, so no gensym of one run is ever taken for another's.
+  Identity across runs is opted into: a build key (base a hash of the
+  runtime's identity and the key; distinct keys the build's duty) or
+  random (128 bits from the system, once a process; no time, no machine).
+  Then `write` and a dump give `#{pretty unique}`, the unique name filled
+  in then, and the reader and loader find a gensym by it in a weak table.
+
+Order (the user's "Yes"): (a) the heap's seeded gensym and the uniform
+handle table, the FX-26 maker; (b) `Text` steps 2 and 3; (c) the round
+trips' reader syntax and table, then FX-26's expander's fresh names
+gensyms, then Rust's, fields read where `%alias-base` parses prefixes.
+
+Chez Scheme's trick: a gensym is an uninterned symbol allocated with a tag
+saying its printed name is not yet made. Allocating one touches no shared
+state. Only printing it for the first time (or `symbol->string`, or
+writing it out) fills in the name, and that is what takes the
+synchronized counter. Most gensyms are never printed, so most never pay.
+
+For us: keep every symbol's name in an I-cell (`(icell string R)`), for
+uniformity. An interned symbol's cell is written when the symbol is made;
+a gensym's stays empty until first output. `symbol=?` stays identity, and
+uninterned symbols already exist (`Interner::uninterned`).
+
+Where it would help: ER's `rename` (`%er-renamer`,
+`macros/procedural-prelude.fx`) now builds `%~K.N:x` with two
+`string-append`s and a `string->symbol` for every name a transformer
+renames, interning each in the one table. Kayak finds `er-syntax-transformer`
+slow; this may be part of why. Maybe elsewhere too: `fresh-name`, the
+expander's captor renames, `alias`.
+
+To settle first:
+
+- **Deterministic names.** A renamed name's text is part of what the
+  checkers and compilers see, and of a form's cache key: it must not depend
+  on how many forms came before or on the order things were printed (TODO
+  §290, "Aliases per form"; Kayak's `INCR_IMPED.md` §5). So the name filled
+  in on output cannot come from a process-wide counter. It should come from
+  something the symbol already carries: its expansion's tag `K.N` and the
+  name it renames, `x`, as `%~K.N:x` is made now, with only the string
+  building and interning deferred.
+- **Identity across the boundary.** ER's `rename` must give the same symbol
+  for the same `x` in one expansion (`(eq? (rename 'x) (rename 'x))`). Today
+  interning does that; a lazily named gensym needs a per-expansion table
+  instead, which is unsynchronized because an expansion is one thread's.
+- **What crosses to the Rust side.** Aliases are read back as strings by the
+  Rust expander and checker (`%alias-base`, the readers of `%~…` names).
+  Each crossing is an output that fills in the name, so first measure where
+  the time actually goes.
+
+## 293. No reference into another heap (the user's, 2026-11-17)
+
+A `Value` says nothing of which heap it is a reference into, and several
+heaps live in a process at once (a session's each, a transformer's, a
+checker's own syntax heap, scratch heaps for a read, the heaps an image is
+staged in), each its own address space of `MEM_WORDS` words. Copying
+between them is always explicit (`copy_graph`, a splice's `given`, an
+image), but nothing stopped a store of one heap's reference into another,
+and a collection took such a reference for one an ended region left:
+never followed, never keeping the other heap's object alive, so it
+dangles once that heap is dropped, and reads another's object once a new
+heap takes the address space.
+
+Done, 2026-11-17: a collection refuses one where it meets it
+(`Heap::copy_out_object`, both collectors, every root, card, table and
+the symbols' handles): a reference to no word of the heap's memory is a
+panic. One compare where every traced reference is classified; no suite
+test met one.
+
+And in a debug build, where a value enters a heap (`Heap::may_hold`,
+`debug_held`): every store through `set_slot` (so `obj_set`, `set_car`,
+`set_cdr`, `set_bloblet_slot`, the tables, the globals), machine code's
+barrier's rest (`store_at_address`), `cons`'s and `alloc`'s fields, the
+roots pushed or set, an uninterned symbol's handle made.
+
+Left:
+- **A release build's store check**, if its cost on the write barrier is
+  small enough to measure as none.
+- **Paths that write words raw**: the image loaders and splices (checked
+  by `verify` where tests run it, the references they write their own by
+  construction), `copy_within`'s copies, machine code's stores that its
+  barrier's test does not send to the heap (a value machine code holds
+  came from the heap, or from Rust through a checked store or root).
+- **Suffix refs are as sound as any reference that stays in its heap**
+  (`copy_graph` and a splice rebuild them, never copying one raw); but
+  their owner is a word index of whichever heap reads it, not an address,
+  so one that strays is caught only where it names no bloblet's byte
+  here: elsewhere it names another object silently.
+- **Handles on the Rust side.** A symbol's handle, and any `Value` the Rust
+  side keeps, names no heap: the names redesign (§292) to brand them with
+  their heap's serial, checked.
+
+## 294. A module file's `.fasl` larger when compiled beside a file it loads (Heist's report, 2026-11-18; after the interning and any remaining macro work)
+
+Seen at 05854885 (x86_64, native code, fasl format 3), in ratfink, a
+symbolic executor in FX-26 of about 19 module files. Its top module file,
+`main.fx`, takes 18 module parameters, each `(m-x (load-moduleof "x.fx"
+m-core ...))`, the last `(m-fx26 (load-moduleof "fx26.fx" m-core m-print
+m-syntax m-numbers m-reader m-library))`; a driver, `ratfink.fx`, loads it.
+
+- `fixpt compile-file fx26.fx main.fx` (the others compiled already):
+  `main.fasl` 5,990,441 bytes. `fixpt compile-file main.fx` alone:
+  515,879. Every other `.fasl` the same either way. `check.fx` with
+  `main.fx` does not; `fx26.fx` and `main.fx` is the smallest pair that
+  does; the whole program in one call gives the 6 MB one too.
+- Line 30 of the big one, a `type` line, is 5,482,760 bytes: `type
+  (moduleof (val input (subr (read (globals %fasl-dep:1 %fasl-dep:2))
+  ((moduleof (desc rf-st (maxeff ...)) (desc rf-eff (maxeff ...)) ...`.
+  In the small one the line is `type ` and nothing. Otherwise the same:
+  headers, dep lines, code sections of the same sizes. So compiled
+  together, `main.fx`'s whole interface seems written out, each
+  parameter's `moduleof` expanded inline, likely again and again down
+  the chain of parameters that take earlier ones.
+- `fixpt run ratfink.fx`: 6.3 to 6.6 s with the big `.fasl`, 0.7 s from
+  source, 0.64 s with the small; the same results. (Their earlier
+  "fixpt-fasl-run" report blamed the 18 parameters: wrong, it was this.)
+
+Expected: a file's `.fasl` the same whatever else the call compiles; its
+type line, if wanted at all, no larger than alone. Heist has a script
+that copies the files to a temporary directory and prints both sizes,
+and can send it with the ratfink, kit and combo sources. Not bisected.
+
+Found, 2026-11-18 (ratfink copied from `~/Dev/LangPlay/heist`, read only):
+three causes, the first fixed, two to discuss.
+- **Its macros left at the session's top level (fixed).** `compile-file`
+  read a file's text for its maker as a program's forms are read
+  (`read_in`), which expands as it reads, in the session's checker: so it
+  defined the file's macros at the session's top level. `fx26.fx` has a
+  macro `loop`; `main.fx`'s own `iterate`, binding `loop` as a name, was
+  refused when `main.fx`'s text was read next ("`loop` is a macro's
+  name"), no maker was made, and its whole type was written instead, each
+  parameter's `moduleof` spelt out (5.98 MB). Now its text is read as it
+  is, nothing expanded (`Checker::read_plain`): the maker is its
+  parameters and the rest as written.
+- **Its loads, transitive or not, by how they were read.** A file's
+  `.fasl` must name each file whose hidden global its type or maker
+  mentions, those it loads through another too (`layer3.fx`'s type reads
+  `layer1.fx`'s, loaded by `layer2.fx`), or that global is written by its
+  key where it was compiled (`%shared:module-files/layer1.fx`), which is
+  another where it is read. They are named only by accident: a fresh
+  `.fasl` read while another file is read loads its own loads in that
+  file's frame (`reading_deps`), so they are the reader's too; a file read
+  from source loads them in a frame of its own, so they are not. So
+  `main.fasl` compiled after `fx26.fx` from source named not
+  `fx26.fx`'s loads (`table.fx`, `table-types.fx`, `kit/chars.fx`), and
+  compiled alone, reading `fx26.fasl`, did; and a type of a transitive
+  load's global, compiled beside its source, is written by its key. (A
+  frame of a `.fasl`'s own, tried first, broke `modules/load-layers.fx`
+  read from `.fasl`s: taken out.) Wanted: each file's loads closed, a
+  file's its own and each of theirs, whatever read them; to settle first,
+  the path a transitive load is written by, as the file's loader finds it
+  from the file's own directory (a load's path is its own file's now).
+- **Places in code numbered by the session.** A place in register code
+  is `1_000_000_000 * (file - 1000) + char`, the file by the order the
+  checker read it (`files_read`); so `main.fasl` compiled after `fx26.fx`
+  says its file is another number (37 bytes differ, as 3 for 2), and a
+  `.fasl` read where files were read in another order may name another
+  file in a place it reports. §290's kind of number: a `.fasl` would keep
+  its places by a table of its own files, renumbered where it is read.
+
+Measured: `main.fasl` about 505 KB either way (was 5,984,499 bytes
+compiled with `fx26.fx`); `fixpt run ratfink.fx` 0.72 s from it, 0.77 s
+from source. Test: fasl.rs, a `.fasl` keeps its maker whatever was
+compiled before it.

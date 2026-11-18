@@ -21,7 +21,7 @@ use fixpt_hash::HashMap;
 /// Read `text` with the FX-26 reader, already loaded into `scheme` (see
 /// [`crate::session::load_eager_reader`]): the `syn` it makes, as it is,
 /// the checker's forms, `checker` a session's of `scheme`'s heap
-/// (`Checker::in_session_heap`), its names noted
+/// (`Checker::in_heap`), its names noted
 /// ([`crate::heap_syn::adopted`]). Not expanded.
 pub fn read_with_fx26_reader(scheme: &mut Session, checker: &mut crate::Checker, file: FileId, text: &str) -> R<Vec<crate::heap_syn::Form>> {
     let fail = |m: String| FxError::at(Span::new(file, 0, 0), m);
@@ -1314,12 +1314,12 @@ fn supply_loaded_in(
 ) -> R<()> {
     let fail = |m: String| FxError::at(Span::new(file, 0, 0), m);
     let mut loads = Vec::new();
+    let imports_syntax = matches!(from, Loads::Text(text, _) if text.contains("import-with-syntax"));
     // Each load's place: in a text read here, its byte's; in forms handed
     // over, its span's, in whichever file the form is.
     let place: Box<dyn Fn(Span) -> i64> = match from {
         Loads::Text(text, base) => {
-            let mut interner = Interner::new();
-            let read = crate::heap_syn::aside(|| crate::heap_syn::read_syn_passing(text, &mut interner, |forms, interner| load_modules_in(forms, interner, &mut loads)));
+            let read = crate::heap_syn::aside(|names| crate::heap_syn::read_syn_passing(text, names, |forms, interner| load_modules_in(forms, interner, &mut loads)));
             if read.is_err() {
                 return Ok(());
             }
@@ -1345,10 +1345,10 @@ fn supply_loaded_in(
         let input = input || redirected;
         let key = if redirected { format!("input:{}", at.display()) } else { at.display().to_string() };
         let string = |sc: &mut Front, t: &str| sc.make(|m| m.heap().string_from_chars(&t.chars().collect::<Vec<_>>()));
-        let entry = |sc: &mut Front, list: &mut fixpt_scheme::Handle, r: &Read| -> R<()> {
+        let entry_at = |sc: &mut Front, list: &mut fixpt_scheme::Handle, r: &Read, here: i64| -> R<()> {
             let fields = [
                 sc.make(|_| Value::fixnum(37)),
-                sc.make(|_| Value::fixnum(place(start))),
+                sc.make(|_| Value::fixnum(here)),
                 sc.make(|_| Value::fixnum(r.base)),
                 string(sc, &r.why),
                 string(sc, &path),
@@ -1361,6 +1361,7 @@ fn supply_loaded_in(
             *list = cons(sc, one, *list).map_err(|e| fail(e.to_string()))?;
             Ok(())
         };
+        let entry = |sc: &mut Front, list: &mut fixpt_scheme::Handle, r: &Read| entry_at(sc, list, r, place(start));
         let shared = if input && !redirected { format!("input:{key}") } else { key.clone() };
         if let Some(r) = seen.get(&shared) {
             entry(scheme, list, r)?;
@@ -1373,6 +1374,17 @@ fn supply_loaded_in(
             order.push((shared.clone(), String::new()));
             let nil = scheme.make(|_| Value::NULL);
             entry(scheme, list, &Read { base: -1, why: String::new(), syns: nil, text: String::new(), fasl: false })?;
+            // A file that imports a file's macros reads its forms, its own
+            // and those of the files it imports (`macros-imports.fx`'s
+            // `file-of`): so read, at no form's place, which no load meets.
+            if imports_syntax && crate::built_in_module(&path).is_none() {
+                let Ok(ftext) = crate::reads::read_file(&at) else { continue };
+                let Ok(syns) = read_to_syns_at(scheme, FileId(1001 + *read), &ftext, LOAD_BASE_STEP * (*read as i64 + 1)) else { continue };
+                *read += 1;
+                let file_base = LOAD_BASE_STEP * *read as i64;
+                entry_at(scheme, list, &Read { base: file_base, why: String::new(), syns, text: ftext.clone(), fasl: false }, -2)?;
+                supply_loaded_in(scheme, FileId(1000 + *read), Loads::Text(&ftext, file_base), at.parent().map(|d| d.to_path_buf()), read, seen, order, list)?;
+            }
             continue;
         }
         // A module file built in (`fx26:…`) is its text, not a file's; one
@@ -1426,9 +1438,8 @@ mod tests {
 
     /// Where the loads' scan finds the scheduler loaded (`load_modules_in`).
     fn scheduler_loads(text: &str) -> Vec<u32> {
-        let mut interner = Interner::new();
         let mut out = Vec::new();
-        crate::heap_syn::aside(|| crate::heap_syn::read_syn_passing(text, &mut interner, |forms, interner| load_modules_in(forms, interner, &mut out))).expect("reads");
+        crate::heap_syn::aside(|names| crate::heap_syn::read_syn_passing(text, names, |forms, interner| load_modules_in(forms, interner, &mut out))).expect("reads");
         out.into_iter().filter(|(_, p, _, _)| p == crate::check::PROCESSES).map(|(at, ..)| at.start).collect()
     }
 

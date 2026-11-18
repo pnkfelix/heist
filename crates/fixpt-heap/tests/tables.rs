@@ -4,7 +4,7 @@
 //! every slot; the tables longer than a chunk; and an image, which carries
 //! them as lists, read back whole, beside a heap's own too.
 
-use fixpt_heap::{Heap, Value, image};
+use fixpt_heap::{Heap, SymbolRef, Value, image};
 
 fn heap() -> Heap {
     let mut h = Heap::new();
@@ -30,8 +30,8 @@ fn sum(h: &Heap, mut l: Value) -> i64 {
 /// The value of global `name`.
 fn global(h: &mut Heap, name: &str) -> Value {
     let sym = h.intern(name);
-    let slot = h.symbol_global_slot(sym);
-    h.global(slot)
+    let slot = h.symbol_ref(sym);
+    h.global_at(&slot)
 }
 
 /// The sum of the list global `name` holds.
@@ -42,8 +42,17 @@ fn gsum(h: &mut Heap, name: &str) -> i64 {
 
 fn set(h: &mut Heap, name: &str, v: Value) {
     let sym = h.intern(name);
-    let slot = h.symbol_global_slot(sym);
-    h.set_global(slot, v);
+    let slot = h.symbol_ref(sym);
+    h.set_global_at(&slot, v);
+}
+
+/// `n` symbols `{prefix}{i}`, held, so that no collection frees them while
+/// their globals are unbound.
+fn hold(h: &mut Heap, prefix: &str, n: usize) -> Vec<SymbolRef> {
+    (0..n).map(|i| {
+        let s = h.intern(&format!("{prefix}{i}"));
+        h.symbol_ref(s)
+    }).collect()
 }
 
 /// Enough symbols that each table spans three chunks.
@@ -52,9 +61,7 @@ const MANY: usize = 2500;
 #[test]
 fn a_global_keeps_what_it_holds_through_every_collection() {
     let mut h = heap();
-    for i in 0..MANY {
-        h.intern(&format!("g{i}"));
-    }
+    let _held = hold(&mut h, "g", MANY);
     // Young, held only by a global past the first chunk, and by one in the
     // last: found by their cells' cards.
     let young = list(&mut h, 100);
@@ -89,7 +96,7 @@ fn a_global_keeps_what_it_holds_through_every_collection() {
     // Every symbol still itself, found by its name, in its place.
     for i in 0..MANY {
         let sym = h.intern(&format!("g{i}"));
-        assert_eq!(h.symbol_at(i), sym, "symbol {i}");
+        assert_eq!(h.symbols()[i], sym, "symbol {i}");
         assert_eq!(h.symbol_name(sym), format!("g{i}"));
     }
     assert_eq!((h.symbol_count(), h.global_count()), (MANY, MANY));
@@ -104,6 +111,7 @@ fn a_symbol_interned_in_a_region_outlives_it() {
     let r = h.region_enter();
     // Its symbols, their names and the tables' chunks: none in the region.
     let syms: Vec<Value> = h.in_region(r, |h| (0..600).map(|i| h.intern(&format!("r{i}"))).collect());
+    let _held: Vec<SymbolRef> = syms.iter().map(|&s| h.symbol_ref(s)).collect();
     let l = list(&mut h, 5);
     set(&mut h, "r599", l);
     h.region_exit(r);
@@ -113,7 +121,7 @@ fn a_symbol_interned_in_a_region_outlives_it() {
     for i in 0..syms.len() {
         let again = h.intern(&format!("r{i}"));
         assert_eq!(h.symbol_name(again), format!("r{i}"));
-        assert_eq!(h.symbol_at(i), again);
+        assert_eq!(h.symbols()[i], again);
     }
     assert_eq!(gsum(&mut h, "r599"), 15);
 }
@@ -128,8 +136,8 @@ fn a_minor_collection_looks_at_no_global_it_need_not() {
         h.verify_barrier = false;
         for i in 0..n {
             let s = h.intern(&format!("s{i}"));
-            let slot = h.symbol_global_slot(s);
-            h.set_global(slot, Value::fixnum(i as i64));
+            let slot = h.symbol_ref(s);
+            h.set_global_at(&slot, Value::fixnum(i as i64));
         }
         h.collect_young(&mut []);
         let started = std::time::Instant::now();
@@ -147,9 +155,7 @@ fn a_minor_collection_looks_at_no_global_it_need_not() {
 fn an_image_carries_the_tables() {
     for static_image in [false, true] {
         let mut h = heap();
-        for i in 0..MANY {
-            h.intern(&format!("g{i}"));
-        }
+        let _held = hold(&mut h, "g", MANY);
         let l = list(&mut h, 100);
         set(&mut h, "g7", l);
         set(&mut h, "g2000", Value::fixnum(42));
@@ -161,7 +167,7 @@ fn an_image_carries_the_tables() {
         assert_eq!(gsum(&mut loaded, "g7"), 5050);
         assert_eq!(global(&mut loaded, "g2000"), Value::fixnum(42));
         for i in [0, 255, 256, MANY - 1] {
-            assert_eq!(loaded.symbol_name(loaded.symbol_at(i)), format!("g{i}"));
+            assert_eq!(loaded.symbol_name(loaded.symbols()[i]), format!("g{i}"));
         }
         // Its own chunks, not the image's: an image of it is no larger. (A
         // heap read from a static image is not made one again.)
@@ -177,7 +183,7 @@ fn an_image_carries_the_tables() {
             loaded.intern(&format!("new{i}"));
         }
         assert_eq!(loaded.tables_area_words(), (words, chunks));
-        assert_eq!(loaded.symbol_name(loaded.symbol_at(MANY + 299)), "new299");
+        assert_eq!(loaded.symbol_name(loaded.symbols()[MANY + 299]), "new299");
         // Still collected as any heap's.
         let young = list(&mut loaded, 10);
         set(&mut loaded, "g7", young);
@@ -191,12 +197,10 @@ fn an_image_carries_the_tables() {
 #[test]
 fn an_image_spliced_beside_a_heaps_own_tables() {
     let mut img = heap();
-    for i in 0..1500 {
-        img.intern(&format!("i{i}"));
-    }
+    let _held = hold(&mut img, "i", 1500);
     let shared = img.intern("shared");
-    let slot = img.symbol_global_slot(shared);
-    img.set_global(slot, Value::fixnum(7));
+    let slot = img.symbol_ref(shared);
+    img.set_global_at(&slot, Value::fixnum(7));
     let l = list(&mut img, 30);
     img.push_root(l);
     img.collect(&mut []);

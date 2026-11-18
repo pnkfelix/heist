@@ -80,6 +80,15 @@ const IMM_F32: u64 = 9;
 /// encoded, which a loader numbers in its own machine. Tagged so that either
 /// is known wherever it is, and nothing else is taken for one.
 const IMM_CALLOUT: u64 = 10;
+/// A text: its number among its heap's names (`fixpt_memmgmt::names`), which
+/// hold each once, so that two of a heap's are `eq?` exactly when their
+/// texts are equal. A number is its heap's alone: an image carries the texts
+/// its words name and where (`image`), and copying to another heap makes it
+/// that heap's name.
+const IMM_TEXT: u64 = 11;
+/// A place of the symbols table no symbol has now ([`Value::FREE_PLACE`]):
+/// the heap's alone.
+const IMM_FREE_PLACE: u64 = 12;
 
 const IMM_SHIFT: u32 = 3;
 const IMM_MASK: u64 = 0b1_1111;
@@ -235,6 +244,9 @@ impl Value {
     /// initialiser runs; referencing one is an error, which is how R7RS
     /// `letrec` restrictions get enforced.
     pub const UNBOUND: Value = Value::imm(IMM_UNBOUND, 0);
+    /// What the symbols table holds where a symbol was freed, until a symbol
+    /// is given its place again: the heap's alone, in no other word.
+    pub(crate) const FREE_PLACE: Value = Value::imm(IMM_FREE_PLACE, 0);
 
     #[inline(always)]
     pub const fn boolean(b: bool) -> Value {
@@ -321,6 +333,23 @@ impl Value {
     /// How far a call-out's word is shifted right for its number.
     pub const CALLOUT_SHIFT: u32 = IMM_PAYLOAD_SHIFT;
 
+    /// The name whose number in its heap's names is `n` ([`IMM_TEXT`];
+    /// `Heap::text`, `Heap::text_of`): a word of that heap's, and nothing
+    /// apart from it.
+    #[inline(always)]
+    pub(crate) const fn text_numbered(n: u32) -> Value {
+        Value::imm(IMM_TEXT, n as u64)
+    }
+    #[inline(always)]
+    pub const fn is_text(self) -> bool {
+        self.is_imm(IMM_TEXT)
+    }
+    /// Its number in its heap's names, if it is a text.
+    #[inline(always)]
+    pub(crate) const fn text_number(self) -> Option<u32> {
+        if self.is_text() { Some((self.0 >> IMM_PAYLOAD_SHIFT) as u32) } else { None }
+    }
+
     // --------------------------------------------------------- GC-private bits
     #[inline]
     pub(crate) const fn forward(index: usize) -> Value {
@@ -352,6 +381,8 @@ impl fmt::Debug for Value {
                 IMM_CHAR => write!(f, "#\\{}", self.as_char()),
                 IMM_F32 => write!(f, "{}f32", self.as_f32()),
                 IMM_CALLOUT => write!(f, "#<callout {}>", self.as_callout()),
+                IMM_TEXT => write!(f, "#<text #{}>", self.0 >> IMM_PAYLOAD_SHIFT),
+                IMM_FREE_PLACE => write!(f, "#<free place>"),
                 s => write!(f, "#<immediate {s}>"),
             },
             TAG_FORWARD => write!(f, "#<forward @{}>", self.index()),
@@ -414,7 +445,8 @@ pub const fn is_header(w: u64) -> bool {
 pub enum ObjType {
     /// `[charlen, packed u32 code points, 2 per word]`
     String = 1,
-    /// `[name:String, hash, global-slot]`
+    /// `[name, hash, global-slot]`: an interned one's name a text (`Value::text`), an
+    /// uninterned one's field 0 a record (`heap/gensym.rs`)
     Symbol = 2,
     /// `[elems…]`
     Vector = 3,
