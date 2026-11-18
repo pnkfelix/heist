@@ -1,4 +1,4 @@
-# Request to Fixpt: an imported macro whose expansion uses a procedural macro of its own file
+# Request to Fixpt: importing macros, continued
 
 Status: open. Drafted 2026-11-18 by Heist, against Fixpt 7d5ab26d.
 
@@ -50,3 +50,41 @@ natural way to write a procedural `define-updater`.
 
 **Expected:** both expand to `(pw 7)` meaning the file's `pw`, as a
 `syntax-rules` template's free name does at a program's top level.
+
+## 3. No way to import the macros of a file with module parameters
+
+The editor's commands are 58 of the shape `(subr pure (…) frame-action)
+(lambda (…) (lambda ((fr (actor frame)) (f frame)) …))` and 49 of `(lambda
+((b buffer)) …)`. A `define-frame-command` macro would save about 4.1 KB
+(`docs/survey-modules-macros.md`, X2). Its template names `frame-action`
+and `frame`, which `frame.fx` defines. `frame.fx` takes module parameters
+(7), and so does each of the 7 files that would use the macro, which
+receives `frame.fx`'s instance as a parameter of its own. A macro's free
+names mean what they mean where it is defined, so it must be defined in
+`frame.fx` (or in a file that sees its types), and imported from an
+instance of it. Every way of doing so is refused
+(`bench/macro-imports-2/instance/`, where `lib.fx` takes one module
+parameter and defines `make-thing`, whose template names a type it gives):
+
+| where | how | repro | result |
+| --- | --- | --- | --- |
+| a program's top level | `(define lib ((load-module "lib.fx") base))` | `main-top.fx` | "`import-with-syntax` takes a name defined as `(load-module "path")`, and `lib` is not one" |
+| a program's top level | `(define lib ((proj (load-module "lib.fx") base)))` | `main-top-proj.fx` | "`base` is not a type" |
+| a module file | the instance as its module parameter `m-lib` | `main-param.fx` | "… and `m-lib` is not one" |
+| a module file | `(define m-lib ((load-module "lib.fx") m-base))` | `main-own.fx` | "… and `m-lib` is not one" |
+
+fx26.md's "The macros of a file with module parameters are imported of an
+instance of it" covers `((proj (load-module "counter.fx") @globals))`, a
+file whose parameters are regions; its "Not yet" names the module-file
+case. A file of module parameters seems to have no instance
+`import-with-syntax` takes.
+
+So each of the 7 files would define the macro itself, at about 500
+characters each, and Heist hasn't written it.
+
+**What would help, most to least:**
+- `import-with-syntax` of a module parameter (`m-frame`), its macros
+  meaning the instance the parameter is. That is how Heist's module files
+  are built, and it needs no `include` of an item.
+- `import-with-syntax` of an instance of a file with module parameters,
+  `((load-module "f") m …)`, at a program's top level.
