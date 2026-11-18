@@ -11,7 +11,7 @@
 #   (slow: minutes); `cfa`: the CFA's program, s7st's files (but main.fx)
 #   then cfa/'s, a `.fasl` beside each; `combo`: combo's module files, in
 #   the order combo/program lists them; `ratfink`: ratfink's module files,
-#   in the order ratfink/program lists them, but main.fx (below); `casing`: casing's module
+#   in the order ratfink/program lists them; `casing`: casing's module
 #   files, in the order casing/program lists them (it loads combo's
 #   sat.fx: compile combo first); `kit`: kit's module files, which the
 #   others load; `all`: the seven, kit first.
@@ -66,7 +66,7 @@ files_of() {
     s7st) cat "$heist/s7st/program" | tr ' ' '\n' | sed '/^$/d'; echo main.fx;;
     kit) echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx;;
     combo) cat "$heist/combo/program" | tr ' ' '\n' | sed '/^$/d';;
-    ratfink) cat "$heist/ratfink/program" | tr ' ' '\n' | sed '/^$/d' | grep -vx -f "$heist/ratfink/no-fasl";;
+    ratfink) cat "$heist/ratfink/program" | tr ' ' '\n' | sed '/^$/d';;
     casing) cat "$heist/casing/program" | tr ' ' '\n' | sed '/^$/d';;
     # Paths from Heist's directory: the program is of two directories.
     cfa) for d in s7st cfa; do
@@ -92,22 +92,9 @@ outdated() {
   return 1
 }
 
-# A target's files left uncompiled (TARGET/no-fasl): their `.fasl` loads
-# slower than their source. Any `.fasl` of one is removed, as a stale one
-# would be said on each run.
-no_fasl() {
-  [ -e "$heist/$1/no-fasl" ] || return 0
-  for f in $(cat "$heist/$1/no-fasl"); do
-    fasl="$heist/$1/${f%.fx}.fasl"
-    [ -e "$fasl" ] || continue
-    echo "rm ${fasl#$heist/}"; [ -n "$dry" ] || rm -f "$fasl"
-  done
-}
-
 status=0
 for t in $targets; do
   dir="$heist/$t"; [ "$t" = cfa ] && dir="$heist"
-  no_fasl "$t"
   all=$(files_of "$t")
   case "$mode" in
     clean)

@@ -8,7 +8,22 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 05854885 (2026-11-16), pulled from GitHub: two
+- Fixpt `main` at 5d4e932e (2026-11-18), pulled from GitHub: our report
+  of a batch `compile-file`'s 6 MB `main.fasl` fixed (TODO §294: a file's
+  text read for its maker without expanding it at the session's top
+  level, where `fx26.fx`'s macro `loop` refused `main.fx`'s `iterate`);
+  `import-with-syntax` in module files; the macros of an instance of a
+  file with module parameters; module paths in `with` and `select`;
+  FX-26's `gensym`; symbols' names kept in their heap, the symbol table
+  weak. Heist dropped `ratfink/no-fasl` and `bin/heist-compile`'s
+  `no_fasl`: `main.fasl` is 505 KB, compiled with the others or alone,
+  and ratfink without its dump starts in 0.84 s from it (0.99 s from
+  source). `fixpt/` is Fixpt's tree exactly. After `fixpt prewarm` and
+  `bin/heist-compile --force all` (30 s; the first run, 41 s, said every
+  `.fasl` stale, as before), all 209 tests pass, with dumps (10.0 s) and
+  without (22.6 s); ratfink's corpus 123 of 124, playback 12 of 12, its
+  FX-26 tests' reports unchanged, with its dump and without.
+- Before: Fixpt `main` at 05854885 (2026-11-16), pulled from GitHub: two
   commits toward caching expansions (TODO §290): recursive syntax types
   as values, not indices into one table, and a procedural macro's
   aliases named per form. Heist needed no change. `fixpt/` is Fixpt's

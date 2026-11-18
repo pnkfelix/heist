@@ -5,8 +5,15 @@ the whole text was ASCII once a node. With `main.fasl`, the repro's load
 now takes 6.6 s; without it, 0.6 s. Fixpt notes that the rest is the
 `.fasl` format: the front end reads, parses and checks the 6 MB of text,
 which writes out the types of all 18 module parameters, a cost there
-before heap syntax too, and offers to take it up. Meanwhile Heist leaves
+before heap syntax too, and offers to take it up. Meanwhile Heist left
 `ratfink/main.fx` uncompiled (`ratfink/no-fasl`, `bin/heist-compile`).
+The rest fixed in Fixpt 5d4e932e (2026-11-18, TODO §294): the 18
+parameters were not the cause. `compile-file` expanded each file's text
+at the session's top level, so `fx26.fx`'s macro `loop`, compiled in the
+same call, refused `main.fx`'s `iterate`, and no maker was written, only
+the whole type (`should-work.md` §21). `main.fasl` is now about 505 KB
+however compiled; ratfink without its dump starts in 0.84 s from it, 0.99
+s from source. Heist compiles `main.fx` again; `ratfink/no-fasl` is gone.
 Drafted 2026-11-13 by Heist, against Fixpt fcb33f0b (heap syntax, stage
 5). Fine on 4e130166. The repro is
 `bench/fasl-run/repro.sh` (run after `bin/heist-compile ratfink`; it
