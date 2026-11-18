@@ -29,6 +29,7 @@
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))
                     (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))))
+(hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -225,12 +226,10 @@ the name at point, or else of the operator of the call around it."
                 (standard name (reply-with f (list (say-standard-type fr name))))))))))))
 
 "M-x eldoc-mode: eldoc off, or on."
-(hide (define* eldoc-mode (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let ((on (not (get eldoc-on))))
-        (let ((r (draw (with-echo f (if on "Eldoc mode enabled" "Eldoc mode disabled")))))
-          (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds)))))))))
+(hide (define-frame-command (eldoc-mode) (fr f)
+  (let ((on (not (get eldoc-on))))
+    (let ((r (draw (with-echo f (if on "Eldoc mode enabled" "Eldoc mode disabled")))))
+      (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds)))))))
 
 (define-command! "eldoc-mode" (sum on-frame (eldoc-mode)))
 (define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")

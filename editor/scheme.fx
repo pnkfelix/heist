@@ -38,6 +38,7 @@
                     (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))
                     (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))))
+(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -395,25 +396,23 @@ value written. What to say if it cannot be (\"\": nothing)."
 
 "M-x run-s7st: *s7st* shown in the selected window, made if need be; and
 s7st started."
-(hide (define* run-s7st (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (tagcase (find-buffer (extract f buffers) "*s7st*")
-        (found info (show-buffer fr f (extract info actor)))
-        (none u
-          (reply-with f (list (let ((dir (selected-directory f))) (lambda () (set s7-repl-directory dir)))
-                              (lambda ()
-                                (let* ((text (string-append s7-banner s7-prompt))
-                                       (n (string-length text))
-                                       (b (spawn-actor "*s7st*" (new-buffer "*s7st*" "" (string->rope text)))))
-                                  (begin
-                                    (set s7-repl (list b))
-                                    (set s7-output-at (string-length s7-banner))
-                                    (set s7-input-start n)
-                                    (tell! b (lambda ((st buffer)) (done-reply (with-point st n))))
-                                    (tell! fr (buffer-made fr "*s7st*" "" b))
-                                    (if (s7-server-up!) #u
-                                        (s7-repl-say! ";; s7st could not be started (../bin/s7st)\n" #f)))))))))))))
+(hide (define-frame-command (run-s7st) (fr f)
+  (tagcase (find-buffer (extract f buffers) "*s7st*")
+    (found info (show-buffer fr f (extract info actor)))
+    (none u
+      (reply-with f (list (let ((dir (selected-directory f))) (lambda () (set s7-repl-directory dir)))
+                          (lambda ()
+                            (let* ((text (string-append s7-banner s7-prompt))
+                                   (n (string-length text))
+                                   (b (spawn-actor "*s7st*" (new-buffer "*s7st*" "" (string->rope text)))))
+                              (begin
+                                (set s7-repl (list b))
+                                (set s7-output-at (string-length s7-banner))
+                                (set s7-input-start n)
+                                (tell! b (lambda ((st buffer)) (done-reply (with-point st n))))
+                                (tell! fr (buffer-made fr "*s7st*" "" b))
+                                (if (s7-server-up!) #u
+                                    (s7-repl-say! ";; s7st could not be started (../bin/s7st)\n" #f)))))))))))
 "Input `input`, ending at `end`, sent to run if it is whole."
 (hide (define* s7-submit! (subr cmd-eff (string int) unit)
   (lambda (input end)
@@ -459,13 +458,11 @@ before (after) the one shown last."
                           (cmds (list (lambda () (set s7-history-at i))))
                           (message ""))))))))))
 "C-c C-c in *s7st*: what runs, stopped."
-(hide (define* s7-interrupt (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (reply-with f (list (lambda ()
-                            (tagcase (get s7-client-now)
-                              (none u (tell! fr (echo "s7st runs nothing")))
-                              (else y (s7-send! "interrupt" nil))))))))))
+(hide (define-frame-command (s7-interrupt) (fr f)
+  (reply-with f (list (lambda ()
+                        (tagcase (get s7-client-now)
+                          (none u (tell! fr (echo "s7st runs nothing")))
+                          (else y (s7-send! "interrupt" nil))))))))
 
 "Eldoc in a Scheme buffer (eldoc.fx), where the CFA found nothing at
 point (cfa.fx): what s7st knows of the name at point, or of the operator
@@ -518,23 +515,21 @@ sent last. The answer comes to `s7-answer!`."
 
 "Completion (TAB in *s7st*, M-TAB in a Scheme buffer): the name before
 point completed from those s7st's top level sees."
-(hide (define* s7-complete (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((b (extract (selected-window f) buffer))
-             (st (actor-state b))
-             (t (extract st text))
-             (p (extract st point))
-             (a (name-start t p))
-             (prefix (rope-substring t a p)))
-        (if (string=? prefix "")
-            (draw (with-echo f "Nothing to complete"))
-            (reply-with f (list (lambda ()
-                                  (if (s7-server-up!)
-                                      (begin (set s7-completion (list (product (frame fr) (buffer b) (start a) (end p) (prefix prefix))))
-                                        (s7-send! "complete" (list prefix))
-                                        (if (get s7-ready) #u (tell! fr (echo "Starting s7st..."))))
-                                      (tell! fr (echo "s7st could not be started (../bin/s7st)"))))))))))))
+(hide (define-frame-command (s7-complete) (fr f)
+  (let* ((b (extract (selected-window f) buffer))
+         (st (actor-state b))
+         (t (extract st text))
+         (p (extract st point))
+         (a (name-start t p))
+         (prefix (rope-substring t a p)))
+    (if (string=? prefix "")
+        (draw (with-echo f "Nothing to complete"))
+        (reply-with f (list (lambda ()
+                              (if (s7-server-up!)
+                                  (begin (set s7-completion (list (product (frame fr) (buffer b) (start a) (end p) (prefix prefix))))
+                                    (s7-send! "complete" (list prefix))
+                                    (if (get s7-ready) #u (tell! fr (echo "Starting s7st..."))))
+                                  (tell! fr (echo "s7st could not be started (../bin/s7st)"))))))))))
 
 ;;; ------------------------------------------------------------ Scheme buffers
 
@@ -549,17 +544,13 @@ point completed from those s7st's top level sees."
 "A frame action running text the selected buffer gives (`pick`: its text
 and point and mark to the text and the file it is said to be of, or the
 reason there is none)."
-(hide (define* s7-run-from-buffer
-  (subr pure ((subr (maxeff spin (read @globals)) (rope int int string) (sumof (text (productof (text string) (file string))) (none string))))
-        frame-action)
-  (lambda (pick)
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((st (actor-state (extract (selected-window f) buffer))))
-        (tagcase (pick (extract st text) (extract st point) (extract st mark) (extract st file))
-          (none why (draw (with-echo f why)))
-          (text x (reply-with f (list (lambda ()
-                                        (let ((said (s7-run! (extract x text) (extract x file) (directory-of (extract st file)) #f (sum echo fr))))
-                                          (if (string=? said "") #u (tell! fr (echo said))))))))))))))
+(hide (define-frame-command (s7-run-from-buffer (pick (subr (maxeff spin (read @globals)) (rope int int string) (sumof (text (productof (text string) (file string))) (none string))))) (fr f)
+  (let* ((st (actor-state (extract (selected-window f) buffer))))
+    (tagcase (pick (extract st text) (extract st point) (extract st mark) (extract st file))
+      (none why (draw (with-echo f why)))
+      (text x (reply-with f (list (lambda ()
+                                    (let ((said (s7-run! (extract x text) (extract x file) (directory-of (extract st file)) #f (sum echo fr))))
+                                      (if (string=? said "") #u (tell! fr (echo said))))))))))))
 
 "The start of the top-level form around point `p`: the last line at or
 before its line that begins with `(`; -1 if none."
@@ -597,7 +588,7 @@ before its line that begins with `(`; -1 if none."
 "C-c C-c in a Scheme buffer (Yank's scheme-run): s7st started afresh,
 nothing of what it had run kept, and the buffer's forms run in it."
 (define-command! "s7st-run"
-  (sum on-frame (lambda ((fr (actor frame)) (f frame))
+  (sum on-frame (frame-lambda (fr f)
                   (and-then fr (reply-with f (list (lambda ()
                                                      (begin (s7-stop!)
                                                        (set s7-client-now (sum none #u))

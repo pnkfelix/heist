@@ -36,7 +36,9 @@
         "moduleof" "->" "->*" "vsubr" "icell" "addr" "inbox" "bytevectorof" "flatarrayof" "mu"
         "select" "nlist" "dlambda")))
 (hide (define definers strings
-  (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative")))
+  (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative"
+        ;; frame.fx's and kit's macros.
+        "define-frame-command" "define-updater")))
 
 
 

@@ -25,6 +25,7 @@
                     (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))
                     (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))))
+(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -111,92 +112,81 @@ what it does."
 
 "M-x apropos, C-h a: the commands whose names have each word typed in
 them, sorted, each with its keys and what it does, in *Apropos*."
-(hide (define* apropos (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (read-string f "Search for a command (word or list of words): " ""
-                   (lambda ((fr (actor frame)) (f frame) (typed string))
-                     (let* ((ws (words typed))
-                            (found (loop go spin ((ns strings (list-sort string<? (command-names)))) strings
-                                     (cond ((null? ns) nil)
-                                           ((every (lambda ((w string)) (>= (string-search (car ns) w 0) 0)) ws) (cons (car ns) (go (cdr ns))))
-                                           (else (go (cdr ns)))))))
-                       (cond ((null? ws) (draw (with-echo f "No words to search for")))
-                             ((null? found) (draw (with-echo f (string-append "No command matches " typed))))
-                             (else (show-help fr f "*Apropos*" (apropos-text found)))))))))))
+(hide (define-frame-command (apropos) (fr f)
+  (read-string f "Search for a command (word or list of words): " ""
+               (lambda ((fr (actor frame)) (f frame) (typed string))
+                 (let* ((ws (words typed))
+                        (found (loop go spin ((ns strings (list-sort string<? (command-names)))) strings
+                                 (cond ((null? ns) nil)
+                                       ((every (lambda ((w string)) (>= (string-search (car ns) w 0) 0)) ws) (cons (car ns) (go (cdr ns))))
+                                       (else (go (cdr ns)))))))
+                   (cond ((null? ws) (draw (with-echo f "No words to search for")))
+                         ((null? found) (draw (with-echo f (string-append "No command matches " typed))))
+                         (else (show-help fr f "*Apropos*" (apropos-text found)))))))))
 
 "C-h f: a command read, and described in *Help*."
-(hide (define* describe-function (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (read-completing f "Describe command: " "" (sum names (command-names))
-                       (lambda ((fr (actor frame)) (f frame) (name string))
-                         (tagcase (command-named name)
-                           (found a (show-help fr f "*Help*" (string-append name " is a command.\n" (description name))))
-                           (none u (draw (with-echo f (string-append "No command named " name)))))))))))
+(hide (define-frame-command (describe-function) (fr f)
+  (read-completing f "Describe command: " "" (sum names (command-names))
+                   (lambda ((fr (actor frame)) (f frame) (name string))
+                     (tagcase (command-named name)
+                       (found a (show-help fr f "*Help*" (string-append name " is a command.\n" (description name))))
+                       (none u (draw (with-echo f (string-append "No command named " name)))))))))
 
 "C-h k: the keys typed next read (`dispatch-key` reads them), then
 described by this."
-(hide (define* describe-key (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame)) (draw (with-echo (with-prefix f (list 'C-h #\k)) "Describe key: "))))))
+(hide (define-frame-command (describe-key) (fr f)
+  (draw (with-echo (with-prefix f (list 'C-h #\k)) "Describe key: "))))
 
 (set key-describer
      (lambda ((ks string) (name string))
-       (lambda ((fr (actor frame)) (f frame))
+       (frame-lambda (fr f)
          (if (string=? name "")
              (draw (with-echo f (string-append ks " is undefined")))
              (show-help fr f "*Help*" (string-append ks " runs the command " name ".\n" (description name)))))))
 
 "C-h w: a command read, and the keys it is on said."
-(hide (define* where-is (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (read-completing f "Where is command: " "" (sum names (command-names))
-                       (lambda ((fr (actor frame)) (f frame) (name string))
-                         (let ((ks (keys-of name)))
-                           (draw (with-echo f (if (null? ks)
-                                                  (string-append name " is not on any key")
-                                                  (string-append name " is on " (string-join ks ", "))))))))))))
+(hide (define-frame-command (where-is) (fr f)
+  (read-completing f "Where is command: " "" (sum names (command-names))
+                   (lambda ((fr (actor frame)) (f frame) (name string))
+                     (let ((ks (keys-of name)))
+                       (draw (with-echo f (if (null? ks)
+                                              (string-append name " is not on any key")
+                                              (string-append name " is on " (string-join ks ", "))))))))))
 
 "C-h b: the keys bound in the selected buffer, and then everywhere, with
 their commands, in *Help*."
-(hide (define* describe-bindings (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((bname (extract (actor-state (extract (selected-window f) buffer)) name))
-             (line (lambda ((ks string) (name string)) (string-append (padded ks 16) name "\n")))
-             (here (loop go spin ((m (listof (productof (buffer string) (keys string) (command string)) acyclic) (get buffer-keys))) string
-                     (cond ((null? m) "")
-                           ((or (string=? (extract (car m) buffer) bname)
-                                (string=? (extract (car m) buffer) (buffer-kind bname)))
-                            (string-append (line (extract (car m) keys) (extract (car m) command)) (go (cdr m))))
-                           (else (go (cdr m))))))
-             (global (letrec ((go (subr spin ((listof (productof (keys string) (command string)) acyclic)) string)
-                                (lambda (m) (if (null? m) ""
-                                                (string-append (line (extract (car m) keys) (extract (car m) command))
-                                                               (go (cdr m)))))))
-                       (string-append (go keymap) (go (reverse (get more-keys)))))))
-        (show-help fr f "*Help*"
-                   (string-append (if (string=? here "") ""
-                                      (string-append "In " bname ":\n" (line "key" "binding") here "\n"))
-                                  "Everywhere:\n" (line "key" "binding") global)))))))
+(hide (define-frame-command (describe-bindings) (fr f)
+  (let* ((bname (extract (actor-state (extract (selected-window f) buffer)) name))
+         (line (lambda ((ks string) (name string)) (string-append (padded ks 16) name "\n")))
+         (here (loop go spin ((m (listof (productof (buffer string) (keys string) (command string)) acyclic) (get buffer-keys))) string
+                 (cond ((null? m) "")
+                       ((or (string=? (extract (car m) buffer) bname)
+                            (string=? (extract (car m) buffer) (buffer-kind bname)))
+                        (string-append (line (extract (car m) keys) (extract (car m) command)) (go (cdr m))))
+                       (else (go (cdr m))))))
+         (global (letrec ((go (subr spin ((listof (productof (keys string) (command string)) acyclic)) string)
+                            (lambda (m) (if (null? m) ""
+                                            (string-append (line (extract (car m) keys) (extract (car m) command))
+                                                           (go (cdr m)))))))
+                   (string-append (go keymap) (go (reverse (get more-keys)))))))
+    (show-help fr f "*Help*"
+               (string-append (if (string=? here "") ""
+                                  (string-append "In " bname ":\n" (line "key" "binding") here "\n"))
+                              "Everywhere:\n" (line "key" "binding") global)))))
 
 "M-x help, C-h ?, C-h C-h: the help commands, in *Help*."
-(hide (define* help-for-help (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (show-help fr f "*Help*"
-                 (string-append
-                  "Help: C-h then one of these keys.\n\n"
-                  "a  apropos: the commands whose names have the words typed\n"
-                  "b  describe-bindings: the keys bound here, and their commands\n"
-                  "f  describe-function: a command, its keys, and what it does\n"
-                  "k  describe-key: the command a key sequence runs\n"
-                  "w  where-is: the keys a command is on\n"
-                  "?  help-for-help: this\n\n"
-                  "M-x runs a command by its name; TAB completes it.\n"
-                  "C-g quits a prefix, or the minibuffer.\n"))))))
+(hide (define-frame-command (help-for-help) (fr f)
+  (show-help fr f "*Help*"
+             (string-append
+              "Help: C-h then one of these keys.\n\n"
+              "a  apropos: the commands whose names have the words typed\n"
+              "b  describe-bindings: the keys bound here, and their commands\n"
+              "f  describe-function: a command, its keys, and what it does\n"
+              "k  describe-key: the command a key sequence runs\n"
+              "w  where-is: the keys a command is on\n"
+              "?  help-for-help: this\n\n"
+              "M-x runs a command by its name; TAB completes it.\n"
+              "C-g quits a prefix, or the minibuffer.\n"))))
 
 (define-command! "apropos" (sum on-frame (apropos)))
 (define-command! "apropos-command" (sum on-frame (apropos)))

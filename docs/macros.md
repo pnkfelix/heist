@@ -83,6 +83,36 @@ option setters; 1,991). On Fixpt e5a55c09, with `define-updater`:
 `editor/frame.fx` (`frame-but`, `isearch-but`, `minibuffer-but`,
 `window-but`; 346); no other file saves 200.
 
+## The editor's frame commands
+
+`editor/frame.fx` defines `define-frame-command` and `frame-lambda`:
+
+```scheme
+(define-frame-command (listing-visit (other bool)) (fr f)
+  body)
+;; is
+(define* listing-visit (subr pure (bool) frame-action)
+  (lambda (other)
+    (lambda ((fr (actor frame)) (f frame))
+      body)))
+```
+
+and `(frame-lambda (fr f) body)` is `(lambda ((fr (actor frame)) (f
+frame)) body)`. They are `frame.fx`'s, not kit's, because their templates
+name its types. The files after it import them from their module
+parameter, which Fixpt allows since e5a55c09, in a `hide`:
+
+```scheme
+(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
+```
+
+The pair `(fr f)` is one rib, so the contracts name it with a
+`letrec-shape` node (`should-work.md` §1). `tools/macros/frame_commands.py
+[--write] FILE…` rewrote 58 commands and 20 other lambdas in 9 files,
+saving 5,865 characters. The editor's resolver and highlighter know both
+forms, so go-to-definition and the definitions index still find the
+commands.
+
 ## What is not rewritten, and why
 
 - **A use with an FX-26 keyword alone as one of its parts**, other than

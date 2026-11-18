@@ -38,6 +38,7 @@
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))
                     (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))))
+(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings written-string))
 
@@ -105,7 +106,7 @@ turn of the frame's after the one that ran the command, so that a fault
 in it loses only that turn (not M-x's minibuffer closing)."
 (hide (define user-command (subr pure ((subr user-eff () ed-action)) frame-action)
   (lambda (body)
-    (lambda ((fr (actor frame)) (f frame))
+    (frame-lambda (fr f)
       (reply-with f (list (tell fr (lambda ((f frame)) (perform fr f (body))))))))))
 
 ;;; ------------------------------------------------------------ checking
@@ -154,15 +155,15 @@ is of another type (which), or for another reason (why)."
   (lambda (code)
     (session-check eval-session user-eff ed-action code
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (perform fr f (p)))))
+           (expression p (sum run (frame-lambda (fr f) (perform fr f (p)))))
            (definition d
-             (let ((commit (lambda ((fr (actor frame)) (f frame)) (reply-with f (list (lambda () (commit! fr d)))))))
+             (let ((commit (frame-lambda (fr f) (reply-with f (list (lambda () (commit! fr d)))))))
                (tagcase (initializer code)
                  (none u (sum run commit))
                  (runs init
                    (session-check eval-session user-eff unit (run-for-effect init)
                      (c (tagcase c
-                          (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (begin (p) (commit fr f)))))
+                          (expression p (sum run (frame-lambda (fr f) (begin (p) (commit fr f)))))
                           (definition d2 (sum run commit))))
                      (why (refusal why)))))))))
       (why (refusal why))))))
@@ -172,7 +173,7 @@ is of another type (which), or for another reason (why)."
   (lambda (code)
     (session-check eval-session user-eff unit code
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (begin (p) (draw f)))))
+           (expression p (sum run (frame-lambda (fr f) (begin (p) (draw f)))))
            (definition d (sum refused "a definition"))))
       (why (refusal why))))))
 
@@ -181,7 +182,7 @@ is of another type (which), or for another reason (why)."
   (lambda (code)
     (session-check eval-session user-eff string code
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (draw (with-echo f (written-string (p)))))))
+           (expression p (sum run (frame-lambda (fr f) (draw (with-echo f (written-string (p)))))))
            (definition d (sum refused "a definition"))))
       (why (refusal why))))))
 
@@ -190,7 +191,7 @@ is of another type (which), or for another reason (why)."
   (lambda (code)
     (session-check eval-session user-eff int code
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (draw (with-echo f (int->string (p)))))))
+           (expression p (sum run (frame-lambda (fr f) (draw (with-echo f (int->string (p)))))))
            (definition d (sum refused "a definition"))))
       (why (refusal why))))))
 
@@ -199,7 +200,7 @@ is of another type (which), or for another reason (why)."
   (lambda (code)
     (session-check eval-session user-eff bool code
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (draw (with-echo f (if (p) "#t" "#f"))))))
+           (expression p (sum run (frame-lambda (fr f) (draw (with-echo f (if (p) "#t" "#f"))))))
            (definition d (sum refused "a definition"))))
       (why (refusal why))))))
 
@@ -208,7 +209,7 @@ is of another type (which), or for another reason (why)."
   (lambda (code)
     (session-check eval-session user-eff char code
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame))
+           (expression p (sum run (frame-lambda (fr f)
                                     (draw (with-echo f (string-append "#\\" (char->string (p))))))))
            (definition d (sum refused "a definition"))))
       (why (refusal why))))))
@@ -218,7 +219,7 @@ is of another type (which), or for another reason (why)."
   (lambda (code type)
     (session-check eval-session user-eff unit (run-for-effect code)
       (c (tagcase c
-           (expression p (sum run (lambda ((fr (actor frame)) (f frame))
+           (expression p (sum run (frame-lambda (fr f)
                                     (begin (p) (draw (with-echo f (string-append "#<a " type ">")))))))
            (definition d (sum refused "a definition"))))
       ;; Refused at `unit` too: the form's own fault, as the checker says it.
@@ -276,13 +277,11 @@ is of another type (which), or for another reason (why)."
 
 "M-:: a form read in the minibuffer, run, and what it gives in the echo
 area."
-(hide (define* eval-expression (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (read-string f "Eval: " ""
-                   (lambda ((fr (actor frame)) (f frame) (text string))
-                     (let ((r (draw f)))
-                       (reply-with (extract r state) (append (extract r cmds) (list (lambda () (eval-text! fr text))))))))))))
+(hide (define-frame-command (eval-expression) (fr f)
+  (read-string f "Eval: " ""
+               (lambda ((fr (actor frame)) (f frame) (text string))
+                 (let ((r (draw f)))
+                   (reply-with (extract r state) (append (extract r cmds) (list (lambda () (eval-text! fr text))))))))))
 
 (define-command! "eval-expression" (sum on-frame (eval-expression)))
 (define-key! "M-:" "eval-expression")

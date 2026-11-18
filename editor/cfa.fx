@@ -34,6 +34,7 @@
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))
                     (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))
                     (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc))))
+(hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -323,21 +324,19 @@ this revision and it says more than the name; else what s7st says
 "A frame command on the selected buffer, an FX-26 or Scheme file's: the
 server started, every buffer's latest revision sent, then `then` of the
 frame, the buffer, its file, revision and point, and the buffers' texts."
-(hide (define* with-cfa (subr pure ((subr cmd-eff ((actor frame) (actor buffer) string int int cfa-texts) unit)) frame-action)
-  (lambda (then)
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((b (extract (selected-window f) buffer))
-             (st (actor-state b))
-             (file (extract st file))
-             (bs (extract f buffers))
-             (texts (buffer-texts bs)))
-        (if (not (cfa-file? file))
-            (draw (with-echo f "Not an FX-26 or Scheme file"))
-            (reply-with f (list (lambda ()
-                                  (if (cfa-server-up!)
-                                      (begin (cfa-send-buffers! bs)
-                                        (then fr b file (extract st revision) (extract st point) texts))
-                                      (tell! fr (echo "The CFA could not be started (../bin/cfa)"))))))))))))
+(hide (define-frame-command (with-cfa (then (subr cmd-eff ((actor frame) (actor buffer) string int int cfa-texts) unit))) (fr f)
+  (let* ((b (extract (selected-window f) buffer))
+         (st (actor-state b))
+         (file (extract st file))
+         (bs (extract f buffers))
+         (texts (buffer-texts bs)))
+    (if (not (cfa-file? file))
+        (draw (with-echo f "Not an FX-26 or Scheme file"))
+        (reply-with f (list (lambda ()
+                              (if (cfa-server-up!)
+                                  (begin (cfa-send-buffers! bs)
+                                    (then fr b file (extract st revision) (extract st point) texts))
+                                  (tell! fr (echo "The CFA could not be started (../bin/cfa)"))))))))))
 
 "C-c f: the CFA's note at point."
 (hide (define* cfa-at-point (subr pure () frame-action)

@@ -407,7 +407,7 @@ are indented by four, and the body after them by two -- `(let` with its
 bindings on the next line. A form in `body-forms` not here has none; so
 has any other whose name begins `def`."
 (hide (define indent-specs (listof (productof (name string) (count int)) acyclic)
-  (list (product (name "lambda") (count 1)) (product (name "named-lambda") (count 2))
+  (list (product (name "lambda") (count 1)) (product (name "frame-lambda") (count 1)) (product (name "named-lambda") (count 2))
         (product (name "let") (count 1)) (product (name "let*") (count 1)) (product (name "letrec") (count 1))
         (product (name "letrec*") (count 1)) (product (name "let-values") (count 1)) (product (name "let*-values") (count 1))
         (product (name "let-syntax") (count 1)) (product (name "letrec-syntax") (count 1))

@@ -19,14 +19,15 @@ for t in "$@"; do
     last=$(basename "${needs##* }" .fx)
     prelude="$here/../prelude-$$.fx"
     { sed -n "1,/^(define m-$last /p" "$here/../editor.fx"
-      sed -n "s/^(define \(m-[^ ]*\) .*/(include \1)/p; /^(define m-$last /q" "$here/../editor.fx"
+      sed -n "1,/^(define m-$last /s/^(define \(m-[^ ]*\) .*/(include \1)/p" "$here/../editor.fx"
     } > "$prelude"
     out=$(cd "$here/.." && "$fixpt" run "$(basename "$prelude")" "tests/$(basename "$t")" -- $(for a in $args; do echo "tests/$a"; done) 2>&1)
+    code=$?
     rm -f "$prelude"
   else
     out=$(cd "$here" && "$fixpt" run "$(basename "$t")" 2>&1)
+    code=$?
   fi
-  code=$?
   # The notes of globals redefined across the files, dropped.
   out=$(printf '%s\n' "$out" | grep -v '^; ' || true)
   if [ $code -ne 0 ] || echo "$out" | grep -q '^FAIL'; then

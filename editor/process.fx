@@ -27,6 +27,7 @@
                     (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
                     (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))))
+(hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -317,51 +318,43 @@ header saying where it ran (which the places it names are relative to);
 
 "M-x compile: a command read, run by the shell in the buffer's
 directory, its output in *compilation*."
-(define* compile (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let ((dir (selected-directory f)))
-        (read-string f "Compile command: " (get last-compile-command)
-                     (lambda ((fr (actor frame)) (f frame) (cmd string))
-                       (let ((r (run-compilation fr f "*compilation*" "compilation" cmd dir)))
-                         (reply-with (extract r state)
-                                     (cons (lambda () (set last-compile-command cmd)) (extract r cmds))))))))))
+(define-frame-command (compile) (fr f)
+  (let ((dir (selected-directory f)))
+    (read-string f "Compile command: " (get last-compile-command)
+                 (lambda ((fr (actor frame)) (f frame) (cmd string))
+                   (let ((r (run-compilation fr f "*compilation*" "compilation" cmd dir)))
+                     (reply-with (extract r state)
+                                 (cons (lambda () (set last-compile-command cmd)) (extract r cmds))))))))
 
 "g in *compilation* or *grep*, M-x recompile: its command run again, where
 it ran before (its header says what and where)."
-(define* recompile (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((here (extract (actor-state (extract (selected-window f) buffer)) name))
-             (name (if (or (string=? here "*compilation*") (string=? here "*grep*")) here (get next-error-buffer))))
-        (tagcase (find-buffer (extract f buffers) name)
-          (none u (draw (with-echo f "No compilation to run again")))
-          (found info
-            (let* ((t (extract (actor-state (extract info actor)) text))
-                   (cmd (rope-substring t (rope-line-start t 3) (rope-line-end t 3))))
-              (run-compilation fr f name (if (string=? name "*grep*") "grep" "compilation") cmd (output-directory t)))))))))
+(define-frame-command (recompile) (fr f)
+  (let* ((here (extract (actor-state (extract (selected-window f) buffer)) name))
+         (name (if (or (string=? here "*compilation*") (string=? here "*grep*")) here (get next-error-buffer))))
+    (tagcase (find-buffer (extract f buffers) name)
+      (none u (draw (with-echo f "No compilation to run again")))
+      (found info
+        (let* ((t (extract (actor-state (extract info actor)) text))
+               (cmd (rope-substring t (rope-line-start t 3) (rope-line-end t 3))))
+          (run-compilation fr f name (if (string=? name "*grep*") "grep" "compilation") cmd (output-directory t)))))))
 
 "M-x grep: a grep command read and run, as M-x compile runs one, its
 output in *grep*."
-(define* grep (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let ((dir (selected-directory f)))
-        (read-string f "Run grep (like this): " (get last-grep-command)
-                     (lambda ((fr (actor frame)) (f frame) (cmd string))
-                       (let ((r (run-compilation fr f "*grep*" "grep" cmd dir)))
-                         (reply-with (extract r state)
-                                     (cons (lambda () (set last-grep-command cmd)) (extract r cmds))))))))))
+(define-frame-command (grep) (fr f)
+  (let ((dir (selected-directory f)))
+    (read-string f "Run grep (like this): " (get last-grep-command)
+                 (lambda ((fr (actor frame)) (f frame) (cmd string))
+                   (let ((r (run-compilation fr f "*grep*" "grep" cmd dir)))
+                     (reply-with (extract r state)
+                                 (cons (lambda () (set last-grep-command cmd)) (extract r cmds))))))))
 
 "M-!: a command read, run by the shell, its output in *Shell Command
 Output*."
-(define* shell-command (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let ((dir (selected-directory f)))
-        (read-string f "Shell command: " ""
-                     (lambda ((fr (actor frame)) (f frame) (cmd string))
-                       (run-in-buffer fr f "*Shell Command Output*" "command" (list "/bin/sh" "-c" cmd) dir "" #f)))))))
+(define-frame-command (shell-command) (fr f)
+  (let ((dir (selected-directory f)))
+    (read-string f "Shell command: " ""
+                 (lambda ((fr (actor frame)) (f frame) (cmd string))
+                   (run-in-buffer fr f "*Shell Command Output*" "command" (list "/bin/sh" "-c" cmd) dir "" #f)))))
 
 "Buffer `name` shown in the selected window, its process (`argv`, of kind
 `kind`) started in `dir` if it runs none: as a shell, reading what RET
@@ -376,23 +369,19 @@ sends."
       (none u (run-in-buffer fr f name kind argv dir "" #t))))))
 
 "M-x shell: a shell in *shell*, reading what RET sends."
-(define* shell (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (run-interactive fr f "*shell*" "shell" (list "/bin/sh" "-i") (selected-directory f)))))
+(define-frame-command (shell) (fr f)
+  (run-interactive fr f "*shell*" "shell" (list "/bin/sh" "-i") (selected-directory f)))
 
 "M-x run-fxpt: Fixpt's FX-26 REPL in *fxpt*, reading what RET sends, run
 in the buffer's directory. Fixpt is ../fixpt/target/release/fixpt from
 editor/, where the editor runs, so a shell started there finds it before
 it goes to the buffer's directory."
-(define* run-fxpt (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let ((dir (selected-directory f)))
-        (run-interactive fr f "*fxpt*" "fxpt"
-                         (list "/bin/sh" "-c" "f=\"$PWD/../fixpt/target/release/fixpt\"; cd \"$1\" && exec \"$f\"" "sh"
-                               (if (string=? dir "") "." dir))
-                         "")))))
+(define-frame-command (run-fxpt) (fr f)
+  (let ((dir (selected-directory f)))
+    (run-interactive fr f "*fxpt*" "fxpt"
+                     (list "/bin/sh" "-c" "f=\"$PWD/../fixpt/target/release/fixpt\"; cd \"$1\" && exec \"$f\"" "sh"
+                           (if (string=? dir "") "." dir))
+                     "")))
 
 "Text `s` sent to *fxpt*'s REPL, and shown there as if typed."
 (hide (define* fxpt-send! (subr cmd-eff (string) unit)
@@ -408,26 +397,24 @@ it goes to the buffer's directory."
 
 "C-x C-e in an FX-26 buffer: the sexp before point sent to *fxpt*'s REPL,
 which is started, and shown in another window, if it runs nothing."
-(define* fxpt-eval-last-sexp (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((st (actor-state (extract (selected-window f) buffer)))
-             (t (extract st text))
-             (p (extract st point))
-             (a (backward-sexp t p)))
-        (if (< a 0)
-            (draw (with-echo f "No sexp before point"))
-            (let* ((s (rope-substring t a p))
-                   (running (loop go (maxeff (read @ed) spin) ((ps (listof running-process acyclic) (get live-processes))) bool
-                              (and (pair? ps) (or (string=? (extract (car ps) kind) "fxpt") (go (cdr ps))))))
-                   (dir (selected-directory f))
-                   (r (if running
-                          (draw f)
-                          (run-in-buffer fr f "*fxpt*" "fxpt"
-                                         (list "/bin/sh" "-c" "f=\"$PWD/../fixpt/target/release/fixpt\"; cd \"$1\" && exec \"$f\"" "sh"
-                                               (if (string=? dir "") "." dir))
-                                         "" "" #f))))
-              (reply-with (extract r state) (append (extract r cmds) (list (lambda () (fxpt-send! s)))))))))))
+(define-frame-command (fxpt-eval-last-sexp) (fr f)
+  (let* ((st (actor-state (extract (selected-window f) buffer)))
+         (t (extract st text))
+         (p (extract st point))
+         (a (backward-sexp t p)))
+    (if (< a 0)
+        (draw (with-echo f "No sexp before point"))
+        (let* ((s (rope-substring t a p))
+               (running (loop go (maxeff (read @ed) spin) ((ps (listof running-process acyclic) (get live-processes))) bool
+                          (and (pair? ps) (or (string=? (extract (car ps) kind) "fxpt") (go (cdr ps))))))
+               (dir (selected-directory f))
+               (r (if running
+                      (draw f)
+                      (run-in-buffer fr f "*fxpt*" "fxpt"
+                                     (list "/bin/sh" "-c" "f=\"$PWD/../fixpt/target/release/fixpt\"; cd \"$1\" && exec \"$f\"" "sh"
+                                           (if (string=? dir "") "." dir))
+                                     "" "" #f))))
+          (reply-with (extract r state) (append (extract r cmds) (list (lambda () (fxpt-send! s)))))))))
 
 "RET in a process's buffer: the text after its output sent to it, with a
 newline."
@@ -453,13 +440,11 @@ newline."
                        (message ""))))))))))
 
 "A signal sent to the process of the selected window's buffer."
-(hide (define* signal-process (subr pure (int string) frame-action)
-  (lambda (sig what)
-    (lambda ((fr (actor frame)) (f frame))
-      (tagcase (process-of (extract (selected-window f) buffer))
-        (found p (let ((r (draw (with-echo f what))))
-                   (reply-with (extract r state) (cons (lambda () (process-signal (extract p id) sig)) (extract r cmds)))))
-        (none u (draw (with-echo f "No process"))))))))
+(hide (define-frame-command (signal-process (sig int) (what string)) (fr f)
+  (tagcase (process-of (extract (selected-window f) buffer))
+    (found p (let ((r (draw (with-echo f what))))
+               (reply-with (extract r state) (cons (lambda () (process-signal (extract p id) sig)) (extract r cmds)))))
+    (none u (draw (with-echo f "No process"))))))
 
 ;;; ------------------------------------------------------------ places in output
 
@@ -584,34 +569,30 @@ line shown as the current one there. Whether there was one."
 
 "C-x `: the next place *compilation* names after the last visited (`dir`
 1); M-g p: the one before (-1)."
-(define* next-error (subr pure (int) frame-action)
-  (lambda (dir)
-    (lambda ((fr (actor frame)) (f frame))
-      (tagcase (find-buffer (extract f buffers) (get next-error-buffer))
-        (none u (draw (with-echo f "No compilation buffer")))
-        (found info
-          (let* ((b (extract info actor))
-                 (t (extract (actor-state b) text))
-                 (last (rope-line-count t))
-                 (from (rope-line-of t (min (get compile-error-at) (rope-length t))))
-                 ;; Going back, from the line before the one visited last.
-                 (start (if (> dir 0) from (- from 2))))
-            (loop go turn-eff ((i int start)) (reply frame)
-              (if (or (< i 0) (>= i last))
-                  (draw (with-echo f (if (> dir 0) "No more errors" "No earlier errors")))
-                  (tagcase (visit-line-of fr b i)
-                    (found cs (reply-with f cs))
-                    (none u (go (+ i dir))))))))))))
+(define-frame-command (next-error (dir int)) (fr f)
+  (tagcase (find-buffer (extract f buffers) (get next-error-buffer))
+    (none u (draw (with-echo f "No compilation buffer")))
+    (found info
+      (let* ((b (extract info actor))
+             (t (extract (actor-state b) text))
+             (last (rope-line-count t))
+             (from (rope-line-of t (min (get compile-error-at) (rope-length t))))
+             ;; Going back, from the line before the one visited last.
+             (start (if (> dir 0) from (- from 2))))
+        (loop go turn-eff ((i int start)) (reply frame)
+          (if (or (< i 0) (>= i last))
+              (draw (with-echo f (if (> dir 0) "No more errors" "No earlier errors")))
+              (tagcase (visit-line-of fr b i)
+                (found cs (reply-with f cs))
+                (none u (go (+ i dir))))))))))
 
 "RET in *compilation*: the place on point's line visited."
-(define* compile-goto-error (subr pure () frame-action)
-  (lambda ()
-    (lambda ((fr (actor frame)) (f frame))
-      (let* ((b (extract (selected-window f) buffer))
-             (st (actor-state b)))
-        (tagcase (visit-line-of fr b (rope-line-of (extract st text) (extract st point)))
-          (found cs (reply-with f cs))
-          (none u (draw (with-echo f "No place on this line"))))))))
+(define-frame-command (compile-goto-error) (fr f)
+  (let* ((b (extract (selected-window f) buffer))
+         (st (actor-state b)))
+    (tagcase (visit-line-of fr b (rope-line-of (extract st text) (extract st point)))
+      (found cs (reply-with f cs))
+      (none u (draw (with-echo f "No place on this line"))))))
 
 (define-command! "compile" (sum on-frame (compile)))
 (define-command! "shell-command" (sum on-frame (shell-command)))

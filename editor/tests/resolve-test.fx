@@ -1,7 +1,7 @@
 ;;; resolve.fx: uses resolved to binders, scope by scope.
 ;;; needs: base.fx buffer.fx resolve.fx syntax.fx
 (define sample string
-  "(define x 1)\n(define* f (subr pure (int) int)\n  (lambda (x) (let ((y x)) (+ y x))))\n(define* g (subr pure () int) (lambda () (letrec ((h (subr pure () int) (lambda () (h)))) x)))\n(tagcase v (some (a b) a) (else z 'x))\n(foo x)")
+  "(define x 1)\n(define* f (subr pure (int) int)\n  (lambda (x) (let ((y x)) (+ y x))))\n(define* g (subr pure () int) (lambda () (letrec ((h (subr pure () int) (lambda () (h)))) x)))\n(tagcase v (some (a b) a) (else z 'x))\n(foo x)\n(define-frame-command (k (n int)) (fr f) (k fr f n x))\n(frame-lambda (fr f) (k f))")
 (define* syntax-of (subr (maxeff reader-eff spin) (string) (listof syn acyclic))
   (lambda (s) (eager-state-syntax (eager-feed (eager-feed-string (eager-start-fx26) s) #\newline))))
 "Each reference as `name@start->binder` (binder -1 if none)."
@@ -20,7 +20,11 @@
    "subr@96->-1 pure@101->-1 int@109->-1 subr@138->-1 pure@143->-1 int@151->-1 h@168->135 x@174->8 "
    ;; tagcase: the arm's a; neither the tag, else's name, nor 'x is a use.
    "v@188->-1 a@202->197 "
-   "foo@219->-1 x@223->8 "))
+   "foo@219->-1 x@223->8 "
+   ;; frame.fx's macros: the command's name, its parameter, and fr and f
+   ;; (not the global f); x the global.
+   "int@254->-1 k@268->249 fr@270->261 f@273->264 n@275->252 x@277->8 "
+   "k@303->249 f@305->299 "))
 (define* resolve-test (subr (maxeff reader-eff spin (io stdout) (read @globals)) () unit)
   (lambda ()
     (let ((got (show-refs sample (resolve-text (syntax-of sample)))))
