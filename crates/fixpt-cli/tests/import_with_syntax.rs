@@ -151,7 +151,7 @@ fn an_instances_macros_name_it() {
 #[test]
 fn what_cannot_be_imported_is_refused() {
     let cases = [
-        ("main-secret.fx", "`hidden` is neither a value the file's module shows nor a standard binding"),
+        ("main-secret.fx", "`nowhere` is neither a value the file defines nor a standard binding"),
         ("main-own-before.fx", "`one` is a macro of this file used before the file defines it"),
         ("main-own-with.fx", "where a `with` or `include` around its use may give it: not yet"),
         ("main-own-typed.fx", "a typed hole in a macro a file uses itself, not yet"),
@@ -173,4 +173,147 @@ fn what_cannot_be_imported_is_refused() {
         let (out, err) = eval("rs-scheme-vm", name);
         assert!(err.contains(why) || out.contains(why), "{name}: {out}{err}");
     }
+}
+
+/// A program's `import-with-syntax` reads its file from the program's
+/// directory, not the working directory (Heist's report, 2026-11-18: `fixpt
+/// run prog/main.fx` read `lib.fx` from where it was run, its forms read,
+/// and their macros expanded, before the directory was set): run, and its
+/// file compiled, from the directory above it.
+#[test]
+fn a_programs_import_reads_from_its_directory() {
+    let dir = std::env::temp_dir().join(format!("fixpt-iws-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("prog")).expect("made");
+    std::fs::write(dir.join("prog/lib.fx"), "(define-syntax twice (macro (_ expr) expr) (syntax-rules ((_ e) (let ((x e)) (+ x x)))))\n").expect("written");
+    std::fs::write(
+        dir.join("prog/main.fx"),
+        "(define lib (load-module \"lib.fx\"))\n(import-with-syntax lib)\n(define main (subr pure () int) (lambda () (twice 21)))\n",
+    )
+    .expect("written");
+    for m in MACHINES {
+        let out = Command::new(FIXPT).args(["--machine", m, "run", "prog/main.fx"]).current_dir(&dir).output().expect("runs");
+        assert_eq!(out.status.code(), Some(42), "{m}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let out = Command::new(FIXPT).args(["compile-file", "prog/main.fx"]).current_dir(&dir).output().expect("runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file's macro whose expansion uses another of its file's, a procedural
+/// one, which the importer has only by the name it gives it (Heist's report,
+/// 2026-11-18): a `syntax-rules` template's use of it in a module file (the
+/// expander written in FX-26 took it for a `syntax-rules` macro of no
+/// clauses), and a transformer's renamed name of it, at a program's top
+/// level and in a module file (it was taken for a standard name). Each
+/// expands to the file's macro, on every machine, both checkers agreeing.
+#[test]
+fn a_files_macro_expanding_to_its_procedural_one() {
+    for name in ["main-via-module.fx", "main-via-er.fx", "main-via-er-module.fx"] {
+        for m in MACHINES {
+            let (out, err) = eval(m, name);
+            assert!(out.lines().last().is_some_and(|l| l.starts_with("7 : int")), "{name} on {m}: {out}{err}");
+        }
+        let path = format!("{}/tests/programs/import-with-syntax/{name}", env!("CARGO_MANIFEST_DIR"));
+        let out = Command::new(FIXPT).args(["check", &path]).output().expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("both checkers agree"), "{name}: {said}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// A module file that defines macros has a frame (`TODO.md` §300), a shown
+/// member of its own name, `%frame:…`, holding the values its expansions may
+/// reach that it does not show: its `hide`n ones and those its module
+/// parameters bring. Those its `syntax-rules` templates name, if its macros
+/// are all such; every one, if one is procedural. A file of no macros has
+/// none. Both checkers agree, and each file's frame is the same read from
+/// its `.fasl` (`programs/import-with-syntax/frame`, copied, as `.fasl`s are
+/// written beside them).
+#[test]
+fn a_module_files_frame_holds_what_its_macros_may_reach() {
+    let dir = std::env::temp_dir().join(format!("fixpt-iws-frame-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("made");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/import-with-syntax/frame");
+    for name in ["core.fx", "rules.fx", "er.fx", "plain.fx", "param.fx", "main.fx"] {
+        std::fs::copy(from.join(name), dir.join(name)).expect("copied");
+    }
+    let frame = |l: &str| l.split("(val %frame:").nth(1).map(|r| r.split_once(' ').map(|(_, f)| f.to_string()).unwrap_or_default());
+    for round in ["source", "fasl"] {
+        if round == "fasl" {
+            for name in ["rules.fx", "er.fx", "plain.fx", "core.fx", "param.fx"] {
+                let out = Command::new(FIXPT).args(["compile-file", name]).current_dir(&dir).output().expect("runs");
+                assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
+        let out = Command::new(FIXPT).args(["check", "main.fx"]).current_dir(&dir).output().expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(said.contains("both checkers agree"), "{round}: {said}{}", String::from_utf8_lossy(&out.stderr));
+        let shapes: Vec<&str> = said.lines().filter(|l| l.starts_with("(moduleof")).collect();
+        assert_eq!(shapes.len(), 4, "{round}: {said}");
+        assert_eq!(frame(shapes[0]).as_deref(), Some("(moduleof (val named int)))) ! (read (globals rules))"), "{round}: {}", shapes[0]);
+        assert!(frame(shapes[1]).is_some_and(|f| f.starts_with("(moduleof (val a int) (val b int))")), "{round}: {}", shapes[1]);
+        assert_eq!(frame(shapes[2]), None, "{round}: {}", shapes[2]);
+        assert!(frame(shapes[3]).is_some_and(|f| f.starts_with("(moduleof (val own int) (val core-helper (subr pure (int) int)))")), "{round}: {}", shapes[3]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file's macro's expansion reaches a value the file hides, through its
+/// frame (`TODO.md` §300): a `syntax-rules` template's name of it; a
+/// procedural transformer that passes `rename` to a helper, which renames
+/// it (what a name means is the renaming's own, wherever it is called); and
+/// a hidden value of a standard binding's name, which is the file's, not
+/// the standard one (it was taken for the standard one); a type it hides,
+/// by its alias in the frame, `%ft:name`. On every machine,
+/// both checkers agreeing.
+#[test]
+fn a_files_macro_reaches_what_the_file_hides() {
+    let cases = [("main-frame-rules.fx", "42 : int"), ("main-frame-er.fx", "5 : int"), ("main-frame-shadow.fx", "99 : int"), ("main-frame-type.fx", "6 : int")];
+    for (name, want) in cases {
+        for m in MACHINES {
+            let (out, err) = eval(m, name);
+            assert!(out.lines().last().is_some_and(|l| l.starts_with(want)), "{name} on {m}: {out}{err}");
+        }
+        let path = format!("{}/tests/programs/import-with-syntax/{name}", env!("CARGO_MANIFEST_DIR"));
+        let out = Command::new(FIXPT).args(["check", &path]).output().expect("runs");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("both checkers agree"), "{name}: {said}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// A module parameter's macros, `(hide (import-with-syntax m))` (Heist's
+/// report, 2026-11-18, item 3; `TODO.md` §300, step 3): `m` given an
+/// instance of a file with module parameters, `(load-moduleof "lib.fx"
+/// m-base)`, its macros meaning that instance's names: a type its
+/// parameter gives it, and a value it hides, through its frame. On every
+/// machine, both checkers agreeing; from `.fasl`s too. Not in a `hide`:
+/// refused, as no importer of the file sees its parameter.
+#[test]
+fn a_module_parameters_macros_are_imported_in_a_hide() {
+    for m in MACHINES {
+        let (out, err) = eval(m, "param/main-param.fx");
+        assert!(out.lines().last().is_some_and(|l| l.starts_with("11 : int")), "on {m}: {out}{err}");
+    }
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/import-with-syntax/param");
+    let out = Command::new(FIXPT).args(["check", "main-param.fx"]).current_dir(&from).output().expect("runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("both checkers agree"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    let (out, err) = eval("rs-scheme-vm", "param/main-shown.fx");
+    assert!(err.contains("`m-lib` is a module parameter of this file, which no importer of it sees"), "{out}{err}");
+    // From `.fasl`s, copied, as they are written beside their files.
+    let dir = std::env::temp_dir().join(format!("fixpt-iws-param-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("made");
+    for name in ["base.fx", "lib.fx", "user-param.fx", "main-param.fx"] {
+        std::fs::copy(from.join(name), dir.join(name)).expect("copied");
+    }
+    for name in ["base.fx", "lib.fx", "user-param.fx"] {
+        let out = Command::new(FIXPT).args(["compile-file", name]).current_dir(&dir).output().expect("runs");
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let out = Command::new(FIXPT).args(["check", "main-param.fx"]).current_dir(&dir).output().expect("runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("both checkers agree") && said.contains("int ! (read (globals user))"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
 }

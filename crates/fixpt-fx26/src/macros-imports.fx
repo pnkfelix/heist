@@ -12,10 +12,11 @@
         head-name import-usage in-loaded-as internal-names internal-of len load-base load-of
         load-path loaded-path loads macro-names macro-of macro? mk-list mk-symbol name-filter
         names-shown not-macros nth proper shown-names syn-end syn-start syn-symbol syn-symbol?
-        taken? without-load marks for-syntax? for-syntax!
+        taken? without-load marks for-syntax? for-syntax! frame-of
         (type fails file-macro files filter macro macro-env mades names scope syn syns-a marked))
 (define procedural-module (with macros-module procedural-module))
-(import procedural-module phase1-forms-now phase1-forms! def-env-is def-env-now!)
+(import procedural-module phase1-forms-now phase1-forms! def-env-is def-env-now! procedurals
+        (type procedural))
 (define fresh-module (with macros-module fresh-module))
 (import fresh-module file-prefix instance-prefix file-keys-begin! file-keys-end! use-begin! use-end!
         form-begin!)
@@ -124,17 +125,25 @@
 ;; file means it, and the rest the `include` of the hidden global every
 ;; load of `lib`'s file is, which `lib` is too, by its name, a module's
 ;; `include` being made before its items (`Checker::file_own_expanded_syn`).
-(define import-in-file (->* (fails syn file-loads files) syns-a)
-  (lambda (fail form ls fs)
+(define import-in-file (->* (fails syn file-loads files file-loads bool) syns-a)
+  (lambda (fail form ls fs ps hidden)
     (let* ((items (proper form)) (a (syn-start form)) (b (syn-end form)))
       (if (not (and (or (= (len items) 2) (= (len items) 3)) (syn-symbol? (nth items 1))))
           (begin (fail-at fail import-usage form) nil)
           (let* ((filter (if (= (len items) 3)
                              (the (listof filter acyclic) (list (name-filter fail (nth items 2))))
                              nil))
-                 (load (load-of-file (syn-symbol (nth items 1)) ls))
+                 (lib (syn-symbol (nth items 1)))
+                 (param (if (null? (load-of-file lib ls)) (load-of-file lib ps) nil))
+                 (load (if (null? param) (load-of-file lib ls) param))
                  (f (if (null? load) nil (read-at (syn-start (car load)) fs))))
             (cond
+              ;; A module parameter's: in a `hide` alone, its macros alone,
+              ;; as that instance has them (`TODO.md` §300, step 3).
+              ((and (not (null? param)) (not hidden))
+               (begin (fail-at fail (param-not-hidden lib) form) nil))
+              ((and (not (null? param)) (not (null? f)))
+               (begin (file-macros-of fail form (car f) filter fs (list lib)) nil))
               ((not (null? (instance-loaded (syn-symbol (nth items 1)) ls)))
                (begin (fail-at fail (instance-in-file (syn-symbol (nth items 1))) form) nil))
               ((null? f) (begin (fail-at fail (not-load (syn-symbol (nth items 1))) form) nil))
@@ -142,6 +151,27 @@
                (include-of (mk-symbol (string-append "%shared:" (extract (car f) 7)) a b) filter
                            (given-names (file-macros-of fail form (car f) filter fs nil))
                            a b))))))))
+;; Why a module parameter's macros are imported in a `hide` alone.
+(define param-not-hidden (->* (symbol) string)
+  (lambda (m)
+    (let ((s (symbol->string m)))
+      (string-append "`" s "` is a module parameter of this file, which no importer of it "
+                     "sees: import its macros in a `hide`, `(hide (import-with-syntax " s "))`"))))
+;; A module file's module parameters given an instance of a file, `(m
+;; (load-moduleof "path" …))`, of its `module-parameters` form `x`,
+;; each with its type, which the driver read the file by where it starts.
+(define params-loaded (->* (syn) file-loads)
+  (lambda (x)
+    (let ((items (proper x))) (if (< (len items) 2) nil (param-loads (proper (nth items 1)))))))
+(define param-loads (->* (syns-a) file-loads)
+  (lambda (bs)
+    (if (null? bs)
+        nil
+        (let ((b (proper (car bs))))
+          (if (and (>= (len b) 2) (syn-symbol? (car b))
+                   (string=? (head-name (nth b 1)) "load-moduleof"))
+              (cons (tuple (syn-symbol (car b)) (nth b 1)) (param-loads (cdr bs)))
+              (param-loads (cdr bs)))))))
 ;; Whether a module file's `lib`, of its loads `ls`, is an instance of a file
 ;; with module parameters, whose macros a module file cannot import: its
 ;; values' `include` would be of an item (`Checker::load_in_file`). Its
@@ -239,8 +269,10 @@
                  (shared (if (null? inst)
                              (string->symbol (string-append "%shared:" key))
                              (car inst)))
+                 (frame (frame-of forms))
                  (scope (tuple shared (extract shown 1) (extract shown 2) internal
-                               (get standard-names))))
+                               (get standard-names) (extract frame 1) (extract frame 2)
+                               (extract frame 3))))
             (define-file in-file forms scope filter fs ikey prefix (if (null? inst) 1 3)
                          (if (null? ms) form (extract (car ms) 1))))))))
 
@@ -262,7 +294,8 @@
         (set marks nil)
         ;; The file's phase-1 forms its own, for its macros alone.
         (phase1-forms! nil)
-        (def-env-now! (tuple kind (extract scope 1) (extract scope 2)))
+        (def-env-now! (tuple kind (extract scope 1) (extract scope 2) (extract scope 4)
+                            (extract scope 6) (extract scope 7) (extract scope 8)))
         (let* ((st (define-forms fail forms #f scope fs key (tuple (extract scope 4) nil nil)))
                (own (get defined)) (own-marks (get marks)))
           (begin
@@ -298,7 +331,8 @@
         ((defines-syntax? x)
          (let ((ns (define-macro fail x (list (tuple (extract scope 1) (extract scope 2)
                                                     (extract scope 3) internal
-                                                    (extract scope 5))))))
+                                                    (extract scope 5) (extract scope 6)
+                                                    (extract scope 7) (extract scope 8))))))
            (begin (by-internal-each ns internal)
                   (tuple internal (onto-mades ns h made) ls))))
         ((imports-syntax? x)
@@ -352,7 +386,11 @@
           (begin
             (cond ((null? i) #u)
                   ((> k 0) (set marks (cons (tuple (car i) k) (get marks))))
-                  ((not (null? m)) (set defined (cons (tuple (car i) (car m)) (get defined))))
+                  ((not (null? m))
+                   (begin (set defined (cons (tuple (car i) (car m)) (get defined)))
+                          ;; A procedural one's transformer by that name too
+                          ;; (Heist's report, 2026-11-18).
+                          (procedural-as! (car ns) (car i))))
                   (else #u))
             (by-internal-each (cdr ns) internal))))))
 ;; Of a file's macros, `own`, those by the name the importer has them by.
@@ -417,4 +455,21 @@
     (cond ((null? ms) 0)
           ((symbol=? n (extract (car ms) 1)) (extract (car ms) 2))
           (else (own-mark n (cdr ms))))))
-
+;; Procedural macro `n`'s transformer kept by name `i` too: a file's macro,
+;; by the name its importer has it by (`macros-imports.fx`'s
+;; `by-internal-each`), so that a use by that name runs it, not taken for a
+;; `syntax-rules` macro of no clauses.
+(define procedural-as! (->* (symbol symbol) unit)
+  (lambda (n i)
+    (let ((p (procedural-entry n (get procedurals))))
+      (if (null? p)
+          #u
+          (let ((e (car p)))
+            (set procedurals (cons (tuple i (extract e 2) (extract e 3) (extract e 4) (extract e 5)
+                                          (extract e 6))
+                                   (get procedurals))))))))
+(define procedural-entry (->* (symbol (listof procedural acyclic)) (listof procedural acyclic))
+  (lambda (n ps)
+    (cond ((null? ps) nil)
+          ((symbol=? n (extract (car ps) 1)) (list (car ps)))
+          (else (procedural-entry n (cdr ps))))))
