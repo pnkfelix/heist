@@ -18,10 +18,9 @@
 ;;;
 ;;; A module file of no state: (define lists (load-module "kit/lists.fx")).
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 
 "(f x) of each element, in order."
 (define map

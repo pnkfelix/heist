@@ -39,11 +39,9 @@
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))
                     (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax when (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop when)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))
 (hide (define kit-strings (load-module "../kit/strings.fx"))

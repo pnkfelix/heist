@@ -13,10 +13,9 @@
 
 (module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map filter member? list=? list-sort))

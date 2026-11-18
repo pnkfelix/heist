@@ -33,10 +33,9 @@
 (module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
                     (m-value (load-moduleof "value.fx" m-core m-term))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax iterate
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only iterate)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each filter every find))

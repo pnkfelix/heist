@@ -35,11 +35,9 @@
                     (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))
                     (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop unless)))
 
 "The server's process, if it runs; whether it said it is ready; what it
 wrote after its last whole line."

@@ -1,6 +1,10 @@
 # Request to Fixpt: two bugs met moving Heist's macros to kit
 
-Status: open. Drafted 2026-11-18 by Heist, against Fixpt 6f7bd739.
+Status: both fixed in Fixpt 7d5ab26d (2026-11-18, TODO §298): the chain
+of 11 parameters compiles in 0.11 s (0.09 s with its own copies), and
+`buf.fasl` lists only `base.fx` and `../lib/lists.fx`, compiling again
+cleanly. Heist's 50 module files now all import kit's macros. Drafted
+2026-11-18 by Heist, against Fixpt 6f7bd739.
 
 Since 6e8aa8a4 a module file can import a file's macros. Heist's module
 files defined `loop`, `iterate`, `when` and `unless` 68 times between

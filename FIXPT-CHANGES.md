@@ -8,7 +8,23 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 6f7bd739 (2026-11-18), pulled from GitHub:
+- Fixpt `main` at 7d5ab26d (2026-11-18), pulled from GitHub: our
+  `fixpt-macro-imports.md` fixed (TODO §298: a parameter chain that
+  imports macros compiled in time doubling with each file; a `.fasl`'s
+  load recorded by another file's relative path); a `.fasl` names a
+  load's load by its route (§294); the old `(macro/addressed (export σ
+  (rho …)) defn)` spelling refused (§288), which Heist does not use.
+  Heist's 42 module files that kept their own `loop`, `iterate`, `when`
+  and `unless` (those with module parameters, and `kit/lists.fx`) now
+  import them from `kit/macros.fx`; only s7st keeps its own (`should-work.md`
+  §13, still open). `fixpt/` is Fixpt's tree exactly. After `fixpt
+  prewarm` and `bin/heist-compile --force all` (17.3 s; from no `.fasl`s,
+  45.6 s), all 210 tests pass, with dumps (12.6 s, the machine loaded)
+  and without (25.5 s); ratfink's corpus 123 of 124, playback 12 of 12,
+  its FX-26 tests' reports unchanged, with its dump and without; its
+  start-up without its dump the same with kit's macros as with its own
+  (0.76 s, interleaved); the editor's tests 9 of 9, the CFA's 14 of 14.
+- Before: Fixpt `main` at 6f7bd739 (2026-11-18), pulled from GitHub:
   `write-file-unflushed` (a file replaced whole and atomically, not
   durably; Kayak's request) and `scripts/timed` (a recurring step's
   expected time, from the machine's history). Heist needed no change.

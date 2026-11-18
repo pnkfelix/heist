@@ -28,10 +28,9 @@
                     (m-check (load-moduleof "check.fx" m-core m-term m-value m-print m-syntax m-numbers m-reader m-machine m-prims m-hashtables m-ports m-prelude m-library m-smt m-eval m-playback))
                     (m-fx26 (load-moduleof "fx26.fx" m-core m-print m-syntax m-numbers m-reader m-library))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax iterate
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only iterate)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))

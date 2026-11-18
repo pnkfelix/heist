@@ -28,8 +28,8 @@ which is a tag of s7st's values. A name in quoted data does not count.
 
 - **kit/macros.fx** defines `loop`, `iterate` (`loop` by another name),
   `when` and `unless`, each with its signature written (its contract:
-  `loop`'s facts innermost scope first). A module file imports the ones it
-  uses, in a `hide` so that it does not give them on:
+  `loop`'s facts innermost scope first). Every module file imports the
+  ones it uses, in a `hide` so that it does not give them on:
 
   ```scheme
   ;; Macros: kit's (docs/macros.md).
@@ -37,19 +37,11 @@ which is a tag of s7st's values. A name in quoted data does not count.
         (import-with-syntax kit-macros (only loop unless)))
   ```
 
-  Since Fixpt 6e8aa8a4 a module file can. Today only the files without
-  module parameters do: `editor/` base, core, keys, regexp, rope, screen;
-  `combo/sat.fx`; `casing/casing.fx`.
-- **A module file with module parameters** defines the macros it uses
-  itself, under the line `;; Macros: each file defines its own, for now`.
-  Compiling a chain of such files that each import is exponential in its
-  length on Fixpt 6f7bd739 (`eldoc.fx`, 12 parameters, ran out of heap;
-  `docs/requests/fixpt-macro-imports.md` §1). So does `kit/lists.fx`,
-  whose import as `"macros.fx"` made other files' `.fasl`s record that path
-  where it names nothing (§2). When Fixpt fixes these, the copies can go:
-  every one has kit's text, but `ratfink/eval.fx`'s `if-so`, `when` by
-  another name, as `havoc!` has a parameter `when`, which, since Fixpt
-  272aebcf, shadows the macro.
+  (`kit/lists.fx`'s says `"macros.fx"`.) A module file can since Fixpt
+  6e8aa8a4; files with module parameters, and kit's own, since 7d5ab26d
+  (`docs/requests/fixpt-macro-imports.md`). One macro is still a file's
+  own: `ratfink/eval.fx`'s `if-so`, `when` by another name, as `havoc!`
+  has a parameter `when`, which, since Fixpt 272aebcf, shadows the macro.
 - **s7st and the CFA** are programs whose files share a top level, so
   `s7st/value.fx`, first in both, defines theirs for all of them. They
   use `iterate`, since three of s7st's files have a variable `loop`. A

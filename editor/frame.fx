@@ -16,10 +16,9 @@
                     (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
                     (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member?))
 (hide (define kit-strings (load-module "../kit/strings.fx"))

@@ -36,12 +36,13 @@
                     (m-prelude (load-moduleof "prelude.fx" m-core m-numbers m-reader))
                     (m-library (load-moduleof "library.fx" m-core m-print m-syntax m-numbers m-reader))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax iterate
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax if-so (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
-(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
+;; Macros: kit's, and `if-so`, kit's `when` by another name, as `havoc!`
+;; has a parameter `when` (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only iterate unless)))
+(define-syntax if-so
+  (macro (_ c @ expr e @ expr ...) expr)
+  (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map map2 for-each for-each2 filter find))

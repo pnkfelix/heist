@@ -12,9 +12,6 @@
 ;;;
 ;;;   (hide (define kit-macros (load-module "../kit/macros.fx"))
 ;;;         (import-with-syntax kit-macros (only loop unless)))
-;;;
-;;; For now only by files without module parameters, and not by kit's own
-;;; (docs/requests/fixpt-macro-imports.md): the others keep copies.
 
 "`(loop go E ((x T init) ...) R body)`: a named loop, typed. Its
 variables, each with its type and first value, then the type of its

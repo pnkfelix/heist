@@ -27,11 +27,9 @@
                     (m-eval (load-moduleof "eval.fx" m-sat m-rat m-term))
                     (m-simplex (load-moduleof "simplex.fx" m-sat m-rat))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop unless)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map member?))

@@ -16,12 +16,9 @@
 
 (module-parameters ((m-sat (load-moduleof "sat.fx"))))
 
-;; Macros: each file defines its own, for now (docs/macros.md).
-(define-syntax loop
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax when (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
-(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
+;; Macros: kit's (docs/macros.md).
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop when unless)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate))
 
