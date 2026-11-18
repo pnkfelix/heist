@@ -85,7 +85,10 @@
                ;; `(select m e)`: module `m`'s effect `e`, found where the
                ;; type it is in is checked, as a type's `select` is.
                (selected (if (string=? head "select")
-                             (k-effect-selected s items)
+                             (k-effect-selected (if (= (k-length items) 3)
+                                                    (k-selected-module (k-nth items 1))
+                                                    '||)
+                                                s items)
                              (the (listof k-eff acyclic) nil)))
                ;; `(e d …)`: a description function to an effect, applied.
                (applied (if (null? selected) (k-parse-effect-app s items) selected)))
@@ -685,6 +688,7 @@
             ((string=? n "spin") (de (k-one (a-spin))))
             ((string=? n "nondet") (de (k-one (a-nondet))))
             ((string=? n "stage") (de (k-one (a-stage))))
+            ((string=? n "gensym") (de (k-one (a-gensym))))
             ((string=? n "const") (dr (r-frozen -1 #f)))
             ((string=? n "acyclic") (dr (r-frozen -1 #t)))
             ((string=? n "finite") (dz (sz-finite)))
