@@ -43,11 +43,11 @@ which is a tag of s7st's values. A name in quoted data does not count.
   own: `ratfink/eval.fx`'s `if-so`, `when` by another name, as `havoc!`
   has a parameter `when`, which, since Fixpt 272aebcf, shadows the macro.
 - **s7st and the CFA** are programs whose files share a top level, so
-  `s7st/value.fx`, first in both, defines theirs for all of them. They
-  use `iterate`, since three of s7st's files have a variable `loop`. A
-  program's `import-with-syntax` reads its path from the current
-  directory (`should-work.md` §13), and `bin/s7st` and `bin/cfa` run in
-  the user's, so they don't import kit's yet.
+  `s7st/value.fx`, first in both, imports kit's for all of them, as
+  `s7-kit-macros` (s7st's names begin `s7-`). They use `iterate`, since
+  three of s7st's files have a variable `loop`. A program's
+  `import-with-syntax` reads its path from the program's directory since
+  Fixpt e5a55c09 (`should-work.md` §13); before, from the current one.
 
 `tools/macros/rewrite.py` counts a file's kit import as defining what it
 names, and adds a macro it needs to the import's `only`.
@@ -58,15 +58,13 @@ names, and adds a macro it needs to the import's `only`.
 `(product-with e (f ...) (g v) ...)`, an explicit-renaming macro with a
 contract (a field given that the record lacks is refused where the use is
 expanded), and `define-updater`, which defines a record type's updater in
-one line. A module file can't use `define-updater` yet
-(`docs/requests/fixpt-macro-imports-2.md`), so each file that copies records
-imports `product-with` and defines each type's updater itself:
+one line. Since Fixpt e5a55c09 a module file can use it (before, it was
+refused: `docs/requests/fixpt-macro-imports-2.md`, item 1):
 
 ```scheme
 (hide (define kit-records (load-module "../kit/records.fx"))
-      (import-with-syntax kit-records (only product-with)))
-(define-syntax settings-but (macro (_ expr (label expr) ...) expr)
-  (syntax-rules ((_ e (g v) ...) (product-with e (instances count limit symmetry check) (g v) ...))))
+      (import-with-syntax kit-records (only define-updater)))
+(define-updater settings-but (instances count limit symmetry check))
 ```
 
 so that `(settings-but s (count #t))` is `s` but for its `count`. A
@@ -81,8 +79,9 @@ least 200 characters. On Fixpt 7d5ab26d: `casing/model.fx` (`model-but`,
 `scope-but`, `settings-but`, `ctx-but`; 1,847 characters),
 `editor/buffer.fx` (`buffer-but`, `search-state-but`, `snapshot-but`,
 `undo-entry-but`; 2,019) and `ratfink/main.fx` (`check-options-but`, its 9
-option setters; 1,991). s7st and the CFA are programs, whose
-`import-with-syntax` has the path bug (`should-work.md` §13).
+option setters; 1,991). On Fixpt e5a55c09, with `define-updater`:
+`editor/frame.fx` (`frame-but`, `isearch-but`, `minibuffer-but`,
+`window-but`; 346); no other file saves 200.
 
 ## What is not rewritten, and why
 

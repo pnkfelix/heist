@@ -23,12 +23,9 @@
 ;;; into a program before another's (the editor's) without either seeing
 ;;; the other's names. Its state is at region @sc.
 
-;; Macros, for all of s7st's and the CFA's files (docs/macros.md).
-(define-syntax iterate
-  (syntax-rules
-    ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
-(define-syntax when (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
-(define-syntax unless (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
+;; Macros, for all of s7st's and the CFA's files: kit's (docs/macros.md).
+(define s7-kit-macros (load-module "../kit/macros.fx"))
+(import-with-syntax s7-kit-macros (only iterate when unless))
 (define-syntax def-prim
   (syntax-rules ((_ n lo hi (a) body) (s7-prim! n lo hi (lambda ((a s7-values)) body)))))
 
