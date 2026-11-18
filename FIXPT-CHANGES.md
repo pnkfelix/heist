@@ -8,7 +8,16 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 272aebcf (2026-11-18), pulled from GitHub: local
+- Fixpt `main` at 6f7bd739 (2026-11-18), pulled from GitHub:
+  `write-file-unflushed` (a file replaced whole and atomically, not
+  durably; Kayak's request) and `scripts/timed` (a recurring step's
+  expected time, from the machine's history). Heist needed no change.
+  `fixpt/` is Fixpt's tree exactly. After `fixpt prewarm` and
+  `bin/heist-compile --force all` (17.4 s; the first run, 35 s, said
+  every `.fasl` stale, as before), all 209 tests pass, with dumps (10.1
+  s) and without (24.9 s); ratfink's corpus 123 of 124, playback 12 of
+  12, its FX-26 tests' reports unchanged, with its dump and without.
+- Before: Fixpt `main` at 272aebcf (2026-11-18), pulled from GitHub: local
   binders shadow macros (TODO §295: a `let`'s, a `lambda`'s or a use's
   binder of a macro's name was refused, and a list a macro's name heads
   is read by its scope); `a::b::c` paths in both front ends (TODO §296,
