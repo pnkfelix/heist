@@ -11,6 +11,16 @@
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
+(hide (define kit-records (load-module "../kit/records.fx"))
+      (import-with-syntax kit-records (only product-with)))
+(define-syntax buffer-but (macro (_ expr (label expr) ...) expr)
+  (syntax-rules ((_ e (g v) ...) (product-with e (name file text point mark revision modified undo subscribers highlight-start highlight-end origin annotation marks) (g v) ...))))
+(define-syntax search-state-but (macro (_ expr (label expr) ...) expr)
+  (syntax-rules ((_ e (g v) ...) (product-with e (text start end failing forward wrapped regexp invalid) (g v) ...))))
+(define-syntax snapshot-but (macro (_ expr (label expr) ...) expr)
+  (syntax-rules ((_ e (g v) ...) (product-with e (name text point mark revision modified highlight-start highlight-end annotation marks) (g v) ...))))
+(define-syntax undo-entry-but (macro (_ expr (label expr) ...) expr)
+  (syntax-rules ((_ e (g v) ...) (product-with e (text point modified run-end run-count) (g v) ...))))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists list-ref))
 
@@ -76,28 +86,19 @@ the echo area (\"\" for none)."
 
 (define* snapshot-of (subr pure (buffer) snapshot)
   (lambda (b)
-    (product (name (extract b name)) (text (extract b text)) (point (extract b point))
-             (mark (extract b mark)) (revision (extract b revision)) (modified (extract b modified))
-             (highlight-start (extract b highlight-start)) (highlight-end (extract b highlight-end))
-             (annotation (extract b annotation)) (marks (extract b marks)))))
+    (snapshot-but b)))
 
 "`b` with all its fields given."
 (define* buffer-of
   (subr pure (buffer rope int int int bool (listof undo-entry acyclic) (listof subscription acyclic)) buffer)
   (lambda (b text point mark revision modified undo subs)
-    (product (name (extract b name)) (file (extract b file)) (text text) (point point) (mark mark)
-             (revision revision) (modified modified) (undo undo) (subscribers subs)
-             (highlight-start (extract b highlight-start)) (highlight-end (extract b highlight-end))
-             (origin (extract b origin)) (annotation (extract b annotation)) (marks (extract b marks)))))
+    (buffer-but b (text text) (point point) (mark mark)
+                  (revision revision) (modified modified) (undo undo) (subscribers subs))))
 
 "`b` with a match shown from `hs` to `he` (-1: none), and a search's origin."
 (define* with-search (subr pure (buffer int int int) buffer)
   (lambda (b hs he origin)
-    (product (name (extract b name)) (file (extract b file)) (text (extract b text)) (point (extract b point))
-             (mark (extract b mark)) (revision (extract b revision)) (modified (extract b modified))
-             (undo (extract b undo)) (subscribers (extract b subscribers))
-             (highlight-start hs) (highlight-end he) (origin origin) (annotation (extract b annotation))
-             (marks (extract b marks)))))
+    (buffer-but b (highlight-start hs) (highlight-end he) (origin origin))))
 
 "How many texts the undo history keeps."
 (define undo-limit int 1000)
@@ -113,8 +114,7 @@ the echo area (\"\" for none)."
     (buffer-of b t (max 0 (min p (rope-length t)))
                (min (extract b mark) (rope-length t))
                (+ 1 (extract b revision)) #t
-               (cons (product (text (extract b text)) (point (extract b point)) (modified (extract b modified))
-                              (run-end -1) (run-count 0))
+               (cons (undo-entry-but b (run-end -1) (run-count 0))
                      (take undo-limit (extract b undo)))
                (extract b subscribers))))
 
@@ -131,11 +131,7 @@ the echo area (\"\" for none)."
 "`b` with uses `ms` marked."
 (define* with-marks (subr pure (buffer text-faces) buffer)
   (lambda (b ms)
-    (product (name (extract b name)) (file (extract b file)) (text (extract b text)) (point (extract b point))
-             (mark (extract b mark)) (revision (extract b revision)) (modified (extract b modified))
-             (undo (extract b undo)) (subscribers (extract b subscribers))
-             (highlight-start (extract b highlight-start)) (highlight-end (extract b highlight-end))
-             (origin (extract b origin)) (annotation (extract b annotation)) (marks ms))))
+    (buffer-but b (marks ms))))
 
 (define* done (subr pure (buffer) outcome)
   (lambda (b) (product (buffer b) (cmds nil) (message ""))))
@@ -209,8 +205,7 @@ here, so that one undo takes back the run; else a change of its own."
                                             (modified (extract (car u) modified))
                                             (run-end (+ p 1)) (run-count (+ 1 (extract (car u) run-count))))
                                    (cdr u))
-                             (cons (product (text (extract b text)) (point p) (modified (extract b modified))
-                                            (run-end (+ p 1)) (run-count 1))
+                             (cons (undo-entry-but b (point p) (run-end (+ p 1)) (run-count 1))
                                    (take undo-limit u)))
                          (extract b subscribers)))))))
 
@@ -323,11 +318,7 @@ long enough."
 (define* set-visited-file (subr spin (string) command)
   (lambda (file)
     (lambda ((b buffer))
-      (done (product (name (base-name file)) (file file) (text (extract b text)) (point (extract b point))
-                     (mark (extract b mark)) (revision (extract b revision)) (modified #t) (undo (extract b undo))
-                     (subscribers (extract b subscribers)) (highlight-start (extract b highlight-start))
-                     (highlight-end (extract b highlight-end)) (origin (extract b origin))
-                     (annotation (extract b annotation)) (marks (extract b marks)))))))
+      (done (buffer-but b (name (base-name file)) (file file) (modified #t))))))
 
 "Set the mark at point."
 (define* set-mark (subr pure () command)
@@ -495,8 +486,8 @@ failing for that."
   (lambda (s hay text pos forward wrapped)
     (let* ((re (extract s regexp))
            (failed (lambda ((why string))
-                     (product (text text) (start (extract s start)) (end (extract s end)) (failing #t) (forward forward)
-                              (wrapped wrapped) (regexp re) (invalid why))))
+                     (search-state-but s (text text) (failing #t) (forward forward)
+                                         (wrapped wrapped) (regexp re) (invalid why))))
            (found (lambda ((a int) (e int))
                     (product (text text) (start a) (end e) (failing #f) (forward forward) (wrapped wrapped) (regexp re) (invalid "")))))
       (if re
@@ -582,9 +573,8 @@ highlighted; failing, as it was."
                                             (extract s forward) (extract s wrapped))
                              pushed report))
           (toggle-regexp u
-            (let ((flipped (product (text (extract s text)) (start (extract s start)) (end (extract s end)) (failing (extract s failing))
-                                    (forward (extract s forward)) (wrapped (extract s wrapped)) (regexp (not (extract s regexp)))
-                                    (invalid ""))))
+            (let ((flipped (search-state-but s (regexp (not (extract s regexp)))
+                                               (invalid ""))))
               (search-to b (search-from flipped hay (extract s text) (extract s start) (extract s forward) (extract s wrapped)) pushed report)))
           (back u (if (null? history) (search-to b s history report) (search-to b (car history) (cdr history) report)))
           (quit u
@@ -592,8 +582,7 @@ highlighted; failing, as it was."
                 ;; The part that fails taken back.
                 (loop go turn-eff ((h (listof search-state acyclic) history)) outcome
                   (cond ((null? h)
-                         (search-to b (product (text "") (start (get isearch-origin)) (end (get isearch-origin)) (failing #f)
-                                               (forward (extract s forward)) (wrapped #f) (regexp (extract s regexp)) (invalid ""))
+                         (search-to b (search-state-but s (text "") (start (get isearch-origin)) (end (get isearch-origin)) (failing #f) (wrapped #f) (invalid ""))
                                     nil report))
                         ((extract (car h) failing) (go (cdr h)))
                         (else (search-to b (car h) (cdr h) report))))
@@ -734,12 +723,7 @@ changed since, and the party will be sent the new text)."
   (lambda (a)
     (lambda ((b buffer))
       (if (= (extract a revision) (extract b revision))
-          (let ((b2 (product (name (extract b name)) (file (extract b file)) (text (extract b text))
-                             (point (extract b point)) (mark (extract b mark)) (revision (extract b revision))
-                             (modified (extract b modified)) (undo (extract b undo))
-                             (subscribers (extract b subscribers))
-                             (highlight-start (extract b highlight-start)) (highlight-end (extract b highlight-end))
-                             (origin (extract b origin)) (annotation a) (marks (extract b marks)))))
+          (let ((b2 (buffer-but b (annotation a))))
             (reply-with b2 (notify b2)))
           (same b)))))
 
@@ -749,8 +733,7 @@ text now (after a save, or a revert)."
   (lambda (u)
     (if (null? u) nil
         (let ((e (car u)))
-          (cons (product (text (extract e text)) (point (extract e point)) (modified #t)
-                         (run-end (extract e run-end)) (run-count (extract e run-count)))
+          (cons (undo-entry-but e (modified #t))
                 (all-modified (cdr u)))))))
 
 "Message for a buffer: its text as of revision `rev` is in its file now;

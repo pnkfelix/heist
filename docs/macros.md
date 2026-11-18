@@ -52,6 +52,38 @@ which is a tag of s7st's values. A name in quoted data does not count.
 `tools/macros/rewrite.py` counts a file's kit import as defining what it
 names, and adds a macro it needs to the import's `only`.
 
+## Records
+
+`kit/records.fx` copies a record with some fields changed:
+`(product-with e (f ...) (g v) ...)`, an explicit-renaming macro with a
+contract (a field given that the record lacks is refused where the use is
+expanded), and `define-updater`, which defines a record type's updater in
+one line. A module file can't use `define-updater` yet
+(`docs/requests/fixpt-macro-imports-2.md`), so each file that copies records
+imports `product-with` and defines each type's updater itself:
+
+```scheme
+(hide (define kit-records (load-module "../kit/records.fx"))
+      (import-with-syntax kit-records (only product-with)))
+(define-syntax settings-but (macro (_ expr (label expr) ...) expr)
+  (syntax-rules ((_ e (g v) ...) (product-with e (instances count limit symmetry check) (g v) ...))))
+```
+
+so that `(settings-but s (count #t))` is `s` but for its `count`. A
+procedural macro costs a program about 15 ms once, when it loads
+(`docs/requests/should-work.md` §23), so these are not in `kit/macros.fx`,
+which every program loads.
+
+`tools/macros/updaters.py [--write] FILE…` finds the `product`s that copy
+most of their fields from one variable, and rewrites a type's where its
+uses save more than its updater costs, and a file only where it saves at
+least 200 characters. On Fixpt 7d5ab26d: `casing/model.fx` (`model-but`,
+`scope-but`, `settings-but`, `ctx-but`; 1,847 characters),
+`editor/buffer.fx` (`buffer-but`, `search-state-but`, `snapshot-but`,
+`undo-entry-but`; 2,019) and `ratfink/main.fx` (`check-options-but`, its 9
+option setters; 1,991). s7st and the CFA are programs, whose
+`import-with-syntax` has the path bug (`should-work.md` §13).
+
 ## What is not rewritten, and why
 
 - **A use with an FX-26 keyword alone as one of its parts**, other than

@@ -64,7 +64,7 @@ files_of() {
       sed -n 's/.*(load-module "\([^":]*\.fx\)").*/\1/p' "$heist/editor/base.fx"
       cat "$heist/editor/program" | tr ' ' '\n' | sed '/^$/d';;
     s7st) cat "$heist/s7st/program" | tr ' ' '\n' | sed '/^$/d'; echo main.fx;;
-    kit) echo macros.fx; echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx;;
+    kit) echo macros.fx; echo records.fx; echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx;;
     combo) cat "$heist/combo/program" | tr ' ' '\n' | sed '/^$/d';;
     ratfink) cat "$heist/ratfink/program" | tr ' ' '\n' | sed '/^$/d';;
     casing) cat "$heist/casing/program" | tr ' ' '\n' | sed '/^$/d';;
