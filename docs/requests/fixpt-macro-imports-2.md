@@ -1,6 +1,12 @@
 # Request to Fixpt: importing macros, continued
 
-Status: open. Drafted 2026-11-18 by Heist, against Fixpt 7d5ab26d.
+Status: items 1 and 2 fixed, item 3 in part, in Fixpt e5a55c09 (TODO §298,
+§300). Rechecked 2026-11-18: `app/`'s four repros run; `main-param.fx`
+runs once `user-param.fx` imports in a `hide`, `(hide (import-with-syntax
+m-lib …))`, which Fixpt now asks for. `main-own.fx` (an instance a module
+file makes itself) and the top-level instances (`main-top.fx`,
+`main-top-proj.fx`, Fixpt's step 4) are still refused. Drafted 2026-11-18
+by Heist, against Fixpt 7d5ab26d.
 
 `kit/records.fx` holds `product-with`, an explicit-renaming macro (with a
 contract) that copies a record but for the fields its use gives, and
