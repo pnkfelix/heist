@@ -47,7 +47,7 @@
 "Error objects, as (error message irritant …) makes and as the primitives
 raise: records of a type the program cannot name. `label` is what a
 failure says if it is not caught."
-(define error-object-type rf-rtd (product (name 'error-object) (fields (list 'message 'irritants 'label)) (id (new #u))))
+(hide (define error-object-type rf-rtd (product (name 'error-object) (fields (list 'message 'irritants 'label)) (id (new #u)))))
 (define make-error-value (subr rf-st (rf-value rf-value rf-value) rf-value)
   (lambda (message irritants label)
     (let ((v (the rf-slots (make-array 3 message))))
@@ -64,11 +64,11 @@ failure says if it is not caught."
 ;;; with a symbol choice. A symbol choice is an Int term whose cases are
 ;;; indexes; it is never a single index (that is the symbol itself).
 
-(define symbol-indexes (ref (table symbol int @rf) @rf) (new (the (table symbol int @rf) (make-table symbol-hash symbol=?))))
-(define indexed-symbols (ref (arrayof symbol @rf) @rf) (new (the (arrayof symbol @rf) (make-array 64 '||))))
-(define symbol-count (ref int @rf) (new 0))
+(hide (define symbol-indexes (ref (table symbol int @rf) @rf) (new (the (table symbol int @rf) (make-table symbol-hash symbol=?)))))
+(hide (define indexed-symbols (ref (arrayof symbol @rf) @rf) (new (the (arrayof symbol @rf) (make-array 64 '||)))))
+(hide (define symbol-count (ref int @rf) (new 0)))
 
-(define symbol-index (subr rf-st (symbol) int)
+(hide (define symbol-index (subr rf-st (symbol) int)
   (lambda (s)
     (let ((known (table-ref (get symbol-indexes) s -1)))
       (if (>= known 0) known
@@ -83,7 +83,7 @@ failure says if it is not caught."
               (array-set! (get indexed-symbols) i s)
               (table-set! (get symbol-indexes) s i)
               (set symbol-count (+ i 1))
-              i))))))
+              i)))))))
 
 (define symbol-like? (subr rf-st (rf-value) bool)
   (lambda (v) (tagcase v (sym s #t) (choice t #t) (else x #f))))
@@ -104,15 +104,15 @@ many to list."
                               cs))))))
 
 "Whether the program can mutate pairs."
-(define pairs-mutable? (ref bool @rf) (new #f))
+(hide (define pairs-mutable? (ref bool @rf) (new #f)))
 (define set-pairs-mutable! (subr rf-st (bool) unit) (lambda (b) (set pairs-mutable? b)))
 
 "Forget the symbols' indexes (a new program's check)."
-(define reset-symbols! (subr rf-st () unit)
+(hide (define reset-symbols! (subr rf-st () unit)
   (lambda ()
     (begin (set symbol-indexes (the (table symbol int @rf) (make-table symbol-hash symbol=?)))
            (set indexed-symbols (the (arrayof symbol @rf) (make-array 64 '||)))
-           (set symbol-count 0))))
+           (set symbol-count 0)))))
 
 ;;; ------------------------------------------------------------ merging
 
@@ -128,7 +128,7 @@ many to list."
       (else x (the rf-members (list (member g v)))))))
 
 "Which values merge into one: those of the same shape (see the top)."
-(define same-kind? (subr rf-st (rf-value rf-value) bool)
+(hide (define same-kind? (subr rf-st (rf-value rf-value) bool)
   (lambda (a b)
     (cond ((int-like? a) (int-like? b))
           ((bool-like? a) (bool-like? b))
@@ -139,22 +139,22 @@ many to list."
                           (same-shape? (rf-car a) (rf-car b)) (same-shape? (rf-cdr a) (rf-cdr b))))
              (multiple vs (tagcase b (multiple ws (same-kind-vals? vs ws)) (else x #f)))
              (str s (tagcase b (str t (string=? s t)) (else x #f)))
-             (else x (rf-eqv? a b)))))))
+             (else x (rf-eqv? a b))))))))
 "As same-kind? of two lists, which several values are in shakedown."
-(define same-kind-vals? (subr rf-st (rf-vals rf-vals) bool)
+(hide (define same-kind-vals? (subr rf-st (rf-vals rf-vals) bool)
   (lambda (a b)
     (cond ((null? a) (null? b))
           ((null? b) #f)
-          (else (and (not (get pairs-mutable?)) (same-shape? (car a) (car b)) (same-shape-vals? (cdr a) (cdr b)))))))
-(define same-shape-vals? (subr rf-st (rf-vals rf-vals) bool)
-  (lambda (a b) (same-kind-vals? a b)))
+          (else (and (not (get pairs-mutable?)) (same-shape? (car a) (car b)) (same-shape-vals? (cdr a) (cdr b))))))))
+(hide (define same-shape-vals? (subr rf-st (rf-vals rf-vals) bool)
+  (lambda (a b) (same-kind-vals? a b))))
 
-(define same-shape? (subr rf-st (rf-value rf-value) bool)
+(hide (define same-shape? (subr rf-st (rf-value rf-value) bool)
   (lambda (a b)
     (or (rf-union? a) (rf-union? b)
         (if (symbol-like? a)
             (and (symbol-like? b) (rf-eqv? (symbol-term a) (symbol-term b)))
-            (same-kind? a b)))))
+            (same-kind? a b))))))
 
 "if g then a else b."
 (define merge (subr rf-st (rf-value rf-value rf-value) rf-value)
@@ -169,7 +169,7 @@ many to list."
           ((same-kind? a b) (merge-same g a b))
           (else (let* ((m1 (member g a)) (ng (t-not g))) (make-union (the rf-members (list m1 (member ng b)))))))))
 
-(define merge-same (subr rf-st (rf-value rf-value rf-value) rf-value)
+(hide (define merge-same (subr rf-st (rf-value rf-value rf-value) rf-value)
   (lambda (g a b)
     (cond ((rf-eqv? a b) a)
           ((or (int-like? a) (bool-like? a)) (t-ite g a b))
@@ -185,15 +185,15 @@ many to list."
                (tagcase b
                  (multiple ws (let ((r (merge-vals g vs ws))) (if (eq? r vs) a (sum multiple r))))
                  (else x a)))
-             (else x a))))))
+             (else x a)))))))
 "Two lists merged as shakedown merges them as pairs: each tail before its
 head; the list itself if nothing changed."
-(define merge-vals (subr rf-st (rf-value rf-vals rf-vals) rf-vals)
+(hide (define merge-vals (subr rf-st (rf-value rf-vals rf-vals) rf-vals)
   (lambda (g a b)
     (if (or (null? a) (null? b)) a
         (let* ((y (merge-vals g (cdr a) (cdr b)))
                (x (merge g (car a) (car b))))
-          (if (and (rf-eqv? x (car a)) (eq? y (cdr a))) a (the rf-vals (cons x y)))))))
+          (if (and (rf-eqv? x (car a)) (eq? y (cdr a))) a (the rf-vals (cons x y))))))))
 
 "One value from (guard . value)s with disjoint guards: members of the same
 kind are merged, and if more than one kind is left they make a union."

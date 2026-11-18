@@ -54,18 +54,18 @@ ignores case."
 
 (define-type parsed (sumof (ok (productof (node rx) (i int) (g int))) (bad string)))
 
-(define class-names (listof string acyclic)
-  (list "alpha" "alnum" "digit" "xdigit" "upper" "lower" "space" "blank" "punct" "word" "ascii" "cntrl" "graph" "print"))
+(hide (define class-names (listof string acyclic)
+  (list "alpha" "alnum" "digit" "xdigit" "upper" "lower" "space" "blank" "punct" "word" "ascii" "cntrl" "graph" "print")))
 
-(define* name-in? (subr spin (string (listof string acyclic)) bool)
-  (lambda (x l) (and (pair? l) (or (string=? x (car l)) (name-in? x (cdr l))))))
+(hide (define* name-in? (subr spin (string (listof string acyclic)) bool)
+  (lambda (x l) (and (pair? l) (or (string=? x (car l)) (name-in? x (cdr l)))))))
 
-(define* rx-reverse (subr spin ((listof rx acyclic) (listof rx acyclic)) (listof rx acyclic))
-  (lambda (l acc) (if (null? l) acc (rx-reverse (cdr l) (cons (car l) acc)))))
+(hide (define* rx-reverse (subr spin ((listof rx acyclic) (listof rx acyclic)) (listof rx acyclic))
+  (lambda (l acc) (if (null? l) acc (rx-reverse (cdr l) (cons (car l) acc))))))
 
 "`source` parsed: its tree and how many numbered groups, or why it is no
 regexp."
-(define* rx-parse (subr spin (string) (sumof (ok (productof (node rx) (groups int))) (bad string)))
+(hide (define* rx-parse (subr spin (string) (sumof (ok (productof (node rx) (groups int))) (bad string)))
   (lambda (source)
     (let ((n (string-length source)))
       (letrec ((at? (subr spin (int string) bool)
@@ -204,11 +204,11 @@ regexp."
           (ok r (if (< (extract r i) n)
                     (sum bad "Invalid regexp: unmatched \\)")
                     (sum ok (product (node (extract r node)) (groups (extract r g))))))
-          (bad m (sum bad m)))))))
+          (bad m (sum bad m))))))))
 
 "The character each match of `x` starts with, if it is known: tests match
 no characters, so what follows them counts."
-(define* first-char (subr spin (rx) (sumof (none unit) (some char)))
+(hide (define* first-char (subr spin (rx) (sumof (none unit) (some char)))
   (lambda (x)
     (tagcase x
       (chr c (sum some c))
@@ -217,7 +217,7 @@ no characters, so what follows them counts."
                          (else (tagcase (car l) (test t (go (cdr l))) (else y (first-char (car l))))))))
       (group g (first-char (extract g node)))
       (rep r (if (> (extract r low) 0) (first-char (extract r node)) (sum none #u)))
-      (else y (sum none #u)))))
+      (else y (sum none #u))))))
 
 "`source` compiled, matching ignoring case if `fold`; or why it is no
 regexp."
@@ -236,7 +236,7 @@ regexp."
 (define* upper? (subr pure (char) bool) (lambda (c) (not (char=? c (char-downcase c)))))
 (define* lower? (subr pure (char) bool) (lambda (c) (not (char=? c (char-upcase c)))))
 
-(define* class-char? (subr pure (string char) bool)
+(hide (define* class-char? (subr pure (string char) bool)
   (lambda (name c)
     (let ((k (char->integer c)))
       (case name
@@ -253,16 +253,16 @@ regexp."
         (("cntrl") (or (< k 32) (= k 127)))
         (("graph") (and (> k 32) (not (= k 127)) (not (char-whitespace? c))))
         (("print") (and (>= k 32) (not (= k 127))))
-        (else #f)))))
+        (else #f))))))
 
-(define* syntax-class-char? (subr pure (string char) bool)
+(hide (define* syntax-class-char? (subr pure (string char) bool)
   (lambda (name c)
     (case name
       (("whitespace") (char-whitespace? c))
       (("word") (word-char? c))
       (("symbol") (and (symbol-char? c) (not (word-char? c))))
       (("punctuation") (and (not (word-char? c)) (not (char-whitespace? c)) (not (symbol-char? c))))
-      (else #f))))
+      (else #f)))))
 
 ;;; ------------------------------------------------------------ matching
 
@@ -271,14 +271,14 @@ it."
 (define-type rx-env (productof (text string) (size int) (fold bool)))
 (define-type rx-k (subr spin (int captures) maybe-match))
 
-(define* same-char? (subr pure (rx-env char char) bool)
-  (lambda (env a b) (if (extract env fold) (char=? (char-downcase a) (char-downcase b)) (char=? a b))))
+(hide (define* same-char? (subr pure (rx-env char char) bool)
+  (lambda (env a b) (if (extract env fold) (char=? (char-downcase a) (char-downcase b)) (char=? a b)))))
 
 "Whether there is a character at `pos`, and `ok?` is true of it."
-(define* char-test (subr spin (rx-env int (subr spin (char) bool)) bool)
-  (lambda (env pos ok?) (and (>= pos 0) (< pos (extract env size)) (ok? (string-ref (extract env text) pos)))))
+(hide (define* char-test (subr spin (rx-env int (subr spin (char) bool)) bool)
+  (lambda (env pos ok?) (and (>= pos 0) (< pos (extract env size)) (ok? (string-ref (extract env text) pos))))))
 
-(define* in-set? (subr spin (rx-env (listof rx-item acyclic) char) bool)
+(hide (define* in-set? (subr spin (rx-env (listof rx-item acyclic) char) bool)
   (lambda (env items c)
     (and (pair? items)
          (or (tagcase (car items)
@@ -287,9 +287,9 @@ it."
                           (letrec ((in (subr pure (char) bool) (lambda (x) (and (<= lo (char->integer x)) (<= (char->integer x) hi)))))
                             (or (in c) (and (extract env fold) (or (in (char-upcase c)) (in (char-downcase c))))))))
                (named name (class-char? name c)))
-             (in-set? env (cdr items) c)))))
+             (in-set? env (cdr items) c))))))
 
-(define* test-holds? (subr spin (rx-env string int) bool)
+(hide (define* test-holds? (subr spin (rx-env string int) bool)
   (lambda (env t pos)
     (let* ((before-word (char-test env (- pos 1) word-char?))
            (after-word (char-test env pos word-char?))
@@ -306,18 +306,18 @@ it."
         (("word-end") (and before-word (not after-word)))
         (("symbol-start") (and after-sym (not before-sym)))
         (("symbol-end") (and before-sym (not after-sym)))
-        (else #f)))))
+        (else #f))))))
 
 "Group `n`'s latest capture, if it matched."
-(define* capture-of (subr spin (captures int) (sumof (none unit) (some (productof (start int) (end int)))))
+(hide (define* capture-of (subr spin (captures int) (sumof (none unit) (some (productof (start int) (end int)))))
   (lambda (cs n)
     (cond ((null? cs) (sum none #u))
           ((= (extract (car cs) n) n) (sum some (product (start (extract (car cs) start)) (end (extract (car cs) end)))))
-          (else (capture-of (cdr cs) n)))))
+          (else (capture-of (cdr cs) n))))))
 
 "Match `x` at `pos`, then `k` from where it ends: k's answer, or none if
 no way of matching makes k succeed."
-(define* rx-match-node (subr spin (rx-env rx int captures rx-k) maybe-match)
+(hide (define* rx-match-node (subr spin (rx-env rx int captures rx-k) maybe-match)
   (lambda (env x pos cs k)
     (tagcase x
       (seq items (iterate go spin ((l (listof rx acyclic) items) (p int pos) (c captures cs)) maybe-match
@@ -359,7 +359,7 @@ no way of matching makes k succeed."
                                     (go (+ i 1) (+ p 1)))
                                    (else (sum none #u)))))
                    (none u (sum none #u))))
-      (test t (if (test-holds? env t pos) (k pos cs) (sum none #u))))))
+      (test t (if (test-holds? env t pos) (k pos cs) (sum none #u)))))))
 
 "A match of `re` starting at `pos` in `text`."
 (define* regexp-match-at (subr spin (regexp string int) maybe-match)

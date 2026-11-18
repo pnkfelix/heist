@@ -57,12 +57,12 @@ whether all of the text has been fed."
 
 ;;; ------------------------------------------------------------ characters
 
-(define* char-code (subr pure (char) int) (lambda (c) (char->integer c)))
+(hide (define* char-code (subr pure (char) int) (lambda (c) (char->integer c))))
 (define* digit? (subr pure (char) bool) (lambda (c) (and (char>=? c #\0) (char<=? c #\9))))
-(define* letter? (subr pure (char) bool)
-  (lambda (c) (or (and (char>=? c #\a) (char<=? c #\z)) (and (char>=? c #\A) (char<=? c #\Z)) (> (char-code c) 127))))
-(define* white? (subr pure (char) bool)
-  (lambda (c) (or (char=? c #\space) (char=? c #\newline) (char=? c #\tab) (= (char-code c) 13) (= (char-code c) 12) (= (char-code c) 11))))
+(hide (define* letter? (subr pure (char) bool)
+  (lambda (c) (or (and (char>=? c #\a) (char<=? c #\z)) (and (char>=? c #\A) (char<=? c #\Z)) (> (char-code c) 127)))))
+(hide (define* white? (subr pure (char) bool)
+  (lambda (c) (or (char=? c #\space) (char=? c #\newline) (char=? c #\tab) (= (char-code c) 13) (= (char-code c) 12) (= (char-code c) 11)))))
 (define* symbol-char? (subr spin (char) bool)
   (lambda (c) (or (letter? c) (digit? c)
                   (loop go spin ((l (listof char acyclic) (string->list "~!@$%^&*_-+=<>.?/"))) bool
@@ -185,7 +185,7 @@ whether all of the text has been fed."
   (lambda (s b) (loop go spin ((i int 0) (acc int 0)) int
                   (if (>= i (string-length s)) acc (go (+ i 1) (+ (* acc b) (hex-value (string-ref s i))))))))
 (define* decimal (subr spin (string) int) (lambda (s) (radix s 10)))
-(define* expt10 (subr spin (int) int) (lambda (k) (if (= k 0) 1 (* 10 (expt10 (- k 1))))))
+(hide (define* expt10 (subr spin (int) int) (lambda (k) (if (= k 0) 1 (* 10 (expt10 (- k 1)))))))
 
 ;;; ------------------------------------------------------------ writing
 
@@ -215,7 +215,7 @@ whether all of the text has been fed."
         (string-append "#b" (digits value 2 width)))))
 
 "A decimal as it was read: digits, a point, digits."
-(define* decimal->string (subr spin (rat) string)
+(hide (define* decimal->string (subr spin (rat) string)
   (lambda (q)
     (loop go spin ((scale int 1) (k int 0)) string
       (let ((x (rat* q (int->rat scale))))
@@ -225,7 +225,7 @@ whether all of the text has been fed."
                       (point (- (string-length ds) k)))
                  (string-append (substring ds 0 point) (string-append "." (if (= k 0) "0" (substring ds point (string-length ds)))))))
               ((> k 40) (rat->string q))
-              (else (go (* scale 10) (+ k 1))))))))
+              (else (go (* scale 10) (+ k 1)))))))))
 
 (define* sexp->string (subr spin (sexp) string)
   (lambda (x)

@@ -28,20 +28,20 @@
 (hide (define kit-numbers (load-module "../kit/numbers.fx"))
       (import kit-numbers abs))
 
-(define op-const int 0)
-(define op-not int 1)
+(hide (define op-const int 0))
+(hide (define op-not int 1))
 (define op-and int 2)
-(define op-or int 3)
-(define op-ite int 4)
+(hide (define op-or int 3))
+(hide (define op-ite int 4))
 (define op-eq int 5)
 (define op-lt int 6)
 (define op-le int 7)
-(define op-add int 8)
-(define op-sub int 9)
-(define op-mul int 10)
-(define op-div int 11)
-(define op-mod int 12)
-(define op-abs int 13)
+(hide (define op-add int 8))
+(hide (define op-sub int 9))
+(hide (define op-mul int 10))
+(hide (define op-div int 11))
+(hide (define op-mod int 12))
+(hide (define op-abs int 13))
 "An operator's name in SMT-LIB (and shakedown's)."
 (define op-name (subr rf-st (int) string)
   (lambda (op)
@@ -53,14 +53,14 @@
 (define sort-bool int 1)
 (define sort-name (subr rf-st (int) string) (lambda (s) (if (= s sort-int) "Int" "Bool")))
 
-(define term-id (subr rf-st (rf-term) int) (lambda (t) (extract t id)))
+(hide (define term-id (subr rf-st (rf-term) int) (lambda (t) (extract t id))))
 (define term-op (subr rf-st (rf-term) int) (lambda (t) (extract t op)))
 (define term-args (subr rf-st (rf-term) rf-vals) (lambda (t) (extract t args)))
 (define term-sort (subr rf-st (rf-term) int) (lambda (t) (extract t sort)))
-(define term-arg (subr rf-st (rf-term int) rf-value) (lambda (t i) (vals-ref (extract t args) i)))
+(hide (define term-arg (subr rf-st (rf-term int) rf-value) (lambda (t i) (vals-ref (extract t args) i))))
 
 "The term a value is (a dummy for any other value)."
-(define no-term rf-term (product (id -1) (op -1) (args nil) (sort -1)))
+(hide (define no-term rf-term (product (id -1) (op -1) (args nil) (sort -1))))
 (define term-of (subr rf-st (rf-value) rf-term) (lambda (v) (tagcase v (term t t) (else x no-term))))
 
 (define int-term? (subr rf-st (rf-value) bool)
@@ -80,52 +80,52 @@
 (define targs (subr rf-st (rf-value) rf-vals) (lambda (v) (tagcase v (term t (extract t args)) (else x nil))))
 (define targ1 (subr rf-st (rf-value) rf-value) (lambda (v) (vals-ref (targs v) 0)))
 (define targ2 (subr rf-st (rf-value) rf-value) (lambda (v) (vals-ref (targs v) 1)))
-(define targ3 (subr rf-st (rf-value) rf-value) (lambda (v) (vals-ref (targs v) 2)))
+(hide (define targ3 (subr rf-st (rf-value) rf-value) (lambda (v) (vals-ref (targs v) 2))))
 (define tid (subr rf-st (rf-value) int) (lambda (v) (tagcase v (term t (extract t id)) (else x -1))))
 
 ;;; ------------------------------------------------------------ the table of terms
 
-(define next-term-id (ref int @rf) (new 0))
-(define fresh-term-id! (subr rf-st () int)
-  (lambda () (begin (set next-term-id (+ (get next-term-id) 1)) (get next-term-id))))
+(hide (define next-term-id (ref int @rf) (new 0)))
+(hide (define fresh-term-id! (subr rf-st () int)
+  (lambda () (begin (set next-term-id (+ (get next-term-id) 1)) (get next-term-id)))))
 
 "A key: an operator and its arguments."
 (define-type term-key (productof (op int) (args rf-vals)))
-(define arg-hash (subr rf-st (rf-value) int)
-  (lambda (a) (tagcase a (term t (* 31 (extract t id))) (int i (+ 7 (* 31 (modulo i 1000003)))) (bool b (if b 1 2)) (else x 3))))
-(define key-hash (subr rf-st (term-key) int)
+(hide (define arg-hash (subr rf-st (rf-value) int)
+  (lambda (a) (tagcase a (term t (* 31 (extract t id))) (int i (+ 7 (* 31 (modulo i 1000003)))) (bool b (if b 1 2)) (else x 3)))))
+(hide (define key-hash (subr rf-st (term-key) int)
   (lambda (k)
     (iterate go rf-st ((l rf-vals (extract k args)) (h int (+ 17 (extract k op)))) int
-      (if (null? l) h (go (cdr l) (modulo (+ (* h 1000003) (arg-hash (car l))) 4294967291))))))
+      (if (null? l) h (go (cdr l) (modulo (+ (* h 1000003) (arg-hash (car l))) 4294967291)))))))
 "Whether two arguments are the same: terms by id, concrete values by value."
-(define same-arg? (subr rf-st (rf-value rf-value) bool)
+(hide (define same-arg? (subr rf-st (rf-value rf-value) bool)
   (lambda (a b)
     (tagcase a
       (term s (tagcase b (term t (= (extract s id) (extract t id))) (else x #f)))
       (int i (tagcase b (int j (= i j)) (else x #f)))
       (bool c (tagcase b (bool d (eq? c d)) (else x #f)))
-      (else x #f))))
-(define same-args? (subr rf-st (rf-vals rf-vals) bool)
-  (lambda (a b) (cond ((null? a) (null? b)) ((null? b) #f) ((same-arg? (car a) (car b)) (same-args? (cdr a) (cdr b))) (else #f))))
-(define key-same? (subr rf-st (term-key term-key) bool)
-  (lambda (a b) (and (= (extract a op) (extract b op)) (same-args? (extract a args) (extract b args)))))
+      (else x #f)))))
+(hide (define same-args? (subr rf-st (rf-vals rf-vals) bool)
+  (lambda (a b) (cond ((null? a) (null? b)) ((null? b) #f) ((same-arg? (car a) (car b)) (same-args? (cdr a) (cdr b))) (else #f)))))
+(hide (define key-same? (subr rf-st (term-key term-key) bool)
+  (lambda (a b) (and (= (extract a op) (extract b op)) (same-args? (extract a args) (extract b args))))))
 
 (define-type term-table (htable term-key rf-term))
-(define new-term-table (subr rf-st () term-table) (lambda () ((proj ht-make term-key rf-term) key-hash key-same?)))
-(define the-terms (ref term-table @rf) (new (new-term-table)))
+(hide (define new-term-table (subr rf-st () term-table) (lambda () ((proj ht-make term-key rf-term) key-hash key-same?))))
+(hide (define the-terms (ref term-table @rf) (new (new-term-table))))
 
 "Whether to write each term made to the standard error (--trace-terms), to
 find where ratfink's terms part from shakedown's."
-(define trace-terms? (ref bool @rf) (new #f))
+(hide (define trace-terms? (ref bool @rf) (new #f)))
 (define set-trace-terms! (subr rf-st (bool) unit) (lambda (b) (set trace-terms? b)))
-(define arg-trace (subr rf-st (rf-value) string)
-  (lambda (a) (tagcase a (term t (string-append "t" (int->string (extract t id)))) (int i (int->string i)) (bool b (if b "#t" "#f")) (else x "?"))))
-(define trace-term! (subr rf-st (int string rf-vals) unit)
+(hide (define arg-trace (subr rf-st (rf-value) string)
+  (lambda (a) (tagcase a (term t (string-append "t" (int->string (extract t id)))) (int i (int->string i)) (bool b (if b "#t" "#f")) (else x "?")))))
+(hide (define trace-term! (subr rf-st (int string rf-vals) unit)
   (lambda (id op args)
     (if (get trace-terms?)
         (tagcase (write-err (string-append "T " (int->string id) " " op (string-concatenate (map (lambda ((a rf-value)) (string-append " " (arg-trace a))) args)) "\n"))
           (done u #u) (failed e #u))
-        #u)))
+        #u))))
 
 "The term of op and args, made if it is not there."
 (define mk (subr rf-st (int int rf-vals) rf-value)
@@ -159,7 +159,7 @@ one of n things. The solver may encode it as n booleans (smt.fx)."
   (lambda (k) (table-ref (get ranges) (tid k) -1)))
 
 "Forget every term (a new program's check)."
-(define reset-terms! (subr rf-st () unit)
+(hide (define reset-terms! (subr rf-st () unit)
   (lambda ()
     (begin (set the-terms (new-term-table))
            (set next-term-id 0)
@@ -167,30 +167,30 @@ one of n things. The solver may encode it as n booleans (smt.fx)."
            (set pushed-table (new-pushed-table))
            (set choice-table (the (by-id bool) (make-table id-hash id-same?)))
            (set cases-table (the (by-id maybe-cases) (make-table id-hash id-same?)))
-           (set distributed (new-pushed-table)))))
+           (set distributed (new-pushed-table))))))
 
 ;;; ------------------------------------------------------------ ordering arguments
 
 "Arguments of commutative operators are put in order, concrete ones first,
 so that equal terms are built the same way."
-(define arg<? (subr rf-st (rf-value rf-value) bool)
+(hide (define arg<? (subr rf-st (rf-value rf-value) bool)
   (lambda (a b)
     (tagcase a
       (term s (tagcase b (term t (< (extract s id) (extract t id))) (else x #f)))
-      (else x (rf-term? b)))))
+      (else x (rf-term? b))))))
 "Sorted, stably (shakedown inserts each in turn, or past 32, list-sort's
 merge sort: stable either way)."
-(define sort-args (subr rf-st (rf-vals) rf-vals)
+(hide (define sort-args (subr rf-st (rf-vals) rf-vals)
   (lambda (args)
     (let ((n (list-length args)))
       (if (< n 2) args
           (let ((half (quotient n 2)))
-            (merge-args (sort-args (vals-head args half)) (sort-args (vals-tail args half))))))))
-(define merge-args (subr rf-st (rf-vals rf-vals) rf-vals)
+            (merge-args (sort-args (vals-head args half)) (sort-args (vals-tail args half)))))))))
+(hide (define merge-args (subr rf-st (rf-vals rf-vals) rf-vals)
   (lambda (a b)
     (cond ((null? a) b) ((null? b) a)
           ((arg<? (car b) (car a)) (cons (car b) (merge-args a (cdr b))))
-          (else (cons (car a) (merge-args (cdr a) b))))))
+          (else (cons (car a) (merge-args (cdr a) b)))))))
 
 ;;; ------------------------------------------------------------ Booleans
 
@@ -202,15 +202,15 @@ merge sort: stable either way)."
 
 "An and or or with this many arguments or more is kept whole, not flattened
 (a path's condition grows by one at each step)."
-(define many-args int 32)
-(define shorter? (subr rf-st (rf-vals int) bool)
-  (lambda (l n) (or (null? l) (and (> n 0) (shorter? (cdr l) (- n 1))))))
+(hide (define many-args int 32))
+(hide (define shorter? (subr rf-st (rf-vals int) bool)
+  (lambda (l n) (or (null? l) (and (> n 0) (shorter? (cdr l) (- n 1)))))))
 
 (define-type seen-set (by-id bool))
-(define new-seen (subr rf-st () seen-set) (lambda () (the seen-set (make-table id-hash id-same?))))
+(hide (define new-seen (subr rf-st () seen-set) (lambda () (the seen-set (make-table id-hash id-same?)))))
 "Whether a value (a term: the others never reach here twice) is in seen."
-(define seen? (subr rf-st (seen-set rf-value) bool) (lambda (s v) (table-ref s (tid v) #f)))
-(define see! (subr rf-st (seen-set rf-value) unit) (lambda (s v) (table-set! s (tid v) #t)))
+(hide (define seen? (subr rf-st (seen-set rf-value) bool) (lambda (s v) (table-ref s (tid v) #f))))
+(hide (define see! (subr rf-st (seen-set rf-value) unit) (lambda (s v) (table-set! s (tid v) #t))))
 
 "Flatten nested uses of op, drop the identity, and stop at the absorbing
 element: `none` if the absorbing element was found."
@@ -234,7 +234,7 @@ element: `none` if the absorbing element was found."
                    (begin (tagcase seen (some s (see! s x)) (none u #u))
                           (loop (cdr xs) (cons x acc) (+ n 1) seen)))))))))
 
-(define complementary? (subr rf-st (rf-vals) bool)
+(hide (define complementary? (subr rf-st (rf-vals) bool)
   (lambda (xs)
     (if (< (list-length xs) many-args)
         (iterate loop rf-st ((ys rf-vals xs)) bool
@@ -243,7 +243,7 @@ element: `none` if the absorbing element was found."
           (begin
             (for-each (lambda ((x rf-value)) (if (rf-term? x) (see! s x) #u)) xs)
             (iterate loop rf-st ((ys rf-vals xs)) bool
-              (and (pair? ys) (or (and (op? op-not (car ys)) (seen? s (targ1 (car ys)))) (loop (cdr ys))))))))))
+              (and (pair? ys) (or (and (op? op-not (car ys)) (seen? s (targ1 (car ys)))) (loop (cdr ys)))))))))))
 
 (define junction (subr rf-st (int bool rf-vals) rf-value)
   (lambda (op identity xs)
@@ -300,21 +300,21 @@ element: `none` if the absorbing element was found."
 "(= a b) for an ite a and a concrete b, by arm, remembered: the arms of an
 ite are often shared (a DAG)."
 (define-type pushed-key (productof (id int) (v rf-value)))
-(define pushed-hash (subr rf-st (pushed-key) int)
-  (lambda (k) (modulo (+ (* 1000003 (extract k id)) (arg-hash (extract k v))) 4294967291)))
-(define pushed-same? (subr rf-st (pushed-key pushed-key) bool)
-  (lambda (a b) (and (= (extract a id) (extract b id)) (same-arg? (extract a v) (extract b v)))))
-(define new-pushed-table (subr rf-st () (htable pushed-key rf-value))
-  (lambda () ((proj ht-make pushed-key rf-value) pushed-hash pushed-same?)))
-(define pushed-table (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table)))
-(define push-= (subr rf-st (rf-value rf-value) rf-value)
+(hide (define pushed-hash (subr rf-st (pushed-key) int)
+  (lambda (k) (modulo (+ (* 1000003 (extract k id)) (arg-hash (extract k v))) 4294967291))))
+(hide (define pushed-same? (subr rf-st (pushed-key pushed-key) bool)
+  (lambda (a b) (and (= (extract a id) (extract b id)) (same-arg? (extract a v) (extract b v))))))
+(hide (define new-pushed-table (subr rf-st () (htable pushed-key rf-value))
+  (lambda () ((proj ht-make pushed-key rf-value) pushed-hash pushed-same?))))
+(hide (define pushed-table (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table))))
+(hide (define push-= (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
     (let* ((key (product (id (tid a)) (v b)))
            (known ((proj ht-ref pushed-key rf-value) (get pushed-table) key rf-unbound)))
       (if (rf-unbound? known)
           (let ((r (t-ite (targ1 a) (t-= (targ2 a) b) (t-= (targ3 a) b))))
             (begin ((proj ht-set! pushed-key rf-value) (get pushed-table) key r) r))
-          known))))
+          known)))))
 
 ;;; ------------------------------------------------------------ integers
 
@@ -334,10 +334,10 @@ ite are often shared (a DAG)."
                   (none u (mk op-le sort-bool (list a b))))))))
 
 "The concrete addend of a sum (+ k t), or 0; and the rest."
-(define sum-constant (subr rf-st (rf-value) int)
-  (lambda (t) (if (and (op? op-add t) (rf-exact-integer? (targ1 t))) (rf-int-of (targ1 t)) 0)))
-(define sum-rest (subr rf-st (rf-value) rf-value)
-  (lambda (t) (if (and (op? op-add t) (rf-exact-integer? (targ1 t))) (targ2 t) t)))
+(hide (define sum-constant (subr rf-st (rf-value) int)
+  (lambda (t) (if (and (op? op-add t) (rf-exact-integer? (targ1 t))) (rf-int-of (targ1 t)) 0))))
+(hide (define sum-rest (subr rf-st (rf-value) rf-value)
+  (lambda (t) (if (and (op? op-add t) (rf-exact-integer? (targ1 t))) (targ2 t) t))))
 
 (define t-+ (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
@@ -359,8 +359,8 @@ ite are often shared (a DAG)."
              (none u (mk op-add sort-int (sort-args (list a b)))))))))
 
 "The cases of an ite of integers, if it is one with few enough values."
-(define ite-cases (subr rf-st (rf-value) maybe-cases)
-  (lambda (a) (if (op? op-ite a) (integer-cases a) (sum none #u))))
+(hide (define ite-cases (subr rf-st (rf-value) maybe-cases)
+  (lambda (a) (if (op? op-ite a) (integer-cases a) (sum none #u)))))
 
 (define t-neg (subr rf-st (rf-value) rf-value)
   (lambda (a)
@@ -409,8 +409,8 @@ ite are often shared (a DAG)."
 
 "Whether t is built of integers by ite, + and -: a choice of values,
 however many."
-(define choice-table (ref (by-id bool) @rf) (new (the (by-id bool) (make-table id-hash id-same?))))
-(define choice? (subr rf-st (rf-value) bool)
+(hide (define choice-table (ref (by-id bool) @rf) (new (the (by-id bool) (make-table id-hash id-same?)))))
+(hide (define choice? (subr rf-st (rf-value) bool)
   (lambda (t)
     (cond ((rf-exact-integer? t) #t)
           ((not (or (op? op-ite t) (op? op-add t) (op? op-sub t))) #f)
@@ -418,12 +418,12 @@ however many."
           (else
            (let ((c (iterate all rf-st ((args rf-vals (if (op? op-ite t) (cdr (targs t)) (targs t)))) bool
                       (or (null? args) (and (choice? (car args)) (all (cdr args)))))))
-             (begin (table-set! (get choice-table) (tid t) c) c))))))
+             (begin (table-set! (get choice-table) (tid t) c) c)))))))
 
 "(* c b) for a choice c, as its ites and sums of products, each of a choice
 among few integers and b. Memoized: c is a DAG."
-(define distributed (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table)))
-(define distribute (subr rf-st (rf-value rf-value) rf-value)
+(hide (define distributed (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table))))
+(hide (define distribute (subr rf-st (rf-value rf-value) rf-value)
   (lambda (c b)
     (if (or (rf-exact-integer? c) (tagcase (integer-cases c) (some cs #t) (none u #f)))
         (t-* c b)
@@ -435,7 +435,7 @@ among few integers and b. Memoized: c is a DAG."
                               ((op? op-add c) (t-+ (distribute (car args) b) (distribute (targ2 c) b)))
                               ((null? (cdr args)) (t-neg (distribute (car args) b)))
                               (else (t-- (distribute (car args) b) (distribute (targ2 c) b))))))
-                (begin ((proj ht-set! pushed-key rf-value) (get distributed) key p) p)))))))
+                (begin ((proj ht-set! pushed-key rf-value) (get distributed) key p) p))))))))
 
 ;;; ------------------------------------------------------------ choices among a few integers
 ;;;
@@ -443,11 +443,11 @@ among few integers and b. Memoized: c is a DAG."
 ;;; values; its cases are a list of (value . condition), counting values,
 ;;; not leaves.
 
-(define max-cases int 32)
+(hide (define max-cases int 32))
 (define-type a-case (productof (value int) (cond rf-value)))
 (define-type cases (listof a-case acyclic))
 (define-type maybe-cases (sumof (none unit) (some cases)))
-(define cases-table (ref (by-id maybe-cases) @rf) (new (the (by-id maybe-cases) (make-table id-hash id-same?))))
+(hide (define cases-table (ref (by-id maybe-cases) @rf) (new (the (by-id maybe-cases) (make-table id-hash id-same?)))))
 
 "t's cases, or none if it is not such a term (or has too many)."
 (define integer-cases (subr rf-st (rf-value) maybe-cases)
@@ -457,7 +457,7 @@ among few integers and b. Memoized: c is a DAG."
           ((table-has? (get cases-table) (tid t)) (table-ref (get cases-table) (tid t) (sum none #u)))
           (else (compute-cases! t)))))
 
-(define compute-cases! (subr rf-st (rf-value) maybe-cases)
+(hide (define compute-cases! (subr rf-st (rf-value) maybe-cases)
   (lambda (t)
     (let* ((c (targ1 t))
            (yes (integer-cases (targ2 t)))
@@ -472,10 +472,10 @@ among few integers and b. Memoized: c is a DAG."
                        (let* ((a (map (lambda ((k a-case)) (product (value (extract k value)) (cond (t-and c (extract k cond))))) ys))
                               (b (map (lambda ((k a-case)) (product (value (extract k value)) (cond (t-and (t-not c) (extract k cond))))) ns)))
                          (add-cases a b))))))))
-      (begin (table-set! (get cases-table) (tid t) cs) cs))))
+      (begin (table-set! (get cases-table) (tid t) cs) cs)))))
 
 "The union of two lists of cases, or none if it has too many values."
-(define add-cases (subr rf-st (cases cases) maybe-cases)
+(hide (define add-cases (subr rf-st (cases cases) maybe-cases)
   (lambda (xs ys)
     (iterate loop rf-st ((ys cases ys) (acc cases xs)) maybe-cases
       (cond ((> (list-length acc) max-cases) (sum none #u))
@@ -489,23 +489,23 @@ among few integers and b. Memoized: c is a DAG."
                                           (product (value (extract k value)) (cond (t-or (extract k cond) (extract y cond))))
                                           j))
                                     acc)))
-                 (none u (loop (cdr ys) (cons y acc))))))))))
-(define find-case (subr rf-st (int cases) (sumof (none unit) (some a-case)))
-  (lambda (v l) (cond ((null? l) (sum none #u)) ((= v (extract (car l) value)) (sum some (car l))) (else (find-case v (cdr l))))))
+                 (none u (loop (cdr ys) (cons y acc)))))))))))
+(hide (define find-case (subr rf-st (int cases) (sumof (none unit) (some a-case)))
+  (lambda (v l) (cond ((null? l) (sum none #u)) ((= v (extract (car l) value)) (sum some (car l))) (else (find-case v (cdr l)))))))
 
 "A term that is (f value) under each case's condition."
-(define from-cases (subr rf-st (cases (subr rf-st (int) rf-value)) rf-value)
+(hide (define from-cases (subr rf-st (cases (subr rf-st (int) rf-value)) rf-value)
   (lambda (cs f)
     (if (null? (cdr cs))
         (f (extract (car cs) value))
         (let* ((x (f (extract (car cs) value)))
                (y (from-cases (cdr cs) f)))
-          (t-ite (extract (car cs) cond) x y)))))
+          (t-ite (extract (car cs) cond) x y))))))
 
 "(op a b) as a choice, if a and b are integers or choices and not both
 integers, and the result has few enough values. `bool?`: op gives 1 or 0
 for true or false."
-(define combine-cases (subr rf-st ((subr rf-st (int int) int) bool rf-value rf-value) (sumof (none unit) (some rf-value)))
+(hide (define combine-cases (subr rf-st ((subr rf-st (int int) int) bool rf-value rf-value) (sumof (none unit) (some rf-value)))
   (lambda (op bool? a b)
     (if (not (or (rf-term? a) (rf-term? b))) (sum none #u)
         ;; shakedown's (let ((as …) (bs …)) …): bs first.
@@ -534,19 +534,19 @@ for true or false."
                                 (if (pair? cs)
                                     (sum some (from-cases cs (lambda ((v int)) (if bool? (rf-bool (= v 1)) (rf-int v)))))
                                     (sum none #u)))
-                              (loop (cdr pairs) (add-cases cs (list (car pairs)))))))))))))))))
-(define filter-cases (subr rf-st (cases) cases)
+                              (loop (cdr pairs) (add-cases cs (list (car pairs))))))))))))))))))
+(hide (define filter-cases (subr rf-st (cases) cases)
   (lambda (cs) (cond ((null? cs) nil)
                      ((rf-false? (extract (car cs) cond)) (filter-cases (cdr cs)))
-                     (else (cons (car cs) (filter-cases (cdr cs)))))))
+                     (else (cons (car cs) (filter-cases (cdr cs))))))))
 
 "SMT-LIB's div and mod: a = b*q + r with 0 <= r < |b|. Of choices of
 integers, the choice of each case's."
-(define int-mod (subr rf-st (int int) int) (lambda (a b) (modulo a (abs b))))
-(define int-div (subr rf-st (int int) int) (lambda (a b) (quotient (- a (modulo a (abs b))) b)))
+(hide (define int-mod (subr rf-st (int int) int) (lambda (a b) (modulo a (abs b)))))
+(hide (define int-div (subr rf-st (int int) int) (lambda (a b) (quotient (- a (modulo a (abs b))) b))))
 "Whether a choice of integers has 0 among its cases."
-(define contains-zero? (subr rf-st (rf-value) bool)
-  (lambda (b) (tagcase (integer-cases b) (some cs (tagcase (find-case 0 cs) (some k #t) (none u #f))) (none u #f))))
+(hide (define contains-zero? (subr rf-st (rf-value) bool)
+  (lambda (b) (tagcase (integer-cases b) (some cs (tagcase (find-case 0 cs) (some k #t) (none u #f))) (none u #f)))))
 
 (define t-div (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
@@ -584,17 +584,17 @@ integers, the choice of each case's."
                        #u))))
         (begin (for-each walk xs)
                (sort-by-id (get found)))))))
-(define sort-by-id (subr rf-st (rf-vals) rf-vals)
+(hide (define sort-by-id (subr rf-st (rf-vals) rf-vals)
   (lambda (ts)
     (let ((n (list-length ts)))
       (if (< n 2) ts
           (let ((half (quotient n 2)))
-            (merge-by-id (sort-by-id (vals-head ts half)) (sort-by-id (vals-tail ts half))))))))
-(define merge-by-id (subr rf-st (rf-vals rf-vals) rf-vals)
+            (merge-by-id (sort-by-id (vals-head ts half)) (sort-by-id (vals-tail ts half)))))))))
+(hide (define merge-by-id (subr rf-st (rf-vals rf-vals) rf-vals)
   (lambda (a b)
     (cond ((null? a) b) ((null? b) a)
           ((< (tid (car b)) (tid (car a))) (cons (car b) (merge-by-id a (cdr b))))
-          (else (cons (car a) (merge-by-id (cdr a) b))))))
+          (else (cons (car a) (merge-by-id (cdr a) b)))))))
 
 "The value of term t (or a concrete value) where each constant k has the
 value (value-of k); memo, a table of the values of terms found so far."
@@ -611,11 +611,11 @@ value (value-of k); memo, a table of the values of terms found so far."
                         (let ((v (apply-op (term-op (term-of t)) (map walk (targs t)))))
                           (begin (table-set! memo (tid t) v) v)))))))
       (walk t))))
-(define all-true? (subr rf-st (rf-vals) bool) (lambda (l) (or (null? l) (and (not (rf-false? (car l))) (all-true? (cdr l))))))
-(define any-true? (subr rf-st (rf-vals) bool) (lambda (l) (and (pair? l) (or (not (rf-false? (car l))) (any-true? (cdr l))))))
-(define ints-fold (subr rf-st ((subr rf-st (int int) int) int rf-vals) int)
-  (lambda (f acc l) (if (null? l) acc (ints-fold f (f acc (rf-int-of (car l))) (cdr l)))))
-(define apply-op (subr rf-st (int rf-vals) rf-value)
+(hide (define all-true? (subr rf-st (rf-vals) bool) (lambda (l) (or (null? l) (and (not (rf-false? (car l))) (all-true? (cdr l)))))))
+(hide (define any-true? (subr rf-st (rf-vals) bool) (lambda (l) (and (pair? l) (or (not (rf-false? (car l))) (any-true? (cdr l)))))))
+(hide (define ints-fold (subr rf-st ((subr rf-st (int int) int) int rf-vals) int)
+  (lambda (f acc l) (if (null? l) acc (ints-fold f (f acc (rf-int-of (car l))) (cdr l))))))
+(hide (define apply-op (subr rf-st (int rf-vals) rf-value)
   (lambda (op args)
     (let ((a (vals-ref args 0)) (b (vals-ref args 1)))
       (cond ((= op op-not) (rf-bool (rf-false? a)))
@@ -632,7 +632,7 @@ value (value-of k); memo, a table of the values of terms found so far."
             ;; SMT-LIB leaves a divisor of 0 to the model: any value will do.
             ((= op op-div) (if (= (rf-int-of b) 0) (rf-int 0) (t-div a b)))
             ((= op op-mod) (if (= (rf-int-of b) 0) (rf-int 0) (t-mod a b)))
-            (else (rf-int (abs (rf-int-of a))))))))
+            (else (rf-int (abs (rf-int-of a)))))))))
 
 "A term as a datum, for people: constants as (name-of k), ite as if."
 (define term->datum (subr rf-st (rf-value (subr rf-st (rf-value) rf-value)) rf-value)

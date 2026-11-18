@@ -15,13 +15,13 @@
 (define m-sat (load-module "../combo/sat.fx"))
 (define m-circuit ((load-module "circuit.fx") m-sat))
 (define m-matrix ((load-module "matrix.fx") m-sat m-circuit))
-(define m-model ((load-module "model.fx") m-sat m-circuit m-matrix))
+(hide (define m-model ((load-module "model.fx") m-sat m-circuit m-matrix)))
 (import m-sat (effect cb-eff) (type strings))
 (import m-model read-model run-model-with default-settings with-instances with-count with-limit with-symmetry with-check (type datums) (type settings))
 
 "Fixpt's own reader of FX-26, which keeps its state in its regions and
 leaves a form it cannot read by an escape."
-(define fx-reader ((proj (load-module "fx26:eager-reader.fx") @s @e @m @c)))
+(hide (define fx-reader ((proj (load-module "fx26:eager-reader.fx") @s @e @m @c))))
 (import fx-reader eager-start-fx26 eager-feed-string eager-feed eager-status eager-state-message eager-state-data)
 (define-effect reader-eff
   (maxeff (read @s) (write @s) (alloc @s) (read @m) (write @m) (alloc @m)
@@ -60,7 +60,7 @@ leaves a form it cannot read by an escape."
 
 "The command line: its settings and its one file, or why not."
 (define-type invocation (productof (settings settings) (file string) (bad string)))
-(define* invoked (subr (maxeff spin (read @a) (read @globals)) ((listof string @a)) invocation)
+(hide (define* invoked (subr (maxeff spin (read @a) (read @globals)) ((listof string @a)) invocation)
   (lambda (as)
     (loop go (maxeff spin (read @a) (read @globals)) ((l (listof string @a) as) (s settings default-settings) (file string "")) invocation
       (let ((bad (lambda ((why string)) (product (settings s) (file file) (bad why)))))
@@ -77,7 +77,7 @@ leaves a form it cannot read by an escape."
               ((and (> (string-length (car l)) 1) (char=? (string-ref (car l) 0) #\-))
                (bad (string-append "what option is this? " (car l))))
               ((not (string=? file "")) (bad "one model at a time"))
-              (else (go (cdr l) s (car l))))))))
+              (else (go (cdr l) s (car l)))))))))
 
 (define* main (subr main-eff () int)
   (lambda ()

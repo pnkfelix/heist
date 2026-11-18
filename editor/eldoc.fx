@@ -38,11 +38,11 @@
       (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings reverse-list->string))
 
-(define eldoc-on (ref bool @ed) (new #t))
+(hide (define eldoc-on (ref bool @ed) (new #t)))
 "A key was handled since eldoc last looked (main.fx's loop asks)."
 (define eldoc-due (ref bool @ed) (new #f))
 "Fixpt's standard.rs, once read (\"\": not yet)."
-(define standard-text (ref string @ed) (new ""))
+(hide (define standard-text (ref string @ed) (new "")))
 
 "What says what a Scheme name is (scheme.fx sets it): given the frame, the
 buffer, its revision and point, the name at point and the operator of the
@@ -51,10 +51,10 @@ call around point, a command."
 "What the CFA found at a place (cfa.fx sets it): given the buffer, its
 revision and a position, a note, or \"\"."
 (define flow-eldoc (ref (listof (subr (maxeff spin (read @ed)) ((actor buffer) int int) string) acyclic) @ed) (new nil))
-(define* flow-note (subr (maxeff spin (read @ed)) ((actor buffer) int int) string)
-  (lambda (b rev p) (if (pair? (get flow-eldoc)) ((car (get flow-eldoc)) b rev p) "")))
-(define* scheme-buffer? (subr spin (string) bool)
-  (lambda (name) (or (string=? (buffer-kind name) "<scheme>") (string=? name "*s7st*"))))
+(hide (define* flow-note (subr (maxeff spin (read @ed)) ((actor buffer) int int) string)
+  (lambda (b rev p) (if (pair? (get flow-eldoc)) ((car (get flow-eldoc)) b rev p) ""))))
+(hide (define* scheme-buffer? (subr spin (string) bool)
+  (lambda (name) (or (string=? (buffer-kind name) "<scheme>") (string=? name "*s7st*")))))
 
 "`s` on one line: each run of white space one space."
 (define* one-line (subr spin (string) string)
@@ -72,7 +72,7 @@ the name in the echo area: `: TYPE` where it is defined (`define`,
 `define*`), bound (a `letrec` or `define-rec` binding) or a parameter (a
 `lambda`'s or `plambda`'s); ` = TYPE` where a `define-type` names it;
 else \"\"."
-(define declared-type (->* (rope int) string)
+(hide (define declared-type (->* (rope int) string)
   (lambda (t at)
     (let* ((name-end (sexp-end t at))
            (opens (extract (scan-at t at) opens))
@@ -105,7 +105,7 @@ else \"\"."
                                  (and (string=? (head form) "rlambda") (item? form 2 (car up))))))
                       (typed ": "))
                      (else ""))))
-            (else "")))))
+            (else ""))))))
 
 "Where the name `p` is in or just after starts in `t`."
 (define* name-start (subr spin (rope int) int)
@@ -122,7 +122,7 @@ command) declares at a place; or what Fixpt's standard names give it."
 its binder's declaration if it is bound in this text (nothing, if that
 declares no type); else its definition's, in a buffer or the index; else
 a standard name's type."
-(define* eldoc-answer-at (subr turn-eff (frame (actor buffer) buffer int) eldoc-answer)
+(hide (define* eldoc-answer-at (subr turn-eff (frame (actor buffer) buffer int) eldoc-answer)
   (lambda (f current st at)
     (let* ((t (extract st text))
            (name (symbol-at t at)))
@@ -148,7 +148,7 @@ a standard name's type."
                          (found hit (if (string=? (extract hit link) "")
                                         (sum in-file (product (file (extract hit file)) (at (extract hit at)) (name name)))
                                         (sum none #u)))
-                         (none u2 (sum standard name))))))))))))
+                         (none u2 (sum standard name)))))))))))))
 
 "Message for the frame: eldoc says `s` (\"\": nothing), if the echo area
 holds nothing, or only what eldoc said before."
@@ -162,7 +162,7 @@ holds nothing, or only what eldoc said before."
               (reply-with (extract r state) (cons (lambda () (set eldoc-said s)) (extract r cmds)))))))))
 
 "A command: name `name`'s type, as Fixpt's standard.rs gives it, said."
-(define* say-standard-type (subr pure ((actor frame) string) cmd)
+(hide (define* say-standard-type (subr pure ((actor frame) string) cmd)
   (lambda (fr name)
     (lambda ()
       (let* ((s (if (string=? (get standard-text) "")
@@ -174,15 +174,15 @@ holds nothing, or only what eldoc said before."
              (at (string-search s key 0))
              (to (if (< at 0) -1 (string-search s "\")," (+ at (string-length key))))))
         (tell! fr (eldoc-show (if (< to 0) ""
-                                  (string-append name ": " (substring s (+ at (string-length key)) to)))))))))
+                                  (string-append name ": " (substring s (+ at (string-length key)) to))))))))))
 
 "A command: what `file` declares at `at` of `name`, said."
-(define* say-file-type (subr pure ((actor frame) string int string) cmd)
+(hide (define* say-file-type (subr pure ((actor frame) string int string) cmd)
   (lambda (fr file at name)
     (lambda ()
       (let* ((got (file-text file))
              (d (if (extract got found) (declared-type (extract got text) at) "")))
-        (tell! fr (eldoc-show (if (string=? d "") "" (string-append name d))))))))
+        (tell! fr (eldoc-show (if (string=? d "") "" (string-append name d)))))))))
 
 "Message for the frame: the editor idle, so what is at point said -- of
 the name at point, or else of the operator of the call around it."
@@ -225,12 +225,12 @@ the name at point, or else of the operator of the call around it."
                 (standard name (reply-with f (list (say-standard-type fr name))))))))))))
 
 "M-x eldoc-mode: eldoc off, or on."
-(define* eldoc-mode (subr pure () frame-action)
+(hide (define* eldoc-mode (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let ((on (not (get eldoc-on))))
         (let ((r (draw (with-echo f (if on "Eldoc mode enabled" "Eldoc mode disabled")))))
-          (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds))))))))
+          (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds)))))))))
 
 (define-command! "eldoc-mode" (sum on-frame (eldoc-mode)))
 (define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")

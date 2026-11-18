@@ -20,25 +20,25 @@
 (hide (define kit-chars (load-module "../kit/chars.fx"))
       (import kit-chars char-name hex-string))
 
-(define hex-digit (subr rf-st (int) string)
-  (lambda (d) (char->string (string-ref "0123456789abcdef" d))))
+(hide (define hex-digit (subr rf-st (int) string)
+  (lambda (d) (char->string (string-ref "0123456789abcdef" d)))))
 
 "n copies of c."
-(define repeat-char (subr rf-st (int char) string)
-  (lambda (n c) (list->string (make-chars n c))))
+(hide (define repeat-char (subr rf-st (int char) string)
+  (lambda (n c) (list->string (make-chars n c)))))
 
 ;;; ------------------------------------------------------------ numbers
 
 "n in base radix (2 to 16)."
-(define int->string-radix (subr rf-st (int int) string)
+(hide (define int->string-radix (subr rf-st (int int) string)
   (lambda (n radix)
     (if (= radix 10) (int->string n)
         (letrec ((go (subr rf-st (int) string)
                    (lambda (n) (if (< n radix) (hex-digit n) (string-append (go (quotient n radix)) (hex-digit (remainder n radix)))))))
-          (if (< n 0) (string-append "-" (go (- 0 n))) (go n))))))
+          (if (< n 0) (string-append "-" (go (- 0 n))) (go n)))))))
 
 "A flonum as Larceny writes it."
-(define flonum->string (subr rf-st (f64) string)
+(hide (define flonum->string (subr rf-st (f64) string)
   (lambda (x)
     (let ((s (f64->string x)))
       (if (or (f64-nan? x) (f64-infinite? x)) s
@@ -67,15 +67,15 @@
                   (else
                    (string-append sign (substring digits 0 1) "."
                                   (if (> (string-length digits) 1) (substring digits 1 (string-length digits)) "0")
-                                  "e" (int->string k)))))))))
-(define count-leading (subr rf-st (char string) int)
+                                  "e" (int->string k))))))))))
+(hide (define count-leading (subr rf-st (char string) int)
   (lambda (c s)
     (letrec ((go (subr rf-st (int) int) (lambda (i) (if (and (< i (string-length s)) (char=? (string-ref s i) c)) (go (+ i 1)) i))))
-      (go 0))))
-(define strip-trailing-zeros (subr rf-st (string) string)
+      (go 0)))))
+(hide (define strip-trailing-zeros (subr rf-st (string) string)
   (lambda (s)
     (letrec ((go (subr rf-st (int) int) (lambda (i) (if (and (> i 0) (char=? (string-ref s (- i 1)) #\0)) (go (- i 1)) i))))
-      (substring s 0 (go (string-length s))))))
+      (substring s 0 (go (string-length s)))))))
 
 "A number value as number->string makes it, in base radix."
 (define number->string-radix (subr rf-st (rf-value int) string)
@@ -92,14 +92,14 @@
 "What follows #\\ as Larceny writes `c`: its R7RS name, or Larceny's
 (vtab, page), x and hex for another control or space character, else
 itself."
-(define char-text (subr rf-st (char) string)
+(hide (define char-text (subr rf-st (char) string)
   (lambda (c)
     (let ((name (char-name c)) (n (char->integer c)))
       (cond ((not (bool? name)) name)
             ((= n 11) "vtab") ((= n 12) "page")
             ((or (< n 32) (and (>= n 128) (<= n 160)) (and (> n 160) (char-whitespace? c))) (string-append "x" (hex-string n)))
-            (else (char->string c))))))
-(define write-char-string (subr rf-st (char) string) (lambda (c) (string-append "#\\" (char-text c))))
+            (else (char->string c)))))))
+(hide (define write-char-string (subr rf-st (char) string) (lambda (c) (string-append "#\\" (char-text c)))))
 
 (define string-escape (subr rf-st (char) string)
   (lambda (c)
@@ -108,31 +108,31 @@ itself."
             ((char=? c #\") "\\\"") ((char=? c #\\) "\\\\")
             ((or (< n 32) (and (>= n 127) (<= n 160)) (and (> n 160) (char-whitespace? c))) (string-append "\\x" (hex-string n) ";"))
             (else (char->string c))))))
-(define write-string-literal (subr rf-st (string) string)
+(hide (define write-string-literal (subr rf-st (string) string)
   (lambda (s)
     (letrec ((go (subr rf-st (int strings) strings)
                (lambda (i acc) (if (< i 0) acc (go (- i 1) (cons (string-escape (string-ref s i)) acc))))))
-      (string-append "\"" (string-concatenate (go (- (string-length s) 1) nil)) "\""))))
+      (string-append "\"" (string-concatenate (go (- (string-length s) 1) nil)) "\"")))))
 
-(define initial? (subr rf-st (char) bool)
+(hide (define initial? (subr rf-st (char) bool)
   (lambda (c)
     (or (char-alphabetic? c)
         (and (> (char->integer c) 127) (not (char-whitespace? c)))
-        (string-has? "!$%&*/:<=>?^_~@" c))))
-(define subsequent? (subr rf-st (char) bool)
-  (lambda (c) (or (initial? c) (char-numeric? c) (string-has? "+-.@" c))))
-(define string-has? (subr rf-st (string char) bool) (lambda (s c) (not (bool? (string-index s c)))))
-(define all-subsequent? (subr rf-st (string int) bool)
-  (lambda (s i) (or (>= i (string-length s)) (and (subsequent? (string-ref s i)) (all-subsequent? s (+ i 1))))))
+        (string-has? "!$%&*/:<=>?^_~@" c)))))
+(hide (define subsequent? (subr rf-st (char) bool)
+  (lambda (c) (or (initial? c) (char-numeric? c) (string-has? "+-.@" c)))))
+(hide (define string-has? (subr rf-st (string char) bool) (lambda (s c) (not (bool? (string-index s c))))))
+(hide (define all-subsequent? (subr rf-st (string int) bool)
+  (lambda (s i) (or (>= i (string-length s)) (and (subsequent? (string-ref s i)) (all-subsequent? s (+ i 1)))))))
 "Whether a symbol's name is written as it is."
-(define plain-symbol? (subr rf-st (string) bool)
+(hide (define plain-symbol? (subr rf-st (string) bool)
   (lambda (s)
     (let ((n (string-length s)))
       (cond ((= n 0) #f)
             ((or (string=? s "+") (string=? s "-") (string=? s "...")) #t)
             ((and (>= n 2) (char=? (string-ref s 0) #\-) (char=? (string-ref s 1) #\>)) (all-subsequent? s 2))
             ((initial? (string-ref s 0)) (all-subsequent? s 1))
-            (else #f)))))
+            (else #f))))))
 (define write-symbol-string (subr rf-st (symbol) string)
   (lambda (sym)
     (let ((s (symbol->string sym)))

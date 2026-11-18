@@ -84,17 +84,17 @@ buffer, or one on the frame."
     (frame-of f (extract f windows) (extract f selected) (extract f buffers) (extract f next-id)
               (extract f echo) ks (extract f mini))))
 
-(define* with-mini (subr pure (frame mini-state) frame)
+(hide (define* with-mini (subr pure (frame mini-state) frame)
   (lambda (f m)
     (frame-of f (extract f windows) (extract f selected) (extract f buffers) (extract f next-id)
-              (extract f echo) (extract f prefix) m)))
+              (extract f echo) (extract f prefix) m))))
 
 (define no-mini mini-state (sum none #u))
 
-(define* window-of (subr pure (window (actor buffer) (actor view) int int) window)
+(hide (define* window-of (subr pure (window (actor buffer) (actor view) int int) window)
   (lambda (w b v id h)
     (product (id id) (buffer b) (view v) (height h) (rows (extract w rows)) (mode (extract w mode))
-             (cursor-row (extract w cursor-row)) (cursor-column (extract w cursor-column)))))
+             (cursor-row (extract w cursor-row)) (cursor-column (extract w cursor-column))))))
 
 (define* selected-window (subr spin (frame) window)
   (lambda (f)
@@ -107,41 +107,41 @@ buffer, or one on the frame."
 
 "The painter: the screen shown last; told a new one, it writes what
 changed."
-(define* paint (subr pure (screen) (msg screen))
+(hide (define* paint (subr pure (screen) (msg screen))
   (lambda (new)
     (lambda ((old screen))
       (let ((out (screen-update old new)))
-        (reply-with new (if (string=? out "") nil (list (lambda () (begin (write-out out) #u)))))))))
+        (reply-with new (if (string=? out "") nil (list (lambda () (begin (write-out out) #u))))))))))
 
 "`n` rows of `rs`, cut, or padded with blank ones."
-(define* fit-rows (subr spin (int int rows) rows)
+(hide (define* fit-rows (subr spin (int int rows) rows)
   (lambda (n w rs)
     (cond ((<= n 0) nil)
           ((null? rs) (cons (blank-row w) (fit-rows (- n 1) w nil)))
-          (else (cons (car rs) (fit-rows (- n 1) w (cdr rs)))))))
+          (else (cons (car rs) (fit-rows (- n 1) w (cdr rs))))))))
 
 "*Messages*: once main has made it, a list of it alone."
 (define messages-buffer (ref (listof (actor buffer) acyclic) @ed) (new nil))
 "The message last put in *Messages*, while the echo area still shows it."
-(define echo-logged (ref string @ed) (new ""))
+(hide (define echo-logged (ref string @ed) (new "")))
 "What eldoc (eldoc.fx) said last: shown, but not a message to keep."
 (define eldoc-said (ref string @ed) (new ""))
 
 "`last`, a line of *Messages*, as `m` repeated: 1 if it is `m`, n if it is
 `m [n times]`, else 0."
-(define* times-said (subr spin (string string) int)
+(hide (define* times-said (subr spin (string string) int)
   (lambda (last m)
     (let ((n (string-length last)) (k (string-length m)))
       (cond ((string=? last m) 1)
             ((and (> n (+ k 9)) (string=? (substring last 0 (+ k 2)) (string-append m " ["))
                   (string=? (substring last (- n 7) n) " times]"))
              (parse-nat (substring last (+ k 2) (- n 7)) 10))
-            (else 0)))))
+            (else 0))))))
 
 "Message for *Messages*: `m` added as its last line, or, if that line is
 `m` already, counted again (`m [2 times]`), as Emacs's are. Point, at
 the end, stays at the end; the buffer is never modified, nor undone."
-(define* log-message (subr pure (string) (msg buffer))
+(hide (define* log-message (subr pure (string) (msg buffer))
   (lambda (m)
     (lambda ((b buffer))
       (let* ((t (extract b text))
@@ -155,17 +155,17 @@ the end, stays at the end; the buffer is never modified, nor undone."
              (p (extract b point))
              (b2 (buffer-of b t2 (if (>= p (if (> k 0) from n)) (rope-length t2) p) (extract b mark)
                             (+ 1 (extract b revision)) #f nil (extract b subscribers))))
-        (reply-with b2 (notify b2))))))
+        (reply-with b2 (notify b2)))))))
 
 "A command: the echo area's `m` kept in *Messages* -- unless it is empty,
 or a prefix's keys (`prefixed`), or eldoc's, or kept already."
-(define* log-echo (subr pure (string bool) cmd)
+(hide (define* log-echo (subr pure (string bool) cmd)
   (lambda (m prefixed)
     (lambda ()
       (cond ((string=? m "") (set echo-logged ""))
             ((or prefixed (string=? m (get echo-logged)) (string=? m (get eldoc-said))) #u)
             (else (begin (set echo-logged m)
-                    (let ((bs (get messages-buffer))) (if (pair? bs) (tell! (car bs) (log-message m)) #u))))))))
+                    (let ((bs (get messages-buffer))) (if (pair? bs) (tell! (car bs) (log-message m)) #u)))))))))
 
 "The frame's screen: each window's rows and mode line, then the echo area
 or minibuffer; and the command that has the painter show it."
@@ -226,17 +226,17 @@ message sent to the frame's echo area."
                                (append (notify b2)
                                        (if (string=? m "") nil (list (tell fr (echo m)))))))))))
 
-(define* run-action (subr turn-eff ((actor frame) frame action) (reply frame))
+(hide (define* run-action (subr turn-eff ((actor frame) frame action) (reply frame))
   (lambda (fr f a)
     (tagcase a
       (on-buffer c (reply-with f (list (tell (extract (selected-window f) buffer) (in-buffer fr c)))))
-      (on-frame g (g fr f)))))
+      (on-frame g (g fr f))))))
 
 ;;; ------------------------------------------------------------ windows
 
 "The windows' heights, the text area shared as evenly as can be, each
 height counting its mode line; and each view told its new size."
-(define* relayout (subr turn-eff (frame windows) (productof (windows windows) (cmds cmds)))
+(hide (define* relayout (subr turn-eff (frame windows) (productof (windows windows) (cmds cmds)))
   (lambda (f ws)
     (let* ((n (length ws))
            (total (- (extract f height) 1))
@@ -251,10 +251,10 @@ height counting its mode line; and each view told its new size."
               (product (windows (cons (window-of win (extract win buffer) (extract win view) (extract win id) h)
                                       (extract rest windows)))
                        (cmds (cons (tell (extract win view) (view-resize (- h 1) (extract f width)))
-                                   (extract rest cmds))))))))))
+                                   (extract rest cmds)))))))))))
 
 "Message for the frame: window `id`'s view shows `rs`."
-(define* window-shows (subr pure (int rows string int int) (msg frame))
+(hide (define* window-shows (subr pure (int rows string int int) (msg frame))
   (lambda (id rs mode cr cc)
     (lambda ((f frame))
       (if (loop has spin ((ws windows (extract f windows))) bool
@@ -272,13 +272,13 @@ height counting its mode line; and each view told its new size."
                           (extract f selected) (extract f buffers) (extract f next-id)
                           (extract f echo) (extract f prefix) (extract f mini)))
           ;; A view replaced since: what it shows is no window's.
-          (same f)))))
+          (same f))))))
 
 "What a view of window `id` reports to: the frame, told what it shows."
-(define* reporter-for (subr pure ((actor frame)) reporter)
+(hide (define* reporter-for (subr pure ((actor frame)) reporter)
   (lambda (fr)
     (lambda ((id int) (rs rows) (mode string) (cr int) (cc int))
-      (tell fr (window-shows id rs mode cr cc)))))
+      (tell fr (window-shows id rs mode cr cc))))))
 
 "A new window of buffer `b`, number `id`, `h` rows high; and the commands
 that make its view display-class, and subscribe it to the buffer."
@@ -325,10 +325,10 @@ the selected one staying selected."
                                     (extract f echo) (extract f prefix) (extract f mini))
                           (append (extract made cmds) (extract laid cmds))))))))
 
-(define* split-window (subr pure () frame-action)
+(hide (define* split-window (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
-      (split-showing fr f (extract (selected-window f) buffer)))))
+      (split-showing fr f (extract (selected-window f) buffer))))))
 
 (define* other-window (subr pure () frame-action)
   (lambda ()
@@ -416,11 +416,11 @@ or, if this is the only one, a new one below it."
 
 "A command on the buffer that depends on the selected window's height:
 `(make lines)`, given the lines the window shows."
-(define* with-window-lines (subr pure ((subr (maxeff (read @globals) spin) (int) command)) frame-action)
+(hide (define* with-window-lines (subr pure ((subr (maxeff (read @globals) spin) (int) command)) frame-action)
   (lambda (make)
     (lambda ((fr (actor frame)) (f frame))
       (let ((win (selected-window f)))
-        (reply-with f (list (tell (extract win buffer) (in-buffer fr (make (max 1 (- (extract win height) 3)))))))))))
+        (reply-with f (list (tell (extract win buffer) (in-buffer fr (make (max 1 (- (extract win height) 3))))))))))))
 
 "Read a string in the minibuffer, after `prompt`, starting as `initial`,
 TAB completing it from `c`; then `then` of it."
@@ -430,7 +430,7 @@ TAB completing it from `c`; then `then` of it."
                      (sum reading (product (prompt prompt) (text initial) (point (string-length initial))
                                            (then then) (complete c) (hint "")))))))
 
-(define no-completion completion (sum nothing #u))
+(hide (define no-completion completion (sum nothing #u)))
 
 "Read a string in the minibuffer, after `prompt`, starting as `initial`;
 then `then` of it."
@@ -527,12 +527,12 @@ modified, and the name, a directory's with a `/`, a link's with
 ` -> target`. Where the name starts on its line."
 (define listing-name-column int 39)
 
-(define* two-digits (subr pure (int) string)
-  (lambda (n) (if (< n 10) (string-append "0" (int->string n)) (int->string n))))
+(hide (define* two-digits (subr pure (int) string)
+  (lambda (n) (if (< n 10) (string-append "0" (int->string n)) (int->string n)))))
 
 "`t`, seconds since the epoch, as `YYYY-MM-DD hh:mm` in UTC: FX-26 knows
 no time zone. (Howard Hinnant's `civil_from_days`.)"
-(define* utc-time-string (subr pure (int) string)
+(hide (define* utc-time-string (subr pure (int) string)
   (lambda (t)
     (let* ((days (if (< t 0) (- (quotient (+ t 1) 86400) 1) (quotient t 86400)))
            (secs (- t (* days 86400)))
@@ -546,25 +546,25 @@ no time zone. (Howard Hinnant's `civil_from_days`.)"
            (m (if (< mp 10) (+ mp 3) (- mp 9)))
            (y (+ (+ yoe (* era 400)) (if (<= m 2) 1 0))))
       (string-append (int->string y) "-" (two-digits m) "-" (two-digits d) " "
-                     (two-digits (quotient secs 3600)) ":" (two-digits (quotient (remainder secs 3600) 60))))))
+                     (two-digits (quotient secs 3600)) ":" (two-digits (quotient (remainder secs 3600) 60)))))))
 
 (define-type file-kind (sumof (file unit) (directory unit) (symlink unit) (other unit)))
 (define-type file-facts (productof (kind file-kind) (size int) (modified int) (mode int)))
 
 "The kind and permission bits of a file, as `ls -l` writes them."
-(define* mode-string (subr pure (file-kind int) string)
+(hide (define* mode-string (subr pure (file-kind int) string)
   (lambda (kind mode)
     (let ((bit (lambda ((k int) (c string)) (if (= (bitwise-and mode k) 0) "-" c))))
       (string-append (tagcase kind (file u "-") (directory u "d") (symlink u "l") (other u "?"))
                      (bit 256 "r") (bit 128 "w") (bit 64 "x") (bit 32 "r") (bit 16 "w") (bit 8 "x")
-                     (bit 4 "r") (bit 2 "w") (bit 1 "x")))))
+                     (bit 4 "r") (bit 2 "w") (bit 1 "x"))))))
 
 "`s` right-aligned in `n` columns."
-(define* pad-left (subr spin (string int) string)
-  (lambda (s n) (if (>= (string-length s) n) s (pad-left (string-append " " s) n))))
+(hide (define* pad-left (subr spin (string int) string)
+  (lambda (s n) (if (>= (string-length s) n) s (pad-left (string-append " " s) n)))))
 
 "The listing's line for `name` in `dir` (no newline), its mark `mark`."
-(define* listing-line (subr (maxeff (io fs-read) spin) (string string char) string)
+(hide (define* listing-line (subr (maxeff (io fs-read) spin) (string string char) string)
   (lambda (dir name mark)
     (let ((path (string-append dir name)))
       (tagcase (the (sumof (info file-facts) (failed io-error)) (file-info path))
@@ -578,7 +578,7 @@ no time zone. (Howard Hinnant's `civil_from_days`.)"
                                    (symlink u (tagcase (read-symlink path) (target t (string-append " -> " t)) (failed e "")))
                                    (else y "")))))
         (failed e (string-append (char->string mark) " " (pad-left "" (- listing-name-column 2)) name
-                                 "  (" (extract e detail) ")"))))))
+                                 "  (" (extract e detail) ")")))))))
 
 "The name on listing line `s`, if it has one: without a directory's `/`
 or a link's ` -> target`."
@@ -735,7 +735,7 @@ shown as not modified."
 
 "C-x C-c: the editor ended -- after asking, if a buffer visiting a file
 has changes not saved."
-(define* save-buffers-kill-editor (subr pure () frame-action)
+(hide (define* save-buffers-kill-editor (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let ((unsaved (loop go turn-eff ((bs buffer-infos (extract f buffers))) strings
@@ -752,7 +752,7 @@ has changes not saved."
                          (lambda ((fr (actor frame)) (f frame) (answer string))
                            (if (string=? answer "yes")
                                (reply-with f (list (lambda () (set running #f))))
-                               (draw (with-echo f ""))))))))))
+                               (draw (with-echo f "")))))))))))
 
 ;;; ------------------------------------------------------------ definitions
 
@@ -818,22 +818,22 @@ and point there."
 
 "The file a `load-module` in `from` names as `f`: a built-in one in Fixpt's
 sources, another beside `from`."
-(define* linked-file (subr spin (string string) string)
+(hide (define* linked-file (subr spin (string string) string)
   (lambda (from f)
     (if (and (> (string-length f) 5) (string=? (substring f 0 5) "fx26:"))
         (string-append fixpt-sources (substring f 5 (string-length f)))
-        (string-append (directory-of from) f))))
+        (string-append (directory-of from) f)))))
 
-(define* definition-in (subr spin (definitions string) int)
+(hide (define* definition-in (subr spin (definitions string) int)
   (lambda (ds name)
     (cond ((null? ds) -1)
           ((string=? (extract (car ds) name) name) (extract (car ds) start))
-          (else (definition-in (cdr ds) name)))))
+          (else (definition-in (cdr ds) name))))))
 
 "Visit `file` at the definition of `name` there (its start if there is
 none): in the buffer that visits it, or, read and analysed in a command,
 in a new one."
-(define* visit-definition (subr turn-eff ((actor frame) frame string string) (reply frame))
+(hide (define* visit-definition (subr turn-eff ((actor frame) frame string string) (reply frame))
   (lambda (fr f file name)
     (tagcase (find-file-buffer (extract f buffers) file)
       (found info
@@ -853,7 +853,7 @@ in a new one."
                                   (tell! fr (buffer-made fr bname file b))
                                   (tell! b (in-buffer fr (goto-position (max 0 at))))
                                   (if (extract got found) #u
-                                      (tell! fr (echo (string-append "No file " file))))))))))))))
+                                      (tell! fr (echo (string-append "No file " file)))))))))))))))
 
 "FX-26's special forms: what the checker reads itself, as expressions,
 definitions and declarations, not procedures (Fixpt's parse.rs, the heads
@@ -885,7 +885,7 @@ its base types (parse.rs, TYPE_FORMS and its effect atoms; check.rs)."
 type syntax of FX-26, if it is; else one of its standard names, with its
 type, if Fixpt's table of them (standard.rs, where the checker learns
 their types) has it. Read in a command."
-(define* say-standard (subr pure ((actor frame) string) cmd)
+(hide (define* say-standard (subr pure ((actor frame) string) cmd)
   (lambda (fr name)
     (lambda ()
       (cond ((member? name special-forms string=?)
@@ -901,11 +901,11 @@ their types) has it. Read in a command."
                (tell! fr (echo (if (< to 0)
                                    (string-append "No definition of " name " found")
                                    (string-append name " is built in to FX-26, so has no definition here: "
-                                                  (substring s (+ at (string-length key)) to)))))))))))
+                                                  (substring s (+ at (string-length key)) to))))))))))))
 
 "Go to place `pl`; or, if a name imported from a file is there, on to its
 definition in that file."
-(define* land (subr turn-eff ((actor frame) frame place) (reply frame))
+(hide (define* land (subr turn-eff ((actor frame) frame place) (reply frame))
   (lambda (fr f pl)
     (let* ((st (actor-state (extract pl buffer)))
            (lk (loop go spin ((ls links (extract (extract st annotation) links))) string
@@ -914,7 +914,7 @@ definition in that file."
                        (else (go (cdr ls)))))))
       (if (string=? lk "")
           (go-to-place fr f pl)
-          (visit-definition fr f (linked-file (extract st file) lk) (symbol-at (extract st text) (+ 1 (extract pl point))))))))
+          (visit-definition fr f (linked-file (extract st file) lk) (symbol-at (extract st text) (+ 1 (extract pl point)))))))))
 
 "What M-. says of a name a Scheme buffer defines nowhere (scheme.fx sets
 it: what s7st knows of it)."
@@ -924,7 +924,7 @@ it: what s7st knows of it)."
 is here; else a definition in a buffer, else in the index; a standard
 name, said to be one (`say-standard`); through an `import`, on to the file
 the name comes from."
-(define* find-definition-at-point (subr pure () frame-action)
+(hide (define* find-definition-at-point (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let* ((current (extract (selected-window f) buffer))
@@ -953,32 +953,32 @@ the name comes from."
                                            name)))
                  (none u2 (reply-with f (list (if (and (scheme-name? (extract st name)) (pair? (get scheme-no-definition)))
                                                   ((car (get scheme-no-definition)) fr name)
-                                                  (say-standard fr name))))))))))))))
+                                                  (say-standard fr name)))))))))))))))
 
 "M-,: back to where the last M-. was from."
-(define* pop-definition (subr pure () frame-action)
+(hide (define* pop-definition (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let ((ps (get places)))
         (if (null? ps)
             (draw (with-echo f "No previous location"))
             (let ((r (go-to-place fr f (car ps))))
-              (reply-with (extract r state) (cons (lambda () (set places (cdr (get places)))) (extract r cmds)))))))))
+              (reply-with (extract r state) (cons (lambda () (set places (cdr (get places)))) (extract r cmds))))))))))
 
 ;;; ------------------------------------------------------------ searching
 
 "Message for the frame: the search's prompt, or that it is over."
-(define* isearch-status (subr pure ((sumof (prompt string) (over unit))) (msg frame))
+(hide (define* isearch-status (subr pure ((sumof (prompt string) (over unit))) (msg frame))
   (lambda (st)
     (lambda ((f frame))
       (tagcase (extract f mini)
         (searching i (tagcase st
                        (prompt p (draw (with-mini f (sum searching (product (prompt p) (esc (extract i esc)))))))
                        (over u (draw (with-mini f no-mini)))))
-        (else y (same f))))))
+        (else y (same f)))))))
 
-(define* search-reporter (subr pure ((actor frame)) search-report)
-  (lambda (fr) (lambda ((st (sumof (prompt string) (over unit)))) (tell fr (isearch-status st)))))
+(hide (define* search-reporter (subr pure ((actor frame)) search-report)
+  (lambda (fr) (lambda ((st (sumof (prompt string) (over unit)))) (tell fr (isearch-status st))))))
 
 "C-s, C-r: a search begun, in the selected window's buffer; C-M-s, C-M-r,
 one for a regexp."
@@ -1036,10 +1036,10 @@ description; until then, the echo area says the name."
            (draw (with-echo f (if (string=? name "") (string-append ks " is undefined")
                                   (string-append ks " runs the command " name))))))))
 
-(define* buffer-command (subr pure (string command) named)
-  (lambda (name c) (product (name name) (action (sum on-buffer c)))))
-(define* frame-command (subr pure (string frame-action) named)
-  (lambda (name g) (product (name name) (action (sum on-frame g)))))
+(hide (define* buffer-command (subr pure (string command) named)
+  (lambda (name c) (product (name name) (action (sum on-buffer c))))))
+(hide (define* frame-command (subr pure (string frame-action) named)
+  (lambda (name g) (product (name name) (action (sum on-frame g))))))
 
 (define-rec
   ;; Every command, by Emacs's name; a command by its name; and M-x,
@@ -1149,13 +1149,13 @@ names of their commands."
         (product (keys "C-c !") (command "fail-on-purpose"))))
 
 "Paredit's keys, while M-x paredit-mode has it on."
-(define paredit-keys (listof (productof (keys string) (command string)) acyclic)
+(hide (define paredit-keys (listof (productof (keys string) (command string)) acyclic)
   (list (product (keys "(") (command "paredit-open-round"))
         (product (keys ")") (command "paredit-close-round"))
         (product (keys "\"") (command "paredit-doublequote"))
         (product (keys "DEL") (command "paredit-backward-delete"))
         (product (keys "C-d") (command "paredit-forward-delete"))
-        (product (keys "C-k") (command "paredit-kill"))))
+        (product (keys "C-k") (command "paredit-kill")))))
 
 "The prefixes: key sequences that are the start of longer bindings."
 (define prefixes strings (list "C-x" "C-c" "M-g" "C-h" "ESC" "C-x ESC" "C-c ESC" "C-h ESC"))
@@ -1201,15 +1201,15 @@ names of their commands."
 ;;; ------------------------------------------------------------ keys
 
 "`m` with text `t`, point at `q`, and hint `h`."
-(define* mini-with (subr pure (minibuffer string int string) minibuffer)
+(hide (define* mini-with (subr pure (minibuffer string int string) minibuffer)
   (lambda (m t q h)
     (product (prompt (extract m prompt)) (text t) (point q) (then (extract m then))
-             (complete (extract m complete)) (hint h))))
+             (complete (extract m complete)) (hint h)))))
 
 "TAB on `typed`, among `names`: the longest start that all the names
 starting with it share, and what to say after it -- nothing, or no
 match, the sole completion, or the names it could be."
-(define* complete-among (subr spin (string strings) (productof (text string) (hint string)))
+(hide (define* complete-among (subr spin (string strings) (productof (text string) (hint string)))
   (lambda (typed names)
     (let ((ms (loop go spin ((l strings names)) strings
                 (cond ((null? l) nil)
@@ -1231,22 +1231,22 @@ match, the sole completion, or the names it could be."
                                  (hint (string-append " {" (loop join spin ((l strings ms)) string
                                                              (if (null? (cdr l)) (car l)
                                                                  (string-append (car l) " | " (join (cdr l)))))
-                                                      "}"))))))))))
+                                                      "}")))))))))))
 
 "Message for the frame: TAB's completion of `typed` in the minibuffer,
 `text` and `hint`, if it still reads `typed`."
-(define* mini-completed (subr pure (string string string) (msg frame))
+(hide (define* mini-completed (subr pure (string string string) (msg frame))
   (lambda (typed text hint)
     (lambda ((f frame))
       (tagcase (extract f mini)
         (reading m (if (string=? (extract m text) typed)
                        (draw (with-mini f (sum reading (mini-with m text (string-length text) hint))))
                        (same f)))
-        (else y (same f))))))
+        (else y (same f)))))))
 
 "TAB on file name `typed`: completed among the names in its directory,
 in a command; a sole completion that is a directory gets a `/`."
-(define* complete-file (subr pure ((actor frame) string) cmd)
+(hide (define* complete-file (subr pure ((actor frame) string) cmd)
   (lambda (fr typed)
     (lambda ()
       (let* ((dir (directory-of typed))
@@ -1262,10 +1262,10 @@ in a command; a sole completion that is a directory gets a `/`."
                         (tagcase (the (sumof (names (listof string @pf)) (failed io-error)) (list-dir text))
                           (names ns #t) (failed e #f)))))
         (tell! fr (mini-completed typed (if dir? (string-append text "/") text)
-                                  (if dir? "" (extract c hint))))))))
+                                  (if dir? "" (extract c hint)))))))))
 
 "A key typed while the minibuffer reads."
-(define* minibuffer-key (subr turn-eff ((actor frame) frame minibuffer key) (reply frame))
+(hide (define* minibuffer-key (subr turn-eff ((actor frame) frame minibuffer key) (reply frame))
   (lambda (fr f m k)
     (let* ((text (extract m text)) (p (extract m point)) (n (string-length text))
            (edit (lambda ((t string) (q int)) (draw (with-mini f (sum reading (mini-with m t q ""))))))
@@ -1290,20 +1290,20 @@ in a command; a sole completion that is a directory gets a `/`."
                (names ns (let ((c (complete-among text ns)))
                            (draw (with-mini f (sum reading (mini-with m (extract c text) (string-length (extract c text))
                                                                       (extract c hint)))))))))
-            (else (same f))))))))
+            (else (same f)))))))))
 
 "Keys `ks` then `k`: after ESC, `k` with Meta instead (ESC x is M-x, as
 in Emacs, for terminals without a Meta key)."
-(define* keys-then (subr spin (keys key) keys)
+(hide (define* keys-then (subr spin (keys key) keys)
   (lambda (ks k)
     (cond ((null? ks) (list k))
           ((and (null? (cdr ks)) (key=? (car ks) 'ESC)) (list (meta-key k)))
-          (else (cons (car ks) (keys-then (cdr ks) k))))))
+          (else (cons (car ks) (keys-then (cdr ks) k)))))))
 
 "Whether `ks` is C-h k and the keys it describes."
-(define* describing? (subr pure (keys) bool)
+(hide (define* describing? (subr pure (keys) bool)
   (lambda (ks)
-    (and (pair? ks) (key=? (car ks) 'C-h) (pair? (cdr ks)) (key=? (car (cdr ks)) #\k) (pair? (cdr (cdr ks))))))
+    (and (pair? ks) (key=? (car ks) 'C-h) (pair? (cdr ks)) (key=? (car (cdr ks)) #\k) (pair? (cdr (cdr ks)))))))
 
 "A key typed with no minibuffer or search: looked up, with any prefix.
 After C-h k, the keys are described (`key-describer`), not run."
@@ -1335,7 +1335,7 @@ After C-h k, the keys are described (`key-describer`), not run."
 "A key typed while searching: one the search takes, told to the buffer;
 RET, the search ended; any other, the search ended, and then the key does
 what it does."
-(define* isearch-key (subr turn-eff ((actor frame) frame isearch key) (reply frame))
+(hide (define* isearch-key (subr turn-eff ((actor frame) frame isearch key) (reply frame))
   (lambda (fr f i k0)
     (let* ((k (if (extract i esc) (meta-key k0) k0))
            (f (if (extract i esc) (with-mini f (sum searching (product (prompt (extract i prompt)) (esc #f)))) f))
@@ -1361,7 +1361,7 @@ what it does."
             (else
              (let* ((ended (leave))
                     (r (dispatch-key fr (extract ended state) k)))
-               (reply-with (extract r state) (append (extract ended cmds) (extract r cmds)))))))))))
+               (reply-with (extract r state) (append (extract ended cmds) (extract r cmds))))))))))))
 
 "Message for the frame: a key typed."
 (define* key-typed (subr pure ((actor frame) key) (msg frame))
@@ -1450,16 +1450,16 @@ what it does."
 
 "The number `s` writes in decimal, or -1 (FX-26 has no string->int yet:
 Fixpt's TODO §75)."
-(define* digits-value (subr spin (string) int)
+(hide (define* digits-value (subr spin (string) int)
   (lambda (s)
     (letrec ((go (subr spin (int int) int)
                (lambda (i acc)
                  (cond ((>= i (string-length s)) acc)
                        ((char-numeric? (string-ref s i)) (go (+ i 1) (+ (* 10 acc) (- (char->integer (string-ref s i)) 48))))
                        (else -1)))))
-      (if (= (string-length s) 0) -1 (go 0 0)))))
+      (if (= (string-length s) 0) -1 (go 0 0))))))
 
-(define* goto-line-command (subr pure () frame-action)
+(hide (define* goto-line-command (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (read-string f "Goto line: " ""
@@ -1467,10 +1467,10 @@ Fixpt's TODO §75)."
                      (let ((n (digits-value s)))
                        (if (< n 1)
                            (draw (with-echo f "Not a line number"))
-                           (reply-with f (list (tell (extract (selected-window f) buffer) (in-buffer fr (goto-line n))))))))))))
+                           (reply-with f (list (tell (extract (selected-window f) buffer) (in-buffer fr (goto-line n)))))))))))))
 
 "C-x C-w: the buffer written to another file, which it visits from then on."
-(define* write-file-command (subr pure () frame-action)
+(hide (define* write-file-command (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let ((b (extract (selected-window f) buffer)))
@@ -1485,7 +1485,7 @@ Fixpt's TODO §75)."
                                                        (else (cons (car bs) (go (cdr bs))))))
                                                (extract f next-id) (extract f echo) (extract f prefix) (extract f mini))
                                      (list (tell b (in-buffer fr (set-visited-file file)))
-                                           (tell b (save-buffer-to fr b)))))))))))
+                                           (tell b (save-buffer-to fr b))))))))))))
 
 "A buffer killed: no longer listed, and the windows that showed it
 showing another, or *scratch* made anew."
@@ -1522,7 +1522,7 @@ showing another, or *scratch* made anew."
 
 "C-x k: a buffer killed (the selected one, by default): no longer listed,
 and the windows that show it showing another, or *scratch* made anew."
-(define* kill-buffer-command (subr pure () frame-action)
+(hide (define* kill-buffer-command (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let ((current (extract (actor-state (extract (selected-window f) buffer)) name)))
@@ -1531,7 +1531,7 @@ and the windows that show it showing another, or *scratch* made anew."
                        (let ((name (if (string=? name "") current name)))
                          (tagcase (find-buffer (extract f buffers) name)
                            (none u (draw (with-echo f (string-append "No buffer named " name))))
-                           (found info (kill-buffer-info fr f info))))))))))
+                           (found info (kill-buffer-info fr f info)))))))))))
 
 (define-command! "kill-word" (sum on-buffer (kill-word 1)))
 (define-command! "backward-kill-word" (sum on-buffer (kill-word -1)))

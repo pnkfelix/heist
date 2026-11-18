@@ -36,7 +36,7 @@
       (if neg (f64-neg f) f))))
 
 "A flonum's exact value (it is finite)."
-(define f64->exact (subr rf-st (f64) rf-value)
+(hide (define f64->exact (subr rf-st (f64) rf-value)
   (lambda (x)
     (let* ((bits (f64->bits x))
            (b (u64->int bits))
@@ -46,7 +46,7 @@
            (mant (if (= e 0) m (+ m 4503599627370496)))
            (exp (if (= e 0) -1074 (- e 1075)))
            (mag (if (>= exp 0) (rf-int (arithmetic-shift mant exp)) (make-ratio mant (arithmetic-shift 1 (- 0 exp))))))
-      (if neg (num-neg mag) mag))))
+      (if neg (num-neg mag) mag)))))
 
 ;;; ------------------------------------------------------------ arithmetic
 
@@ -83,8 +83,8 @@
 (define num-zero? (subr rf-st (rf-value) bool) (lambda (a) (= 0 (num-compare a (rf-int 0)))))
 (define num-sign (subr rf-st (rf-value) int) (lambda (a) (num-compare a (rf-int 0))))
 "An exact value made inexact if inexact? (the contagion of max and min)."
-(define inexact-if (subr rf-st (bool rf-value) rf-value)
-  (lambda (inexact? v) (if (and inexact? (exact? v)) (sum real (->flonum v)) v)))
+(hide (define inexact-if (subr rf-st (bool rf-value) rf-value)
+  (lambda (inexact? v) (if (and inexact? (exact? v)) (sum real (->flonum v)) v))))
 (define num-max (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b) (inexact-if (or (real? a) (real? b)) (if (< (num-compare a b) 0) b a))))
 (define num-min (subr rf-st (rf-value rf-value) rf-value)
@@ -121,13 +121,13 @@
       (if (or (real? a) (real? b)) (sum real (int->f64 r)) (rf-int r)))))
 
 "base^n for an exact integer n."
-(define num-expt-int (subr rf-st (rf-value int) rf-value)
+(hide (define num-expt-int (subr rf-st (rf-value int) rf-value)
   (lambda (base n)
     (letrec ((pow (subr rf-st (rf-value int) rf-value)
                (lambda (b k) (cond ((= k 0) (if (real? b) (sum real 1.0) (rf-int 1)))
                                    ((= 0 (modulo k 2)) (let ((h (pow b (quotient k 2)))) (num-mul h h)))
                                    (else (num-mul b (pow b (- k 1))))))))
-      (if (< n 0) (num-div (rf-int 1) (pow base (- 0 n))) (pow base n)))))
+      (if (< n 0) (num-div (rf-int 1) (pow base (- 0 n))) (pow base n))))))
 (define num-expt (subr rf-st (rf-value rf-value) rf-value)
   (lambda (base n)
     (tagcase n

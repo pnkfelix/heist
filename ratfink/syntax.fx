@@ -25,24 +25,24 @@
 (define-type alias-info (productof (sym symbol) (cenv rf-cenv) (genv rf-genv) (lib rf-value)))
 (define aliases (ref (table symbol alias-info @rf) @rf)
   (new (the (table symbol alias-info @rf) (make-table symbol-hash symbol=?))))
-(define alias-counter (ref int @rf) (new 0))
+(hide (define alias-counter (ref int @rf) (new 0)))
 
 "Forget the aliases (a new program's check)."
-(define reset-aliases! (subr rf-st () unit)
+(hide (define reset-aliases! (subr rf-st () unit)
   (lambda () (begin (set aliases (the (table symbol alias-info @rf) (make-table symbol-hash symbol=?)))
-                    (set alias-counter 0))))
+                    (set alias-counter 0)))))
 
-(define make-alias (subr rf-st (symbol rf-cenv rf-genv rf-value) symbol)
+(hide (define make-alias (subr rf-st (symbol rf-cenv rf-genv rf-value) symbol)
   (lambda (sym cenv genv lib)
     (begin
       (set alias-counter (+ (get alias-counter) 1))
       (let ((a (string->symbol (string-append (symbol->string (strip-name sym)) "~" (int->string (get alias-counter))))))
         (begin (table-set! (get aliases) a (product (sym sym) (cenv cenv) (genv genv) (lib lib)))
-               a)))))
+               a))))))
 
 (define alias? (subr rf-st (symbol) bool) (lambda (x) (table-has? (get aliases) x)))
-(define alias-info-of (subr rf-st (symbol) alias-info)
-  (lambda (a) (table-ref (get aliases) a (product (sym a) (cenv nil) (genv no-genv) (lib rf-false)))))
+(hide (define alias-info-of (subr rf-st (symbol) alias-info)
+  (lambda (a) (table-ref (get aliases) a (product (sym a) (cenv nil) (genv no-genv) (lib rf-false))))))
 (define no-genv rf-genv
   (product (cells (the (table symbol rf-slots @rf) (make-table symbol-hash symbol=?)))
            (macros (the (table symbol rf-maybe-macro @rf) (make-table symbol-hash symbol=?)))
@@ -88,8 +88,8 @@ are compared by name (not by binding)."
 "Signals a syntax error: a message and the form (shakedown's `error`)."
 (define-type syntax-error-proc (subr rf-eff (string rf-value) void))
 
-(define every-symbol? (subr rf-st (rf-value) bool)
-  (lambda (l) (tagcase l (null u #t) (pair p (and (rf-symbol? (array-ref p 0)) (every-symbol? (array-ref p 1)))) (else x #f))))
+(hide (define every-symbol? (subr rf-st (rf-value) bool)
+  (lambda (l) (tagcase l (null u #t) (pair p (and (rf-symbol? (array-ref p 0)) (every-symbol? (array-ref p 1)))) (else x #f)))))
 
 "A macro from (syntax-rules [ellipsis] (literal …) (pattern template) …),
 defined in environments cenv and genv."
@@ -122,8 +122,8 @@ one binding for each match."
 (define-type mbinding (productof (var symbol) (b mbind)))
 (define-type mbindings (listof mbinding acyclic))
 (define-type maybe-mbindings (sumof (none unit) (some mbindings)))
-(define mb-assq (subr rf-st (symbol mbindings) (sumof (none unit) (some mbind)))
-  (lambda (v l) (tagcase (find (lambda ((m mbinding)) (eq? v (extract m var))) l) (some m (sum some (extract m b))) (none u (sum none #u)))))
+(hide (define mb-assq (subr rf-st (symbol mbindings) (sumof (none unit) (some mbind)))
+  (lambda (v l) (tagcase (find (lambda ((m mbinding)) (eq? v (extract m var))) l) (some m (sum some (extract m b))) (none u (sum none #u))))))
 
 "The expansion of form x, a use of macro m."
 (define expand-macro (subr rf-eff (rf-macro rf-value syntax-error-proc) rf-value)
@@ -136,13 +136,13 @@ one binding for each match."
                                 (the (table symbol symbol @rf) (make-table symbol-hash symbol=?)) error))
             (none u (loop (cdr rules))))))))
 
-(define ellipsis? (subr rf-st (rf-macro rf-value) bool)
-  (lambda (m x) (tagcase x (sym s (eq? (strip-name s) (strip-name (extract m ellipsis)))) (else y #f))))
-(define literal? (subr rf-st (rf-macro rf-value) bool)
+(hide (define ellipsis? (subr rf-st (rf-macro rf-value) bool)
+  (lambda (m x) (tagcase x (sym s (eq? (strip-name s) (strip-name (extract m ellipsis)))) (else y #f)))))
+(hide (define literal? (subr rf-st (rf-macro rf-value) bool)
   (lambda (m x)
     (tagcase x
       (sym s (symbols-member? (strip-name s) (map (lambda ((l symbol)) (strip-name l)) (extract m literals))))
-      (else y #f))))
+      (else y #f)))))
 
 "The bindings b extended by matching pattern p against form f, or none."
 (define match (subr rf-eff (rf-macro rf-value rf-value mbindings) maybe-mbindings)
@@ -194,16 +194,16 @@ one binding for each match."
       (vec v (tagcase b (vec w (and (= (array-length v) (array-length w)) (equal-datum? (rf-list (array->list v)) (rf-list (array->list w))))) (else x #f)))
       (else x (rf-eqv? a b)))))
 
-(define pattern-vars (subr rf-st (rf-macro rf-value) symbols)
+(hide (define pattern-vars (subr rf-st (rf-macro rf-value) symbols)
   (lambda (m p)
     (tagcase p
       (sym s (if (or (literal? m p) (ellipsis? m p) (keyword? p '_)) nil (list s)))
       (pair a (append (pattern-vars m (array-ref a 0)) (pattern-vars m (array-ref a 1))))
       (vec v (pattern-vars m (rf-list (array->list v))))
-      (else x nil))))
+      (else x nil)))))
 
 "Template t with bindings b; renamed holds this expansion's aliases."
-(define transcribe (subr rf-eff (rf-macro rf-value mbindings (table symbol symbol @rf) syntax-error-proc) rf-value)
+(hide (define transcribe (subr rf-eff (rf-macro rf-value mbindings (table symbol symbol @rf) syntax-error-proc) rf-value)
   (lambda (m t b renamed error)
     (letrec ((walk (subr rf-eff (rf-value mbindings bool) rf-value)
                (lambda (t b escaped?)
@@ -254,15 +254,15 @@ one binding for each match."
                                                 b)))
                                   (part (if (= depth 1) (rf-list1 (walk sub bi #f)) (repeat sub bi (- depth 1)))))
                              (each (+ i 1) (rf-cons part acc))))))))))
-      (walk t b #f))))
+      (walk t b #f)))))
 (define items-of (subr rf-st ((sumof (none unit) (some mbind))) (listof mbind acyclic))
   (lambda (x) (tagcase x (some mb (tagcase mb (many items items) (one v nil))) (none u nil))))
-(define list-ref-mbind (subr rf-st ((listof mbind acyclic) int) mbind)
-  (lambda (l i) (cond ((null? l) (sum one rf-nil)) ((= i 0) (car l)) (else (list-ref-mbind (cdr l) (- i 1))))))
-(define all-equal? (subr rf-st (ints) bool)
-  (lambda (l) (or (null? l) (null? (cdr l)) (and (= (car l) (car (cdr l))) (all-equal? (cdr l))))))
+(hide (define list-ref-mbind (subr rf-st ((listof mbind acyclic) int) mbind)
+  (lambda (l i) (cond ((null? l) (sum one rf-nil)) ((= i 0) (car l)) (else (list-ref-mbind (cdr l) (- i 1)))))))
+(hide (define all-equal? (subr rf-st (ints) bool)
+  (lambda (l) (or (null? l) (null? (cdr l)) (and (= (car l) (car (cdr l))) (all-equal? (cdr l)))))))
 "acc is a list of lists, last first: them appended, first first."
-(define rf-reverse-append (subr rf-st (rf-value) rf-value)
+(hide (define rf-reverse-append (subr rf-st (rf-value) rf-value)
   (lambda (acc)
     (iterate go rf-st ((acc rf-value acc) (result rf-value rf-nil)) rf-value
-      (if (rf-pair? acc) (go (rf-cdr acc) (rf-append2 (rf-car acc) result)) result))))
+      (if (rf-pair? acc) (go (rf-cdr acc) (rf-append2 (rf-car acc) result)) result)))))

@@ -44,8 +44,8 @@ the `import`, and the file (as `load-module` names it)."
 (define-type annotation
   (productof (revision int) (faces text-faces) (definitions definitions)
              (references references) (links links) (problem string) (problem-at int)))
-(define no-annotation annotation
-  (product (revision -1) (faces nil) (definitions nil) (references nil) (links nil) (problem "") (problem-at -1)))
+(hide (define no-annotation annotation
+  (product (revision -1) (faces nil) (definitions nil) (references nil) (links nil) (problem "") (problem-at -1))))
 
 "What a buffer's subscribers (its views) are sent after each command."
 (define-type snapshot
@@ -62,7 +62,7 @@ them): where the run ends now, and how long it is; -1 and 0 for any other
 change."
 (define-type undo-entry
   (productof (text rope) (point int) (modified bool) (run-end int) (run-count int)))
-(define run-limit int 20)
+(hide (define run-limit int 20))
 (define-type buffer
   (productof (name string) (file string) (text rope) (point int)
              (mark int)                                 ; -1: none set
@@ -96,12 +96,12 @@ the echo area (\"\" for none)."
                   (revision revision) (modified modified) (undo undo) (subscribers subs))))
 
 "`b` with a match shown from `hs` to `he` (-1: none), and a search's origin."
-(define* with-search (subr pure (buffer int int int) buffer)
+(hide (define* with-search (subr pure (buffer int int int) buffer)
   (lambda (b hs he origin)
-    (buffer-but b (highlight-start hs) (highlight-end he) (origin origin))))
+    (buffer-but b (highlight-start hs) (highlight-end he) (origin origin)))))
 
 "How many texts the undo history keeps."
-(define undo-limit int 1000)
+(hide (define undo-limit int 1000))
 
 (define* take (subr pure (int (listof undo-entry acyclic)) (listof undo-entry acyclic))
   (lambda (n l)
@@ -143,24 +143,24 @@ the echo area (\"\" for none)."
 
 "The kill ring, newest first. Kills push onto it after their turn; yanks
 read it in theirs."
-(define kill-ring (ref strings @ed) (new nil))
+(hide (define kill-ring (ref strings @ed) (new nil)))
 
 "Where the last kill (or yank) left its buffer: its name, revision and
 point. A kill that finds its buffer as the last one left it -- nothing
 changed, point not moved -- adds to that kill's entry, as Yank's kills in
 a row do; M-y finds it as the last yank left it."
 (define-type left (productof (name string) (revision int) (point int)))
-(define last-kill (ref left @ed) (new (product (name "") (revision -1) (point -1))))
+(hide (define last-kill (ref left @ed) (new (product (name "") (revision -1) (point -1)))))
 "The last yank: where it left its buffer, where its text starts, and how
 far back in the ring that text was."
-(define last-yank (ref (productof (left left) (start int) (index int)) @ed)
-  (new (product (left (product (name "") (revision -1) (point -1))) (start 0) (index 0))))
+(hide (define last-yank (ref (productof (left left) (start int) (index int)) @ed)
+  (new (product (left (product (name "") (revision -1) (point -1))) (start 0) (index 0)))))
 
-(define* left-as? (subr pure (left buffer) bool)
+(hide (define* left-as? (subr pure (left buffer) bool)
   (lambda (l b) (and (string=? (extract l name) (extract b name)) (= (extract l revision) (extract b revision))
-                     (= (extract l point) (extract b point)))))
-(define* left-by (subr pure (buffer) left)
-  (lambda (b) (product (name (extract b name)) (revision (extract b revision)) (point (extract b point)))))
+                     (= (extract l point) (extract b point))))))
+(hide (define* left-by (subr pure (buffer) left)
+  (lambda (b) (product (name (extract b name)) (revision (extract b revision)) (point (extract b point))))))
 
 "Text `s` killed from `b`, leaving `b2`: a new entry on the kill ring, or,
 right after another kill, added to its entry (before it, if `before`: a
@@ -177,8 +177,8 @@ kill backward)."
             (set last-kill (left-by b2))))))))
 
 "Text `s` put on the kill ring as a new entry, not a kill (M-w)."
-(define* kill-new (subr pure (string) cmd)
-  (lambda (s) (lambda () (set kill-ring (cons s (get kill-ring))))))
+(hide (define* kill-new (subr pure (string) cmd)
+  (lambda (s) (lambda () (set kill-ring (cons s (get kill-ring)))))))
 
 ;;; ------------------------------------------------------------ commands
 
@@ -271,7 +271,7 @@ long enough."
 
 "Over the next word (the one before, if `dir` is -1)."
 "Where the next word ends from `p` (the one before begins, if `dir` is -1)."
-(define* word-from (subr spin (rope int int) int)
+(hide (define* word-from (subr spin (rope int int) int)
   (lambda (t p dir)
     (let ((n (rope-length t)))
       (letrec ((at (subr spin (int) bool)                   ; a word character at the step from q?
@@ -283,7 +283,7 @@ long enough."
                  (lambda (q) (if (and (in-range q) (not (at q))) (skip-non (+ q dir)) q)))
                (skip-word (subr spin (int) int)
                  (lambda (q) (if (and (in-range q) (at q)) (skip-word (+ q dir)) q))))
-        (skip-word (skip-non p))))))
+        (skip-word (skip-non p)))))))
 
 (define* move-word (subr pure (int) command)
   (lambda (dir)
@@ -418,16 +418,16 @@ kill before it in the ring, round to the newest after the oldest."
 ;;; ------------------------------------------------------------ searching
 
 "Where `needle` is next in `hay` from `from` on, or -1."
-(define* search-forward-in (subr pure (string string int) int)
+(hide (define* search-forward-in (subr pure (string string int) int)
   (lambda (hay needle from)
-    (if (> from (string-length hay)) -1 (string-search hay needle from))))
+    (if (> from (string-length hay)) -1 (string-search hay needle from)))))
 
 "Where `needle` is last in `hay` ending at or before `limit`, or -1."
-(define* search-backward-in (subr spin (string string int) int)
+(hide (define* search-backward-in (subr spin (string string int) int)
   (lambda (hay needle limit)
     (loop go spin ((from int 0) (best int -1)) int
       (let ((i (search-forward-in hay needle from)))
-        (if (or (< i 0) (> (+ i (string-length needle)) limit)) best (go (+ i 1) i))))))
+        (if (or (< i 0) (> (+ i (string-length needle)) limit)) best (go (+ i 1) i)))))))
 
 "Where a search stands (Yank's isearch): its text, where its match starts
 and ends (or where the last one did, if it is failing), its direction,
@@ -445,12 +445,12 @@ made a plain one, or the other way; C-g."
 "The search going on (in one buffer: any key but a search's ends it), the
 states before it, newest first, for DEL and C-g; where it began; and the
 text last searched for, which C-s C-s searches for again."
-(define isearch-now (ref search-state @ed)
-  (new (product (text "") (start 0) (end 0) (failing #f) (forward #t) (wrapped #f) (regexp #f) (invalid ""))))
-(define isearch-history (ref (listof search-state acyclic) @ed) (new nil))
-(define isearch-origin (ref int @ed) (new 0))
-(define last-search (ref string @ed) (new ""))
-(define last-regexp (ref string @ed) (new ""))
+(hide (define isearch-now (ref search-state @ed)
+  (new (product (text "") (start 0) (end 0) (failing #f) (forward #t) (wrapped #f) (regexp #f) (invalid "")))))
+(hide (define isearch-history (ref (listof search-state acyclic) @ed) (new nil)))
+(hide (define isearch-origin (ref int @ed) (new 0)))
+(hide (define last-search (ref string @ed) (new "")))
+(hide (define last-regexp (ref string @ed) (new "")))
 
 "Whether a search for `needle` ignores case: unless it has an upper-case
 letter."
@@ -464,7 +464,7 @@ letter."
 "Where `needle` starts in `hay` at or after `pos` (before, if not
 `forward`: the last start at or before `pos`), or -1. Case is ignored
 unless `needle` has an upper-case letter."
-(define* search-text (subr spin (string string int bool) int)
+(hide (define* search-text (subr spin (string string int bool) int)
   (lambda (hay0 needle0 pos forward)
     (let* ((fold (fold-case? needle0))
            (hay (if fold (string-downcase hay0) hay0))
@@ -477,12 +477,12 @@ unless `needle` has an upper-case letter."
                      (lambda (p i) (or (>= i n) (and (char=? (string-ref hay (+ p i)) (string-ref needle i)) (at? p (+ i 1))))))
                    (go (subr spin (int) int)
                      (lambda (p) (cond ((< p 0) -1) ((at? p 0) p) (else (go (- p 1)))))))
-            (go (min pos (- h n))))))))
+            (go (min pos (- h n)))))))))
 
 "`s` searching for `text` from `pos` (a regexp, if `s` is a regexp
 search): matched, or failing where it was; a regexp not yet a whole one,
 failing for that."
-(define* search-from (subr spin (search-state string string int bool bool) search-state)
+(hide (define* search-from (subr spin (search-state string string int bool bool) search-state)
   (lambda (s hay text pos forward wrapped)
     (let* ((re (extract s regexp))
            (failed (lambda ((why string))
@@ -497,21 +497,21 @@ failing for that."
                      (none u (failed ""))))
             (bad why (failed why)))
           (let ((i (search-text hay text pos forward)))
-            (if (< i 0) (failed "") (found i (+ i (string-length text)))))))))
+            (if (< i 0) (failed "") (found i (+ i (string-length text))))))))))
 
 "The state after C-s (`forward`) or C-r: the next match; C-s C-s, the text
 last searched for; after a failure the same way, around the buffer."
-(define* search-again (subr (maxeff spin (read @ed)) (search-state string bool) search-state)
+(hide (define* search-again (subr (maxeff spin (read @ed)) (search-state string bool) search-state)
   (lambda (s hay forward)
     (let ((text (if (string=? (extract s text) "") (get (if (extract s regexp) last-regexp last-search)) (extract s text))))
       (cond ((string=? text "") s)
             ((string=? (extract s text) "") (search-from s hay text (extract s start) forward #f))
             ((and (extract s failing) (bool=? forward (extract s forward)))
              (search-from s hay text (if forward 0 (string-length hay)) forward #t))
-            (else (search-from s hay text (if forward (+ (extract s start) 1) (- (extract s start) 1)) forward (extract s wrapped)))))))
+            (else (search-from s hay text (if forward (+ (extract s start) 1) (- (extract s start) 1)) forward (extract s wrapped))))))))
 
 "The rest of the word after the match, or, at a word's end, the next word."
-(define* word-after (subr spin (string search-state) string)
+(hide (define* word-after (subr spin (string search-state) string)
   (lambda (hay s)
     (let* ((n (string-length hay))
            (from (extract s end)))
@@ -519,25 +519,25 @@ last searched for; after a failure the same way, around the buffer."
                  (lambda (keep? i) (if (and (< i n) (keep? (string-ref hay i))) (skip keep? (+ i 1)) i))))
         (let* ((start (skip (lambda ((c char)) (not (word-char? c))) from))
                (end (skip word-char? start)))
-          (substring hay from end))))))
+          (substring hay from end)))))))
 
 "The prompt for `s`."
-(define* search-prompt (subr pure (search-state) string)
+(hide (define* search-prompt (subr pure (search-state) string)
   (lambda (s)
     (string-append (if (and (extract s failing) (string=? (extract s invalid) "")) "Failing " "")
                    (if (extract s wrapped) "Wrapped " "")
                    (if (extract s regexp) "Regexp I-search" "I-search")
                    (if (extract s forward) ": " " backward: ") (extract s text)
-                   (if (string=? (extract s invalid) "") "" (string-append " [" (extract s invalid) "]")))))
+                   (if (string=? (extract s invalid) "") "" (string-append " [" (extract s invalid) "]"))))))
 
 "`b` showing `s`: point at the match (its end, going forward), the match
 highlighted; failing, as it was."
-(define* show-search (subr pure (buffer search-state) buffer)
+(hide (define* show-search (subr pure (buffer search-state) buffer)
   (lambda (b s)
     (cond ((extract s failing) (with-search b -1 -1 0))
           ((string=? (extract s text) "") (with-search (with-point b (extract s start)) -1 -1 0))
           (else (with-search (with-point b (if (extract s forward) (extract s end) (extract s start)))
-                             (extract s start) (extract s end) 0)))))
+                             (extract s start) (extract s end) 0))))))
 
 "A search begun at point, forward or back, for text or a regexp."
 (define* isearch-begin (subr pure (bool bool search-report) command)
@@ -551,12 +551,12 @@ highlighted; failing, as it was."
                  (message ""))))))
 
 "The search moved to state `s`, with `history` the states before it."
-(define* search-to (subr turn-eff (buffer search-state (listof search-state acyclic) search-report) outcome)
+(hide (define* search-to (subr turn-eff (buffer search-state (listof search-state acyclic) search-report) outcome)
   (lambda (b s history report)
     (product (buffer (show-search b s))
              (cmds (list (lambda () (begin (set isearch-now s) (set isearch-history history)))
                          (report (sum prompt (search-prompt s)))))
-             (message ""))))
+             (message "")))))
 
 "A key taken by the search going on."
 (define* isearch-key-in (subr pure (search-key search-report) command)
@@ -633,12 +633,12 @@ definition's name, a parameter). Its start, or -1."
                    (extract (car rs) binder-start))
                   (else (go (cdr rs))))))))))
 
-(define* merge-uses (subr spin (text-faces text-faces) text-faces)
+(hide (define* merge-uses (subr spin (text-faces text-faces) text-faces)
   (lambda (a b)
     (cond ((null? a) b)
           ((null? b) a)
           ((<= (extract (car a) start) (extract (car b) start)) (cons (car a) (merge-uses (cdr a) b)))
-          (else (cons (car b) (merge-uses a (cdr b)))))))
+          (else (cons (car b) (merge-uses a (cdr b))))))))
 
 "The binder at `start`, and every use of it, as faces, in order."
 (define* uses-of (subr spin (buffer int) text-faces)

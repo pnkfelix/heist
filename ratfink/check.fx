@@ -54,14 +54,14 @@ none (all), split #f, max-calls 10000000, solver z3."
 
 "A solver of the kind named: z3 (a process) or combo (in this process;
 set by solver-combo.fx when it is linked in)."
-(define combo-solver-maker (ref (sumof (none unit) (some (subr rf-eff (int) solver))) @rf) (new (sum none #u)))
-(define set-combo-solver-maker! (subr rf-st ((subr rf-eff (int) solver)) unit) (lambda (f) (set combo-solver-maker (sum some f))))
-(define start-solver (subr rf-eff (int symbol) solver)
+(hide (define combo-solver-maker (ref (sumof (none unit) (some (subr rf-eff (int) solver))) @rf) (new (sum none #u))))
+(hide (define set-combo-solver-maker! (subr rf-st ((subr rf-eff (int) solver)) unit) (lambda (f) (set combo-solver-maker (sum some f)))))
+(hide (define start-solver (subr rf-eff (int symbol) solver)
   (lambda (timeout name)
     (if (eq? name 'z3) (start-z3 timeout)
         (tagcase (get combo-solver-maker)
           (some f (f timeout))
-          (none u (begin (rf-error "ratfink: no in-process solver linked in" nil) (start-z3 timeout)))))))
+          (none u (begin (rf-error "ratfink: no in-process solver linked in" nil) (start-z3 timeout))))))))
 
 "A check's outcome: the obligation, its status, the model of its constants,
 the values for playback, and the trace (each branch's source and value)."
@@ -84,12 +84,12 @@ number of proofs that did not pass, or -1 if there were none."
       (if (string=? (extract options playback) "") #u (make-directory (extract options playback)))
       (check-program forms options out))))
 
-(define make-directory (subr rf-eff (string) unit)
+(hide (define make-directory (subr rf-eff (string) unit)
   (lambda (dir)
     (tagcase (process-start (list "mkdir" "-p" dir) "")
       (started id (iterate wait rf-eff () unit
                     (tagcase (process-status id) (running u (begin (process-output id) (sleep-until (i64+ (clock) (int->i64 1000000))) (wait))) (else x #u))))
-      (failed e #u))))
+      (failed e #u)))))
 
 (define selected (subr rf-eff (check-options) proofs)
   (lambda (options)
@@ -104,7 +104,7 @@ number of proofs that did not pass, or -1 if there were none."
                       only)
             ps))))))
 
-(define check-program (subr rf-eff (rf-vals check-options writer) int)
+(hide (define check-program (subr rf-eff (rf-vals check-options writer) int)
   (lambda (forms options out)
     (begin
       (reset-globals!)
@@ -125,10 +125,10 @@ number of proofs that did not pass, or -1 if there were none."
             (if (= n 0)
                 (begin (out "No proofs to check.\n") -1)
                 (begin (out (string-append (int->string n) (if (= n 1) " proof, " " proofs, ") (int->string failed) " failed.\n"))
-                       failed))))))))
+                       failed)))))))))
 
 "1 if the proof failed, else 0."
-(define run-proof (subr rf-eff (solver proof rf-vals check-options rf-vals writer) int)
+(hide (define run-proof (subr rf-eff (solver proof rf-vals check-options rf-vals writer) int)
   (lambda (solver p top-constants options forms out)
     (begin
       (begin-session! (if (>= (extract p unwind) 0) (extract p unwind) (extract options unwind)) (or (extract options split) (extract p split)))
@@ -145,10 +145,10 @@ number of proofs that did not pass, or -1 if there were none."
                     (if (string=? (extract options playback) "") (sum none #u)
                         (sum some (product (dir (extract options playback)) (forms forms) (proof (extract p name))
                                            (abstraction (proof-abstraction)) (libraries (loaded-libraries)) (library (extract p library)))))
-                    out))))
+                    out)))))
 
 "Failures in how a proof uses contracts."
-(define check-contract-use! (subr rf-eff (proof) unit)
+(hide (define check-contract-use! (subr rf-eff (proof) unit)
   (lambda (p)
     (let ((checked (the symbols (apply append (map (lambda ((q proof)) (tagcase (extract q for-contract) (some n (the symbols (list n))) (none u (the symbols nil)))) (all-proofs))))))
       (begin
@@ -165,11 +165,11 @@ number of proofs that did not pass, or -1 if there were none."
             (cond ((not (contract-defined? target)) (record-failure! 'contract-frame (string-append (symbol->string target) " has no contract")))
                   ((= 0 (proof-contract-calls)) (record-failure! 'contract-frame (string-append "the proof never calls " (symbol->string target))))
                   (else #u)))
-          (none u #u))))))
+          (none u #u)))))))
 
 "Each obligation with its status, model and the rest; constants are all
 the constants made, in order."
-(define check-all (subr rf-eff (solver obligations rf-vals) (listof result acyclic))
+(hide (define check-all (subr rf-eff (solver obligations rf-vals) (listof result acyclic))
   (lambda (s obligations constants)
     (begin
       (for-each (lambda ((k rf-value)) ((extract s declare!) k)) constants)
@@ -186,16 +186,16 @@ the constants made, in order."
                   (if (or (eq? as asserted) (null? as)) #u
                       (begin (add (cdr as)) ((extract s assert!) (car as)))))
                 (let ((r (check-one s ob constants reached)))
-                  (loop (cdr obs) assumptions (cons r acc) reached)))))))))
-(define new-reached (subr rf-st () (table int symbol @rf)) (lambda () (the (table int symbol @rf) (make-table id-hash id-same?))))
+                  (loop (cdr obs) assumptions (cons r acc) reached))))))))))
+(hide (define new-reached (subr rf-st () (table int symbol @rf)) (lambda () (the (table int symbol @rf) (make-table id-hash id-same?)))))
 
 "Whether pc can hold, with the assumptions asserted, remembered."
-(define reachable? (subr rf-eff (solver rf-value (table int symbol @rf)) symbol)
+(hide (define reachable? (subr rf-eff (solver rf-value (table int symbol @rf)) symbol)
   (lambda (s pc reached)
     (let ((key (if (rf-term? pc) (tid pc) (if (rf-true? pc) -1 -2))))
       (if (table-has? reached key) (table-ref reached key 'unknown)
           (let ((a (extract (satisfiable s pc nil) answer)))
-            (begin (table-set! reached key a) a))))))
+            (begin (table-set! reached key a) a)))))))
 
 (define-type sat-answer (productof (answer symbol) (model model)))
 "Whether formula can hold, with the assumptions asserted; and if so, the
@@ -212,8 +212,8 @@ values of the constants."
                         nil)))
             (begin ((extract s pop!)) (product (answer answer) (model m))))))))
 
-(define no-result-model model nil)
-(define check-one (subr rf-eff (solver obligation rf-vals (table int symbol @rf)) result)
+(hide (define no-result-model model nil))
+(hide (define check-one (subr rf-eff (solver obligation rf-vals (table int symbol @rf)) result)
   (lambda (s ob constants reached)
     (let* ((kind (extract ob kind)) (condition (extract ob condition))
            (sa (satisfiable s condition constants))
@@ -232,14 +232,14 @@ values of the constants."
             ((eq? answer 'sat) (with-model 'failure))
             ((eq? answer 'unknown) (plain 'undetermined))
             ((and (eq? kind 'assert) (eq? 'unsat (reachable? s (extract ob pc) reached))) (plain 'unreachable))
-            (else (plain 'success))))))
+            (else (plain 'success)))))))
 
 "The proof's inputs, their values in a model written."
-(define input-texts (subr rf-eff (model) (listof input-text acyclic))
+(hide (define input-texts (subr rf-eff (model) (listof input-text acyclic))
   (lambda (m)
     (let ((value-of (model-value m)))
       (map (lambda ((i proof-input)) (product (name (extract i name)) (text ((get input-renderer) (concrete (extract i value) value-of) (extract i type)))))
-           (get proof-inputs)))))
+           (get proof-inputs))))))
 "A value as it is in a model."
 (define concrete (subr rf-st (rf-value (subr rf-st (rf-value) rf-value)) rf-value)
   (lambda (v value-of)
@@ -255,13 +255,13 @@ values of the constants."
       (else x v))))
 
 "A constant's value in a model (another is any value)."
-(define model-value (subr rf-st (model) (subr rf-st (rf-value) rf-value))
+(hide (define model-value (subr rf-st (model) (subr rf-st (rf-value) rf-value))
   (lambda (m)
     (lambda ((k rf-value))
       (iterate find rf-st ((l model m)) rf-value
         (cond ((null? l) (if (bool-term? k) rf-false (rf-int 0)))
               ((rf-eqv? (extract (car l) k) k) (extract (car l) v))
-              (else (find (cdr l))))))))
+              (else (find (cdr l)))))))))
 
 "The branches on the model's path to ob, in order."
 (define trace (subr rf-eff (obligation model) (listof trace-entry acyclic))
@@ -274,28 +274,28 @@ values of the constants."
               (else (loop (cdr bs) acc)))))))
 
 "The values a concrete run asks for, in order."
-(define playback-values (subr rf-eff (rf-vals model) rf-vals)
+(hide (define playback-values (subr rf-eff (rf-vals model) rf-vals)
   (lambda (constants m)
     (let ((value-of (model-value m)))
-      (filter-map (lambda ((k rf-value)) (the (sumof (none unit) (some rf-value)) (if (rf-true? (term-value (constant-pc k) value-of (new-term-memo))) (sum some (value-of k)) (sum none #u)))) constants))))
+      (filter-map (lambda ((k rf-value)) (the (sumof (none unit) (some rf-value)) (if (rf-true? (term-value (constant-pc k) value-of (new-term-memo))) (sum some (value-of k)) (sum none #u)))) constants)))))
 
-(define status-name (subr rf-st (symbol) string)
+(hide (define status-name (subr rf-st (symbol) string)
   (lambda (s)
     (cond ((eq? s 'success) "SUCCESS") ((eq? s 'failure) "FAILURE") ((eq? s 'unreachable) "UNREACHABLE")
-          ((eq? s 'undetermined) "UNDETERMINED") ((eq? s 'satisfied) "SATISFIED") (else "UNSATISFIABLE"))))
-(define kind-prefix (subr rf-st (symbol) string)
+          ((eq? s 'undetermined) "UNDETERMINED") ((eq? s 'satisfied) "SATISFIED") (else "UNSATISFIABLE")))))
+(hide (define kind-prefix (subr rf-st (symbol) string)
   (lambda (k)
     (cond ((or (eq? k 'assert) (eq? k 'cover)) "") ((eq? k 'error) "error: ") ((eq? k 'unwind) "unwinding: ")
-          ((eq? k 'loop) "loop: ") ((eq? k 'unsupported) "unsupported: ") (else "contract: "))))
-(define show-value (subr rf-eff (rf-value) string)
-  (lambda (v) (cond ((rf-true? v) "#t") ((rf-false? v) "#f") (else (datum->string v)))))
+          ((eq? k 'loop) "loop: ") ((eq? k 'unsupported) "unsupported: ") (else "contract: ")))))
+(hide (define show-value (subr rf-eff (rf-value) string)
+  (lambda (v) (cond ((rf-true? v) "#t") ((rf-false? v) "#f") (else (datum->string v))))))
 
 "A kind and label, as reports key checks."
 (define-type check-key (productof (status symbol) (kind symbol) (label string)))
-(define key-member? (subr rf-st (symbol symbol string (listof check-key acyclic)) bool)
+(hide (define key-member? (subr rf-st (symbol symbol string (listof check-key acyclic)) bool)
   (lambda (st kind label l)
     (and (pair? l) (or (and (eq? (extract (car l) status) st) (eq? (extract (car l) kind) kind) (string=? (extract (car l) label) label))
-                       (key-member? st kind label (cdr l))))))
+                       (key-member? st kind label (cdr l)))))))
 
 "Where to play back failures: the directory, the program, the proof, why
 a playback is not available (\"\" if it is), the libraries, the proof's
@@ -305,7 +305,7 @@ library."
              (libraries (listof loaded-library acyclic)) (library rf-value)))
 
 "1 if the proof failed, else 0."
-(define report-proof (subr rf-eff (string (listof result acyclic) bool (sumof (none unit) (some playback-info)) writer) int)
+(hide (define report-proof (subr rf-eff (string (listof result acyclic) bool (sumof (none unit) (some playback-info)) writer) int)
   (lambda (name results verbose? playback out)
     (begin
       (out (string-append "proof " name ":\n"))
@@ -355,11 +355,11 @@ library."
             (out (string-append "  (" (int->string (get quiet)) (if (= (get quiet) 1) " other check" " other checks") " passed)\n")))
           (out (if (= 0 (get failed)) "  VERIFICATION SUCCESSFUL\n"
                    (string-append "  VERIFICATION FAILED (" (int->string (get failed)) (if (= (get failed) 1) " check" " checks") " failed)\n")))
-          (if (= 0 (get failed)) 0 1))))))
+          (if (= 0 (get failed)) 0 1)))))))
 
 "The branches to a failure: the last few, if there are many."
-(define max-trace int 12)
-(define write-trace (subr rf-eff ((listof trace-entry acyclic) writer) unit)
+(hide (define max-trace int 12))
+(hide (define write-trace (subr rf-eff ((listof trace-entry acyclic) writer) unit)
   (lambda (branches out)
     (if (null? branches) #u
         (let ((n (list-length branches)))
@@ -367,13 +367,13 @@ library."
             (out "      path:\n")
             (when (> n max-trace) (out (string-append "        (" (int->string (- n max-trace)) " branches before)\n")))
             (for-each (lambda ((b trace-entry)) (out (string-append "        " (datum->string (extract b source)) "  ->  " (show-value (extract b value)) "\n")))
-                      (drop-trace branches (max 0 (- n max-trace)))))))))
-(define drop-trace (subr rf-st ((listof trace-entry acyclic) int) (listof trace-entry acyclic))
-  (lambda (l k) (if (or (null? l) (<= k 0)) l (drop-trace (cdr l) (- k 1)))))
+                      (drop-trace branches (max 0 (- n max-trace))))))))))
+(hide (define drop-trace (subr rf-st ((listof trace-entry acyclic) int) (listof trace-entry acyclic))
+  (lambda (l k) (if (or (null? l) (<= k 0)) l (drop-trace (cdr l) (- k 1))))))
 
 "Write and run the playback program for the nth failure reported in a
 proof, and report whether the failure happened."
-(define play-back (subr rf-eff (playback-info int obligation model rf-vals writer) unit)
+(hide (define play-back (subr rf-eff (playback-info int obligation model rf-vals writer) unit)
   (lambda (pb n ob m values out)
     (let ((path (string-append (extract pb dir) "/" (symbol->string (extract pb proof)) "-" (int->string n) ".scm")))
       (if (not (string=? (extract pb abstraction) ""))
@@ -395,6 +395,6 @@ proof, and report whether the failure happened."
                                         ((string=? line expected) "the failure happens")
                                         ((and (eq? (extract ob kind) 'error) (string-prefix? "playback: FAILED error: " line)) "the failure happens")
                                         (else (string-append "NOT REPRODUCED -- " line)))
-                                  "\n"))))))))
+                                  "\n")))))))))
 (define string-prefix? (subr rf-st (string string) bool)
   (lambda (prefix s) (and (>= (string-length s) (string-length prefix)) (string=? (substring s 0 (string-length prefix)) prefix))))

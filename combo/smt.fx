@@ -54,23 +54,23 @@
                (has-model (new #f)) (failed (new (the ints nil))) (reason (new "unknown"))
                (timeout (new -1)) (check-models (new #t)) (problem (new ""))))))
 
-(define* smt-solver (subr pure (smt) sat-solver) (lambda (c) (extract c solver)))
-(define* smt-level (subr (read @cb) (smt) int) (lambda (c) (list-length (get (extract c frames)))))
+(hide (define* smt-solver (subr pure (smt) sat-solver) (lambda (c) (extract c solver))))
+(hide (define* smt-level (subr (read @cb) (smt) int) (lambda (c) (list-length (get (extract c frames))))))
 (define* smt-timeout (subr (read @cb) (smt) int) (lambda (c) (get (extract c timeout))))
 (define* smt-set-timeout! (subr (write @cb) (smt int) unit) (lambda (c ms) (set (extract c timeout) ms)))
-(define* smt-set-check-models! (subr (write @cb) (smt bool) unit) (lambda (c b) (set (extract c check-models) b)))
+(hide (define* smt-set-check-models! (subr (write @cb) (smt bool) unit) (lambda (c b) (set (extract c check-models) b))))
 (define* smt-model-available? (subr (read @cb) (smt) bool) (lambda (c) (get (extract c has-model))))
 (define* smt-reason-unknown (subr (read @cb) (smt) string) (lambda (c) (get (extract c reason))))
-(define* smt-failed-assumptions (subr (read @cb) (smt) ints) (lambda (c) (get (extract c failed))))
+(hide (define* smt-failed-assumptions (subr (read @cb) (smt) ints) (lambda (c) (get (extract c failed)))))
 (define* smt-problem (subr (read @cb) (smt) string) (lambda (c) (get (extract c problem))))
 (define* smt-stats (subr (read @cb) (smt) (listof stat acyclic)) (lambda (c) (sat-stats (extract c solver))))
 
 "The assertions in force, oldest first."
-(define* smt-assertions (subr cb-eff (smt) ints)
+(hide (define* smt-assertions (subr cb-eff (smt) ints)
   (lambda (c)
     (loop go cb-eff ((fs (listof smt-frame acyclic) (get (extract c frames))) (acc ints nil)) ints
       (if (null? fs) (the ints (append (reverse (get (extract c base))) acc))
-          (go (cdr fs) (the ints (append (reverse (get (extract (car fs) assertions))) acc)))))))
+          (go (cdr fs) (the ints (append (reverse (get (extract (car fs) assertions))) acc))))))))
 
 "Assert a Boolean term."
 (define* smt-assert! (subr cb-eff (smt int) unit)
@@ -100,14 +100,14 @@
 
 "The literals of -bound <= x <= bound for each integer variable (none if
 `bound` is -1)."
-(define* box-lits (subr cb-eff (blaster int) ints)
+(hide (define* box-lits (subr cb-eff (blaster int) ints)
   (lambda (b bound)
     (if (< bound 0) nil
         (loop go cb-eff ((ts ints (blaster-int-terms b)) (acc ints nil)) ints
           (if (null? ts) acc
               (let* ((hi (blast-bool! b (mk-le (car ts) (num-int bound int-sort))))
                      (lo (blast-bool! b (mk-ge (car ts) (num-int (- 0 bound) int-sort)))))
-                (go (cdr ts) (cons hi (cons lo acc)))))))))
+                (go (cdr ts) (cons hi (cons lo acc))))))))))
 
 "Check the assertions in force, with the Boolean terms `assumptions`
 assumed too: sat-sat, sat-unsat or sat-unknown.
@@ -142,7 +142,7 @@ fuzzed formula away from its small solutions."
                   (go (cdr bounds))
                   (finish-check! c answer assumptions alits)))))))))
 
-(define* finish-check! (subr cb-eff (smt int ints ints) int)
+(hide (define* finish-check! (subr cb-eff (smt int ints ints) int)
   (lambda (c answer assumptions alits)
     (let ((s (extract c solver)) (b (extract c blaster)))
       (begin
@@ -157,16 +157,16 @@ fuzzed formula away from its small solutions."
                               ((member? (car ls) failed =) (cons (car ts) (go (cdr ts) (cdr ls))))
                               (else (go (cdr ts) (cdr ls))))))))
               (else (set (extract c reason) (if (< (get (extract c timeout)) 0) "unknown" "timeout"))))
-        answer))))
+        answer)))))
 
 "Every term must be true in the model: if not, combo has a bug, said by
 `smt-problem`."
-(define* check-model (subr cb-eff (smt ints) unit)
+(hide (define* check-model (subr cb-eff (smt ints) unit)
   (lambda (c terms)
     (if (null? terms) #u
         (if (rat-true? (smt-value c (car terms)))
             (check-model c (cdr terms))
-            (set (extract c problem) "combo: internal error: the model does not satisfy an assertion")))))
+            (set (extract c problem) "combo: internal error: the model does not satisfy an assertion"))))))
 
 "The value of a term in the model of the last check (which was sat):
 Bool 1 or 0, integers for Int and bitvectors, rationals for Real."

@@ -21,9 +21,9 @@
 cannot be in a union."
 (define the-index (ref (listof (actor index-state) acyclic) @ed) (new nil))
 
-(define* index-of (subr pure (index-state strings strings (listof indexed acyclic)) index-state)
+(hide (define* index-of (subr pure (index-state strings strings (listof indexed acyclic)) index-state)
   (lambda (st dirs pending files)
-    (product (directories dirs) (pending pending) (files files))))
+    (product (directories dirs) (pending pending) (files files)))))
 
 (define* text-of-file (subr (maxeff (io fs-read) spin) (string) string)
   (lambda (f)
@@ -32,15 +32,15 @@ cannot be in a union."
       (else y ""))))
 
 "Message for the index: the file read, and its definitions; then the next."
-(define* index-entry (subr pure ((actor index-state) string annotation) (msg index-state))
+(hide (define* index-entry (subr pure ((actor index-state) string annotation) (msg index-state))
   (lambda (ix file a)
     (lambda ((st index-state))
       (same (index-of st (extract st directories) (extract st pending)
                       (cons (product (file file) (definitions (extract a definitions)) (links (extract a links)))
-                            (extract st files)))))))
+                            (extract st files))))))))
 
 "Message for the index: read the next file waiting, if any."
-(define* index-next (subr pure ((actor index-state)) (msg index-state))
+(hide (define* index-next (subr pure ((actor index-state)) (msg index-state))
   (lambda (ix)
     (lambda ((st index-state))
       (let ((p (extract st pending)))
@@ -51,18 +51,18 @@ cannot be in a union."
                           (list (lambda ()
                                   (begin
                                     (tell! ix (index-entry ix file (analyze (text-of-file file) 0)))
-                                    (tell! ix (index-next ix))))))))))))
+                                    (tell! ix (index-next ix)))))))))))))
 
 "Message for the index: these files to read too."
-(define* index-files (subr pure ((actor index-state) strings) (msg index-state))
+(hide (define* index-files (subr pure ((actor index-state) strings) (msg index-state))
   (lambda (ix files)
     (lambda ((st index-state))
       (reply-with (index-of st (extract st directories) (append (extract st pending) files) (extract st files))
-                  (if (null? (extract st pending)) (list (tell ix (index-next ix))) nil)))))
+                  (if (null? (extract st pending)) (list (tell ix (index-next ix))) nil))))))
 
 "Message for the index: the `.fx` files of directory `dir` (ending in
 `/`), unless it has been told it already."
-(define* index-directory (subr pure ((actor index-state) string) (msg index-state))
+(hide (define* index-directory (subr pure ((actor index-state) string) (msg index-state))
   (lambda (ix dir)
     (lambda ((st index-state))
       (if (member? dir (extract st directories) string=?)
@@ -78,7 +78,7 @@ cannot be in a union."
                                                                             ((fx26-file? (car l)) (cons (string-append dir (car l)) (go (cdr l))))
                                                                             (else (go (cdr l)))))))
                                                            (go ns)))))
-                                (else y #u)))))))))
+                                (else y #u))))))))))
 
 "Where `name` is defined in the index: a file, a position, and the file a
 name imported there comes from (\"\" if it is not imported)."

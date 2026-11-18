@@ -63,19 +63,19 @@
 
 ;;; ------------------------------------------------------------ globals
 
-(define new-genv (subr rf-st ((sumof (none unit) (some rf-genv))) rf-genv)
+(hide (define new-genv (subr rf-st ((sumof (none unit) (some rf-genv))) rf-genv)
   (lambda (parent)
     (product (cells (the (table symbol rf-slots @rf) (make-table symbol-hash symbol=?)))
              (macros (the (table symbol rf-maybe-macro @rf) (make-table symbol-hash symbol=?)))
-             (parent parent))))
+             (parent parent)))))
 "The global environment being compiled in, and the built-in one."
 (define globals (ref rf-genv @rf) (new (new-genv (sum none #u))))
-(define builtin-genv (ref rf-genv @rf) (new (get globals)))
+(hide (define builtin-genv (ref rf-genv @rf) (new (get globals))))
 
-(define new-cell (subr rf-st (rf-value) rf-slots) (lambda (v) (the rf-slots (make-array 1 v))))
+(hide (define new-cell (subr rf-st (rf-value) rf-slots) (lambda (v) (the rf-slots (make-array 1 v)))))
 "The cell of name, in genv or what it inherits from; one of genv's own,
 unbound, if there is none."
-(define global-cell-in (subr rf-st (symbol rf-genv) rf-slots)
+(hide (define global-cell-in (subr rf-st (symbol rf-genv) rf-slots)
   (lambda (name genv)
     (letrec ((find (subr rf-st (rf-genv) (sumof (none unit) (some rf-slots)))
                (lambda (g)
@@ -84,24 +84,24 @@ unbound, if there is none."
                      (tagcase (extract g parent) (some p (find p)) (none u (sum none #u)))))))
       (tagcase (find genv)
         (some c c)
-        (none u (let ((cell (new-cell rf-unbound))) (begin (table-set! (extract genv cells) name cell) cell)))))))
-(define global-cell (subr rf-st (symbol) rf-slots) (lambda (name) (global-cell-in name (get globals))))
-(define global-macro (subr rf-st (symbol rf-genv) (sumof (none unit) (some rf-macro)))
+        (none u (let ((cell (new-cell rf-unbound))) (begin (table-set! (extract genv cells) name cell) cell))))))))
+(hide (define global-cell (subr rf-st (symbol) rf-slots) (lambda (name) (global-cell-in name (get globals)))))
+(hide (define global-macro (subr rf-st (symbol rf-genv) (sumof (none unit) (some rf-macro)))
   (lambda (name genv)
     (tagcase (table-ref (extract genv macros) name (sum none #u))
       (some m (sum some m))
-      (none u (tagcase (extract genv parent) (some p (global-macro name p)) (none u (sum none #u)))))))
+      (none u (tagcase (extract genv parent) (some p (global-macro name p)) (none u (sum none #u))))))))
 "A cell of genv's own for name (not inherited), new if need be."
-(define own-cell! (subr rf-st (symbol rf-genv) rf-slots)
+(hide (define own-cell! (subr rf-st (symbol rf-genv) rf-slots)
   (lambda (name genv)
     (if (table-has? (extract genv cells) name) (table-ref (extract genv cells) name no-slots)
-        (let ((cell (new-cell rf-unbound))) (begin (table-set! (extract genv cells) name cell) cell)))))
-(define define-global! (subr rf-st (symbol rf-value) unit)
+        (let ((cell (new-cell rf-unbound))) (begin (table-set! (extract genv cells) name cell) cell))))))
+(hide (define define-global! (subr rf-st (symbol rf-value) unit)
   (lambda (name v)
     (begin (table-set! (extract (get globals) macros) name (sum none #u))
-           (array-set! (global-cell name) 0 v))))
-(define define-global-macro! (subr rf-st (symbol rf-macro) unit)
-  (lambda (name m) (table-set! (extract (get globals) macros) name (sum some m))))
+           (array-set! (global-cell name) 0 v)))))
+(hide (define define-global-macro! (subr rf-st (symbol rf-macro) unit)
+  (lambda (name m) (table-set! (extract (get globals) macros) name (sum some m)))))
 
 ;;; ------------------------------------------------------------ proofs
 
@@ -109,13 +109,13 @@ unbound, if there is none."
   (productof (name symbol) (unwind int) (split bool) (stubs symbols) (for-contract (sumof (none unit) (some symbol)))
              (body rf-value) (source rf-value) (library rf-value)))
 (define-type proofs (listof proof acyclic))
-(define the-proofs (ref proofs @rf) (new nil))
+(hide (define the-proofs (ref proofs @rf) (new nil)))
 (define all-proofs (subr rf-st () proofs) (lambda () (the proofs (reverse (get the-proofs)))))
 
 ;;; ------------------------------------------------------------ compile-time environments
 
-(define var-depth (subr rf-st (rf-cenv) int)
-  (lambda (cenv) (cond ((null? cenv) 0) (else (tagcase (car cenv) (vframe v (+ 1 (var-depth (cdr cenv)))) (sframe s (var-depth (cdr cenv))))))))
+(hide (define var-depth (subr rf-st (rf-cenv) int)
+  (lambda (cenv) (cond ((null? cenv) 0) (else (tagcase (car cenv) (vframe v (+ 1 (var-depth (cdr cenv)))) (sframe s (var-depth (cdr cenv)))))))))
 
 "What x means in cenv: a local variable, a macro, or a global."
 (define-type resolution
@@ -145,66 +145,66 @@ unbound, if there is none."
                       ((eq? (extract (car ms) name) x) (sum macro (extract (car ms) macro)))
                       (else (find (cdr ms)))))))))))
 "As resolve, with genv as the global environment."
-(define resolve-in (subr rf-st (rf-cenv symbol rf-genv) resolution)
+(hide (define resolve-in (subr rf-st (rf-cenv symbol rf-genv) resolution)
   (lambda (cenv x genv)
     (let ((outer (get globals)))
       (begin (set globals genv)
-             (let ((r (resolve cenv x))) (begin (set globals outer) r))))))
-(define resolve-value (subr rf-st (rf-cenv rf-value) (sumof (none unit) (some resolution)))
-  (lambda (cenv x) (tagcase x (sym s (sum some (resolve cenv s))) (else y (sum none #u)))))
+             (let ((r (resolve cenv x))) (begin (set globals outer) r)))))))
+(hide (define resolve-value (subr rf-st (rf-cenv rf-value) (sumof (none unit) (some resolution)))
+  (lambda (cenv x) (tagcase x (sym s (sum some (resolve cenv s))) (else y (sum none #u))))))
 "The special form or global name a form's head is, if it is one: '|| if not."
-(define head-keyword (subr rf-st (rf-cenv rf-value) symbol)
+(hide (define head-keyword (subr rf-st (rf-cenv rf-value) symbol)
   (lambda (cenv head)
     (tagcase (resolve-value cenv head)
       (some r (tagcase r (global g (extract g name)) (else y '||)))
-      (none u '||))))
+      (none u '||)))))
 (define lookup (subr rf-st (rf-cenv symbol) (sumof (none unit) (some (productof (depth int) (index int)))))
   (lambda (cenv x) (tagcase (resolve cenv x) (var v (sum some v)) (else y (sum none #u)))))
 
 (define expand (subr rf-eff (rf-cenv rf-macro rf-value) rf-value)
   (lambda (cenv m x) (expand-macro m x syntax-error)))
-(define frame-up (subr rf-st (rf-slots int) rf-slots)
-  (lambda (env depth) (if (= depth 0) env (frame-up (rf-slots-of (array-ref env 0)) (- depth 1)))))
+(hide (define frame-up (subr rf-st (rf-slots int) rf-slots)
+  (lambda (env depth) (if (= depth 0) env (frame-up (rf-slots-of (array-ref env 0)) (- depth 1))))))
 (define constant (subr rf-st (rf-value) rf-proc) (lambda (v) (lambda ((env rf-slots) (ctx rf-ctx)) v)))
 
 ;;; ------------------------------------------------------------ compiling
 
 "A loop with an invariant whose body an expression is in tail position of."
 (define-type tail-loop (sumof (none unit) (some rf-loop)))
-(define no-tail tail-loop (sum none #u))
+(hide (define no-tail tail-loop (sum none #u)))
 "A special form's compiler: of the form, the compile-time environment and
 the hint (what the value will be bound to, or #f)."
 (define-type special (subr rf-eff (rf-value rf-cenv rf-value) rf-proc))
 (define special-forms (ref (table symbol special @rf) @rf) (new (the (table symbol special @rf) (make-table symbol-hash symbol=?))))
-(define special-form (subr rf-st (symbol) (sumof (none unit) (some special)))
+(hide (define special-form (subr rf-st (symbol) (sumof (none unit) (some special)))
   (lambda (name)
     (cond ((and (get fx26?) (table-has? (get fx26-forms) name))
            (sum some (table-ref (get fx26-forms) name (lambda ((x rf-value) (c rf-cenv) (h rf-value)) (constant x)))))
           ((table-has? (get special-forms) name)
            (sum some (table-ref (get special-forms) name (lambda ((x rf-value) (c rf-cenv) (h rf-value)) (constant x)))))
-          (else (sum none #u)))))
+          (else (sum none #u))))))
 "Whether an FX-26 program is being compiled (fx26.fx): then FX-26's own
 forms are special forms too (fx26-forms), and a Scheme program's names
 like product and sum are left alone."
-(define fx26? (ref bool @rf) (new #f))
+(hide (define fx26? (ref bool @rf) (new #f)))
 (define set-fx26! (subr rf-st (bool) unit) (lambda (b) (set fx26? b)))
-(define fx26-forms (ref (table symbol special @rf) @rf) (new (the (table symbol special @rf) (make-table symbol-hash symbol=?))))
-(define define-fx26-form! (subr rf-st (symbol special) unit) (lambda (name proc) (table-set! (get fx26-forms) name proc)))
-(define define-fx26-rewrite! (subr rf-st (symbol (subr rf-eff (rf-value) rf-value)) unit)
+(hide (define fx26-forms (ref (table symbol special @rf) @rf) (new (the (table symbol special @rf) (make-table symbol-hash symbol=?)))))
+(hide (define define-fx26-form! (subr rf-st (symbol special) unit) (lambda (name proc) (table-set! (get fx26-forms) name proc))))
+(hide (define define-fx26-rewrite! (subr rf-st (symbol (subr rf-eff (rf-value) rf-value)) unit)
   (lambda (name rewrite)
     (define-fx26-form! name (lambda ((x rf-value) (cenv rf-cenv) (hint rf-value))
                               (let ((tail (get form-tail)))
-                                (compile (rewrite x) cenv hint tail))))))
-(define define-special! (subr rf-st (symbol special) unit)
-  (lambda (name proc) (table-set! (get special-forms) name proc)))
+                                (compile (rewrite x) cenv hint tail)))))))
+(hide (define define-special! (subr rf-st (symbol special) unit)
+  (lambda (name proc) (table-set! (get special-forms) name proc))))
 "The tail of the special form being compiled."
-(define form-tail (ref tail-loop @rf) (new no-tail))
+(hide (define form-tail (ref tail-loop @rf) (new no-tail)))
 "A special form defined by rewriting into others."
-(define define-rewrite! (subr rf-st (symbol (subr rf-eff (rf-value) rf-value)) unit)
+(hide (define define-rewrite! (subr rf-st (symbol (subr rf-eff (rf-value) rf-value)) unit)
   (lambda (name rewrite)
     (define-special! name (lambda ((x rf-value) (cenv rf-cenv) (hint rf-value))
                             (let ((tail (get form-tail)))
-                              (compile (rewrite x) cenv hint tail))))))
+                              (compile (rewrite x) cenv hint tail)))))))
 
 "Compile expression x in cenv; hint names what the value will be bound to;
 tail is the loop with an invariant whose body x is in tail position of."
@@ -225,10 +225,10 @@ tail is the loop with an invariant whose body x is in tail position of."
             (none u (compile-application x cenv tail)))))
       (null u (begin (syntax-error "empty combination" x) (constant x)))
       (else y (constant x)))))
-(define compile0 (subr rf-eff (rf-value rf-cenv) rf-proc) (lambda (x cenv) (compile x cenv rf-false no-tail)))
+(hide (define compile0 (subr rf-eff (rf-value rf-cenv) rf-proc) (lambda (x cenv) (compile x cenv rf-false no-tail))))
 
 "The loop with an invariant that a variable reference names, if any."
-(define loop-named (subr rf-st (rf-cenv resolution) tail-loop)
+(hide (define loop-named (subr rf-st (rf-cenv resolution) tail-loop)
   (lambda (cenv r)
     (tagcase r
       (var v
@@ -242,12 +242,12 @@ tail is the loop with an invariant whose body x is in tail position of."
                                 (cond ((null? l) no-tail)
                                       ((= (extract (car l) index) (extract v index)) (sum some (extract (car l) loop)))
                                       (else (at (cdr l))))))))))))
-      (else y no-tail))))
-(define some-loop? (subr rf-st (tail-loop) bool) (lambda (t) (tagcase t (some l #t) (none u #f))))
+      (else y no-tail)))))
+(hide (define some-loop? (subr rf-st (tail-loop) bool) (lambda (t) (tagcase t (some l #t) (none u #f)))))
 
 (define abstraction (ref string @rf) (new ""))
 
-(define compile-reference (subr rf-eff (rf-value rf-cenv) rf-proc)
+(hide (define compile-reference (subr rf-eff (rf-value rf-cenv) rf-proc)
   (lambda (x cenv)
     (let ((r (resolve cenv (rf-sym-of x))))
       (begin
@@ -276,9 +276,9 @@ tail is the loop with an invariant whose body x is in tail position of."
                             (set abstraction "the program refers to a variable it does not define"))
                           (fail! ctx 'error (string-append "undefined variable: " (datum->string x)))
                           val)
-                        val)))))))))))
+                        val))))))))))))
 
-(define compile-application (subr rf-eff (rf-value rf-cenv tail-loop) rf-proc)
+(hide (define compile-application (subr rf-eff (rf-value rf-cenv tail-loop) rf-proc)
   (lambda (x cenv tail)
     (let* ((r (resolve-value cenv (rf-car x)))
            (loop (tagcase r (some res (loop-named cenv res)) (none u no-tail))))
@@ -286,9 +286,9 @@ tail is the loop with an invariant whose body x is in tail position of."
         (some l (if (tagcase tail (some t (eq? (extract t invariants) (extract l invariants))) (none u #f))
                     (compile-back-edge x cenv l)
                     (begin (syntax-error "a loop with an invariant can only be called, in tail position" (strip x)) (constant x))))
-        (none u (compile-call x cenv))))))
+        (none u (compile-call x cenv)))))))
 
-(define compile-call (subr rf-eff (rf-value rf-cenv) rf-proc)
+(hide (define compile-call (subr rf-eff (rf-value rf-cenv) rf-proc)
   (lambda (x cenv)
     ;; shakedown's (let ((f …) (args …) (located? …)) …): args first.
     (let* ((located? (not (string=? (source-location x) "")))
@@ -299,12 +299,12 @@ tail is the loop with an invariant whose body x is in tail position of."
                (vs (map (lambda ((a rf-proc)) (a env ctx)) args)))
           (begin
             (if-so located? (note-source! x))
-            (apply-value ctx fv vs x)))))))
+            (apply-value ctx fv vs x))))))))
 
-(define at-source! (subr rf-st (rf-value) unit)
-  (lambda (x) (unless (string=? (source-location x) "") (note-source! x))))
+(hide (define at-source! (subr rf-st (rf-value) unit)
+  (lambda (x) (unless (string=? (source-location x) "") (note-source! x)))))
 
-(define compile-sequence (subr rf-eff (rf-vals rf-cenv tail-loop) rf-proc)
+(hide (define compile-sequence (subr rf-eff (rf-vals rf-cenv tail-loop) rf-proc)
   (lambda (forms cenv tail)
     (if (null? forms) (constant rf-unspecified)
         (let ((procs (iterate loop rf-eff ((forms rf-vals forms)) (listof rf-proc acyclic)
@@ -313,7 +313,7 @@ tail is the loop with an invariant whose body x is in tail position of."
                            (let ((p (compile0 (car forms) cenv))) (cons p (loop (cdr forms))))))))
           (lambda ((env rf-slots) (ctx rf-ctx))
             (iterate loop rf-eff ((procs (listof rf-proc acyclic) procs)) rf-value
-              (if (null? (cdr procs)) ((car procs) env ctx) (begin ((car procs) env ctx) (loop (cdr procs))))))))))
+              (if (null? (cdr procs)) ((car procs) env ctx) (begin ((car procs) env ctx) (loop (cdr procs)))))))))))
 
 "A definition found scanning a body: its name and expression."
 (define-type def (productof (name symbol) (expr rf-value)))
@@ -322,7 +322,7 @@ tail is the loop with an invariant whose body x is in tail position of."
 
 "The definitions at the start of a body, spliced, with macro uses expanded;
 macros it defines go in sf, variables in vf, as they are found."
-(define scan-body (subr rf-eff (rf-vals rf-cenv rf-sframe rf-vframe) scanned)
+(hide (define scan-body (subr rf-eff (rf-vals rf-cenv rf-sframe rf-vframe) scanned)
   (lambda (forms cenv sf vf)
     (iterate loop rf-eff ((forms rf-vals forms) (defs defs nil)) scanned
       (if (null? forms) (product (defs (the defs (reverse defs))) (exprs nil))
@@ -349,12 +349,12 @@ macros it defines go in sf, variables in vf, as they are found."
                          (set sf (cons (product (name (rf-sym-of (rf-cadr form))) (macro (make-macro (rf-caddr form) cenv)))
                                        (get sf)))
                          (loop (cdr forms) defs)))
-                      (else (product (defs (the defs (reverse defs))) (exprs forms)))))))))))
+                      (else (product (defs (the defs (reverse defs))) (exprs forms))))))))))))
 
-(define make-macro (subr rf-eff (rf-value rf-cenv) rf-macro)
-  (lambda (spec cenv) (make-syntax-rules spec cenv (get globals) rf-false syntax-error)))
+(hide (define make-macro (subr rf-eff (rf-value rf-cenv) rf-macro)
+  (lambda (spec cenv) (make-syntax-rules spec cenv (get globals) rf-false syntax-error))))
 
-(define normalize-define (subr rf-eff (rf-value) def)
+(hide (define normalize-define (subr rf-eff (rf-value) def)
   (lambda (form)
     (cond ((and (rf-pair? (rf-cdr form)) (rf-symbol? (rf-cadr form)))
            (product (name (rf-sym-of (rf-cadr form)))
@@ -363,12 +363,12 @@ macros it defines go in sf, variables in vf, as they are found."
            (let ((target (rf-cadr form)))
              ;; Curried define: (define ((f a) b) …).
              (normalize-define (L3 (q 'define) (rf-car target) (rf-cons (q 'lambda) (rf-cons (rf-cdr target) (rf-cddr form)))))))
-          (else (begin (syntax-error "bad define" form) (product (name '||) (expr rf-false)))))))
+          (else (begin (syntax-error "bad define" form) (product (name '||) (expr rf-false))))))))
 
 "A body's frame size and code: its frame holds params and its internal
 definitions, assigned in order, as letrec* does."
 (define-type sized (productof (size int) (proc rf-proc)))
-(define compile-body (subr rf-eff (rf-vals rf-cenv symbols tail-loop) sized)
+(hide (define compile-body (subr rf-eff (rf-vals rf-cenv symbols tail-loop) sized)
   (lambda (forms cenv params tail)
     (let* ((vf (the rf-vframe (product (vars (new params)) (loops (new nil)))))
            (sf (the rf-sframe (new nil)))
@@ -388,11 +388,11 @@ definitions, assigned in order, as letrec* does."
                              (for-each (lambda ((init (productof (index int) (code rf-proc))))
                                          (let ((v ((extract init code) env ctx))) (write! ctx env (extract init index) v)))
                                        inits)
-                             (body env ctx)))))))))
+                             (body env ctx))))))))))
 
 "Formals: the required names, and the rest's (|| if none)."
 (define-type formals (productof (req symbols) (rest symbol)))
-(define parse-formals (subr rf-eff (rf-value) formals)
+(hide (define parse-formals (subr rf-eff (rf-value) formals)
   (lambda (fs)
     (iterate loop rf-eff ((f rf-value fs) (req symbols nil)) formals
       (tagcase f
@@ -400,12 +400,12 @@ definitions, assigned in order, as letrec* does."
         (sym s (product (req (reverse req)) (rest s)))
         (pair p (if (rf-symbol? (array-ref p 0)) (loop (array-ref p 1) (cons (rf-sym-of (array-ref p 0)) req))
                     (begin (syntax-error "bad formals" fs) (product (req nil) (rest '||)))))
-        (else x (begin (syntax-error "bad formals" fs) (product (req nil) (rest '||))))))))
-(define has-rest? (subr rf-st (formals) bool) (lambda (f) (not (eq? (extract f rest) '||))))
-(define formals-names (subr rf-st (formals) symbols)
-  (lambda (f) (if (has-rest? f) (append (extract f req) (list (extract f rest))) (extract f req))))
+        (else x (begin (syntax-error "bad formals" fs) (product (req nil) (rest '||)))))))))
+(hide (define has-rest? (subr rf-st (formals) bool) (lambda (f) (not (eq? (extract f rest) '||)))))
+(hide (define formals-names (subr rf-st (formals) symbols)
+  (lambda (f) (if (has-rest? f) (append (extract f req) (list (extract f rest))) (extract f req)))))
 
-(define compile-lambda (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
+(hide (define compile-lambda (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
   (lambda (x cenv hint)
     (begin
       (unless (and (rf-pair? (rf-cdr x)) (rf-pair? (rf-cddr x))) (syntax-error "bad lambda" x))
@@ -414,16 +414,16 @@ definitions, assigned in order, as letrec* does."
              (code (the rf-code (product (name (strip-name (if (rf-symbol? hint) (rf-sym-of hint) 'lambda)))
                                          (required (list-length (extract f req))) (rest (has-rest? f))
                                          (size (extract b size)) (body (extract b proc))))))
-        (lambda ((env rf-slots) (ctx rf-ctx)) (sum closure (product (code code) (env env))))))))
+        (lambda ((env rf-slots) (ctx rf-ctx)) (sum closure (product (code code) (env env)))))))))
 
 "A frame of size+1 slots, its enclosing frame env, noted as allocated."
-(define new-frame (subr rf-st (int rf-slots) rf-slots)
+(hide (define new-frame (subr rf-st (int rf-slots) rf-slots)
   (lambda (size env)
     (let ((frame (note-allocation! (the rf-slots (make-array (+ size 1) rf-unassigned)))))
-      (begin (array-set! frame 0 (sum frame env)) frame))))
+      (begin (array-set! frame 0 (sum frame env)) frame)))))
 
 "(let ((v init) …) body …) without a name; bindings as (name init)."
-(define compile-let (subr rf-eff (rf-vals rf-vals rf-cenv tail-loop) rf-proc)
+(hide (define compile-let (subr rf-eff (rf-vals rf-vals rf-cenv tail-loop) rf-proc)
   (lambda (bindings body cenv tail)
     (let* ((vars (map (lambda ((b rf-value)) (rf-sym-of (rf-car b))) bindings))
            (inits (map (lambda ((b rf-value)) (compile (rf-cadr b) cenv (rf-car b) no-tail)) bindings))
@@ -433,9 +433,9 @@ definitions, assigned in order, as letrec* does."
         (let ((frame (new-frame size env)))
           (letrec ((loop (subr rf-eff ((listof rf-proc acyclic) int) unit)
                      (lambda (inits i) (unless (null? inits) (array-set! frame i ((car inits) env ctx)) (loop (cdr inits) (+ i 1))))))
-            (begin (loop inits 1) (proc frame ctx))))))))
+            (begin (loop inits 1) (proc frame ctx)))))))))
 
-(define check-bindings (subr rf-eff (rf-value rf-value) unit)
+(hide (define check-bindings (subr rf-eff (rf-value rf-value) unit)
   (lambda (bindings x)
     (unless (and (rf-list? bindings)
                  (iterate ok rf-st ((bs rf-value bindings)) bool
@@ -443,31 +443,31 @@ definitions, assigned in order, as letrec* does."
                        (let ((b (rf-car bs)))
                          (and (rf-pair? b) (rf-symbol? (rf-car b)) (rf-list? b) (<= 1 (rf-length b)) (<= (rf-length b) 2)
                               (ok (rf-cdr bs)))))))
-      (syntax-error "bad bindings" x))))
-(define binding-init (subr rf-st (rf-value) rf-value)
-  (lambda (b) (if (rf-pair? (rf-cdr b)) (rf-cadr b) (L3 (q 'if) rf-false rf-false))))
+      (syntax-error "bad bindings" x)))))
+(hide (define binding-init (subr rf-st (rf-value) rf-value)
+  (lambda (b) (if (rf-pair? (rf-cdr b)) (rf-cadr b) (L3 (q 'if) rf-false rf-false)))))
 
 ;;; ------------------------------------------------------------ special forms
 
 "Whether to note the branches of ifs being compiled: not the prelude's."
-(define tracing? (ref bool @rf) (new #t))
+(hide (define tracing? (ref bool @rf) (new #t)))
 
 "A variable for a rewrite, which no program can name; fresh for each."
-(define temp-count (ref int @rf) (new 0))
-(define fresh-temp (subr rf-st () rf-value)
+(hide (define temp-count (ref int @rf) (new 0)))
+(hide (define fresh-temp (subr rf-st () rf-value)
   (lambda () (begin (set temp-count (+ 1 (get temp-count)))
-                    (rf-sym (string->symbol (string-append " temp" (int->string (get temp-count))))))))
-(define temp? (subr rf-st (rf-value) bool)
-  (lambda (x) (tagcase x (sym s (let ((n (symbol->string s))) (and (> (string-length n) 5) (string=? (substring n 0 5) " temp")))) (else y #f))))
+                    (rf-sym (string->symbol (string-append " temp" (int->string (get temp-count)))))))))
+(hide (define temp? (subr rf-st (rf-value) bool)
+  (lambda (x) (tagcase x (sym s (let ((n (symbol->string s))) (and (> (string-length n) 5) (string=? (substring n 0 5) " temp")))) (else y #f)))))
 "The test of an if, for a trace, or #f for one of a rewrite's."
-(define traced-test (subr rf-eff (rf-value) rf-value)
+(hide (define traced-test (subr rf-eff (rf-value) rf-value)
   (lambda (test)
     (let ((t (strip test)))
       (if (iterate mentions? rf-st ((t rf-value t)) bool
             (or (temp? t) (and (rf-pair? t) (or (mentions? (rf-car t)) (mentions? (rf-cdr t))))))
-          rf-false t))))
+          rf-false t)))))
 
-(define install-core-forms! (subr rf-st () unit)
+(hide (define install-core-forms! (subr rf-st () unit)
   (lambda ()
     (begin
       (define-special! 'quote (lambda ((x rf-value) (cenv rf-cenv) (hint rf-value)) (constant (strip (rf-cadr x)))))
@@ -612,15 +612,15 @@ definitions, assigned in order, as letrec* does."
                    (L3 (q 'list) (L2 (q 'quote) (q 'quasiquote)) (qq (rf-cadr t) (+ depth 1))))
                   ((and (rf-pair? (rf-car t)) (keyword? (rf-caar t) 'unquote-splicing) (= depth 1))
                    (L3 (q 'append) (rf-cadr (rf-car t)) (qq (rf-cdr t) depth)))
-                  (else (L3 (q 'cons) (qq (rf-car t) depth) (qq (rf-cdr t) depth))))))))))
+                  (else (L3 (q 'cons) (qq (rf-car t) depth) (qq (rf-cdr t) depth)))))))))))
 
-(define compile-include (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
+(hide (define compile-include (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
   (lambda (x cenv hint)
     (let ((tail (get form-tail)))
-      (compile (rf-cons (q 'begin) (rf-list (included-forms x syntax-error))) cenv hint tail))))
+      (compile (rf-cons (q 'begin) (rf-list (included-forms x syntax-error))) cenv hint tail)))))
 
 "(let-syntax ((name spec) …) body …), and letrec-syntax."
-(define compile-let-syntax (subr rf-st (bool) special)
+(hide (define compile-let-syntax (subr rf-st (bool) special)
   (lambda (recursive?)
     (lambda ((x rf-value) (cenv rf-cenv) (hint rf-value))
       (let ((tail (get form-tail)))
@@ -634,9 +634,9 @@ definitions, assigned in order, as letrec* does."
                                (unless (and (rf-list? b) (= (rf-length b) 2) (rf-symbol? (rf-car b))) (syntax-error "bad let-syntax binding" (strip b)))
                                (product (name (rf-sym-of (rf-car b))) (macro (make-macro (rf-cadr b) (if recursive? inner cenv))))))
                            (rf-elements (rf-cadr x))))
-              (compile-let nil (rf-elements (rf-cddr x)) inner tail))))))))
+              (compile-let nil (rf-elements (rf-cddr x)) inner tail)))))))))
 
-(define compile-letrec (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
+(hide (define compile-letrec (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
   (lambda (x cenv hint)
     (let ((tail (get form-tail)))
       (begin
@@ -645,7 +645,7 @@ definitions, assigned in order, as letrec* does."
                                               (rf-elements (rf-cddr x)))
                                  cenv nil tail))
                (size (extract sb size)) (proc (extract sb proc)))
-          (lambda ((env rf-slots) (ctx rf-ctx)) (proc (new-frame size env) ctx)))))))
+          (lambda ((env rf-slots) (ctx rf-ctx)) (proc (new-frame size env) ctx))))))))
 
 ;;; ------------------------------------------------------------ exceptions, multiple values, parameters
 
@@ -661,18 +661,18 @@ that has several values in some member."
 
 "The values vs for formals f, in the order of their names: the required
 ones, then the list of the rest."
-(define bind-values (subr rf-eff (rf-ctx formals rf-vals rf-value) rf-vals)
+(hide (define bind-values (subr rf-eff (rf-ctx formals rf-vals rf-value) rf-vals)
   (lambda (ctx f vs src)
     (let ((n (list-length (extract f req))))
       (begin
         (unless (if (has-rest? f) (>= (list-length vs) n) (= (list-length vs) n))
           (fail! ctx 'error (describe-call src (string-append "wrong number of values: " (int->string (list-length vs))))))
-        (if (has-rest? f) (vals-append (vals-head vs n) (list (rf-list (vals-tail vs n)))) vs)))))
+        (if (has-rest? f) (vals-append (vals-head vs n) (list (rf-list (vals-tail vs n)))) vs))))))
 
-(define define-values-count (ref int @rf) (new 0))
+(hide (define define-values-count (ref int @rf) (new 0)))
 "(define-values formals e), as definitions: of a variable no program can
 name, holding the list of the values, and then of each formal."
-(define define-values->defines (subr rf-eff (rf-value) rf-vals)
+(hide (define define-values->defines (subr rf-eff (rf-value) rf-vals)
   (lambda (x)
     (begin
       (unless (and (rf-list? x) (= (rf-length x) 3)) (syntax-error "bad define-values" (strip x)))
@@ -684,21 +684,21 @@ name, holding the list of the values, and then of each formal."
               (iterate loop rf-st ((names symbols names) (i int 0)) rf-vals
                 (if (null? names) nil
                     (cons (L3 (q 'define) (rf-sym (car names)) (L3 (primitive-named 'list-ref) t (rf-int i)))
-                          (loop (cdr names) (+ i 1))))))))))
+                          (loop (cdr names) (+ i 1)))))))))))
 
 "Parameters: a parameter is a primitive of no arguments that reads a cell
 of its own. parameterize stores into the cell (logged, not watched), and
 puts the old value back after the body, or when its path ends."
 (define-type parameter (productof (prim rf-value) (cell rf-slots) (converter rf-value)))
 (define parameters (ref (listof parameter acyclic) @rf) (new nil))
-(define parameter-of (subr rf-st (rf-value) (sumof (none unit) (some parameter)))
+(hide (define parameter-of (subr rf-st (rf-value) (sumof (none unit) (some parameter)))
   (lambda (p)
     (iterate find rf-st ((l (listof parameter acyclic) (get parameters))) (sumof (none unit) (some parameter))
       (cond ((null? l) (sum none #u))
             ((rf-eqv? (extract (car l) prim) p) (sum some (car l)))
-            (else (find (cdr l)))))))
+            (else (find (cdr l))))))))
 
-(define install-control-forms! (subr rf-st () unit)
+(hide (define install-control-forms! (subr rf-st () unit)
   (lambda ()
     (begin
       ;; (guard (var clause …) body …): the clauses as cond's, with var bound
@@ -799,9 +799,9 @@ puts the old value back after the body, or when its path ends."
                                   (if (null? es) (body env ctx)
                                       (rewinding (extract (car es) cell) 0 (car olds) (lambda () (wind (cdr es) (cdr olds)))))))
                               restore!)))
-                      (begin (restore!) r))))))))))))
+                      (begin (restore!) r)))))))))))))
 
-(define install-control-globals! (subr rf-st () unit)
+(hide (define install-control-globals! (subr rf-st () unit)
   (lambda ()
     (begin
       ;; (call/cc f), escape-only.
@@ -841,20 +841,20 @@ puts the old value back after the body, or when its path ends."
                                                                       rf-unspecified))
                                                               (else (begin (fail! ctx 'error (describe-call src "wrong number of arguments")) rf-unspecified)))))))
                               (begin (set parameters (cons (product (prim p) (cell cell) (converter converter)) (get parameters)))
-                                     p)))))))))
+                                     p))))))))))
 
 ;;; ------------------------------------------------------------ loops with invariants
 
-(define loop-clause-names symbols (list 'invariant 'decreases 'modifies 'shape))
+(hide (define loop-clause-names symbols (list 'invariant 'decreases 'modifies 'shape)))
 "The clauses a named let's body starts with, and the body after them."
 (define-type loop-split (productof (clauses rf-vals) (body rf-vals)))
-(define loop-clauses (subr rf-eff (rf-value) loop-split)
+(hide (define loop-clauses (subr rf-eff (rf-value) loop-split)
   (lambda (body)
     (iterate loop rf-eff ((forms rf-value body) (clauses rf-vals nil)) loop-split
       (if (and (rf-pair? forms) (rf-pair? (rf-car forms)) (rf-symbol? (rf-caar forms))
                (symbols-member? (strip-name (rf-sym-of (rf-caar forms))) loop-clause-names))
           (loop (rf-cdr forms) (cons (rf-car forms) clauses))
-          (product (clauses (reverse clauses)) (body (rf-elements forms)))))))
+          (product (clauses (reverse clauses)) (body (rf-elements forms))))))))
 
 "A modifies clause: its label, its target (a global's cell, a closure of
 the formals, or code of a frame), its shape (or #f), its description, and
@@ -864,7 +864,7 @@ the part of the target it names."
 (define-type modifies-clause (productof (label string) (target mod-target) (shape rf-value) (description string) (part mod-part)))
 (define-type shape-of (productof (var symbol) (shape rf-value)))
 
-(define compile-loop (subr rf-eff (rf-value rf-cenv) rf-proc)
+(hide (define compile-loop (subr rf-eff (rf-value rf-cenv) rf-proc)
   (lambda (x cenv)
     (let* ((name (rf-cadr x))
            (bindings (map (lambda ((b rf-value)) (L2 (rf-car b) (binding-init b))) (rf-elements (rf-caddr x))))
@@ -917,10 +917,10 @@ the part of the target it names."
           (lambda ((env rf-slots) (ctx rf-ctx))
             (let* ((frame (note-allocation! (let ((f (the rf-slots (make-array 2 rf-unassigned)))) (begin (array-set! f 0 (sum frame env)) f))))
                    (vals (map (lambda ((i rf-proc)) (i env ctx)) inits)))
-              (run-loop ctx lp frame vars vals shapes modifies (extract sb size) (extract sb proc)))))))))
+              (run-loop ctx lp frame vars vals shapes modifies (extract sb size) (extract sb proc))))))))))
 
-(define shape-assq (subr rf-st (symbol (listof shape-of acyclic)) rf-value)
-  (lambda (v l) (tagcase (find (lambda ((s shape-of)) (eq? (extract s var) v)) l) (some s (extract s shape)) (none u rf-false))))
+(hide (define shape-assq (subr rf-st (symbol (listof shape-of acyclic)) rf-value)
+  (lambda (v l) (tagcase (find (lambda ((s shape-of)) (eq? (extract s var) v)) l) (some s (extract s shape)) (none u rf-false)))))
 
 (define run-loop (subr rf-eff (rf-ctx rf-loop rf-slots symbols rf-vals (listof shape-of acyclic) (listof modifies-clause acyclic) int rf-proc) rf-value)
   (lambda (ctx lp frame vars vals shapes modifies size body)
@@ -973,7 +973,7 @@ the part of the target it names."
 
 "(loop e …) in tail position of the loop's body: check the invariant and the
 measure, and end the path, which the head covers."
-(define compile-back-edge (subr rf-eff (rf-value rf-cenv rf-loop) rf-proc)
+(hide (define compile-back-edge (subr rf-eff (rf-value rf-cenv rf-loop) rf-proc)
   (lambda (x cenv lp)
     (let ((args (map (lambda ((a rf-value)) (compile0 a cenv)) (rf-elements (rf-cdr x)))))
       (lambda ((env rf-slots) (ctx rf-ctx))
@@ -993,18 +993,18 @@ measure, and end the path, which the head covers."
                                 (t-< (measure ctx label ((extract d code) frame ctx)) (extract state measure)))))
               (none u #u))
             (assume! ctx rf-false)
-            rf-unspecified))))))
+            rf-unspecified)))))))
 
 ;;; ------------------------------------------------------------ checks and symbolic values
 
-(define check-label (subr rf-eff (rf-value) string)
-  (lambda (x) (if (and (rf-pair? (rf-cddr x)) (rf-string? (rf-caddr x))) (rf-str-of (rf-caddr x)) (datum->string x))))
+(hide (define check-label (subr rf-eff (rf-value) string)
+  (lambda (x) (if (and (rf-pair? (rf-cddr x)) (rf-string? (rf-caddr x))) (rf-str-of (rf-caddr x)) (datum->string x)))))
 
 "One of the values: a fresh index picks it."
-(define choose (subr rf-eff (rf-ctx rf-vals string) rf-value)
+(hide (define choose (subr rf-eff (rf-ctx rf-vals string) rf-value)
   (lambda (ctx values description)
     (let ((k (fresh-index! ctx (list-length values) (string-append "index of " description))))
-      (choice ctx k values))))
+      (choice ctx k values)))))
 "The element of values that index k picks: merged, or, in a proof that
 splits, a join."
 (define choice (subr rf-eff (rf-ctx rf-value rf-vals) rf-value)
@@ -1018,16 +1018,16 @@ splits, a join."
         (iterate loop rf-eff ((j int (- (list-length values) 2)) (acc rf-value (vals-ref values (- (list-length values) 1)))) rf-value
           (if (< j 0) acc (loop (- j 1) (let ((g (t-= k (rf-int j)))) (merge g (vals-ref values j) acc))))))))
 "A list of the first len of elements, for a fresh len."
-(define bounded-list (subr rf-eff (rf-ctx rf-vals string) rf-value)
+(hide (define bounded-list (subr rf-eff (rf-ctx rf-vals string) rf-value)
   (lambda (ctx elements description)
     (let* ((n (list-length elements))
            (len (fresh-index! ctx (+ n 1) (string-append "length of " description))))
       (choice ctx len (iterate loop rf-st ((i int n) (acc rf-vals nil)) rf-vals
-                        (if (< i 0) acc (loop (- i 1) (cons (rf-list (vals-head elements i)) acc))))))))
+                        (if (< i 0) acc (loop (- i 1) (cons (rf-list (vals-head elements i)) acc)))))))))
 
 "Shapes: integer, boolean, error, (one-of datum …), (list-of n shape),
 (pair shape shape), (or shape …)."
-(define shape? (subr rf-st (rf-value) bool)
+(hide (define shape? (subr rf-st (rf-value) bool)
   (lambda (s)
     (cond ((memq-val? s (list (q 'integer) (q 'boolean) (q 'error))) #t)
           ((and (rf-pair? s) (rf-list? s))
@@ -1037,9 +1037,9 @@ splits, a join."
                    ((rf-eqv? h (q 'pair)) (and (= (rf-length s) 3) (shape? (rf-cadr s)) (shape? (rf-caddr s))))
                    ((rf-eqv? h (q 'or)) (and (rf-pair? (rf-cdr s)) (all-shapes? (rf-cdr s))))
                    (else #f))))
-          (else #f))))
-(define all-shapes? (subr rf-st (rf-value) bool)
-  (lambda (l) (or (rf-null? l) (and (shape? (rf-car l)) (all-shapes? (rf-cdr l))))))
+          (else #f)))))
+(hide (define all-shapes? (subr rf-st (rf-value) bool)
+  (lambda (l) (or (rf-null? l) (and (shape? (rf-car l)) (all-shapes? (rf-cdr l)))))))
 
 "A symbolic value of a shape; parts in order, left to right, as playback
 makes them."
@@ -1087,16 +1087,16 @@ makes them."
                    ((rf-eqv? h (q 'pair)) (if (rf-pair? v) (let* ((a (fits (rf-cadr shape) (rf-car v))) (d (fits (rf-caddr shape) (rf-cdr v)))) (t-and a d)) rf-false))
                    (else (t-or* (map (lambda ((s rf-value)) (fits s v)) (rf-elements (rf-cdr shape)))))))))))
 
-(define define-any! (subr rf-st (symbol int) unit)
+(hide (define define-any! (subr rf-st (symbol int) unit)
   (lambda (name sort)
     (begin
       (define-special! name
         (lambda ((x rf-value) (cenv rf-cenv) (hint rf-value))
           (let ((description (if (rf-false? hint) (datum->string x) (string-append (datum->string hint) " = " (datum->string x)))))
             (lambda ((env rf-slots) (ctx rf-ctx)) (fresh-constant! ctx sort description)))))
-      (define-global! name (make-primitive name (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (fresh-constant! ctx sort (datum->string src))))))))
+      (define-global! name (make-primitive name (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (fresh-constant! ctx sort (datum->string src)))))))))
 
-(define install-check-forms! (subr rf-st () unit)
+(hide (define install-check-forms! (subr rf-st () unit)
   (lambda ()
     (begin
       (define-special! 'assert
@@ -1154,7 +1154,7 @@ makes them."
                               (iterate loop rf-eff ((rest rf-vals (cdr args)) (before rf-vals nil)) rf-value
                                 (if (null? (cdr rest))
                                     (spine ctx src (car rest) (lambda ((ctx rf-ctx) (xs rf-vals)) (apply-value ctx (car args) (vals-append (reverse before) xs) src)))
-                                    (loop (cdr rest) (cons (car rest) before)))))))))))
+                                    (loop (cdr rest) (cons (car rest) before))))))))))))
 
 ;;; ------------------------------------------------------------ applying procedures
 
@@ -1170,21 +1170,21 @@ makes them."
 
 "A closure applied to unions runs once for each choice of their members
 (if there are not too many)."
-(define max-call-split int 32)
-(define splittable? (subr rf-st (rf-vals) bool)
+(hide (define max-call-split int 32))
+(hide (define splittable? (subr rf-st (rf-vals) bool)
   (lambda (args)
     (iterate loop rf-st ((args rf-vals args) (n int 1) (any? bool #f)) bool
       (cond ((null? args) (and any? (<= n max-call-split)))
             ((rf-union? (car args)) (loop (cdr args) (* n (list-length (union-members (car args)))) #t))
-            (else (loop (cdr args) n any?))))))
-(define split-args (subr rf-eff (rf-ctx rf-vals (subr rf-eff (rf-ctx rf-vals) rf-value)) rf-value)
+            (else (loop (cdr args) n any?)))))))
+(hide (define split-args (subr rf-eff (rf-ctx rf-vals (subr rf-eff (rf-ctx rf-vals) rf-value)) rf-value)
   (lambda (ctx args k)
     (iterate loop rf-eff ((before rf-vals nil) (after rf-vals args) (ctx rf-ctx ctx)) rf-value
       (cond ((null? after) (k ctx (reverse before)))
             ((rf-union? (car after)) (join-union ctx (car after) (lambda ((ctx rf-ctx) (v rf-value)) (loop (cons v before) (cdr after) ctx))))
-            (else (loop (cons (car after) before) (cdr after) ctx))))))
+            (else (loop (cons (car after) before) (cdr after) ctx)))))))
 
-(define apply-closure (subr rf-eff (rf-ctx rf-closure rf-vals rf-value) rf-value)
+(hide (define apply-closure (subr rf-eff (rf-ctx rf-closure rf-vals rf-value) rf-value)
   (lambda (ctx f args src)
     (let* ((code (extract f code))
            (required (extract code required))
@@ -1199,7 +1199,7 @@ makes them."
                     ((extract code rest) (array-set! frame i (rf-list args)))
                     (else #u)))
             (count-call! ctx)
-            ((extract code body) frame (unwind ctx f src))))))))
+            ((extract code body) frame (unwind ctx f src)))))))))
 
 "The context for an activation of closure f: the unwinding alist maps
 closures to (depth . count)."
@@ -1225,16 +1225,16 @@ closures to (depth . count)."
 (define reraise rf-value
   (make-primitive 'raise (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (raise! ctx (car args) #f rf-true))))
 
-(define call-with-values-value rf-value
+(hide (define call-with-values-value rf-value
   (make-primitive 'call-with-values
                   (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value))
                     (begin
                       (unless (= (list-length args) 2) (fail! ctx 'error (describe-call src "wrong number of arguments")))
                       (spread ctx (apply-value ctx (car args) nil src)
-                              (lambda ((ctx rf-ctx) (vs rf-vals)) (apply-value ctx (car (cdr args)) vs src)))))))
+                              (lambda ((ctx rf-ctx) (vs rf-vals)) (apply-value ctx (car (cdr args)) vs src))))))))
 
-(define apply-value* rf-value
-  (make-primitive 'apply (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (apply-value ctx (car args) (rf-elements (car (cdr args))) src))))
+(hide (define apply-value* rf-value
+  (make-primitive 'apply (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (apply-value ctx (car args) (rf-elements (car (cdr args))) src)))))
 (define no-clause rf-value
   (make-primitive 'case-lambda (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value))
                                  (begin (fail! ctx 'error (describe-call src "no clause of case-lambda takes this many arguments")) rf-unspecified))))
@@ -1247,7 +1247,7 @@ closures to (depth . count)."
   (productof (name rf-value) (genv rf-genv) (exports (listof export-binding acyclic)) (form rf-value) (defined symbols)))
 (define libraries (ref (listof library acyclic) @rf) (new nil))
 "The library being loaded (#f: none)."
-(define current-library (ref rf-value @rf) (new rf-false))
+(hide (define current-library (ref rf-value @rf) (new rf-false)))
 
 "For playback: the libraries loaded, in order: name, form, defined."
 (define-type loaded-library (productof (name rf-value) (form rf-value) (defined symbols)))
@@ -1255,15 +1255,15 @@ closures to (depth . count)."
   (lambda () (map (lambda ((l library)) (product (name (extract l name)) (form (extract l form)) (defined (extract l defined))))
                   (the (listof library acyclic) (reverse (get libraries))))))
 
-(define find-library (subr rf-st (rf-value) (sumof (none unit) (some library)))
+(hide (define find-library (subr rf-st (rf-value) (sumof (none unit) (some library)))
   (lambda (name)
     (iterate loop rf-st ((ls (listof library acyclic) (get libraries))) (sumof (none unit) (some library))
-      (cond ((null? ls) (sum none #u)) ((equal-datum? (extract (car ls) name) name) (sum some (car ls))) (else (loop (cdr ls)))))))
-(define known-library? (subr rf-eff (rf-value) bool)
-  (lambda (name) (or (builtin-library? name) (tagcase (find-library name) (some l #t) (none u #f)) (not (string=? (find-library-file name) "")))))
+      (cond ((null? ls) (sum none #u)) ((equal-datum? (extract (car ls) name) name) (sum some (car ls))) (else (loop (cdr ls))))))))
+(hide (define known-library? (subr rf-eff (rf-value) bool)
+  (lambda (name) (or (builtin-library? name) (tagcase (find-library name) (some l #t) (none u #f)) (not (string=? (find-library-file name) ""))))))
 
 "Library name, loaded from its file if need be."
-(define get-library (subr rf-eff (rf-value rf-ctx) library)
+(hide (define get-library (subr rf-eff (rf-value rf-ctx) library)
   (lambda (name ctx)
     (tagcase (find-library name)
       (some l l)
@@ -1279,9 +1279,9 @@ closures to (depth . count)."
             (tagcase (find-library name)
               (some l l)
               (none u (begin (syntax-error (string-append file " does not define library") name)
-                             (product (name name) (genv (get globals)) (exports nil) (form rf-nil) (defined nil)))))))))))
+                             (product (name name) (genv (get globals)) (exports nil) (form rf-nil) (defined nil))))))))))))
 
-(define import! (subr rf-eff (rf-value rf-ctx) unit)
+(hide (define import! (subr rf-eff (rf-value rf-ctx) unit)
   (lambda (set ctx)
     (let ((name (import-set-library set syntax-error)))
       (unless (builtin-library? name)
@@ -1294,10 +1294,10 @@ closures to (depth . count)."
                           (some c (begin (table-set! (extract (get globals) macros) (extract b local) (sum none #u))
                                          (table-set! (extract (get globals) cells) (extract b local) c)))
                           (none u (table-set! (extract (get globals) macros) (extract b local) (extract binding macro))))))
-                    (import-set-names set (map (lambda ((e export-binding)) (extract e name)) exports) syntax-error)))))))
+                    (import-set-names set (map (lambda ((e export-binding)) (extract e name)) exports) syntax-error))))))))
 
 "(define-library name declaration …), with includes relative to dir."
-(define define-library! (subr rf-eff (rf-value string rf-ctx) unit)
+(hide (define define-library! (subr rf-eff (rf-value string rf-ctx) unit)
   (lambda (x dir ctx)
     (begin
       (unless (and (rf-list? x) (rf-pair? (rf-cdr x)) (rf-list? (rf-cadr x))) (syntax-error "bad define-library" (strip x)))
@@ -1339,13 +1339,13 @@ closures to (depth . count)."
               (set libraries (cons (product (name name) (genv genv) (exports (get exports))
                                             (form (rf-cons (q 'define-library) (rf-cons name (rf-list decls))))
                                             (defined (extract defined vars)))
-                                   (get libraries))))))))))
+                                   (get libraries)))))))))))
 
 ;;; ------------------------------------------------------------ proofs
 
 "(define-proof (name option …) body …), an option (unwind n), (split),
 (stub f …) or (for-contract f)."
-(define define-proof! (subr rf-eff (rf-value) unit)
+(hide (define define-proof! (subr rf-eff (rf-value) unit)
   (lambda (x)
     (begin
       (unless (and (rf-pair? (rf-cdr x)) (rf-pair? (rf-cadr x)) (rf-symbol? (rf-car (rf-cadr x))) (rf-pair? (rf-cddr x)))
@@ -1370,7 +1370,7 @@ closures to (depth . count)."
           (let ((body ((compile (rf-cons (q 'lambda) (rf-cons rf-nil (rf-cddr x))) nil (rf-sym name) no-tail) no-slots (make-ctx rf-true 0 nil))))
             (set the-proofs (cons (product (name name) (unwind (get unwind)) (split (get split)) (stubs (get stubs)) (for-contract (get for-contract))
                                            (body body) (source x) (library (get current-library)))
-                                  (get the-proofs)))))))))
+                                  (get the-proofs))))))))))
 
 ;;; ------------------------------------------------------------ contracts
 
@@ -1382,19 +1382,19 @@ closures to (depth . count)."
              (raises rf-value) (signals (listof labelled acyclic)) (body rf-value) (pins (listof pin acyclic))))
 (define contracts (ref (listof contract acyclic) @rf) (new nil))
 "Contracts whose shape is their result's type's (returns-typed)."
-(define typed-returns (ref symbols @rf) (new nil))
+(hide (define typed-returns (ref symbols @rf) (new nil)))
 (define contract-defined? (subr rf-st (symbol) bool)
   (lambda (name) (iterate f rf-st ((l (listof contract acyclic) (get contracts))) bool
                    (and (pair? l) (or (eq? (extract (car l) name) name) (f (cdr l)))))))
 "The measure of the call of mode-for-contract being checked, or #f."
-(define contract-measure (ref rf-value @rf) (new rf-false))
+(hide (define contract-measure (ref rf-value @rf) (new rf-false)))
 (define measure (subr rf-eff (rf-ctx string rf-value) rf-value)
   (lambda (ctx label v) (if (int-like? v) v (begin (fail! ctx 'error (string-append label ": not an integer")) v))))
 
 "The proof being checked, for how calls of contracts work."
-(define mode-stubs (ref symbols @rf) (new nil))
-(define mode-for-contract (ref (sumof (none unit) (some symbol)) @rf) (new (sum none #u)))
-(define contract-calls (ref int @rf) (new 0))
+(hide (define mode-stubs (ref symbols @rf) (new nil)))
+(hide (define mode-for-contract (ref (sumof (none unit) (some symbol)) @rf) (new (sum none #u))))
+(hide (define contract-calls (ref int @rf) (new 0)))
 (define begin-proof-mode! (subr rf-st ((sumof (none unit) (some proof))) unit)
   (lambda (p)
     (begin
@@ -1405,18 +1405,18 @@ closures to (depth . count)."
       (set contract-calls 0))))
 (define proof-abstraction (subr rf-st () string) (lambda () (get abstraction)))
 (define proof-contract-calls (subr rf-st () int) (lambda () (get contract-calls)))
-(define for-contract-is? (subr rf-st (symbol) bool)
-  (lambda (name) (tagcase (get mode-for-contract) (some n (eq? n name)) (none u #f))))
+(hide (define for-contract-is? (subr rf-st (symbol) bool)
+  (lambda (name) (tagcase (get mode-for-contract) (some n (eq? n name)) (none u #f)))))
 
 "Record accessors by their record type and field index, for pins."
 (define-type accessor-field (productof (prim rf-value) (rtd rf-rtd) (index int)))
-(define accessor-fields (ref (listof accessor-field acyclic) @rf) (new nil))
+(hide (define accessor-fields (ref (listof accessor-field acyclic) @rf) (new nil)))
 
-(define list-head-vals (subr rf-st (rf-vals int) rf-vals) (lambda (l k) (vals-head l k)))
+(hide (define list-head-vals (subr rf-st (rf-vals int) rf-vals) (lambda (l k) (vals-head l k))))
 
 "(define/contract (f . formals) clause … body …), or with existing the
 closure f already is, (contract (f . formals) clause …) in contracts-for."
-(define define-contract! (subr rf-eff (rf-value rf-ctx rf-value) unit)
+(hide (define define-contract! (subr rf-eff (rf-value rf-ctx rf-value) unit)
   (lambda (x ctx existing)
     (begin
       (unless (and (rf-list? x) (rf-pair? (rf-cdr x)) (rf-pair? (rf-cadr x)) (rf-symbol? (rf-car (rf-cadr x))))
@@ -1516,12 +1516,12 @@ closure f already is, (contract (f . formals) clause …) in contracts-for."
                                                       (body body) (pins pins)))))
                        (begin
                          (set contracts (cons c (get contracts)))
-                         (define-global! name (make-primitive name (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (call-contracted ctx c args src)))))))))))))))
+                         (define-global! name (make-primitive name (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (call-contracted ctx c args src))))))))))))))))
 
 "A stub writes what its postconditions say a place it modifies holds. A pin
 is a postcondition (= place e) (or eq?, eqv?, equal?, either way round),
 place (vector-ref v i) or (accessor x)."
-(define pins-of (subr rf-eff (rf-vals rf-vals (subr rf-eff (rf-value rf-value) rf-value)) (listof pin acyclic))
+(hide (define pins-of (subr rf-eff (rf-vals rf-vals (subr rf-eff (rf-value rf-value) rf-value)) (listof pin acyclic))
   (lambda (ps es closure)
     (letrec ((expand-head (subr rf-eff (rf-value) rf-value)
                (lambda (x)
@@ -1557,12 +1557,12 @@ place (vector-ref v i) or (accessor x)."
                                                    (none u (sum none #u))))))
                                      (sum none #u)))))
                        (loop (cdr ps) (cdr es) (tagcase pin (some x (cons x acc)) (none u acc))))))))
-      (loop ps es nil))))
+      (loop ps es nil)))))
 
 "Write the pins of c after a stub has havocked its targets and assumed its
 postconditions."
 (define-type place-write (productof (vec rf-slots) (i int) (value rf-value)))
-(define write-pins! (subr rf-eff (rf-ctx contract (listof footprint-of acyclic) rf-vals rf-value) unit)
+(hide (define write-pins! (subr rf-eff (rf-ctx contract (listof footprint-of acyclic) rf-vals rf-value) unit)
   (lambda (ctx c targets env src)
     (let ((places (map (lambda ((pin pin))
                          ;; shakedown's (let ((object …) (index …) (value …)) …): value first.
@@ -1591,15 +1591,15 @@ postconditions."
                               (unless (rf-false? g)
                                 (write! ctx vec i (merge g (extract w value) (array-ref vec i))))))
                     (none u #u)))
-                places))))
-(define accessor-field-of (subr rf-st (rf-value) (sumof (none unit) (some accessor-field)))
+                places)))))
+(hide (define accessor-field-of (subr rf-st (rf-value) (sumof (none unit) (some accessor-field)))
   (lambda (p)
     (iterate find rf-st ((l (listof accessor-field acyclic) (get accessor-fields))) (sumof (none unit) (some accessor-field))
-      (cond ((null? l) (sum none #u)) ((rf-eqv? (extract (car l) prim) p) (sum some (car l))) (else (find (cdr l)))))))
+      (cond ((null? l) (sum none #u)) ((rf-eqv? (extract (car l) prim) p) (sum some (car l))) (else (find (cdr l))))))))
 
 "(contracts-for library-name form …): contracts for procedures the library
 defines, given outside it, in its namespace."
-(define contracts-for! (subr rf-eff (rf-value rf-ctx) unit)
+(hide (define contracts-for! (subr rf-eff (rf-value rf-ctx) unit)
   (lambda (x ctx)
     (begin
       (unless (and (rf-list? x) (rf-pair? (rf-cdr x)) (rf-list? (strip (rf-cadr x)))) (syntax-error "bad contracts-for" (strip x)))
@@ -1629,11 +1629,11 @@ defines, given outside it, in its namespace."
                 (rf-elements (rf-cddr x)))
                rf-unspecified))
            restore!)
-          (restore!))))))
+          (restore!)))))))
 
 "(modifies e [shape]): e is (global name), or an expression of the formals
 giving a vector, a record or a list of them; m is (e . shape-list)."
-(define modifies-target (subr rf-eff (symbol rf-value (subr rf-eff (rf-value rf-value) rf-value) rf-value) modifies-clause)
+(hide (define modifies-target (subr rf-eff (symbol rf-value (subr rf-eff (rf-value rf-value) rf-value) rf-value) modifies-clause)
   (lambda (name formals closure m)
     (let* ((e (rf-car m))
            (part (modifies-part e (lambda ((i rf-value)) (sum closure (closure formals i))))))
@@ -1646,10 +1646,10 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                              (else (the mod-target (sum closure (closure formals e))))))
                (shape (if (rf-pair? (rf-cdr m)) (rf-cadr m) rf-false))
                (description (datum->string e))
-               (part part)))))
+               (part part))))))
 
 "For (field e name), the field; for (slot e i), the index's code; else none."
-(define modifies-part (subr rf-eff (rf-value (subr rf-eff (rf-value) mod-target)) mod-part)
+(hide (define modifies-part (subr rf-eff (rf-value (subr rf-eff (rf-value) mod-target)) mod-part)
   (lambda (e compile)
     (cond ((and (rf-pair? e) (keyword? (rf-car e) 'field))
            (begin
@@ -1659,22 +1659,22 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
            (begin
              (unless (and (rf-list? e) (= (rf-length e) 3)) (syntax-error "bad modifies (expected (slot e i))" (strip e)))
              (sum slot (compile (rf-caddr e)))))
-          (else (sum none #u)))))
+          (else (sum none #u))))))
 
 "The slots-vectors a modifies clause names, on entry: the clause, and
 (guard . target)s."
 (define-type footprint-of (productof (clause modifies-clause) (targets (listof allowed-target acyclic))))
-(define targets-allowed (subr rf-st ((listof footprint-of acyclic)) (listof allowed-target acyclic))
-  (lambda (ts) (if (null? ts) nil (append (extract (car ts) targets) (targets-allowed (cdr ts))))))
+(hide (define targets-allowed (subr rf-st ((listof footprint-of acyclic)) (listof allowed-target acyclic))
+  (lambda (ts) (if (null? ts) nil (append (extract (car ts) targets) (targets-allowed (cdr ts)))))))
 (define-type maybe-target (productof (g rf-value) (t (sumof (none unit) (some target)))))
-(define some-whole (subr rf-st (rf-slots) (sumof (none unit) (some target))) (lambda (v) (sum some (sum whole v))))
-(define some-field (subr rf-st (rf-slots int) (sumof (none unit) (some target))) (lambda (v i) (sum some (sum field (product (object v) (index i))))))
-(define no-target (sumof (none unit) (some target)) (sum none #u))
+(hide (define some-whole (subr rf-st (rf-slots) (sumof (none unit) (some target))) (lambda (v) (sum some (sum whole v)))))
+(hide (define some-field (subr rf-st (rf-slots int) (sumof (none unit) (some target))) (lambda (v i) (sum some (sum field (product (object v) (index i)))))))
+(hide (define no-target (sumof (none unit) (some target)) (sum none #u)))
 
-(define modifies-footprints (subr rf-eff (rf-ctx contract rf-vals rf-value) (listof footprint-of acyclic))
+(hide (define modifies-footprints (subr rf-eff (rf-ctx contract rf-vals rf-value) (listof footprint-of acyclic))
   (lambda (ctx c args src)
     (footprints ctx (extract c modifies)
-                (lambda ((t mod-target)) (tagcase t (closure f (apply-value ctx f args src)) (cell c rf-false) (code p rf-false))))))
+                (lambda ((t mod-target)) (tagcase t (closure f (apply-value ctx f args src)) (cell c rf-false) (code p rf-false)))))))
 
 (define footprints (subr rf-eff (rf-ctx (listof modifies-clause acyclic) (subr rf-eff (mod-target) rf-value)) (listof footprint-of acyclic))
   (lambda (ctx ms value-of)
@@ -1707,7 +1707,7 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
          ms)))
 
 "As field-footprint, for slot i of vectors (i a concrete integer)."
-(define slot-footprint (subr rf-eff (rf-ctx rf-value rf-value rf-value string) (listof maybe-target acyclic))
+(hide (define slot-footprint (subr rf-eff (rf-ctx rf-value rf-value rf-value string) (listof maybe-target acyclic))
   (lambda (ctx g v i description)
     (begin
       (unless (rf-exact-integer? i) (fail! ctx 'unsupported (string-append "(modifies " description "): a symbolic slot")))
@@ -1719,10 +1719,10 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                             ((rf-pair? x) (let* ((a (slot-footprint ctx g (rf-car x) i description)) (d (slot-footprint ctx g (rf-cdr x) i description))) (append a d)))
                             ((rf-null? x) nil)
                             (else (list (product (g g) (t no-target)))))
-                      (loop (cdr ms)))))))))
+                      (loop (cdr ms))))))))))
 
 "As footprint does, for the field of records v names."
-(define field-footprint (subr rf-eff (rf-value rf-value symbol) (listof maybe-target acyclic))
+(hide (define field-footprint (subr rf-eff (rf-value rf-value symbol) (listof maybe-target acyclic))
   (lambda (g v field)
     (iterate loop rf-eff ((ms rf-members (guarded-members g v))) (listof maybe-target acyclic)
       (if (null? ms) nil
@@ -1733,14 +1733,14 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                           ((rf-pair? x) (let* ((a (field-footprint g (rf-car x) field)) (d (field-footprint g (rf-cdr x) field))) (append a d)))
                           ((rf-null? x) nil)
                           (else (list (product (g g) (t no-target)))))
-                    (loop (cdr ms))))))))
-(define symbols-from (subr rf-st (symbol symbols) symbols)
-  (lambda (s l) (cond ((null? l) nil) ((eq? (car l) s) l) (else (symbols-from s (cdr l))))))
+                    (loop (cdr ms)))))))))
+(hide (define symbols-from (subr rf-st (symbol symbols) symbols)
+  (lambda (s l) (cond ((null? l) nil) ((eq? (car l) s) l) (else (symbols-from s (cdr l)))))))
 
-(define old-values (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-vals)
-  (lambda (ctx c args src) (map (lambda ((o rf-value)) (apply-value ctx o args src)) (extract c olds))))
+(hide (define old-values (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-vals)
+  (lambda (ctx c args src) (map (lambda ((o rf-value)) (apply-value ctx o args src)) (extract c olds)))))
 
-(define call-contracted (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-value)
+(hide (define call-contracted (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-value)
   (lambda (ctx c args src)
     (let* ((name (extract c name))
            (body (extract c body))
@@ -1783,10 +1783,10 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                (check-preconditions ctx c args src)
                (let* ((olds (old-values ctx c args src))
                       (r (call-body ctx c args src olds (sum none #u))))
-                 (begin (check-postconditions ctx c olds args r src) r))))))))
+                 (begin (check-postconditions ctx c olds args r src) r)))))))))
 
 "What the stub would havoc, the body must leave in the shape."
-(define check-leaves (subr rf-eff (rf-ctx contract (listof footprint-of acyclic)) unit)
+(hide (define check-leaves (subr rf-eff (rf-ctx contract (listof footprint-of acyclic)) unit)
   (lambda (ctx c targets)
     (for-each
      (lambda ((t footprint-of))
@@ -1797,13 +1797,13 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                    (t-and* (map (lambda ((g+vec allowed-target))
                                   (t-implies (extract g+vec g) (t-and* (map (lambda ((v rf-value)) (fits shape v)) (target-values (extract g+vec t))))))
                                 (extract t targets)))))))
-     targets)))
-(define target-values (subr rf-st (target) rf-vals)
-  (lambda (x) (tagcase x (field f (list (array-ref (extract f object) (extract f index)))) (whole v (slots-list v)))))
+     targets))))
+(hide (define target-values (subr rf-st (target) rf-vals)
+  (lambda (x) (tagcase x (field f (list (array-ref (extract f object) (extract f index)))) (whole v (slots-list v))))))
 
 "A contract's procedure may raise to its caller only what its raises clause
 allows, meeting its signals conditions."
-(define call-body (subr rf-eff (rf-ctx contract rf-vals rf-value rf-vals (sumof (none unit) (some (subr rf-eff (rf-ctx) unit)))) rf-value)
+(hide (define call-body (subr rf-eff (rf-ctx contract rf-vals rf-value rf-vals (sumof (none unit) (some (subr rf-eff (rf-ctx) unit)))) rf-value)
   (lambda (ctx c args src olds on-raise)
     (let ((name (extract c name)) (shape (extract c raises)))
       (if (rf-false? shape)
@@ -1826,15 +1826,15 @@ allows, meeting its signals conditions."
                                   (extract c signals))
                         (tagcase on-raise (some f (f ctx)) (none u #u))
                         (raise! ctx v #f rf-true)))
-                    (sum none #u))))))
+                    (sum none #u)))))))
 
-(define raise-label (subr rf-eff (symbol rf-value) string)
+(hide (define raise-label (subr rf-eff (symbol rf-value) string)
   (lambda (name shape)
     (if (rf-false? shape)
         (string-append (symbol->string name) " raised an exception, which its contract does not allow")
-        (string-append (symbol->string name) " raised what its " (datum->string (L2 (q 'raises) shape)) " does not allow"))))
+        (string-append (symbol->string name) " raised what its " (datum->string (L2 (q 'raises) shape)) " does not allow")))))
 
-(define call-stub (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-value)
+(hide (define call-stub (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-value)
   (lambda (ctx c args src)
     (begin
       (set abstraction "the proof uses a contract as a stub")
@@ -1870,11 +1870,11 @@ allows, meeting its signals conditions."
                                                         (extract c signals))
                                               (raise! ctx e #f rf-true)))))
                               (make-arm (t-not raises?) returns))
-                        #f)))))))))
+                        #f))))))))))
 
 "Havoc what modifies clauses name: each slot gets a new value of the shape
 (under the target's guard)."
-(define havoc! (subr rf-eff (rf-ctx (listof footprint-of acyclic) string string) unit)
+(hide (define havoc! (subr rf-eff (rf-ctx (listof footprint-of acyclic) string string) unit)
   (lambda (ctx targets when no-shape)
     (for-each
      (lambda ((t footprint-of))
@@ -1895,27 +1895,27 @@ allows, meeting its signals conditions."
                                (havoc-slot! i (string-append "slot " (int->string i) " of " (extract (extract t clause) description)))
                                (loop (+ i 1))))))))
             (extract t targets)))))
-     targets)))
+     targets))))
 
 "A contract's checks are placed at the call."
-(define check-preconditions (subr rf-eff (rf-ctx contract rf-vals rf-value) unit)
+(hide (define check-preconditions (subr rf-eff (rf-ctx contract rf-vals rf-value) unit)
   (lambda (ctx c args src)
     (for-each (lambda ((p labelled))
                 (let ((ok (truth (apply-value ctx (extract p closure) args src))))
                   (begin (at-source! src) (check! ctx 'contract (extract p label) ok))))
-              (extract c requires))))
-(define check-postconditions (subr rf-eff (rf-ctx contract rf-vals rf-vals rf-value rf-value) unit)
+              (extract c requires)))))
+(hide (define check-postconditions (subr rf-eff (rf-ctx contract rf-vals rf-vals rf-value rf-value) unit)
   (lambda (ctx c olds args r src)
     (for-each (lambda ((p labelled))
                 (let ((ok (truth (apply-value ctx (extract p closure) (cons r (vals-append olds args)) src))))
                   (begin (at-source! src) (check! ctx 'contract (extract p label) ok))))
-              (extract c ensures))))
+              (extract c ensures)))))
 
 ;;; ------------------------------------------------------------ records
 
 "(define-record-type name (constructor field …) predicate (field accessor
 [modifier]) …)"
-(define define-record-type! (subr rf-eff (rf-value) unit)
+(hide (define define-record-type! (subr rf-eff (rf-value) unit)
   (lambda (x)
     (begin
       (unless (and (<= 3 (rf-length x)) (rf-list? x)) (syntax-error "bad define-record-type" x))
@@ -1980,7 +1980,7 @@ allows, meeting its signals conditions."
                                                  (begin (instance-arg ctx src (car r))
                                                         (write! ctx (instance-fields (car r)) i (car (cdr args)))
                                                         rf-unspecified)))))))))))
-           specs))))))
+           specs)))))))
 
 ;;; ------------------------------------------------------------ FX-26's forms
 ;;;
@@ -1998,10 +1998,10 @@ allows, meeting its signals conditions."
 ;;;     taking the payload's members in order.
 
 "A parameter's name: x, or (x T)."
-(define param-name (subr rf-st (rf-value) rf-value) (lambda (p) (if (rf-pair? p) (rf-car p) p)))
-(define strip-params (subr rf-st (rf-value) rf-value)
-  (lambda (ps) (if (rf-pair? ps) (rf-cons (param-name (rf-car ps)) (strip-params (rf-cdr ps))) ps)))
-(define body-of-form (subr rf-st (rf-value) rf-value) (lambda (forms) (rf-cons (q 'begin) forms)))
+(hide (define param-name (subr rf-st (rf-value) rf-value) (lambda (p) (if (rf-pair? p) (rf-car p) p))))
+(hide (define strip-params (subr rf-st (rf-value) rf-value)
+  (lambda (ps) (if (rf-pair? ps) (rf-cons (param-name (rf-car ps)) (strip-params (rf-cdr ps))) ps))))
+(hide (define body-of-form (subr rf-st (rf-value) rf-value) (lambda (forms) (rf-cons (q 'begin) forms))))
 
 "A proof's inputs (fx26.fx's proofs name them, (fx26-inputs-begin), then
 (fx26-inputs-end (name type) …) where they are bound): each one's name,
@@ -2011,7 +2011,7 @@ inputs, in their language (input-renderer), for those constants."
 (define-type proof-input (productof (name rf-value) (value rf-value) (type rf-value)))
 (define proof-inputs (ref (listof proof-input acyclic) @rf) (new nil))
 (define input-constants (ref rf-vals @rf) (new nil))
-(define inputs-start (ref int @rf) (new 0))
+(hide (define inputs-start (ref int @rf) (new 0)))
 (define reset-proof-inputs! (subr rf-st () unit)
   (lambda () (begin (set proof-inputs nil) (set input-constants nil) (set inputs-start 0))))
 (define input-renderer (ref (subr rf-eff (rf-value rf-value) string) @rf)
@@ -2025,7 +2025,7 @@ inputs, in their language (input-renderer), for those constants."
       (union ms (sum union (map (lambda ((m rf-member)) (member (extract m g) (snapshot (extract m v)))) ms)))
       (else x v))))
 
-(define install-fx26-forms! (subr rf-st () unit)
+(hide (define install-fx26-forms! (subr rf-st () unit)
   (lambda ()
     (begin
       (define-fx26-form! 'fx26-inputs-begin
@@ -2087,18 +2087,18 @@ inputs, in their language (input-renderer), for those constants."
                                                                                             (loop (rf-cdr ns) (+ i 1)))
                                                                                    rf-nil)))
                                                                          body))))))
-                                           (rf-elements (rf-cddr x)))))))))))))
+                                           (rf-elements (rf-cddr x))))))))))))))
 
 ;;; ------------------------------------------------------------ top-level forms
 
-(define extras (ref prim-entries @rf) (new nil))
+(hide (define extras (ref prim-entries @rf) (new nil)))
 
 "Evaluate a program's top-level forms in order, under ctx."
 (define load-program! (subr rf-eff (rf-vals rf-ctx) unit)
   (lambda (forms ctx) (for-each (lambda ((form rf-value)) (top-level-form! form ctx)) forms)))
 
 "Names a macro defines at top level are the names themselves, not renamed."
-(define top-level-form! (subr rf-eff (rf-value rf-ctx) unit)
+(hide (define top-level-form! (subr rf-eff (rf-value rf-ctx) unit)
   (lambda (x ctx)
     (let* ((r (if (rf-pair? x) (resolve-value nil (rf-car x)) (sum none #u)))
            (m (tagcase r (some res (tagcase res (macro m (the rf-maybe-macro (sum some m))) (else y (the rf-maybe-macro (sum none #u))))) (none u (sum none #u))))
@@ -2127,11 +2127,11 @@ inputs, in their language (input-renderer), for those constants."
                 ((eq? keyword 'define-proof) (define-proof! x))
                 ((eq? keyword 'define/contract) (define-contract! x ctx rf-false))
                 ((eq? keyword 'contracts-for) (contracts-for! x ctx))
-                (else (begin ((compile0 x nil) no-slots ctx) #u))))))))
+                (else (begin ((compile0 x nil) no-slots ctx) #u)))))))))
 
 "Set up the special forms and the globals of this file, once."
 (define installed? (ref bool @rf) (new #f))
-(define install! (subr rf-st () unit)
+(hide (define install! (subr rf-st () unit)
   (lambda ()
     (unless (get installed?)
       (set installed? #t)
@@ -2146,7 +2146,7 @@ inputs, in their language (input-renderer), for those constants."
       (set extras (map (lambda ((name symbol)) (product (name name) (value (array-ref (global-cell name) 0))))
                        (list 'any-integer 'any-boolean 'any-of 'any-list 'arbitrary 'fits? 'apply
                              'with-exception-handler 'call-with-values 'make-parameter 'call/cc
-                             'call-with-current-continuation))))))
+                             'call-with-current-continuation)))))))
 
 (define reset-globals! (subr rf-eff () unit)
   (lambda ()

@@ -47,8 +47,8 @@ the solver they go to."
                  (vars (new (the ivec (make-array 1024 0))))
                  (solver s) (true-var t))))))
 
-(define* c-count (subr (read @cb) (circuit) int) (lambda (c) (get (extract c count))))
-(define* c-solver (subr pure (circuit) sat-solver) (lambda (c) (extract c solver)))
+(hide (define* c-count (subr (read @cb) (circuit) int) (lambda (c) (get (extract c count)))))
+(hide (define* c-solver (subr pure (circuit) sat-solver) (lambda (c) (extract c solver))))
 
 (hide
   (define* widen-ivec (subr cb-eff (ivec int) ivec)
@@ -168,7 +168,7 @@ duplicates one, none true, one itself."
 ;;; ------------------------------------------------------------ to SAT
 
 "The SAT literal of `x`, its nodes encoded if they were not."
-(define* c-lit! (subr cb-eff (circuit int) int)
+(hide (define* c-lit! (subr cb-eff (circuit int) int)
   (lambda (c x)
     (let ((n (abs x)))
       (if (= n 1) (make-lit (extract c true-var) (< x 0))
@@ -187,7 +187,7 @@ duplicates one, none true, one itself."
                                   (begin (sat-add-clause! (extract c solver) (list ng a))
                                          (each (cdr l) (cons (bitwise-xor a 1) negs)))))))
                         #u)
-                    (make-lit v (< x 0))))))))))
+                    (make-lit v (< x 0)))))))))))
 
 "`x` must hold."
 (define* c-assert! (subr cb-eff (circuit int) unit)
@@ -214,6 +214,6 @@ input, else as its inputs say."
         (if (< x 0) (not b) b)))))
 
 "The SAT variables made so far, and the gates."
-(define* c-sat-vars (subr (maxeff (read @cb) spin) (circuit) int)
+(hide (define* c-sat-vars (subr (maxeff (read @cb) spin) (circuit) int)
   (lambda (c) (loop go (maxeff (read @cb) spin) ((i int 2) (k int 1)) int
-                (if (>= i (get (extract c count))) k (go (+ i 1) (if (> (array-ref (get (extract c vars)) i) 0) (+ k 1) k))))))
+                (if (>= i (get (extract c count))) k (go (+ i 1) (if (> (array-ref (get (extract c vars)) i) 0) (+ k 1) k)))))))

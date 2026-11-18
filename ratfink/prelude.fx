@@ -10,7 +10,7 @@
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each filter))
 
-(define prelude-text string
+(hide (define prelude-text string
   "(define (map f l . ls)
           (if (null? ls)
               (let map1 ((l l))
@@ -120,9 +120,9 @@
           (let loop ((i 0) (l (list-sort less? (vector->list v))))
             (unless (null? l)
               (vector-set! v i (car l))
-              (loop (+ i 1) (cdr l)))))")
+              (loop (+ i 1) (cdr l)))))"))
 
-(define prelude-cache (ref (sumof (none unit) (some rf-vals)) @rf) (new (sum none #u)))
+(hide (define prelude-cache (ref (sumof (none unit) (some rf-vals)) @rf) (new (sum none #u))))
 "The prelude's forms (read once: the same forms each time)."
 (define prelude-forms (subr rf-eff () rf-vals)
   (lambda ()

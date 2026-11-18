@@ -19,26 +19,26 @@
 
 (define* bv-const (subr cb-eff (int int) int)
   (lambda (value width) (make-app "bv" (list (modulo value (expt2 width)) width) nil width)))
-(define* bv-const? (subr cb-eff (int) bool) (lambda (t) (term-op? t "bv")))
+(hide (define* bv-const? (subr cb-eff (int) bool) (lambda (t) (term-op? t "bv"))))
 (define* bv-value (subr cb-eff (int) int) (lambda (t) (term-param0 t)))
-(define* bv-zero? (subr cb-eff (int) bool) (lambda (t) (and (bv-const? t) (= 0 (bv-value t)))))
-(define* bv-ones? (subr cb-eff (int) bool)
-  (lambda (t) (and (bv-const? t) (= (bv-value t) (- (expt2 (term-width t)) 1)))))
-(define* bv-one? (subr cb-eff (int) bool) (lambda (t) (and (bv-const? t) (= 1 (bv-value t)))))
+(hide (define* bv-zero? (subr cb-eff (int) bool) (lambda (t) (and (bv-const? t) (= 0 (bv-value t))))))
+(hide (define* bv-ones? (subr cb-eff (int) bool)
+  (lambda (t) (and (bv-const? t) (= (bv-value t) (- (expt2 (term-width t)) 1))))))
+(hide (define* bv-one? (subr cb-eff (int) bool) (lambda (t) (and (bv-const? t) (= 1 (bv-value t))))))
 
 "The integer a w-bit pattern stands for in two's complement."
-(define* to-signed (subr cb-eff (int int) int)
-  (lambda (v w) (if (>= v (expt2 (- w 1))) (- v (expt2 w)) v)))
+(hide (define* to-signed (subr cb-eff (int int) int)
+  (lambda (v w) (if (>= v (expt2 (- w 1))) (- v (expt2 w)) v))))
 
-(define* app1 (subr cb-eff (string int) int) (lambda (op a) (make-app op nil (list a) (term-sort a))))
-(define* same-sort-app (subr cb-eff (string int int) int) (lambda (op a b) (make-app op nil (list a b) (term-sort a))))
+(hide (define* app1 (subr cb-eff (string int) int) (lambda (op a) (make-app op nil (list a) (term-sort a)))))
+(hide (define* same-sort-app (subr cb-eff (string int int) int) (lambda (op a b) (make-app op nil (list a b) (term-sort a)))))
 "Commutative operators: arguments in order of id."
-(define* commute (subr cb-eff (string int int) int)
-  (lambda (op a b) (if (> a b) (same-sort-app op b a) (same-sort-app op a b))))
-(define* both-const? (subr cb-eff (int int) bool) (lambda (a b) (and (bv-const? a) (bv-const? b))))
+(hide (define* commute (subr cb-eff (string int int) int)
+  (lambda (op a b) (if (> a b) (same-sort-app op b a) (same-sort-app op a b)))))
+(hide (define* both-const? (subr cb-eff (int int) bool) (lambda (a b) (and (bv-const? a) (bv-const? b)))))
 "The negation of t if that is t's argument, else -1, so as not to make
 terms just to compare them."
-(define* bvnot-arg (subr cb-eff (int) int) (lambda (t) (if (term-op? t "bvnot") (term-arg0 t) -1)))
+(hide (define* bvnot-arg (subr cb-eff (int) int) (lambda (t) (if (term-op? t "bvnot") (term-arg0 t) -1))))
 
 ;;; ------------------------------------------------------------ bitwise
 
@@ -125,9 +125,9 @@ dividend."
           (else (same-sort-app "bvurem" a b)))))
 
 "The sign bit of t, as a Boolean term."
-(define* msb (subr cb-eff (int) int)
-  (lambda (t) (let ((w (term-width t))) (mk-eq (mk-extract (- w 1) (- w 1) t) (bv-const 1 1)))))
-(define* abs-term (subr cb-eff (int) int) (lambda (t) (mk-ite (msb t) (mk-bvneg t) t)))
+(hide (define* msb (subr cb-eff (int) int)
+  (lambda (t) (let ((w (term-width t))) (mk-eq (mk-extract (- w 1) (- w 1) t) (bv-const 1 1))))))
+(hide (define* abs-term (subr cb-eff (int) int) (lambda (t) (mk-ite (msb t) (mk-bvneg t) t))))
 
 "SMT-LIB's signed division, remainder and modulus, by cases on the signs;
 the cases come to unsigned operations on absolute values."
@@ -145,12 +145,12 @@ the cases come to unsigned operations on absolute values."
               (mk-ite (mk-and2 (mk-not ms) (mk-not mt)) u
                       (mk-ite (mk-and2 ms (mk-not mt)) (mk-bvadd (mk-bvneg u) t)
                               (mk-ite (mk-and2 (mk-not ms) mt) (mk-bvadd u t) (mk-bvneg u))))))))
-(define* const-signed-div (subr cb-eff (int int) int)
+(hide (define* const-signed-div (subr cb-eff (int int) int)
   (lambda (s t)
     (let* ((w (term-width s)) (a (to-signed (bv-value s) w)) (b (to-signed (bv-value t) w)))
       (if (= b 0) (bv-const (if (< a 0) 1 -1) w)
           ;; Truncating division.
-          (bv-const (* (if (bool=? (< a 0) (< b 0)) 1 -1) (quotient (if (< a 0) (- 0 a) a) (if (< b 0) (- 0 b) b))) w)))))
+          (bv-const (* (if (bool=? (< a 0) (< b 0)) 1 -1) (quotient (if (< a 0) (- 0 a) a) (if (< b 0) (- 0 b) b))) w))))))
 
 ;;; ------------------------------------------------------------ shifts
 ;;; By a constant, they are extract and concat.

@@ -46,7 +46,7 @@
   (lambda (n d) (if (>= n 0) (quotient n d) (- 0 (quotient (- (+ (- 0 n) d) 1) d)))))
 (define* rat-floor (subr pure (rat) int) (lambda (a) (floor-div (extract a n) (extract a d))))
 (define* rat-ceiling (subr pure (rat) int) (lambda (a) (- 0 (floor-div (- 0 (extract a n)) (extract a d)))))
-(define* rat-int (subr pure (int) rat) (lambda (n) (int->rat n)))
+(hide (define* rat-int (subr pure (int) rat) (lambda (n) (int->rat n))))
 "SMT-LIB's integer division: a = b (div a b) + (mod a b), 0 <= mod < |b|."
 (define* euclid-div (subr pure (int int) int)
   (lambda (a b) (if (> b 0) (floor-div a b) (- 0 (floor-div a (- 0 b))))))

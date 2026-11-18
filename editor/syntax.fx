@@ -31,17 +31,17 @@
         "extend" "load-module" "load-input" "module-parameters" "set" "get" "new" "spawn"
         "spawn-monitored" "send" "receive" "pselect" "race" "par" "attempt" "attempt-within" "prompt" "product"
         "tuple" "sum" "extract" "quote" "quasiquote" "acyclic" "icell-get" "icell-put!" "self"))
-(define type-words strings
+(hide (define type-words strings
   (list "subr" "poly" "productof" "sumof" "listof" "pairof" "arrayof" "ref" "union" "oneof" "anyof" "allof" "tupleof" "maxeff"
         "moduleof" "->" "->*" "vsubr" "icell" "addr" "inbox" "bytevectorof" "flatarrayof" "mu"
-        "select" "nlist" "dlambda"))
-(define definers strings
-  (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative"))
+        "select" "nlist" "dlambda")))
+(hide (define definers strings
+  (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative")))
 
 
 
 "Comments and strings, found by scanning: sorted, not overlapping."
-(define* lexical-faces (subr spin (string) text-faces)
+(hide (define* lexical-faces (subr spin (string) text-faces)
   (lambda (s)
     (let ((n (string-length s)))
       (letrec ((line-end (subr spin (int) int)
@@ -67,7 +67,7 @@
                                ((and (char=? c #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))
                                 (go (+ i 3) acc))
                                (else (go (+ i 1) acc))))))))
-        (go 0 nil)))))
+        (go 0 nil))))))
 
 (define-type found (productof (faces text-faces) (definitions definitions)))
 
@@ -81,18 +81,18 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
       (lst (items d a b xpn) (if (pair? items) (defined-name (car items)) (product (name "") (start 0) (end 0))))
       (else y (product (name "") (start 0) (end 0))))))
 
-(define* add-face (subr pure (found int int face) found)
+(hide (define* add-face (subr pure (found int int face) found)
   (lambda (acc a b f)
     (product (faces (cons (product (start a) (end b) (face f)) (extract acc faces)))
-             (definitions (extract acc definitions)))))
+             (definitions (extract acc definitions))))))
 
-(define* add-definition (subr pure (found definition) found)
-  (lambda (acc d) (product (faces (extract acc faces)) (definitions (cons d (extract acc definitions))))))
+(hide (define* add-definition (subr pure (found definition) found)
+  (lambda (acc d) (product (faces (extract acc faces)) (definitions (cons d (extract acc definitions)))))))
 
 ;; Keywords, type words and defined names, from the syntax read; and the
 ;; definitions, at the top level or one in (a module's, a `hide`'s). Faces
 ;; last first.
-(define-rec
+(hide (define-rec
   (tree-faces (->* ((listof syn acyclic) int found) found)
     (lambda (forms depth acc)
       (if (null? forms)
@@ -126,7 +126,7 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
               (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc))))
         (dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc)))
         (vec (items d a b xpn) (tree-faces items (+ depth 1) acc))
-        (atom (d a b xpn) acc)))))
+        (atom (d a b xpn) acc))))))
 
 "Two sorted lists of faces as one, a face of `a` before one of `b` that
 starts where it does."
@@ -140,7 +140,7 @@ starts where it does."
 "Where the outermost construct still open in a read starts, from the
 reader's context (its marks: innermost first, each `(name start …)`); -1
 if none is."
-(define* open-start (subr (maxeff (read @c) spin) ((listof datum @c)) int)
+(hide (define* open-start (subr (maxeff (read @c) spin) ((listof datum @c)) int)
   (lambda (ctx)
     (loop go (maxeff (read @c) spin) ((l (listof datum @c) ctx) (found int -1)) int
       (if (null? l)
@@ -150,7 +150,7 @@ if none is."
                 (if (and (pair? e) (pair? (cdr e)) (symbol? (car e))
                          (not (symbol=? (car e) 'top)) (not (symbol=? (car e) 'comment)))
                     (typecase (car (cdr e)) (int i i) (else y found))
-                    found)))))))
+                    found))))))))
 
 "A reader's state partway through a text, at `at`: since the reader
 changes nothing (its states are values), it can be resumed from there for
@@ -164,25 +164,25 @@ checkpoints in it, in order."
 
 "Where `a` and `b` first differ (the shorter's length if one is the start
 of the other)."
-(define* first-difference (subr spin (string string) int)
+(hide (define* first-difference (subr spin (string string) int)
   (lambda (a b)
     (let ((n (min (string-length a) (string-length b))))
       (loop go spin ((i int 0)) int
-        (if (or (>= i n) (not (char=? (string-ref a i) (string-ref b i)))) i (go (+ i 1)))))))
+        (if (or (>= i n) (not (char=? (string-ref a i) (string-ref b i)))) i (go (+ i 1))))))))
 
 "The checkpoints of `cs` at or before `d`, in order."
-(define* checkpoints-before (subr spin (checkpoints int) checkpoints)
+(hide (define* checkpoints-before (subr spin (checkpoints int) checkpoints)
   (lambda (cs d)
     (cond ((null? cs) nil)
           ((> (extract (car cs) at) d) nil)
-          (else (cons (car cs) (checkpoints-before (cdr cs) d))))))
+          (else (cons (car cs) (checkpoints-before (cdr cs) d)))))))
 
 
 "Text `s` read from `from` on, given the reader's state there: the state at
 the end, and a checkpoint at each line after `from`, newest first, onto
 `acc`. Any position would do; a state there is good for any text that is
 the same before it."
-(define* read-from (subr (maxeff reader-eff spin) (string int state checkpoints)
+(hide (define* read-from (subr (maxeff reader-eff spin) (string int state checkpoints)
                          (productof (state state) (checkpoints checkpoints)))
   (lambda (s from st acc)
     (let ((n (string-length s)))
@@ -198,10 +198,10 @@ the same before it."
                        (let* ((j (boundary (+ i 1)))
                               (st2 (eager-feed-string st (substring s i j))))
                          (go j st2 (if (< j n) (cons (product (at j) (state st2)) acc) acc)))))))
-        (go from st acc)))))
+        (go from st acc))))))
 
 
-(define* append-definitions (subr spin (definitions links) definitions)
+(hide (define* append-definitions (subr spin (definitions links) definitions)
   (lambda (ds ls)
     (if (null? ds)
         (loop go spin ((ls links ls)) definitions
@@ -209,11 +209,11 @@ the same before it."
               (cons (product (name (extract (car ls) name)) (start (extract (car ls) start))
                              (end (extract (car ls) end)))
                     (go (cdr ls)))))
-        (cons (car ds) (append-definitions (cdr ds) ls)))))
+        (cons (car ds) (append-definitions (cdr ds) ls))))))
 
 "What text `s` of revision `rev` is, from the reader's state `st` at its
 end."
-(define* annotation-of (subr (maxeff reader-eff spin) (string int state) annotation)
+(hide (define* annotation-of (subr (maxeff reader-eff spin) (string int state) annotation)
   (lambda (s rev st)
     (let* ((status (eager-status st))
            (found (tree-faces (eager-state-syntax st) 0 (product (faces nil) (definitions nil))))
@@ -235,7 +235,7 @@ end."
                (definitions (append-definitions (reverse (extract found definitions)) links))
                (references (resolve-text (eager-state-syntax st)))
                (links links)
-               (problem problem) (problem-at at)))))
+               (problem problem) (problem-at at))))))
 
 "Text `s`, of revision `rev`, read -- from the last checkpoint before where
 it first differs from the text read last -- and what it is; and the
@@ -258,7 +258,7 @@ memory for next time."
 
 "Message for a syntax actor: a snapshot of its buffer, read after the turn
 unless it is of the revision read last."
-(define* syntax-snapshot (subr pure (snapshot) (msg syntax-state))
+(hide (define* syntax-snapshot (subr pure (snapshot) (msg syntax-state))
   (lambda (snap)
     (lambda ((st syntax-state))
       (let ((rev (extract snap revision)) (b (extract st buffer)))
@@ -269,7 +269,7 @@ unless it is of the revision read last."
                           (list (lambda ()
                                   (let ((r (analyze-incremental (rope->string text) rev (get cell))))
                                     (begin (set cell (extract r memory))
-                                      (tell! b (annotate (extract r annotation))))))))))))))
+                                      (tell! b (annotate (extract r annotation)))))))))))))))
 
 "Whether a file is FX-26: its name ends in `.fx`."
 (define* fx26-file? (subr pure (string) bool)

@@ -28,21 +28,21 @@ cursor's row and column in it."
              (hscroll int)                        ; the first column shown
              (last (sumof (none unit) (some snapshot)))))
 
-(define tab-width int 8)
+(hide (define tab-width int 8))
 
 "Where the character at `i` of `s` shows: the columns before it, tabs
 taken to the next stop."
-(define* column-of (subr spin (string int) int)
+(hide (define* column-of (subr spin (string int) int)
   (lambda (s i)
     (loop go spin ((j int 0) (col int 0)) int
       (if (>= j i)
           col
           (go (+ j 1) (if (char=? (string-ref s j) #\tab)
                           (* tab-width (+ 1 (quotient col tab-width)))
-                          (+ col 1)))))))
+                          (+ col 1))))))))
 
 "`s` as it shows: each tab as spaces to the next stop."
-(define* expand-tabs (subr spin (string) string)
+(hide (define* expand-tabs (subr spin (string) string)
   (lambda (s)
     (letrec ((go (subr spin (int int (listof char acyclic)) (listof char acyclic))
                ;; From `j`, at column `col`, the characters shown, last first.
@@ -54,38 +54,38 @@ taken to the next stop."
                        (else (go (+ j 1) (+ col 1) (cons (string-ref s j) acc))))))
              (pad (subr spin (int (listof char acyclic)) (listof char acyclic))
                (lambda (n acc) (if (<= n 0) acc (pad (- n 1) (cons #\space acc))))))
-      (reverse-list->string (go 0 0 nil)))))
+      (reverse-list->string (go 0 0 nil))))))
 
 "The spans of line `text` (from `ls` to `le` in the buffer) that show the
 snapshot's highlighted match."
-(define* highlight-spans (subr spin (snapshot int int string) spans)
+(hide (define* highlight-spans (subr spin (snapshot int int string) spans)
   (lambda (snap ls le text)
     (let ((hs (max (extract snap highlight-start) ls))
           (he (min (extract snap highlight-end) le)))
       (if (and (>= (extract snap highlight-start) 0) (< hs he))
           (list (product (start (column-of text (- hs ls))) (end (column-of text (- he ls))) (face 'isearch)))
-          nil))))
+          nil)))))
 
 "The faces of `fs` (sorted by start) that reach into `from`..`to`."
-(define* faces-between (subr spin (text-faces int int) text-faces)
+(hide (define* faces-between (subr spin (text-faces int int) text-faces)
   (lambda (fs from to)
     (cond ((null? fs) nil)
           ((>= (extract (car fs) start) to) nil)
           ((<= (extract (car fs) end) from) (faces-between (cdr fs) from to))
-          (else (cons (car fs) (faces-between (cdr fs) from to))))))
+          (else (cons (car fs) (faces-between (cdr fs) from to)))))))
 
-(define* append-faces (subr spin (text-faces text-faces) text-faces)
-  (lambda (a b) (if (null? a) b (cons (car a) (append-faces (cdr a) b)))))
-(define* merge-by-start (subr spin (text-faces text-faces) text-faces)
+(hide (define* append-faces (subr spin (text-faces text-faces) text-faces)
+  (lambda (a b) (if (null? a) b (cons (car a) (append-faces (cdr a) b))))))
+(hide (define* merge-by-start (subr spin (text-faces text-faces) text-faces)
   (lambda (a b)
     (cond ((null? a) b)
           ((null? b) a)
           ((<= (extract (car a) start) (extract (car b) start)) (cons (car a) (merge-by-start (cdr a) b)))
-          (else (cons (car b) (merge-by-start a (cdr b)))))))
+          (else (cons (car b) (merge-by-start a (cdr b))))))))
 
 "Faces `top` laid over faces `base` (both sorted, positions in the text):
 where they overlap, `top`'s win, and `base`'s are cut around them."
-(define* overlay-faces (subr spin (text-faces text-faces) text-faces)
+(hide (define* overlay-faces (subr spin (text-faces text-faces) text-faces)
   (lambda (base top)
     (letrec ((cut (subr spin (text-face text-faces) text-faces)
                ;; `f`'s pieces outside every face of `top`.
@@ -103,12 +103,12 @@ where they overlap, `top`'s win, and `base`'s are cut around them."
                              nil))))))
              (all (subr spin (text-faces) text-faces)
                (lambda (bs) (if (null? bs) nil (append-faces (cut (car bs) top) (all (cdr bs)))))))
-      (merge-by-start (all base) top))))
+      (merge-by-start (all base) top)))))
 
 "The spans of line `text` (from `ls` to `le` in the buffer): the faces `fs`
 the syntax gave, under the uses marked (M-?) and the parens matched, under
 a search's match."
-(define* line-spans (subr spin (snapshot text-faces text-faces int int string) spans)
+(hide (define* line-spans (subr spin (snapshot text-faces text-faces int int string) spans)
   (lambda (snap fs over ls le text)
     (let ((hl (highlight-spans snap ls le text)))
       (if (pair? hl)
@@ -123,10 +123,10 @@ a search's match."
                       (cons (product (start (column-of text (- a ls))) (end (column-of text (- b ls)))
                                      (face (extract f face)))
                             (go (cdr fs)))
-                      (go (cdr fs))))))))))
+                      (go (cdr fs)))))))))))
 
 "Row `w` wide of a line shown as `shown` with spans `ss`, from column `hs`."
-(define* scrolled-row (subr spin (int string spans int) row)
+(hide (define* scrolled-row (subr spin (int string spans int) row)
   (lambda (w shown ss hs)
     (if (= hs 0)
         (make-row w shown ss)
@@ -138,11 +138,11 @@ a search's match."
                           (else (cons (product (start (max 0 (- (extract (car ss) start) hs)))
                                                (end (- (extract (car ss) end) hs))
                                                (face (extract (car ss) face)))
-                                      (go (cdr ss))))))))))
+                                      (go (cdr ss)))))))))))
 
 "`v`'s rows for snapshot `snap`, scrolled to show point: the view after,
 and the command that reports it."
-(define* lay-out (subr turn-eff (view snapshot) (reply view))
+(hide (define* lay-out (subr turn-eff (view snapshot) (reply view))
   (lambda (v snap)
     (let* ((t (extract snap text))
            (h (max 1 (extract v height)))
@@ -196,7 +196,7 @@ and the command that reports it."
            (v2 (product (window (extract v window)) (report (extract v report)) (top top)
                         (height (extract v height)) (width (extract v width)) (hscroll hs)
                         (last (sum some snap)))))
-      (reply-with v2 (list ((extract v report) (extract v window) lines mode (- pline top) column))))))
+      (reply-with v2 (list ((extract v report) (extract v window) lines mode (- pline top) column)))))))
 
 "Message for a view: a snapshot of its buffer."
 (define* view-snapshot (subr pure (snapshot) (msg view))

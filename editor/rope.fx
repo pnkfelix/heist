@@ -67,8 +67,8 @@ analysis in another process can be sent one."
 (define rope-length (subr pure (rope) int)
   (lambda (r) (tagcase r (leaf (s nl) (string-length s)) (branch (l rt n nl h) n))))
 
-(define rope-newlines (subr pure (rope) int)
-  (lambda (r) (tagcase r (leaf (s nl) nl) (branch (l rt n nl h) nl))))
+(hide (define rope-newlines (subr pure (rope) int)
+  (lambda (r) (tagcase r (leaf (s nl) nl) (branch (l rt n nl h) nl)))))
 
 (define rope-height (subr pure (rope) int)
   (lambda (r) (tagcase r (leaf (s nl) 0) (branch (l rt n nl h) h))))
@@ -83,7 +83,7 @@ analysis in another process can be sent one."
             (node (build start mid) (build mid end)))))))
 
 "`l` then `r`, their heights at most one apart on the way up: AVL's join."
-(define rope-append (subr spin (rope rope) rope)
+(hide (define rope-append (subr spin (rope rope) rope)
   (lambda (l r)
     (loop join spin ((l rope l) (r rope r)) rope
       (cond ((is-empty? l) r)
@@ -104,10 +104,10 @@ analysis in another process can be sent one."
                         (tagcase r
                           (branch (rl rr n nl h) (balance (join l rl) rr))
                           (else y (node l r))))
-                       (else (node l r))))))))))
+                       (else (node l r)))))))))))
 
 "The text before `pos` and after it."
-(define rope-split (subr spin (rope int) (productof (before rope) (after rope)))
+(hide (define rope-split (subr spin (rope int) (productof (before rope) (after rope)))
   (lambda (r pos)
     (loop split spin ((r rope r) (pos int pos)) (productof (before rope) (after rope))
       (cond ((<= pos 0) (product (before empty-rope) (after r)))
@@ -127,7 +127,7 @@ analysis in another process can be sent one."
                          (else
                           (let ((p (split rt (- pos ln))))
                             (product (before (rope-append l (extract p before)))
-                                     (after (extract p after))))))))))))))
+                                     (after (extract p after)))))))))))))))
 
 (define rope-insert (subr spin (rope int string) rope)
   (lambda (r pos s)

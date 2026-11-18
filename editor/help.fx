@@ -36,28 +36,28 @@
 
 (define-type command-doc (productof (name string) (doc string)))
 "What each command does, in a line or two, by its name."
-(define command-docs (ref (listof command-doc acyclic) @ed) (new nil))
+(hide (define command-docs (ref (listof command-doc acyclic) @ed) (new nil)))
 
 (define* define-doc! (subr (maxeff (read @ed) (write @ed)) (string string) unit)
   (lambda (name doc) (set command-docs (cons (product (name name) (doc doc)) (get command-docs)))))
 
 "What command `name` does, or \"\"."
-(define* doc-of (subr (maxeff (read @ed) spin) (string) string)
+(hide (define* doc-of (subr (maxeff (read @ed) spin) (string) string)
   (lambda (name)
     (loop go spin ((ds (listof command-doc acyclic) (get command-docs))) string
       (cond ((null? ds) "")
             ((string=? (extract (car ds) name) name) (extract (car ds) doc))
-            (else (go (cdr ds)))))))
+            (else (go (cdr ds))))))))
 
 "Every command's name."
-(define command-names (->* () strings)
+(hide (define command-names (->* () strings)
   (lambda ()
     (loop go spin ((cs (listof named acyclic) (append (commands) (get more-commands)))) strings
-      (if (null? cs) nil (cons (extract (car cs) name) (go (cdr cs)))))))
+      (if (null? cs) nil (cons (extract (car cs) name) (go (cdr cs))))))))
 
 "The keys command `name` is on: everywhere, then in buffers of one name
 or kind (\"RET (in *grep*)\")."
-(define* keys-of (subr (maxeff (read @ed) spin) (string) strings)
+(hide (define* keys-of (subr (maxeff (read @ed) spin) (string) strings)
   (lambda (name)
     (letrec ((global (subr spin ((listof (productof (keys string) (command string)) acyclic)) strings)
                (lambda (m) (cond ((null? m) nil)
@@ -69,7 +69,7 @@ or kind (\"RET (in *grep*)\")."
                                   (cons (string-append (extract (car m) keys) " (in " (extract (car m) buffer) ")")
                                         (local (cdr m))))
                                  (else (local (cdr m)))))))
-      (append (global keymap) (append (global (get more-keys)) (local (get buffer-keys)))))))
+      (append (global keymap) (append (global (get more-keys)) (local (get buffer-keys))))))))
 
 
 "`s` with spaces after it to `n` columns (32 at most), and one at least."
@@ -80,14 +80,14 @@ or kind (\"RET (in *grep*)\")."
 
 "Buffer `name` given text `text` and shown elsewhere, point at its start:
 made, or its text replaced."
-(define* show-help (subr turn-eff ((actor frame) frame string string) (reply frame))
+(hide (define* show-help (subr turn-eff ((actor frame) frame string string) (reply frame))
   (lambda (fr f name text)
     (let ((t (string->rope text)))
       (tagcase (find-buffer (extract f buffers) name)
         (found info (let ((r (display-buffer fr f (extract info actor))))
                       (reply-with (extract r state) (cons (tell (extract info actor) (replace-text t)) (extract r cmds)))))
         (none u (let ((b (spawn-actor name (new-buffer name "" t))))
-                  (reply-with f (list (lambda () (tell! fr (buffer-made-elsewhere fr name b)))))))))))
+                  (reply-with f (list (lambda () (tell! fr (buffer-made-elsewhere fr name b))))))))))))
 
 "What *Help* says of command `name` after its first line: its keys, and
 what it does."
@@ -100,18 +100,18 @@ what it does."
                      "\n" (if (string=? doc "") "Not documented." doc) "\n"))))
 
 "What *Apropos* says of commands `ns`: each name, its keys, and what it does."
-(define* apropos-text (subr (maxeff (read @ed) spin) (strings) string)
+(hide (define* apropos-text (subr (maxeff (read @ed) spin) (strings) string)
   (lambda (ns)
     (if (null? ns)
         ""
         (let ((doc (doc-of (car ns))))
           (string-append (padded (car ns) 28) (string-join (keys-of (car ns)) ", ") "\n"
                          (if (string=? doc "") "" (string-append "  " doc "\n"))
-                         (apropos-text (cdr ns)))))))
+                         (apropos-text (cdr ns))))))))
 
 "M-x apropos, C-h a: the commands whose names have each word typed in
 them, sorted, each with its keys and what it does, in *Apropos*."
-(define* apropos (subr pure () frame-action)
+(hide (define* apropos (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (read-string f "Search for a command (word or list of words): " ""
@@ -123,23 +123,23 @@ them, sorted, each with its keys and what it does, in *Apropos*."
                                            (else (go (cdr ns)))))))
                        (cond ((null? ws) (draw (with-echo f "No words to search for")))
                              ((null? found) (draw (with-echo f (string-append "No command matches " typed))))
-                             (else (show-help fr f "*Apropos*" (apropos-text found))))))))))
+                             (else (show-help fr f "*Apropos*" (apropos-text found)))))))))))
 
 "C-h f: a command read, and described in *Help*."
-(define* describe-function (subr pure () frame-action)
+(hide (define* describe-function (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (read-completing f "Describe command: " "" (sum names (command-names))
                        (lambda ((fr (actor frame)) (f frame) (name string))
                          (tagcase (command-named name)
                            (found a (show-help fr f "*Help*" (string-append name " is a command.\n" (description name))))
-                           (none u (draw (with-echo f (string-append "No command named " name))))))))))
+                           (none u (draw (with-echo f (string-append "No command named " name)))))))))))
 
 "C-h k: the keys typed next read (`dispatch-key` reads them), then
 described by this."
-(define* describe-key (subr pure () frame-action)
+(hide (define* describe-key (subr pure () frame-action)
   (lambda ()
-    (lambda ((fr (actor frame)) (f frame)) (draw (with-echo (with-prefix f (list 'C-h #\k)) "Describe key: ")))))
+    (lambda ((fr (actor frame)) (f frame)) (draw (with-echo (with-prefix f (list 'C-h #\k)) "Describe key: "))))))
 
 (set key-describer
      (lambda ((ks string) (name string))
@@ -149,7 +149,7 @@ described by this."
              (show-help fr f "*Help*" (string-append ks " runs the command " name ".\n" (description name)))))))
 
 "C-h w: a command read, and the keys it is on said."
-(define* where-is (subr pure () frame-action)
+(hide (define* where-is (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (read-completing f "Where is command: " "" (sum names (command-names))
@@ -157,11 +157,11 @@ described by this."
                          (let ((ks (keys-of name)))
                            (draw (with-echo f (if (null? ks)
                                                   (string-append name " is not on any key")
-                                                  (string-append name " is on " (string-join ks ", ")))))))))))
+                                                  (string-append name " is on " (string-join ks ", "))))))))))))
 
 "C-h b: the keys bound in the selected buffer, and then everywhere, with
 their commands, in *Help*."
-(define* describe-bindings (subr pure () frame-action)
+(hide (define* describe-bindings (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let* ((bname (extract (actor-state (extract (selected-window f) buffer)) name))
@@ -180,10 +180,10 @@ their commands, in *Help*."
         (show-help fr f "*Help*"
                    (string-append (if (string=? here "") ""
                                       (string-append "In " bname ":\n" (line "key" "binding") here "\n"))
-                                  "Everywhere:\n" (line "key" "binding") global))))))
+                                  "Everywhere:\n" (line "key" "binding") global)))))))
 
 "M-x help, C-h ?, C-h C-h: the help commands, in *Help*."
-(define* help-for-help (subr pure () frame-action)
+(hide (define* help-for-help (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (show-help fr f "*Help*"
@@ -196,7 +196,7 @@ their commands, in *Help*."
                   "w  where-is: the keys a command is on\n"
                   "?  help-for-help: this\n\n"
                   "M-x runs a command by its name; TAB completes it.\n"
-                  "C-g quits a prefix, or the minibuffer.\n")))))
+                  "C-g quits a prefix, or the minibuffer.\n"))))))
 
 (define-command! "apropos" (sum on-frame (apropos)))
 (define-command! "apropos-command" (sum on-frame (apropos)))

@@ -70,48 +70,48 @@
                  (defined (the (table string bool @cb) (make-table string-hash string=?)))
                  (int-terms (new (the ints nil))))))))
 
-(define* blaster-solver (subr pure (blaster) sat-solver) (lambda (b) (extract b solver)))
-(define* blaster-true-lit (subr pure (blaster) int) (lambda (b) (extract b true-lit)))
+(hide (define* blaster-solver (subr pure (blaster) sat-solver) (lambda (b) (extract b solver))))
+(hide (define* blaster-true-lit (subr pure (blaster) int) (lambda (b) (extract b true-lit))))
 (define* blaster-int-terms (subr (read @cb) (blaster) ints) (lambda (b) (get (extract b int-terms))))
 (define* blaster-has-simplex? (subr (read @cb) (blaster) bool) (lambda (b) (get (extract b has-simplex))))
 (define* blaster-simplex (subr pure (blaster) simplex) (lambda (b) (extract b simplex)))
 
 "The literal of term t, 0 if it has none yet."
-(define* blaster-lit (subr cb-eff (blaster int) int)
-  (lambda (b t) (let ((v (get (extract b lits)))) (if (< t (array-length v)) (array-ref v t) 0))))
-(define* set-lit! (subr cb-eff (blaster int int) int)
+(hide (define* blaster-lit (subr cb-eff (blaster int) int)
+  (lambda (b t) (let ((v (get (extract b lits)))) (if (< t (array-length v)) (array-ref v t) 0)))))
+(hide (define* set-lit! (subr cb-eff (blaster int int) int)
   (lambda (b t l)
     (begin (set (extract b lits) (grow-ivec (get (extract b lits)) t 0))
            (array-set! (get (extract b lits)) t l)
-           l)))
-(define* bits-of (subr cb-eff (blaster int) ivec)
-  (lambda (b t) (array-ref (get (extract b bits)) t)))
-(define* has-bits? (subr cb-eff (blaster int) bool)
-  (lambda (b t) (let ((v (get (extract b has-bits)))) (and (< t (array-length v)) (array-ref v t)))))
-(define* set-bits! (subr cb-eff (blaster int ivec) ivec)
+           l))))
+(hide (define* bits-of (subr cb-eff (blaster int) ivec)
+  (lambda (b t) (array-ref (get (extract b bits)) t))))
+(hide (define* has-bits? (subr cb-eff (blaster int) bool)
+  (lambda (b t) (let ((v (get (extract b has-bits)))) (and (< t (array-length v)) (array-ref v t))))))
+(hide (define* set-bits! (subr cb-eff (blaster int ivec) ivec)
   (lambda (b t bits)
     (begin (set (extract b bits) (grow-ivecs (get (extract b bits)) t))
            (set (extract b has-bits) (grow-bools (get (extract b has-bits)) t #f))
            (array-set! (get (extract b bits)) t bits)
            (array-set! (get (extract b has-bits)) t #t)
-           bits)))
+           bits))))
 "The simplex variable of term t, or -1."
-(define* tvar-of (subr cb-eff (blaster int) int)
-  (lambda (b t) (let ((v (get (extract b tvars)))) (if (< t (array-length v)) (array-ref v t) -1))))
-(define* set-tvar! (subr cb-eff (blaster int int) unit)
-  (lambda (b t x) (begin (set (extract b tvars) (grow-ivec (get (extract b tvars)) t -1)) (array-set! (get (extract b tvars)) t x))))
+(hide (define* tvar-of (subr cb-eff (blaster int) int)
+  (lambda (b t) (let ((v (get (extract b tvars)))) (if (< t (array-length v)) (array-ref v t) -1)))))
+(hide (define* set-tvar! (subr cb-eff (blaster int int) unit)
+  (lambda (b t x) (begin (set (extract b tvars) (grow-ivec (get (extract b tvars)) t -1)) (array-set! (get (extract b tvars)) t x)))))
 
-(define* new-lit! (subr cb-eff (blaster) int) (lambda (b) (make-lit (sat-new-var! (extract b solver)) #f)))
-(define* clause! (subr cb-eff (blaster ints) unit) (lambda (b lits) (begin (sat-add-clause! (extract b solver) lits) #u)))
+(hide (define* new-lit! (subr cb-eff (blaster) int) (lambda (b) (make-lit (sat-new-var! (extract b solver)) #f))))
+(hide (define* clause! (subr cb-eff (blaster ints) unit) (lambda (b lits) (begin (sat-add-clause! (extract b solver) lits) #u))))
 
 ;;; ------------------------------------------------------------ gates
 
 (define* tt (subr pure (blaster) int) (lambda (b) (extract b true-lit)))
 (define* ff (subr pure (blaster) int) (lambda (b) (lit-neg (extract b true-lit))))
 (define* neg (subr pure (int) int) (lambda (x) (lit-neg x)))
-(define* const? (subr pure (blaster int) bool) (lambda (b x) (or (= x (tt b)) (= x (ff b)))))
+(hide (define* const? (subr pure (blaster int) bool) (lambda (b x) (or (= x (tt b)) (= x (ff b))))))
 
-(define* and2 (subr cb-eff (blaster int int) int)
+(hide (define* and2 (subr cb-eff (blaster int int) int)
   (lambda (b x y)
     (cond ((or (= x (ff b)) (= y (ff b))) (ff b))
           ((= x (tt b)) y)
@@ -127,9 +127,9 @@
                           (clause! b (list (neg z) y))
                           (clause! b (list z (neg x) (neg y)))
                           (table-set! (extract b gates) key z)
-                          z))))))))
-(define* or2 (subr cb-eff (blaster int int) int) (lambda (b x y) (neg (and2 b (neg x) (neg y)))))
-(define* xor2 (subr cb-eff (blaster int int) int)
+                          z)))))))))
+(hide (define* or2 (subr cb-eff (blaster int int) int) (lambda (b x y) (neg (and2 b (neg x) (neg y))))))
+(hide (define* xor2 (subr cb-eff (blaster int int) int)
   (lambda (b x y)
     (cond ((= x (ff b)) y)
           ((= y (ff b)) x)
@@ -150,11 +150,11 @@
                           (clause! b (list z (neg x) y))
                           (clause! b (list z x (neg y)))
                           (table-set! (extract b gates) key z)
-                          z))))))))
-(define* xnor2 (subr cb-eff (blaster int int) int) (lambda (b x y) (neg (xor2 b x y))))
+                          z)))))))))
+(hide (define* xnor2 (subr cb-eff (blaster int int) int) (lambda (b x y) (neg (xor2 b x y)))))
 
 "if c then x else y"
-(define* ite-gate (subr cb-eff (blaster int int int) int)
+(hide (define* ite-gate (subr cb-eff (blaster int int int) int)
   (lambda (b c x y)
     (cond ((= c (tt b)) x)
           ((= c (ff b)) y)
@@ -178,12 +178,12 @@
                           (clause! b (list (neg z) x y))
                           (clause! b (list z (neg x) (neg y)))
                           (table-set! (extract b ites) key z)
-                          z))))))))
+                          z)))))))))
 
-(define* map-neg (subr spin (ints) ints) (lambda (l) (if (null? l) nil (cons (lit-neg (car l)) (map-neg (cdr l))))))
+(hide (define* map-neg (subr spin (ints) ints) (lambda (l) (if (null? l) nil (cons (lit-neg (car l)) (map-neg (cdr l)))))))
 
 "The conjunction of a list of literals, as one gate."
-(define* and-list (subr cb-eff (blaster ints) int)
+(hide (define* and-list (subr cb-eff (blaster ints) int)
   (lambda (b ls)
     (let ((ls (loop go cb-eff ((ls ints ls) (acc ints nil)) ints
                 (cond ((null? ls) acc)
@@ -203,12 +203,12 @@
                  (loop go cb-eff ((l ints ls)) unit
                    (unless (null? l) (clause! b (list (neg z) (car l))) (go (cdr l))))
                  (clause! b (cons z (map-neg ls)))
-                 z)))))))
-(define* or-list (subr cb-eff (blaster ints) int) (lambda (b ls) (neg (and-list b (map-neg ls)))))
+                 z))))))))
+(hide (define* or-list (subr cb-eff (blaster ints) int) (lambda (b ls) (neg (and-list b (map-neg ls))))))
 
 "A full adder: the sum and the carry of x + y + c."
 (define-type sum-carry (productof (s int) (c int)))
-(define* full-adder (subr cb-eff (blaster int int int) sum-carry)
+(hide (define* full-adder (subr cb-eff (blaster int int int) sum-carry)
   (lambda (b x y c)
     (if (or (const? b x) (const? b y) (const? b c))
         (let ((xy (xor2 b x y)))
@@ -233,57 +233,57 @@
             (clause! b (list (neg x) y c s))
             (clause! b (list x (neg y) c s))
             (clause! b (list x y (neg c) s))
-            (product (s s) (c co)))))))
+            (product (s s) (c co))))))))
 
 ;;; ------------------------------------------------------------ circuits
 ;;; On arrays of bits, least significant first.
 
-(define* bits-map1 (subr cb-eff ((subr cb-eff (int) int) ivec) ivec)
+(hide (define* bits-map1 (subr cb-eff ((subr cb-eff (int) int) ivec) ivec)
   (lambda (f v)
     (let ((out (the ivec (make-array (array-length v) 0))))
       (loop go cb-eff ((i int 0)) ivec
-        (if (= i (array-length v)) out (begin (array-set! out i (f (array-ref v i))) (go (+ i 1))))))))
-(define* bits-map2 (subr cb-eff ((subr cb-eff (int int) int) ivec ivec) ivec)
+        (if (= i (array-length v)) out (begin (array-set! out i (f (array-ref v i))) (go (+ i 1)))))))))
+(hide (define* bits-map2 (subr cb-eff ((subr cb-eff (int int) int) ivec ivec) ivec)
   (lambda (f v w)
     (let ((out (the ivec (make-array (array-length v) 0))))
       (loop go cb-eff ((i int 0)) ivec
-        (if (= i (array-length v)) out (begin (array-set! out i (f (array-ref v i) (array-ref w i))) (go (+ i 1))))))))
-(define* bits-neg (subr cb-eff (ivec) ivec) (lambda (v) (bits-map1 (lambda ((x int)) (lit-neg x)) v)))
+        (if (= i (array-length v)) out (begin (array-set! out i (f (array-ref v i) (array-ref w i))) (go (+ i 1)))))))))
+(hide (define* bits-neg (subr cb-eff (ivec) ivec) (lambda (v) (bits-map1 (lambda ((x int)) (lit-neg x)) v))))
 
-(define* const-bits (subr cb-eff (blaster int int) ivec)
+(hide (define* const-bits (subr cb-eff (blaster int int) ivec)
   (lambda (b value width)
     (let ((out (the ivec (make-array width 0))))
       (loop go cb-eff ((i int 0) (v int value)) ivec
-        (if (= i width) out (begin (array-set! out i (if (= 1 (bitwise-and v 1)) (tt b) (ff b))) (go (+ i 1) (arithmetic-shift v -1))))))))
+        (if (= i width) out (begin (array-set! out i (if (= 1 (bitwise-and v 1)) (tt b) (ff b))) (go (+ i 1) (arithmetic-shift v -1)))))))))
 
 "The sum of xs + ys + cin, and the carry out."
 (define-type sum-bits (productof (s ivec) (c int)))
-(define* adder (subr cb-eff (blaster ivec ivec int) sum-bits)
+(hide (define* adder (subr cb-eff (blaster ivec ivec int) sum-bits)
   (lambda (b xs ys cin)
     (let* ((n (array-length xs)) (out (the ivec (make-array n 0))))
       (loop go cb-eff ((i int 0) (c int cin)) sum-bits
         (if (= i n) (product (s out) (c c))
             (let ((sc (full-adder b (array-ref xs i) (array-ref ys i) c)))
-              (begin (array-set! out i (extract sc s)) (go (+ i 1) (extract sc c)))))))))
+              (begin (array-set! out i (extract sc s)) (go (+ i 1) (extract sc c))))))))))
 (define* add-bits (subr cb-eff (blaster ivec ivec) ivec) (lambda (b xs ys) (extract (adder b xs ys (ff b)) s)))
-(define* sub-bits (subr cb-eff (blaster ivec ivec) ivec) (lambda (b xs ys) (extract (adder b xs (bits-neg ys) (tt b)) s)))
-(define* neg-bits (subr cb-eff (blaster ivec) ivec)
-  (lambda (b xs) (extract (adder b (bits-neg xs) (const-bits b 0 (array-length xs)) (tt b)) s)))
+(hide (define* sub-bits (subr cb-eff (blaster ivec ivec) ivec) (lambda (b xs ys) (extract (adder b xs (bits-neg ys) (tt b)) s))))
+(hide (define* neg-bits (subr cb-eff (blaster ivec) ivec)
+  (lambda (b xs) (extract (adder b (bits-neg xs) (const-bits b 0 (array-length xs)) (tt b)) s))))
 "xs < ys, unsigned: there is no carry out of xs + not ys + 1."
-(define* ult-bits (subr cb-eff (blaster ivec ivec) int)
-  (lambda (b xs ys) (neg (extract (adder b xs (bits-neg ys) (tt b)) c))))
+(hide (define* ult-bits (subr cb-eff (blaster ivec ivec) int)
+  (lambda (b xs ys) (neg (extract (adder b xs (bits-neg ys) (tt b)) c)))))
 "Signed: flip the sign bits and compare unsigned."
-(define* slt-bits (subr cb-eff (blaster ivec ivec) int)
+(hide (define* slt-bits (subr cb-eff (blaster ivec ivec) int)
   (lambda (b xs ys)
     (let* ((n (array-length xs))
            (flip (lambda ((v ivec)) (let ((w (ivec-take v n))) (begin (array-set! w (- n 1) (neg (array-ref w (- n 1)))) w)))))
-      (ult-bits b (flip xs) (flip ys)))))
-(define* eq-bits (subr cb-eff (blaster ivec ivec) int)
-  (lambda (b xs ys) (and-list b (ivec->list (bits-map2 (lambda ((x int) (y int)) (xnor2 b x y)) xs ys) 0 (array-length xs)))))
+      (ult-bits b (flip xs) (flip ys))))))
+(hide (define* eq-bits (subr cb-eff (blaster ivec ivec) int)
+  (lambda (b xs ys) (and-list b (ivec->list (bits-map2 (lambda ((x int) (y int)) (xnor2 b x y)) xs ys) 0 (array-length xs))))))
 
 "The product, truncated to width bits (the inputs are zero-extended or
 truncated to width first)."
-(define* mul-bits (subr cb-eff (blaster ivec ivec int) ivec)
+(hide (define* mul-bits (subr cb-eff (blaster ivec ivec int) ivec)
   (lambda (b xs ys width)
     (let* ((pad (lambda ((v ivec))
                   (let ((w (the ivec (make-array width (ff b)))))
@@ -306,7 +306,7 @@ truncated to width first)."
                     (unless (>= j width)
                       (let ((sc (full-adder b (array-ref acc j) (and2 b (array-ref xs* (- j i)) y) c)))
                         (begin (array-set! acc j (extract sc s)) (go (+ j 1) (extract sc c)))))))
-                (row (+ i 1)))))))))
+                (row (+ i 1))))))))))
 
 "Quotient and remainder of unsigned division, as fresh bits q and r with
 constraints: if ys is not 0, xs = ys*q + r (computed at twice the width, so
@@ -343,7 +343,7 @@ constraints are unguarded: they define q and r."
 
 "Barrel shifter: (shift-once v k) shifts by the constant k, and `f` is the
 bit shifted in."
-(define* shift-bits (subr cb-eff (blaster ivec ivec (subr cb-eff (ivec int) ivec) int) ivec)
+(hide (define* shift-bits (subr cb-eff (blaster ivec ivec (subr cb-eff (ivec int) ivec) int) ivec)
   (lambda (b xs ss shift-once f)
     (let* ((n (array-length xs))
            (stages (loop go cb-eff ((k int 0)) int (if (< (expt2 k) n) (go (+ k 1)) k))))
@@ -355,19 +355,19 @@ bit shifted in."
             ;; everything out.
             (let ((over (or-list b (loop hi cb-eff ((i int stages) (acc ints nil)) ints
                                      (if (< i (array-length ss)) (hi (+ i 1) (cons (array-ref ss i) acc)) acc)))))
-              (bits-map1 (lambda ((x int)) (ite-gate b over f x)) v)))))))
-(define* shl-once (subr cb-eff (blaster) (subr cb-eff (ivec int) ivec))
+              (bits-map1 (lambda ((x int)) (ite-gate b over f x)) v))))))))
+(hide (define* shl-once (subr cb-eff (blaster) (subr cb-eff (ivec int) ivec))
   (lambda (b)
     (lambda ((v ivec) (k int))
       (let* ((n (array-length v)) (w (the ivec (make-array n (ff b)))))
         (loop go cb-eff ((i int k)) ivec
-          (if (>= i n) w (begin (array-set! w i (array-ref v (- i k))) (go (+ i 1)))))))))
-(define* shr-once (subr cb-eff (int) (subr cb-eff (ivec int) ivec))
+          (if (>= i n) w (begin (array-set! w i (array-ref v (- i k))) (go (+ i 1))))))))))
+(hide (define* shr-once (subr cb-eff (int) (subr cb-eff (ivec int) ivec))
   (lambda (fill)
     (lambda ((v ivec) (k int))
       (let* ((n (array-length v)) (w (the ivec (make-array n fill))))
         (loop go cb-eff ((i int 0)) ivec
-          (if (>= (+ i k) n) w (begin (array-set! w i (array-ref v (+ i k))) (go (+ i 1)))))))))
+          (if (>= (+ i k) n) w (begin (array-set! w i (array-ref v (+ i k))) (go (+ i 1))))))))))
 
 ;;; ------------------------------------------------------------ terms to literals and bits
 
@@ -378,7 +378,7 @@ bit shifted in."
 (define blast-list! (subr cb-eff (blaster ints) ints)
   (lambda (b ts) (if (null? ts) nil (let ((l (blast-bool! b (car ts)))) (cons l (blast-list! b (cdr ts)))))))
 
-(define define-bool! (subr cb-eff (blaster int) int)
+(hide (define define-bool! (subr cb-eff (blaster int) int)
   (lambda (b t)
     (let ((args (term-args t)) (op (term-op t)))
       (cond
@@ -417,7 +417,7 @@ bit shifted in."
           (ite-gate b c p q)))
        ((string=? op "bvult") (ult-bits b (blast-bits! b (car args)) (blast-bits! b (car (cdr args)))))
        ((string=? op "bvslt") (slt-bits b (blast-bits! b (car args)) (blast-bits! b (car (cdr args)))))
-       (else (begin (error (string-append "combo: unsupported term " op)) 0))))))
+       (else (begin (error (string-append "combo: unsupported term " op)) 0)))))))
 
 ;;; Cardinality, by a totalizer (Bailleux and Boufkhad, "Efficient CNF
 ;;; Encoding of Boolean Cardinality Constraints", 2003): a tree over the
@@ -426,15 +426,15 @@ bit shifted in."
 ;;; constraint (it may be negated, or under an or). Counts are kept only up
 ;;; to what the bounds need: hi+1, or lo.
 
-(define* card-lit (subr cb-eff (blaster int int ints) int)
+(hide (define* card-lit (subr cb-eff (blaster int int ints) int)
   (lambda (b lo hi ls)
     (let ((outs (totalize b (list->ivec ls) 0 (list-length ls) (if (= hi no-bound) lo (+ hi 1)))))
-      (and2 b (if (> lo 0) (array-ref outs (- lo 1)) (tt b)) (if (= hi no-bound) (tt b) (neg (array-ref outs hi)))))))
+      (and2 b (if (> lo 0) (array-ref outs (- lo 1)) (tt b)) (if (= hi no-bound) (tt b) (neg (array-ref outs hi))))))))
 
 "Literals r1 ... rm (m at most c) for the literals of v from `from` to
 `to`, ri true if and only if at least i of them are (when i < c; rc: at
 least c)."
-(define* totalize (subr cb-eff (blaster ivec int int int) ivec)
+(hide (define* totalize (subr cb-eff (blaster ivec int int int) ivec)
   (lambda (b v from to c)
     (if (= (- to from) 1)
         (let ((r (the ivec (make-array 1 0)))) (begin (array-set! r 0 (array-ref v from)) r))
@@ -461,13 +461,13 @@ least c)."
                                  (if (< (+ i j) m) (clause! b (list (xi (+ i 1)) (yj (+ j 1)) (neg (array-ref r (+ i j))))) #u)
                                  (inner (+ j 1))))))
                     (begin (inner 0) (outer (+ i 1)))))))
-            r)))))
+            r))))))
 
 "The bits of a bitvector term, blasting it if need be."
-(define blast-bits! (subr cb-eff (blaster int) ivec)
-  (lambda (b t) (if (has-bits? b t) (bits-of b t) (set-bits! b t (define-bits! b t)))))
+(hide (define blast-bits! (subr cb-eff (blaster int) ivec)
+  (lambda (b t) (if (has-bits? b t) (bits-of b t) (set-bits! b t (define-bits! b t))))))
 
-(define define-bits! (subr cb-eff (blaster int) ivec)
+(hide (define define-bits! (subr cb-eff (blaster int) ivec)
   (lambda (b t)
     (let* ((args (term-args t)) (w (term-width t)) (op (term-op t))
            (arg (lambda ((i int)) (blast-bits! b (list-ref-int args i)))))
@@ -504,7 +504,7 @@ least c)."
        ((string=? op "ite")
         (let ((c (blast-bool! b (car args))))
           (bits-map2 (lambda ((x int) (y int)) (ite-gate b c x y)) (arg 1) (arg 2))))
-       (else (begin (error (string-append "combo: unsupported term " op)) (the ivec (make-array 0 0))))))))
+       (else (begin (error (string-append "combo: unsupported term " op)) (the ivec (make-array 0 0)))))))))
 
 "One divider for bvudiv and bvurem of the same arguments."
 (define division (subr cb-eff (blaster int int) divided)
@@ -518,24 +518,24 @@ least c)."
 ;;; ------------------------------------------------------------ arithmetic
 ;;; Atoms are literals of the simplex theory.
 
-(define* simplex-of (subr cb-eff (blaster) simplex)
+(hide (define* simplex-of (subr cb-eff (blaster) simplex)
   (lambda (b)
     (begin
       (unless (get (extract b has-simplex))
         (set (extract b has-simplex) #t)
         (sat-set-theory! (extract b solver) (simplex-theory (extract b simplex))))
-      (extract b simplex))))
+      (extract b simplex)))))
 
 "The literal of the atom t, (<= form k) or (>= form k)."
-(define atom-lit! (subr cb-eff (blaster int) int)
+(hide (define atom-lit! (subr cb-eff (blaster int) int)
   (lambda (b t)
     (let* ((x (form-var! b (atom-form t))) (l (new-lit! b)))
       (begin (simplex-add-atom! (simplex-of b) (lit-var l) x (term-op? t "<=") (atom-bound t))
-             l))))
+             l)))))
 
 "The simplex variable of a linear form: the variable itself, or a slack
 variable for a sum."
-(define form-var! (subr cb-eff (blaster int) int)
+(hide (define form-var! (subr cb-eff (blaster int) int)
   (lambda (b form)
     (if (or (term-op? form "+") (term-op? form "scale"))
         (let ((x (tvar-of b form)))
@@ -547,11 +547,11 @@ variable for a sum."
                                  (cons (product (x v) (c (extract (car ms) c))) (go (cdr ms)))))))
                      (x (simplex-slack! (simplex-of b) (sform-sort sf) (all-int? (extract f ms)))))
                 (begin (set-tvar! b form x) x))))
-        (term-var! b form))))
+        (term-var! b form)))))
 
 "The simplex variable of a term that linear forms take as a variable, made
 (with the clauses that define it) if need be."
-(define term-var! (subr cb-eff (blaster int) int)
+(hide (define term-var! (subr cb-eff (blaster int) int)
   (lambda (b t)
     (let ((x (tvar-of b t)))
       (if (>= x 0) x
@@ -560,11 +560,11 @@ variable for a sum."
               (set-tvar! b t x)
               (if (int-term? t) (set (extract b int-terms) (cons t (get (extract b int-terms)))) #u)
               (define-arith-term! b t)
-              x))))))
+              x)))))))
 
 (define define! (subr cb-eff (blaster int) unit) (lambda (b t) (blast-assert! b t 0)))
 
-(define define-arith-term! (subr cb-eff (blaster int) unit)
+(hide (define define-arith-term! (subr cb-eff (blaster int) unit)
   (lambda (b t)
     (let ((args (term-args t)) (op (term-op t)))
       (cond
@@ -595,14 +595,14 @@ variable for a sum."
         (let ((x (car args)) (i (mk-to-real t)))
           (begin (define! b (mk-le i x))
                  (define! b (mk-lt x (mk-add (list i (num rat-1 real-sort))))))))
-       (else (error (string-append "combo: nonlinear arithmetic is not supported: " op)))))))
+       (else (error (string-append "combo: nonlinear arithmetic is not supported: " op))))))))
 
 "The leaves of the tree of ites t, each with its path: a list (leaf
 condition ...), the conditions (or their negations) all true where t is
 the leaf. An inner ite is a leaf if the tree would have more than 16, or if
 it has a variable (it is in another term, perhaps a condition here, as in
 (abs (abs x)): so each condition is given its literal first)."
-(define ite-leaves (subr cb-eff (blaster int) (listof ints acyclic))
+(hide (define ite-leaves (subr cb-eff (blaster int) (listof ints acyclic))
   (lambda (b t)
     (let ((leaves (the (ref int @cb) (new 1))))
       (loop walk cb-eff ((t int t) (path ints nil) (top? bool #t)) (listof ints acyclic)
@@ -613,7 +613,7 @@ it has a variable (it is in another term, perhaps a condition here, as in
                 (blast-bool! b c)
                 (let ((x (walk (term-arg1 t) (cons c path) #f)))
                   (append x (walk (term-arg2 t) (cons (mk-not c) path) #f)))))
-            (list (cons t path)))))))
+            (list (cons t path))))))))
 
 "The value of variable v in the solver's model. A variable never blasted
 is unconstrained, and takes its sort's default value."

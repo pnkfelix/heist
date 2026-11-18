@@ -88,7 +88,7 @@ span covers are in the default face."
           (push "\x1b;[0m" (go 0 (extract rw spans) (push (move-to r 0) acc))))))))
 
 "The SGR parameters of a face."
-(define face-sgr (subr pure (face) string)
+(hide (define face-sgr (subr pure (face) string)
   (lambda (f)
     (case f
       ((default) "0")
@@ -106,7 +106,7 @@ span covers are in the default face."
       ((use) "0;4")
       ((binder) "0;1;4")
       ((paren) "0;1;7")
-      (else "0"))))
+      (else "0")))))
 
 "A row of `width` columns from `text`: cut or padded with spaces, control
 characters shown as spaces; and its spans, cut to the width."

@@ -32,10 +32,10 @@
 "Whether the last wait for a key ended for a process's news, not for the
 time: a news is not the quiet that eldoc waits for, nor the half second
 after which the terminal's size is looked at."
-(define news-came (ref bool @ed) (new #f))
+(hide (define news-came (ref bool @ed) (new #f)))
 
 "How many bytes have been read from the terminal."
-(define bytes-read (ref int @ed) (new 0))
+(hide (define bytes-read (ref int @ed) (new 0)))
 
 "The next byte typed, or #f if none comes within `timeout` ms (0: only
 one already there), or a process has news first (`news-came`)."
@@ -59,22 +59,22 @@ the next only when its activity is done -- its commands, the buffers'
 turns, a file read -- so keys typed ahead apply in order to what the keys
 before them made (C-x C-f's buffer). C-g gives up the one being handled,
 and those waiting."
-(define pending-keys (ref keys @ed) (new nil))
-(define current-key (ref int @ed) (new -1))
+(hide (define pending-keys (ref keys @ed) (new nil)))
+(hide (define current-key (ref int @ed) (new -1)))
 
 "Send the frame the next key waiting, if the last is done."
-(define* pump-keys! (subr cmd-eff ((actor frame)) unit)
+(hide (define* pump-keys! (subr cmd-eff ((actor frame)) unit)
   (lambda (fr)
     (let ((ks (get pending-keys)))
       (if (or (null? ks) (and (>= (get current-key) 0) (activity-running? (get current-key))))
           #u
           (begin (set pending-keys (cdr ks))
             (set eldoc-due #t)
-            (set current-key (start! fr (key-typed fr (car ks)))))))))
+            (set current-key (start! fr (key-typed fr (car ks))))))))))
 
 "Read the keys typed, waiting up to `timeout` ms for the first, into the
 queue; C-g at once. Whether any came."
-(define* send-keys! (subr (maxeff cmd-eff (io stdin) (io clock)) ((actor frame) int) bool)
+(hide (define* send-keys! (subr (maxeff cmd-eff (io stdin) (io clock)) ((actor frame) int) bool)
   (lambda (fr timeout)
     (let ((k (read-key next-byte timeout)))
       (typecase k
@@ -88,32 +88,32 @@ queue; C-g at once. Whether any came."
                   (set current-key -1))
                 (set pending-keys (append (get pending-keys) (list y))))
             (send-keys! fr 0)
-            #t))))))
+            #t)))))))
 
-(define* terminal-dimensions (subr (io terminal) () (productof (rows int) (columns int)))
+(hide (define* terminal-dimensions (subr (io terminal) () (productof (rows int) (columns int)))
   (lambda ()
     (tagcase (terminal-size)
       (size s s)
-      (else y (product (rows 24) (columns 80))))))
+      (else y (product (rows 24) (columns 80)))))))
 
 "Whether the editor says when it has settled (`--report-idle`); and
 whether it has said so since it last did anything."
-(define report-idle (ref bool @ed) (new #f))
-(define idle-reported (ref bool @ed) (new #f))
+(hide (define report-idle (ref bool @ed) (new #f)))
+(hide (define idle-reported (ref bool @ed) (new #f)))
 
 "If asked to, and not said since the editor last did anything: that it
 has settled -- no turn waits, no key, no answer of s7st's or the CFA's
 awaited (`awaited`), nor eldoc's turn due -- with how many bytes it has
 read, as `ESC ] 7777 ; idle ; N BEL`, which a terminal ignores. What a
 process such as *shell*'s writes it cannot know is coming."
-(define* report-idle! (subr cmd-eff (bool) unit)
+(hide (define* report-idle! (subr cmd-eff (bool) unit)
   (lambda (awaited)
     (if (or (not (get report-idle)) (get idle-reported) awaited (get eldoc-due)
             (and (>= (get current-key) 0) (activity-running? (get current-key))))
         #u
         (begin (set idle-reported #t)
           (write-out (string-append "\x1b;]7777;idle;" (int->string (get bytes-read)) "\x07;"))
-          #u))))
+          #u)))))
 
 (define* run-loop (subr (maxeff cmd-eff (io stdin) (io clock) (io terminal)) ((actor frame) int int) unit)
   (lambda (fr rows columns)

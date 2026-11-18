@@ -26,7 +26,7 @@ or 0."
                          (begin (array-set! memo t v) (array-set! done t #t) v))))))
         (ev t)))))
 
-(define* eval-op (subr cb-eff (int string (subr cb-eff (int) rat) (subr cb-eff (int) rat)) rat)
+(hide (define* eval-op (subr cb-eff (int string (subr cb-eff (int) rat) (subr cb-eff (int) rat)) rat)
   (lambda (t op ev var-value)
     (let* ((args (term-args t))
            (arg (lambda ((i int)) (ev (list-ref-int args i))))
@@ -65,14 +65,14 @@ or 0."
        ((string=? op "bvslt")
         (let ((w (bv-sort-width (term-sort (term-arg0 t)))))
           (rat-bool (< (signed (int-arg 0) w) (signed (int-arg 1) w)))))
-       (else (begin (error (string-append "eval-term: unknown operator " op)) rat-0))))))
+       (else (begin (error (string-append "eval-term: unknown operator " op)) rat-0)))))))
 
 (define* list-ref-int (subr cb-eff (ints int) int) (lambda (l i) (if (= i 0) (car l) (list-ref-int (cdr l) (- i 1)))))
 (define* signed (subr cb-eff (int int) int) (lambda (v w) (if (>= v (expt2 (- w 1))) (- v (expt2 w)) v)))
 
 "Bitvector operators, on naturals below 2^w, as SMT-LIB defines them (not
 as the blaster computes them)."
-(define* eval-bv (subr cb-eff (int string int (subr cb-eff (int) int)) int)
+(hide (define* eval-bv (subr cb-eff (int string int (subr cb-eff (int) int)) int)
   (lambda (t op w arg)
     (let* ((m (expt2 w)) (wrap (lambda ((x int)) (modulo x m))))
       (cond
@@ -94,4 +94,4 @@ as the blaster computes them)."
         (let ((lo-width (bv-sort-width (term-sort (term-arg1 t))))) (+ (arithmetic-shift (arg 0) lo-width) (arg 1))))
        ((string=? op "extract") (modulo (arithmetic-shift (arg 0) (- 0 (term-param1 t))) m))
        ((string=? op "sign_extend") (wrap (signed (arg 0) (bv-sort-width (term-sort (term-arg0 t))))))
-       (else (begin (error (string-append "eval-term: unknown operator " op)) 0))))))
+       (else (begin (error (string-append "eval-term: unknown operator " op)) 0)))))))

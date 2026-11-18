@@ -35,7 +35,7 @@
 ;;; ------------------------------------------------------------ the store
 
 (define-type term-info (productof (op string) (params ints) (name string) (args ints) (sort int) (hash int)))
-(define no-info term-info (product (op "") (params nil) (name "") (args nil) (sort 0) (hash 0)))
+(hide (define no-info term-info (product (op "") (params nil) (name "") (args nil) (sort 0) (hash 0))))
 
 (hide
   (define infos (ref (arrayof term-info @cb) @cb) (new (the (arrayof term-info @cb) (make-array 1024 no-info))))
@@ -47,7 +47,7 @@
 
 (define* info (subr (read @cb) (int) term-info) (lambda (t) (array-ref (get infos) t)))
 (define* term-op (subr (read @cb) (int) string) (lambda (t) (extract (info t) op)))
-(define* term-params (subr (read @cb) (int) ints) (lambda (t) (extract (info t) params)))
+(hide (define* term-params (subr (read @cb) (int) ints) (lambda (t) (extract (info t) params))))
 (define* term-args (subr (read @cb) (int) ints) (lambda (t) (extract (info t) args)))
 (define* term-sort (subr (read @cb) (int) int) (lambda (t) (extract (info t) sort)))
 (define* term-name (subr (read @cb) (int) string) (lambda (t) (extract (info t) name)))
@@ -62,21 +62,21 @@
 (define* term-count (subr (read @cb) () int) (lambda () (get count)))
 
 (define* mix (subr pure (int int) int) (lambda (h x) (bitwise-and (+ (* h 31) x) 281474976710655)))
-(define* mix-ints (subr spin (int ints) int) (lambda (h l) (if (null? l) h (mix-ints (mix h (bitwise-and (car l) 1099511627775)) (cdr l)))))
+(hide (define* mix-ints (subr spin (int ints) int) (lambda (h l) (if (null? l) h (mix-ints (mix h (bitwise-and (car l) 1099511627775)) (cdr l))))))
 
-(define* rehash! (subr cb-eff (int) unit)
+(hide (define* rehash! (subr cb-eff (int) unit)
   (lambda (n)
     (let ((b (the ivec (make-array n -1))) (c (get chain)) (m (get count)) (is (get infos)))
       (letrec ((go (subr cb-eff (int) unit)
                  (lambda (t) (if (>= t m) #u
                                  (let ((i (modulo (extract (array-ref is t) hash) n)))
                                    (begin (array-set! c t (array-ref b i)) (array-set! b i t) (go (+ t 1))))))))
-        (begin (go 0) (set buckets b))))))
+        (begin (go 0) (set buckets b)))))))
 
 "The term of this operator, parameters, name, arguments and sort, made if
 there is none yet. The sort is of the key: the constant 2 of sort Int and
 that of sort Real are two terms."
-(define* make-app* (subr cb-eff (string ints string ints int) int)
+(hide (define* make-app* (subr cb-eff (string ints string ints int) int)
   (lambda (op params name args sort)
     (let* ((h (mix-ints (mix-ints (mix (string-hash op) (+ sort 8)) params) args))
            (b (get buckets)) (i (modulo h (array-length b))))
@@ -103,7 +103,7 @@ that of sort Real are two terms."
                   (array-set! (get buckets) i t)
                   (set count (+ t 1))
                   (if (> (+ t 1) (array-length (get buckets))) (rehash! (* 2 (array-length (get buckets)))) #u)
-                  t))))))))
+                  t)))))))))
 (define* make-app (subr cb-eff (string ints ints int) int)
   (lambda (op params args sort) (make-app* op params "" args sort)))
 
@@ -113,7 +113,7 @@ them apart."
 (define* make-var (subr cb-eff (string int) int)
   (lambda (name sort) (begin (set var-serial (+ (get var-serial) 1)) (make-app* "var" (list (get var-serial)) name nil sort))))
 (define* var-term? (subr (read @cb) (int) bool) (lambda (t) (term-op? t "var")))
-(define* var-name (subr (read @cb) (int) string) (lambda (t) (term-name t)))
+(hide (define* var-name (subr (read @cb) (int) string) (lambda (t) (term-name t))))
 
 ;;; ------------------------------------------------------------ lists of terms
 
@@ -129,14 +129,14 @@ them apart."
 ;;; ------------------------------------------------------------ Boolean terms
 
 "True and false, the first terms made (ids 0 and 1, as lockpick's)."
-(define true-id int (make-app "true" nil nil -1))
-(define false-id int (make-app "false" nil nil -1))
+(hide (define true-id int (make-app "true" nil nil -1)))
+(hide (define false-id int (make-app "false" nil nil -1)))
 (define* true-term (subr pure () int) (lambda () 0))
 (define* false-term (subr pure () int) (lambda () 1))
 (define* bool-term (subr cb-eff (bool) int) (lambda (b) (if b (true-term) (false-term))))
-(define* true-term? (subr cb-eff (int) bool) (lambda (t) (= t (true-term))))
-(define* false-term? (subr cb-eff (int) bool) (lambda (t) (= t (false-term))))
-(define* not-term? (subr (read @cb) (int) bool) (lambda (t) (term-op? t "not")))
+(hide (define* true-term? (subr cb-eff (int) bool) (lambda (t) (= t (true-term)))))
+(hide (define* false-term? (subr cb-eff (int) bool) (lambda (t) (= t (false-term)))))
+(hide (define* not-term? (subr (read @cb) (int) bool) (lambda (t) (term-op? t "not"))))
 
 (define* mk-not (subr cb-eff (int) int)
   (lambda (t)
@@ -149,7 +149,7 @@ them apart."
 (the reverse), flattened, without units and duplicates; or (zero?) they
 hold zero, or a term and its negation."
 (define-type junction (productof (zero bool) (args ints)))
-(define* junction-args (subr cb-eff (string int int ints) junction)
+(hide (define* junction-args (subr cb-eff (string int int ints) junction)
   (lambda (op unit zero ts)
     (let ((flat (loop go cb-eff ((ts ints ts) (acc ints nil)) ints
                   (cond ((null? ts) acc)
@@ -161,23 +161,23 @@ hold zero, or a term and its negation."
             (if (loop go cb-eff ((as ints args)) bool
                   (and (pair? as) (or (and (not-term? (car as)) (member? (term-arg0 (car as)) args =)) (go (cdr as)))))
                 (product (zero #t) (args nil))
-                (product (zero #f) (args args))))))))
-(define* mk-junction (subr cb-eff (string int int ints) int)
+                (product (zero #f) (args args)))))))))
+(hide (define* mk-junction (subr cb-eff (string int int ints) int)
   (lambda (op unit zero ts)
     (let ((j (junction-args op unit zero ts)))
       (cond ((extract j zero) zero)
             ((null? (extract j args)) unit)
             ((null? (cdr (extract j args))) (car (extract j args)))
-            (else (make-app op nil (extract j args) -1))))))
+            (else (make-app op nil (extract j args) -1)))))))
 (define* mk-and (subr cb-eff (ints) int) (lambda (ts) (mk-junction "and" (true-term) (false-term) ts)))
 (define* mk-or (subr cb-eff (ints) int) (lambda (ts) (mk-junction "or" (false-term) (true-term) ts)))
 (define* mk-and2 (subr cb-eff (int int) int) (lambda (a b) (mk-and (list a b))))
-(define* mk-or2 (subr cb-eff (int int) int) (lambda (a b) (mk-or (list a b))))
+(hide (define* mk-or2 (subr cb-eff (int int) int) (lambda (a b) (mk-or (list a b)))))
 (define* mk-implies (subr cb-eff (int int) int) (lambda (a b) (mk-or2 (mk-not a) b)))
 
 "Boolean equality (iff), as (= a b). Negations are pulled out, so that
 (= (not a) b) and (not (= a b)) are one term."
-(define* mk-iff (subr cb-eff (int int) int)
+(hide (define* mk-iff (subr cb-eff (int int) int)
   (lambda (a b)
     (cond ((= a b) (true-term))
           ((true-term? a) b)
@@ -187,11 +187,11 @@ hold zero, or a term and its negation."
           ((not-term? a) (mk-not (mk-iff (term-arg0 a) b)))
           ((not-term? b) (mk-not (mk-iff a (term-arg0 b))))
           ((> a b) (mk-iff b a))
-          (else (make-app "=" nil (list a b) -1)))))
+          (else (make-app "=" nil (list a b) -1))))))
 (define* mk-xor (subr cb-eff (int int) int) (lambda (a b) (mk-not (mk-iff a b))))
 
 "A constant of a theory: a bitvector or a number."
-(define* constant-term? (subr (read @cb) (int) bool) (lambda (t) (or (term-op? t "bv") (term-op? t "num"))))
+(hide (define* constant-term? (subr (read @cb) (int) bool) (lambda (t) (or (term-op? t "bv") (term-op? t "num")))))
 
 "Equality of two terms of one sort (other sorts than Bool come with their
 theories)."
@@ -235,7 +235,7 @@ constant, or the negation of an and is that."
                        ((false-term? (car ts)) (go (cdr ts) lo hi acc))
                        (else (go (cdr ts) lo hi (cons (car ts) acc)))))))
       (go ts lo hi nil))))
-(define* card-of (subr cb-eff (int int ints) int)
+(hide (define* card-of (subr cb-eff (int int ints) int)
   (lambda (lo hi ts)
     (let* ((n (list-length ts)) (lo (max lo 0)) (hi (if (and (not (= hi no-bound)) (< hi n)) hi no-bound)) (none (= hi no-bound)))
       (cond ((or (> lo n) (and (not none) (< hi lo))) (false-term))
@@ -244,10 +244,10 @@ constant, or the negation of an and is that."
             ((and none (= lo 1)) (mk-or ts))
             ((= hi 0) (mk-and (the ints (map mk-not ts))))
             ((and (= lo 0) (= hi (- n 1))) (mk-not (mk-and ts)))
-            (else (make-app "card" (list lo hi) ts -1))))))
-(define* mk-at-least (subr cb-eff (int ints) int) (lambda (k ts) (mk-card k no-bound ts)))
-(define* mk-at-most (subr cb-eff (int ints) int) (lambda (k ts) (mk-card 0 k ts)))
-(define* mk-exactly (subr cb-eff (int ints) int) (lambda (k ts) (mk-card k k ts)))
+            (else (make-app "card" (list lo hi) ts -1)))))))
+(hide (define* mk-at-least (subr cb-eff (int ints) int) (lambda (k ts) (mk-card k no-bound ts))))
+(hide (define* mk-at-most (subr cb-eff (int ints) int) (lambda (k ts) (mk-card 0 k ts))))
+(hide (define* mk-exactly (subr cb-eff (int ints) int) (lambda (k ts) (mk-card k k ts))))
 
 (define* mk-ite (subr cb-eff (int int int) int)
   (lambda (c a b)

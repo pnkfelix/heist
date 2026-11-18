@@ -25,7 +25,7 @@
 line before `pos` (as Yank's `top-level-start`: a line that starts with
 `(` is indented by the form before it, not taken as a top-level form's
 start); 0 if none."
-(define top-start (->* (rope int) int)
+(hide (define top-start (->* (rope int) int)
   (lambda (t pos)
     (letrec ((go (->* (int) int)
                (lambda (line)
@@ -34,7 +34,7 @@ start); 0 if none."
                        (if (and (< s (rope-length t)) (< s pos) (char=? (rope-ref t s) #\())
                            s
                            (go (- line 1))))))))
-      (go (rope-line-of t pos)))))
+      (go (rope-line-of t pos))))))
 
 "What a scan from a form's start finds at a position: the lists open there
 (their opening positions, innermost first), and whether it is in a string
@@ -42,7 +42,7 @@ start); 0 if none."
 (define-type scan-state (productof (opens ints) (string-at int) (comment bool)))
 
 "The text `s` (of the buffer from `base`) scanned from its start to `to`."
-(define scan-to (->* (string int int) scan-state)
+(hide (define scan-to (->* (string int int) scan-state)
   (lambda (s base to)
     (let ((n (min (string-length s) (- to base))))
       (letrec ((go (->* (int ints int bool) scan-state)
@@ -63,7 +63,7 @@ start); 0 if none."
                                ((or (char=? c #\)) (char=? c #\]))
                                 (go (+ i 1) (if (pair? opens) (cdr opens) opens) -1 #f))
                                (else (go (+ i 1) opens -1 #f))))))))
-        (go 0 nil -1 #f)))))
+        (go 0 nil -1 #f))))))
 
 "The scan state at `pos` in `t`."
 (define scan-at (->* (rope int) scan-state)
@@ -144,10 +144,10 @@ does: a close paren there, or the end of the text, or an unclosed list."
 
 "Where the items around `pos` start being read: just inside the innermost
 list open there, or the top-level form's start."
-(define items-from (->* (rope int) int)
+(hide (define items-from (->* (rope int) int)
   (lambda (t pos)
     (let ((st (scan-at t pos)))
-      (if (pair? (extract st opens)) (+ 1 (car (extract st opens))) (top-start t pos)))))
+      (if (pair? (extract st opens)) (+ 1 (car (extract st opens))) (top-start t pos))))))
 
 ;;; ------------------------------------------------------------ motion
 
@@ -200,9 +200,9 @@ list open there, or the top-level form's start."
               (product (buffer b2) (cmds (list (kill-push b b2 (rope-substring t p e) #f))) (message ""))))))))
 
 "Whether `pos` is in a string or a comment."
-(define in-text? (->* (rope int) bool)
+(hide (define in-text? (->* (rope int) bool)
   (lambda (t pos)
-    (let ((st (scan-at t pos))) (or (>= (extract st string-at) 0) (extract st comment)))))
+    (let ((st (scan-at t pos))) (or (>= (extract st string-at) 0) (extract st comment))))))
 
 "The match of the paren next to point, for showing: before point a close,
 its open; at point an open, its close. -1 if neither."
@@ -221,11 +221,11 @@ its open; at point an open, its close. -1 if neither."
 "Paredit's keys are on, in FX-26 buffers (M-x paredit-mode)."
 (define paredit-on (ref bool @ed) (new #f))
 
-(define* edit-text (subr spin (buffer int int string int) outcome)
+(hide (define* edit-text (subr spin (buffer int int string int) outcome)
   ;; `b` with `from`..`to` replaced by `s`, point at `p`.
   (lambda (b from to s p)
     (let ((t (extract b text)))
-      (done (with-text b (rope-insert (rope-delete t from to) from s) p)))))
+      (done (with-text b (rope-insert (rope-delete t from to) from s) p))))))
 
 "(: a pair, point between; in a string or comment, just the character."
 (define* paredit-open (subr pure () command)
@@ -390,7 +390,7 @@ in if it closes first."
 
 "Forms whose body is indented by two, not aligned with their first
 argument: definitions, binders, and the forms with clauses."
-(define body-forms strings
+(hide (define body-forms strings
   (list "define" "define*" "define-rec" "define-type" "define-datatype" "define-effect" "define-generative"
         "lambda" "plambda" "vlambda" "rlambda" "let" "let*" "letrec" "letregion" "letrena" "letreap" "letfreeze"
         "module" "hide" "with" "begin" "case" "tagcase" "typecase" "when" "unless" "attempt" "race" "par"
@@ -399,14 +399,14 @@ argument: definitions, binders, and the forms with clauses."
         "define-syntax" "define-values" "define-record-type" "define-library" "letrec*" "let-values"
         "let*-values" "let-syntax" "letrec-syntax" "syntax-rules" "do" "case-lambda" "guard" "parameterize"
         "receive" "delay" "delay-force" "dynamic-wind" "call-with-current-continuation" "call/cc"
-        "with-exception-handler" "call-with-values"))
+        "with-exception-handler" "call-with-values")))
 
 "Forms with distinguished arguments, as Yank's Scheme indentation has
 them (`(yank scheme indent)`): that many arguments, if they start a line,
 are indented by four, and the body after them by two -- `(let` with its
 bindings on the next line. A form in `body-forms` not here has none; so
 has any other whose name begins `def`."
-(define indent-specs (listof (productof (name string) (count int)) acyclic)
+(hide (define indent-specs (listof (productof (name string) (count int)) acyclic)
   (list (product (name "lambda") (count 1)) (product (name "named-lambda") (count 2))
         (product (name "let") (count 1)) (product (name "let*") (count 1)) (product (name "letrec") (count 1))
         (product (name "letrec*") (count 1)) (product (name "let-values") (count 1)) (product (name "let*-values") (count 1))
@@ -418,26 +418,26 @@ has any other whose name begins `def`."
         (product (name "guard") (count 1)) (product (name "parameterize") (count 1))
         (product (name "call-with-port") (count 1)) (product (name "call-with-input-file") (count 1))
         (product (name "call-with-output-file") (count 1)) (product (name "with-input-from-file") (count 1))
-        (product (name "with-output-to-file") (count 1))))
+        (product (name "with-output-to-file") (count 1)))))
 
 "How many distinguished arguments `head` has, if it is a form indented as
 a body: -1 if it is not."
-(define* indent-spec (subr spin (string) int)
+(hide (define* indent-spec (subr spin (string) int)
   (lambda (head)
     (loop go spin ((l (listof (productof (name string) (count int)) acyclic) indent-specs)) int
       (cond ((null? l) (if (or (member? head body-forms string=?)
                                (and (>= (string-length head) 3) (string=? (substring head 0 3) "def")))
                            0 -1))
             ((string=? (extract (car l) name) head) (extract (car l) count))
-            (else (go (cdr l)))))))
+            (else (go (cdr l))))))))
 
 "The column of position `p` in `t` (characters since its line's start)."
-(define* column-at (subr spin (rope int) int)
-  (lambda (t p) (- p (rope-line-start t (rope-line-of t p)))))
+(hide (define* column-at (subr spin (rope int) int)
+  (lambda (t p) (- p (rope-line-start t (rope-line-of t p))))))
 
 "The indentation line `n` of `t` should have, as Lisp is indented: -1 to
 leave it (in a string)."
-(define* line-indentation (subr spin (rope int) int)
+(hide (define* line-indentation (subr spin (rope int) int)
   (lambda (t n)
     (let* ((ls (rope-line-start t n)) (st (scan-at t ls)))
       (cond ((>= (extract st string-at) 0) -1)
@@ -480,14 +480,14 @@ leave it (in a string)."
                       (column-at t (extract (car (cdr cs)) start)))
                      ;; A list whose head is a list, or no argument after it on
                      ;; its line: under the head.
-                     (else (column-at t (extract (car cs) start))))))))))
+                     (else (column-at t (extract (car cs) start)))))))))))
 
-(define* make-spaces (subr spin (int) string)
-  (lambda (n) (if (<= n 0) "" (string-append " " (make-spaces (- n 1))))))
+(hide (define* make-spaces (subr spin (int) string)
+  (lambda (n) (if (<= n 0) "" (string-append " " (make-spaces (- n 1)))))))
 
 "`b`'s line `n` indented as `line-indentation` says; point kept with the
 text, or at the indentation if it was in the old."
-(define* indent-line-of (subr spin (buffer int) buffer)
+(hide (define* indent-line-of (subr spin (buffer int) buffer)
   (lambda (b n)
     (let* ((t (extract b text)) (want (line-indentation t n)))
       (if (< want 0)
@@ -500,15 +500,15 @@ text, or at the indentation if it was in the old."
                  (p2 (if (< p first) (+ ls want) (+ p (- want have)))))
             (if (and (= have want) (not (char-in? #\tab (rope-substring t ls first))))
                 (if (< p first) (with-point b (+ ls want)) b)
-                (with-text b (rope-insert (rope-delete t ls first) ls (make-spaces want)) p2)))))))
+                (with-text b (rope-insert (rope-delete t ls first) ls (make-spaces want)) p2))))))))
 
-(define* fx26-buffer? (subr spin (buffer) bool)
+(hide (define* fx26-buffer? (subr spin (buffer) bool)
   (lambda (b) (let ((n (string-length (extract b name))))
-                (and (> n 3) (string=? (substring (extract b name) (- n 3) n) ".fx")))))
+                (and (> n 3) (string=? (substring (extract b name) (- n 3) n) ".fx"))))))
 "Whether `b` holds Lisp, indented as Lisp is: FX-26, or Scheme (a file's,
 or *s7st*)."
-(define* lisp-buffer? (subr spin (buffer) bool)
-  (lambda (b) (or (fx26-buffer? b) (scheme-name? (extract b name)) (string=? (extract b name) "*s7st*"))))
+(hide (define* lisp-buffer? (subr spin (buffer) bool)
+  (lambda (b) (or (fx26-buffer? b) (scheme-name? (extract b name)) (string=? (extract b name) "*s7st*")))))
 
 "TAB: in a Lisp buffer, the line indented; elsewhere, a tab."
 (define* indent-for-tab (subr pure () command)

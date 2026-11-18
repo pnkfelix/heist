@@ -22,8 +22,8 @@
 (define* m-ref (subr (read @cb) (matrix int) int) (lambda (m i) (array-ref (extract m cells) i)))
 
 "A matrix of arity `k` over `n` atoms, every cell `x`."
-(define* m-fill (subr cb-eff (int int int) matrix)
-  (lambda (n k x) (product (arity k) (cells (the ivec (make-array (power n k) x))))))
+(hide (define* m-fill (subr cb-eff (int int int) matrix)
+  (lambda (n k x) (product (arity k) (cells (the ivec (make-array (power n k) x)))))))
 
 "A matrix whose cell i is `(f i)`."
 (define* m-build (subr cb-eff (int int (subr cb-eff (int) int)) matrix)
@@ -34,12 +34,12 @@
             (begin (array-set! v i (f i)) (go (+ i 1))))))))
 
 "Cell by cell."
-(define* m-map2 (subr cb-eff (matrix matrix (subr cb-eff (int int) int)) matrix)
+(hide (define* m-map2 (subr cb-eff (matrix matrix (subr cb-eff (int int) int)) matrix)
   (lambda (a b f)
     (let* ((s (m-size a)) (v (the ivec (make-array s c-false))))
       (loop go cb-eff ((i int 0)) matrix
         (if (>= i s) (product (arity (m-arity a)) (cells v))
-            (begin (array-set! v i (f (m-ref a i) (m-ref b i))) (go (+ i 1))))))))
+            (begin (array-set! v i (f (m-ref a i) (m-ref b i))) (go (+ i 1)))))))))
 
 (define* m-union (subr cb-eff (circuit matrix matrix) matrix)
   (lambda (c a b) (m-map2 a b (lambda ((x int) (y int)) (c-or2 c x y)))))
@@ -100,8 +100,8 @@ and so on, until paths of n steps."
   (lambda (c n a) (m-union c (m-closure c n a) (m-iden n))))
 
 "A tuple's first and last atom."
-(define* tuple-first (subr spin (int int int) int) (lambda (n k t) (quotient t (power n (- k 1)))))
-(define* tuple-last (subr pure (int int) int) (lambda (n t) (modulo t n)))
+(hide (define* tuple-first (subr spin (int int int) int) (lambda (n k t) (quotient t (power n (- k 1))))))
+(hide (define* tuple-last (subr pure (int int) int) (lambda (n t) (modulo t n))))
 
 "s <: r (s unary): r's tuples whose first atom is in s. r :> s: whose
 last is."
@@ -125,9 +125,9 @@ last is."
 ;;; ------------------------------------------------------------ formulas
 
 "Every cell's circuit."
-(define* m-cells (subr cb-eff (matrix) ints)
+(hide (define* m-cells (subr cb-eff (matrix) ints)
   (lambda (m) (loop go cb-eff ((i int (- (m-size m) 1)) (acc ints nil)) ints
-                (if (< i 0) acc (go (- i 1) (let ((x (m-ref m i))) (if (= x c-false) acc (cons x acc))))))))
+                (if (< i 0) acc (go (- i 1) (let ((x (m-ref m i))) (if (= x c-false) acc (cons x acc)))))))))
 
 (define* m-subset (subr cb-eff (circuit matrix matrix) int)
   (lambda (c a b)
@@ -157,15 +157,15 @@ operation that wraps, and only when asked."
   (lambda (k) (if (or (= k 0) (= k -1)) (list (if (= k 0) c-false c-true))
                   (cons (if (= (modulo k 2) 0) c-false c-true) (i-const (quotient (- k (modulo k 2)) 2))))))
 "`a` sign-extended to `w` bits, at least its width."
-(define* i-ext (subr spin (bits int) bits)
-  (lambda (a w) (append a (repeat (i-sign a) (- w (i-width a))))))
+(hide (define* i-ext (subr spin (bits int) bits)
+  (lambda (a w) (append a (repeat (i-sign a) (- w (i-width a)))))))
 "`a` without sign bits that repeat the one below (the same circuit)."
-(define* i-trim (subr spin (bits) bits)
+(hide (define* i-trim (subr spin (bits) bits)
   (lambda (a) (let ((r (reverse a)))
-                (if (and (pair? (cdr r)) (= (car r) (car (cdr r)))) (i-trim (reverse (cdr r))) a))))
-(define* take-bits (subr spin (bits int) bits)
-  (lambda (a w) (if (or (<= w 0) (null? a)) nil (cons (car a) (take-bits (cdr a) (- w 1))))))
-(define* not-bits (subr spin (bits) bits) (lambda (a) (if (null? a) nil (cons (c-not (car a)) (not-bits (cdr a))))))
+                (if (and (pair? (cdr r)) (= (car r) (car (cdr r)))) (i-trim (reverse (cdr r))) a)))))
+(hide (define* take-bits (subr spin (bits int) bits)
+  (lambda (a w) (if (or (<= w 0) (null? a)) nil (cons (car a) (take-bits (cdr a) (- w 1)))))))
+(hide (define* not-bits (subr spin (bits) bits) (lambda (a) (if (null? a) nil (cons (c-not (car a)) (not-bits (cdr a)))))))
 
 "a + b + cin, of the same width w: the sum mod 2^w (a ripple of full adders)."
 (define* add-bits (subr cb-eff (circuit bits bits int) bits)

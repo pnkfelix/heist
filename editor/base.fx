@@ -22,14 +22,14 @@
 (import core spawn-actor set-class! interactive display idle tell tell-latest tell! start! activity-running? abort-activity! run-turns!
         turns-waiting? interactive-waiting? actor-state actor-name same reply-with
         on-turn-failure! turns-run (type actor msg reply cmd cmds) (effect turn-eff cmd-eff))
-(define rope-m (load-module "rope.fx"))
+(hide (define rope-m (load-module "rope.fx")))
 (import rope-m empty-rope string->rope rope->string rope-length rope-insert rope-delete rope-ref
         rope-substring rope-line-start rope-line-end rope-line-of rope-line-count (type rope))
-(define keys-m (load-module "keys.fx"))
+(hide (define keys-m (load-module "keys.fx")))
 (import keys-m read-key key->string keys->string kbd key=? meta-key (type key keys byte-source))
-(define regexp-m (load-module "regexp.fx"))
+(hide (define regexp-m (load-module "regexp.fx")))
 (import regexp-m make-regexp regexp-search regexp-match-at match-group regexp-fold-case? (type regexp rx-match))
-(define screen-m (load-module "screen.fx"))
+(hide (define screen-m (load-module "screen.fx")))
 (import screen-m no-screen make-row face-row blank-row make-screen screen-update
         (type row rows screen span spans face))
 
@@ -37,12 +37,12 @@
 (define-type ints (listof int acyclic))
 
 "`s` with every `from` character replaced by `to`."
-(define* string-replace-char (subr spin (string char char) string)
+(hide (define* string-replace-char (subr spin (string char char) string)
   (lambda (s from to)
     (list->string
      (loop go spin ((i int (- (string-length s) 1)) (acc (listof char acyclic) nil)) (listof char acyclic)
        (if (< i 0) acc
-           (go (- i 1) (cons (let ((c (string-ref s i))) (if (char=? c from) to c)) acc)))))))
+           (go (- i 1) (cons (let ((c (string-ref s i))) (if (char=? c from) to c)) acc))))))))
 
 "Whether a file is Scheme: its name ends in .scm, .sld, .ss or .sps."
 (define* scheme-name? (subr spin (string) bool)

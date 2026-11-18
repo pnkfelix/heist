@@ -208,7 +208,7 @@ of ratfink's own (a message and irritants, as Scheme's `error` takes)."
 (define* rf-closure? (subr pure (rf-value) bool) (lambda (v) (tagcase v (closure c #t) (else x #f))))
 (define* rf-prim? (subr pure (rf-value) bool) (lambda (v) (tagcase v (prim p #t) (else x #f))))
 (define* rf-multiple? (subr pure (rf-value) bool) (lambda (v) (tagcase v (multiple m #t) (else x #f))))
-(define* rf-unspecified? (subr pure (rf-value) bool) (lambda (v) (tagcase v (unspec u #t) (else x #f))))
+(hide (define* rf-unspecified? (subr pure (rf-value) bool) (lambda (v) (tagcase v (unspec u #t) (else x #f)))))
 (define* rf-inst? (subr pure (rf-value) bool) (lambda (v) (tagcase v (inst i #t) (else x #f))))
 (define* rf-char? (subr pure (rf-value) bool) (lambda (v) (tagcase v (char c #t) (else x #f))))
 (define* rf-unbound? (subr pure (rf-value) bool) (lambda (v) (tagcase v (unbound u #t) (else x #f))))
@@ -265,10 +265,10 @@ of ratfink's own (a message and irritants, as Scheme's `error` takes)."
   (lambda (v) (letrec ((go (subr rf-st (rf-value rf-value) rf-value)
                          (lambda (v acc) (tagcase v (pair s (go (array-ref s 1) (rf-cons (array-ref s 0) acc))) (else x acc)))))
                 (go v rf-nil))))
-(define* rf-list-tail (subr rf-st (rf-value int) rf-value)
-  (lambda (v k) (if (<= k 0) v (rf-list-tail (rf-cdr v) (- k 1)))))
-(define* rf-list-ref (subr rf-st (rf-value int) rf-value)
-  (lambda (v k) (rf-car (rf-list-tail v k))))
+(hide (define* rf-list-tail (subr rf-st (rf-value int) rf-value)
+  (lambda (v k) (if (<= k 0) v (rf-list-tail (rf-cdr v) (- k 1))))))
+(hide (define* rf-list-ref (subr rf-st (rf-value int) rf-value)
+  (lambda (v k) (rf-car (rf-list-tail v k)))))
 (define* rf-list1 (subr rf-st (rf-value) rf-value) (lambda (a) (rf-cons a rf-nil)))
 (define* rf-list2 (subr rf-st (rf-value rf-value) rf-value) (lambda (a b) (rf-cons a (rf-cons b rf-nil))))
 (define* rf-list3 (subr rf-st (rf-value rf-value rf-value) rf-value)
@@ -276,7 +276,7 @@ of ratfink's own (a message and irritants, as Scheme's `error` takes)."
 "The symbol `s` as a value: for building forms."
 (define* q (subr pure (symbol) rf-value) (lambda (s) (sum sym s)))
 
-(define* vals-length (subr spin (rf-vals) int) (lambda (l) (list-length l)))
+(hide (define* vals-length (subr spin (rf-vals) int) (lambda (l) (list-length l))))
 (define* vals-append (subr spin (rf-vals rf-vals) rf-vals)
   (lambda (a b) (if (null? a) b (cons (car a) (vals-append (cdr a) b)))))
 (define* vals-ref (subr spin (rf-vals int) rf-value)
@@ -341,11 +341,11 @@ hash-consed: one id, one term.)"
       (product (hash hash) (same same)
                (buckets (new (the (arrayof (listof (htentry k v) acyclic) @rf) (make-array 64 (the (listof (htentry k v) acyclic) nil)))))
                (count (new 0))))))
-(define* ht-index
+(hide (define* ht-index
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k) int))
   (plambda ((k type) (v type))
-    (lambda (t key) (modulo ((extract t hash) key) (array-length (get (extract t buckets)))))))
-(define* ht-find
+    (lambda (t key) (modulo ((extract t hash) key) (array-length (get (extract t buckets))))))))
+(hide (define* ht-find
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k) (sumof (none unit) (some (htentry k v)))))
   (plambda ((k type) (v type))
     (lambda (t key)
@@ -353,15 +353,15 @@ hash-consed: one id, one term.)"
                  (lambda (l) (cond ((null? l) (sum none #u))
                                    (((extract t same) (extract (car l) key) key) (sum some (car l)))
                                    (else (go (cdr l)))))))
-        (go (array-ref (get (extract t buckets)) ((proj ht-index k v) t key)))))))
+        (go (array-ref (get (extract t buckets)) ((proj ht-index k v) t key))))))))
 (define* ht-ref
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k v) v))
   (plambda ((k type) (v type))
     (lambda (t key default) (tagcase ((proj ht-find k v) t key) (some e (extract e val)) (none u default)))))
-(define* ht-has?
+(hide (define* ht-has?
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k) bool))
   (plambda ((k type) (v type))
-    (lambda (t key) (tagcase ((proj ht-find k v) t key) (some e #t) (none u #f)))))
+    (lambda (t key) (tagcase ((proj ht-find k v) t key) (some e #t) (none u #f))))))
 (define* ht-set!
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k v) unit))
   (plambda ((k type) (v type))
@@ -377,7 +377,7 @@ hash-consed: one id, one term.)"
               (array-set! bs i (cons (product (key key) (val val)) l))
               (set (extract t count) (+ 1 (get (extract t count))))
               (if (> (get (extract t count)) (* 2 (array-length bs))) ((proj ht-grow! k v) t) #u)))))))
-(define* ht-grow!
+(hide (define* ht-grow!
   (poly ((k type) (v type)) (subr rf-st ((htable k v)) unit))
   (plambda ((k type) (v type))
     (lambda (t)
@@ -394,7 +394,7 @@ hash-consed: one id, one term.)"
                                 (array-set! new-bs j (cons e (array-ref new-bs j)))))
                             (array-ref old i))
                            (each (+ i 1)))))))
-          (begin (each 0) (set (extract t buckets) new-bs)))))))
+          (begin (each 0) (set (extract t buckets) new-bs))))))))
 
 "An array's elements as a list."
 (define slots-list (subr rf-st (rf-slots) rf-vals) (lambda (a) (the rf-vals (array->list a))))

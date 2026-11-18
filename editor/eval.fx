@@ -62,7 +62,7 @@ out, as `session-check` takes it."
             (val then (subr pure (ed-action ed-action) ed-action))
             (val define-command (subr pure (string (subr user-eff () ed-action)) ed-action))
             (val define-key (subr pure (string string) ed-action))))
-(define eval-api eval-api-type
+(hide (define eval-api eval-api-type
   (module
     (define nothing ed-action (sum nothing #u))
     ;; `s` in the echo area.
@@ -77,14 +77,14 @@ out, as `session-check` takes it."
       (lambda ((name string) (body (subr user-eff () ed-action))) (sum command (product (name name) (body body)))))
     ;; Keys `ks` (as `kbd` reads them) bound to the command `name`.
     (define define-key (subr pure (string string) ed-action)
-      (lambda ((ks string) (name string)) (sum key (product (keys ks) (command name)))))))
+      (lambda ((ks string) (name string)) (sum key (product (keys ks) (command name))))))))
 
-(define eval-session (sessionof eval-api-type @ed) (make-session eval-api))
+(hide (define eval-session (sessionof eval-api-type @ed) (make-session eval-api)))
 
 ;;; ------------------------------------------------------------ doing actions
 
 "Action `a` done in the frame's turn: the frame, and the commands after."
-(define perform (subr turn-eff ((actor frame) frame ed-action) (reply frame))
+(hide (define perform (subr turn-eff ((actor frame) frame ed-action) (reply frame))
   (lambda (fr f a)
     (tagcase a
       (nothing u (draw f))
@@ -98,15 +98,15 @@ out, as `session-check` takes it."
                                      (go (extract r state) (append cs (extract r cmds)) (cdr as)))))))
                 (go f nil as)))
       (command c (reply-with f (list (lambda () (define-command! (extract c name) (sum on-frame (user-command (extract c body))))))))
-      (key k (reply-with f (list (lambda () (define-key! (extract k keys) (extract k command)))))))))
+      (key k (reply-with f (list (lambda () (define-key! (extract k keys) (extract k command))))))))))
 
 "A command user code defined: `body` run, and what it gives done, in a
 turn of the frame's after the one that ran the command, so that a fault
 in it loses only that turn (not M-x's minibuffer closing)."
-(define user-command (subr pure ((subr user-eff () ed-action)) frame-action)
+(hide (define user-command (subr pure ((subr user-eff () ed-action)) frame-action)
   (lambda (body)
     (lambda ((fr (actor frame)) (f frame))
-      (reply-with f (list (tell fr (lambda ((f frame)) (perform fr f (body)))))))))
+      (reply-with f (list (tell fr (lambda ((f frame)) (perform fr f (body))))))))))
 
 ;;; ------------------------------------------------------------ checking
 
@@ -114,27 +114,27 @@ in it loses only that turn (not M-x's minibuffer closing)."
 is of another type (which), or for another reason (why)."
 (define-type checked (sumof (run frame-action) (other string) (refused string)))
 
-(define type-mismatch string " is expected here, and this is a ")
+(hide (define type-mismatch string " is expected here, and this is a "))
 
 "A refusal: of another type, if it says so, else as it says."
-(define* refusal (subr pure (stage-failure) checked)
+(hide (define* refusal (subr pure (stage-failure) checked)
   (lambda (why)
     (let* ((m (extract why message))
            (k (string-search m type-mismatch 0)))
       (if (< k 0)
           (sum refused m)
-          (sum other (substring m (+ k (string-length type-mismatch)) (string-length m)))))))
+          (sum other (substring m (+ k (string-length type-mismatch)) (string-length m))))))))
 
 "Definition `d` committed: what the echo area says."
-(define* commit! (subr cmd-eff ((actor frame) (pending user-eff @ed)) unit)
+(hide (define* commit! (subr cmd-eff ((actor frame) (pending user-eff @ed)) unit)
   (lambda (fr d)
     (tagcase (session-commit! eval-session d (sum rerun #u))
       (defined n (tell! fr (echo n)))
-      (failed why (tell! fr (echo (extract why message)))))))
+      (failed why (tell! fr (echo (extract why message))))))))
 
 "The initializer of definition `code`, if it runs something: not a
 `lambda`. `(define name init)` or `(define name type init)`."
-(define* initializer (subr pure (datum) (sumof (runs datum) (none unit)))
+(hide (define* initializer (subr pure (datum) (sumof (runs datum) (none unit)))
   (lambda (code)
     (letrec ((last (subr pure (datum) datum)
                (lambda (x) (if (and (pair? x) (pair? (cdr x))) (last (cdr x)) (if (pair? x) (car x) x)))))
@@ -143,14 +143,14 @@ is of another type (which), or for another reason (why)."
                  (or (string=? (symbol->string (car init)) "lambda")
                      (string=? (symbol->string (car init)) "plambda")))
             (sum none #u)
-            (sum runs init))))))
+            (sum runs init)))))))
 
 "`(begin x #u)`: `x` run at `unit`, whatever its type."
-(define* run-for-effect (subr pure (datum) datum)
-  (lambda (x) (the datum (list (the datum 'begin) x (the datum '#u)))))
+(hide (define* run-for-effect (subr pure (datum) datum)
+  (lambda (x) (the datum (list (the datum 'begin) x (the datum '#u))))))
 
 "Form `code` checked as an `ed-action`; a definition, whatever its type."
-(define* check-action (subr cmd-eff (datum) checked)
+(hide (define* check-action (subr cmd-eff (datum) checked)
   (lambda (code)
     (session-check eval-session user-eff ed-action code
       (c (tagcase c
@@ -165,56 +165,56 @@ is of another type (which), or for another reason (why)."
                           (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (begin (p) (commit fr f)))))
                           (definition d2 (sum run commit))))
                      (why (refusal why)))))))))
-      (why (refusal why)))))
+      (why (refusal why))))))
 
 "Form `code` checked as a `unit`: run, nothing said."
-(define* check-unit (subr cmd-eff (datum) checked)
+(hide (define* check-unit (subr cmd-eff (datum) checked)
   (lambda (code)
     (session-check eval-session user-eff unit code
       (c (tagcase c
            (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (begin (p) (draw f)))))
            (definition d (sum refused "a definition"))))
-      (why (refusal why)))))
+      (why (refusal why))))))
 
 "Form `code` checked as a `string`: its written form said."
-(define* check-string (subr cmd-eff (datum) checked)
+(hide (define* check-string (subr cmd-eff (datum) checked)
   (lambda (code)
     (session-check eval-session user-eff string code
       (c (tagcase c
            (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (draw (with-echo f (written-string (p)))))))
            (definition d (sum refused "a definition"))))
-      (why (refusal why)))))
+      (why (refusal why))))))
 
 "Form `code` checked as an `int`."
-(define* check-int (subr cmd-eff (datum) checked)
+(hide (define* check-int (subr cmd-eff (datum) checked)
   (lambda (code)
     (session-check eval-session user-eff int code
       (c (tagcase c
            (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (draw (with-echo f (int->string (p)))))))
            (definition d (sum refused "a definition"))))
-      (why (refusal why)))))
+      (why (refusal why))))))
 
 "Form `code` checked as a `bool`."
-(define* check-bool (subr cmd-eff (datum) checked)
+(hide (define* check-bool (subr cmd-eff (datum) checked)
   (lambda (code)
     (session-check eval-session user-eff bool code
       (c (tagcase c
            (expression p (sum run (lambda ((fr (actor frame)) (f frame)) (draw (with-echo f (if (p) "#t" "#f"))))))
            (definition d (sum refused "a definition"))))
-      (why (refusal why)))))
+      (why (refusal why))))))
 
 "Form `code` checked as a `char`."
-(define* check-char (subr cmd-eff (datum) checked)
+(hide (define* check-char (subr cmd-eff (datum) checked)
   (lambda (code)
     (session-check eval-session user-eff char code
       (c (tagcase c
            (expression p (sum run (lambda ((fr (actor frame)) (f frame))
                                     (draw (with-echo f (string-append "#\\" (char->string (p))))))))
            (definition d (sum refused "a definition"))))
-      (why (refusal why)))))
+      (why (refusal why))))))
 
 "Form `code`, of type `type`, run for what it does, its type said."
-(define* check-other (subr cmd-eff (datum string) checked)
+(hide (define* check-other (subr cmd-eff (datum string) checked)
   (lambda (code type)
     (session-check eval-session user-eff unit (run-for-effect code)
       (c (tagcase c
@@ -222,18 +222,18 @@ is of another type (which), or for another reason (why)."
                                     (begin (p) (draw (with-echo f (string-append "#<a " type ">")))))))
            (definition d (sum refused "a definition"))))
       ;; Refused at `unit` too: the form's own fault, as the checker says it.
-      (why (sum refused (extract why message))))))
+      (why (sum refused (extract why message)))))))
 
 "`first`, unless it is of another type: then `next` of that type."
-(define* or-else (subr cmd-eff (checked (subr cmd-eff (string) checked)) checked)
+(hide (define* or-else (subr cmd-eff (checked (subr cmd-eff (string) checked)) checked)
   (lambda (first next)
     (tagcase first
       (other type (next type))
       (run a first)
-      (refused m first))))
+      (refused m first)))))
 
 "Form `code` checked at each type in turn."
-(define* check-form (subr cmd-eff (datum) checked)
+(hide (define* check-form (subr cmd-eff (datum) checked)
   (lambda (code)
     (or-else (check-action code)
       (lambda ((t string))
@@ -246,12 +246,12 @@ is of another type (which), or for another reason (why)."
                     (or-else (check-bool code)
                       (lambda ((t string))
                         (or-else (check-char code)
-                          (lambda ((t string)) (check-other code t)))))))))))))))
+                          (lambda ((t string)) (check-other code t))))))))))))))))
 
 ;;; ------------------------------------------------------------ the command
 
 "Text `text` read as one FX-26 form."
-(define* read-form (subr (maxeff reader-eff spin) (string) (sumof (form datum) (bad string)))
+(hide (define* read-form (subr (maxeff reader-eff spin) (string) (sumof (form datum) (bad string)))
   (lambda (text)
     (let ((st (eager-feed (eager-feed-string (eager-start-fx26) text) #\newline)))
       (case (eager-status st)
@@ -261,10 +261,10 @@ is of another type (which), or for another reason (why)."
                  ((pair? (cdr ds)) (sum bad "One form, please"))
                  (else (sum form (car ds))))))
         ((error) (sum bad (eager-state-message st)))
-        (else (sum bad "End of file during parsing"))))))
+        (else (sum bad "End of file during parsing")))))))
 
 "Text `text` read, checked, and run in the frame's turn."
-(define* eval-text! (subr cmd-eff ((actor frame) string) unit)
+(hide (define* eval-text! (subr cmd-eff ((actor frame) string) unit)
   (lambda (fr text)
     (tagcase (read-form text)
       (bad m (tell! fr (echo m)))
@@ -272,17 +272,17 @@ is of another type (which), or for another reason (why)."
         (tagcase (check-form code)
           (run a (tell! fr (lambda ((f frame)) (a fr f))))
           (other type (tell! fr (echo type)))
-          (refused m (tell! fr (echo m))))))))
+          (refused m (tell! fr (echo m)))))))))
 
 "M-:: a form read in the minibuffer, run, and what it gives in the echo
 area."
-(define* eval-expression (subr pure () frame-action)
+(hide (define* eval-expression (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (read-string f "Eval: " ""
                    (lambda ((fr (actor frame)) (f frame) (text string))
                      (let ((r (draw f)))
-                       (reply-with (extract r state) (append (extract r cmds) (list (lambda () (eval-text! fr text)))))))))))
+                       (reply-with (extract r state) (append (extract r cmds) (list (lambda () (eval-text! fr text))))))))))))
 
 (define-command! "eval-expression" (sum on-frame (eval-expression)))
 (define-key! "M-:" "eval-expression")

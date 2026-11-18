@@ -60,34 +60,34 @@
              (checks (ref int @rf))
              (log (ref strings @rf)) (log-file string)))
 
-(define solver-command (ref string @rf) (new "z3 -in"))
-(define smt-log-file (ref string @rf) (new ""))
+(hide (define solver-command (ref string @rf) (new "z3 -in")))
+(hide (define smt-log-file (ref string @rf) (new "")))
 (define set-solver-command! (subr rf-st (string) unit) (lambda (c) (set solver-command c)))
 (define set-smt-log-file! (subr rf-st (string) unit) (lambda (f) (set smt-log-file f)))
 
-(define smt-fail (subr rf-eff (string) void) (lambda (m) (rf-error m nil)))
-(define stopped-message string "The SMT solver stopped (is z3 installed? see RATFINK_SOLVER)")
+(hide (define smt-fail (subr rf-eff (string) void) (lambda (m) (rf-error m nil))))
+(hide (define stopped-message string "The SMT solver stopped (is z3 installed? see RATFINK_SOLVER)"))
 
-(define smt-send (subr rf-eff (z3-state string) unit)
+(hide (define smt-send (subr rf-eff (z3-state string) unit)
   (lambda (s text)
     (begin
       (tagcase (process-write (get (extract s pid)) (string-append text "\n")) (done u #u) (failed e #u))
       (if (string=? (extract s log-file) "") #u
-          (set (extract s log) (cons (string-append text "\n") (get (extract s log))))))))
+          (set (extract s log) (cons (string-append text "\n") (get (extract s log)))))))))
 
 "Write the log so far (the file is written whole)."
-(define flush-log (subr rf-eff (z3-state) unit)
+(hide (define flush-log (subr rf-eff (z3-state) unit)
   (lambda (s)
     (if (string=? (extract s log-file) "") #u
         (tagcase (write-file (extract s log-file) (the (bytevectorof @rf) (string->utf8 (string-concatenate (the strings (reverse (get (extract s log))))))))
-          (done u #u) (failed e #u)))))
+          (done u #u) (failed e #u))))))
 
-(define now-ms (subr rf-eff () int) (lambda () (quotient (i64->int (clock)) 1000000)))
+(hide (define now-ms (subr rf-eff () int) (lambda () (quotient (i64->int (clock)) 1000000))))
 (define pause (subr rf-eff (int) unit) (lambda (us) (sleep-until (i64+ (clock) (int->i64 (* us 1000))))))
 
 "The end of the first datum of text, or -1 if text has no complete one
 (only blanks are -2)."
-(define datum-end (subr rf-st (string) int)
+(hide (define datum-end (subr rf-st (string) int)
   (lambda (text)
     (let ((n (string-length text)))
       (letrec ((skip (subr rf-st (int) int) (lambda (i) (if (and (< i n) (char-whitespace? (string-ref text i))) (skip (+ i 1)) i)))
@@ -110,15 +110,15 @@
           (cond ((>= i n) -2)
                 ((char=? (string-ref text i) #\() (lst i 0))
                 ((char=? (string-ref text i) #\") (str (+ i 1)))
-                (else (atom i))))))))
+                (else (atom i)))))))))
 
 "The process has ended (and its output is read)."
-(define exited? (subr rf-eff (int) bool)
-  (lambda (pid) (tagcase (process-status pid) (running u #f) (else x #t))))
+(hide (define exited? (subr rf-eff (int) bool)
+  (lambda (pid) (tagcase (process-status pid) (running u #f) (else x #t)))))
 
 "The next response; eof (rf-eof) if the process ended; `stopped` (the
 symbol) if the deadline (ms, or -1) passed first."
-(define read-response (subr rf-eff (z3-state int) rf-value)
+(hide (define read-response (subr rf-eff (z3-state int) rf-value)
   (lambda (s deadline)
     (letrec ((loop (subr rf-eff (int) rf-value)
                (lambda (wait)
@@ -137,16 +137,16 @@ symbol) if the deadline (ms, or -1) passed first."
                          (cond ((and (string=? more "") ended) rf-eof)
                                ((and (>= deadline 0) (> (now-ms) deadline)) (rf-sym 'stopped))
                                (else (begin (pause wait) (loop (if (< wait 2000) (* wait 2) wait)))))))))))
-      (loop 20))))
+      (loop 20)))))
 
 "The next response; an error from the solver is signalled."
-(define smt-receive (subr rf-eff (z3-state) rf-value)
+(hide (define smt-receive (subr rf-eff (z3-state) rf-value)
   (lambda (s)
     (let ((r (read-response s -1)))
       (cond ((rf-eof? r) (begin (smt-fail stopped-message) r))
             ((and (rf-pair? r) (rf-eqv? (rf-car r) (rf-sym 'error)))
              (begin (rf-error "The SMT solver reported an error:" (list (rf-cadr r))) r))
-            (else r)))))
+            (else r))))))
 
 (define start-process! (subr rf-eff (z3-state) unit)
   (lambda (s)
@@ -161,12 +161,12 @@ symbol) if the deadline (ms, or -1) passed first."
       (set (extract s lost-scopes) 0)
       (for-each (lambda ((o string)) (smt-send s o)) (extract s options)))))
 
-(define stop-process! (subr rf-eff (z3-state) unit)
-  (lambda (s) (process-signal (get (extract s pid)) 9)))
+(hide (define stop-process! (subr rf-eff (z3-state) unit)
+  (lambda (s) (process-signal (get (extract s pid)) 9))))
 
 "A new process in place of one that was stopped, told what the old one
 was told outside any push."
-(define replace-process! (subr rf-eff (z3-state) unit)
+(hide (define replace-process! (subr rf-eff (z3-state) unit)
   (lambda (s)
     (let ((history (the (listof history-entry acyclic) (reverse (get (extract s history)))))
           (open (list-length (get (extract s scopes)))))
@@ -175,21 +175,21 @@ was told outside any push."
         (start-process! s)
         (for-each (lambda ((h history-entry)) (if (extract h assert?) (z3-assert! s (extract h term)) (z3-declare! s (extract h term))))
                   history)
-        (set (extract s lost-scopes) open)))))
+        (set (extract s lost-scopes) open))))))
 
-(define remember! (subr rf-st (z3-state history-entry) unit)
+(hide (define remember! (subr rf-st (z3-state history-entry) unit)
   (lambda (s entry)
     (if (and (null? (get (extract s scopes))) (= 0 (get (extract s lost-scopes))))
         (set (extract s history) (cons entry (get (extract s history))))
-        #u)))
+        #u))))
 
-(define note-defined! (subr rf-st (z3-state rf-value) unit)
+(hide (define note-defined! (subr rf-st (z3-state rf-value) unit)
   (lambda (s t)
     (begin
       (table-set! (get (extract s defined)) (tid t) #t)
       (let ((scopes (get (extract s scopes))))
-        (if (pair? scopes) (set (extract s scopes) (cons (cons (tid t) (car scopes)) (cdr scopes))) #u)))))
-(define defined? (subr rf-st (z3-state rf-value) bool) (lambda (s t) (table-ref (get (extract s defined)) (tid t) #f)))
+        (if (pair? scopes) (set (extract s scopes) (cons (cons (tid t) (car scopes)) (cdr scopes))) #u))))))
+(hide (define defined? (subr rf-st (z3-state rf-value) bool) (lambda (s t) (table-ref (get (extract s defined)) (tid t) #f))))
 
 ;;; ------------------------------------------------------------ terms in SMT-LIB
 
@@ -203,8 +203,8 @@ was told outside any push."
   (lambda (t) (string-append (if (constant? t) "k" "t") (int->string (tid t)))))
 
 "The SMT-LIB text for x, after defining the terms it needs."
-(define reference! (subr rf-eff (z3-state rf-value) string)
-  (lambda (s x) (if (rf-term? x) (begin (define! s x) (term-name x)) (literal x))))
+(hide (define reference! (subr rf-eff (z3-state rf-value) string)
+  (lambda (s x) (if (rf-term? x) (begin (define! s x) (term-name x)) (literal x)))))
 
 "Iterative over the DAG, so that a long chain of terms does not nest
 deeply."
@@ -238,12 +238,12 @@ deeply."
                                     ")"))
                            (loop (cdr stack))))))))))))
 
-(define index-name (subr rf-st (rf-value int) string)
-  (lambda (k i) (string-append (term-name k) "_" (int->string i))))
+(hide (define index-name (subr rf-st (rf-value int) string)
+  (lambda (k i) (string-append (term-name k) "_" (int->string i)))))
 
 "An index constant k in [0, n), for z3: n booleans k_0 … of which exactly
 one is true, and k defined from them."
-(define declare-index! (subr rf-eff (z3-state rf-value int) unit)
+(hide (define declare-index! (subr rf-eff (z3-state rf-value int) unit)
   (lambda (s k n)
     (let ((names (iterate loop rf-st ((i int (- n 1)) (acc strings nil)) strings
                    (if (< i 0) acc (loop (- i 1) (cons (index-name k i) acc))))))
@@ -255,11 +255,11 @@ one is true, and k defined from them."
                                (iterate loop rf-st ((i int (- n 2)) (acc string (int->string (- n 1)))) string
                                  (if (< i 0) acc
                                      (loop (- i 1) (string-append "(ite " (index-name k i) " " (int->string i) " " acc ")"))))
-                               ")"))))))
+                               ")")))))))
 
 "The text for t, a comparison of an index constant with a number, when
 declare-index! declared it; else \"\"."
-(define index-atom (subr rf-eff (z3-state rf-value) string)
+(hide (define index-atom (subr rf-eff (z3-state rf-value) string)
   (lambda (s t)
     (let* ((index? (lambda ((a rf-value)) (and (constant? a) (>= (constant-range a) 0) (extract s z3?))))
            (a (targ1 t)) (b (targ2 t)) (op (term-op (term-of t))))
@@ -269,26 +269,26 @@ declare-index! declared it; else \"\"."
                  ""))
             ((= op op-le) (if (and (rf-eqv? a (rf-int 0)) (index? b)) "true" ""))
             ((= op op-lt) (if (and (index? a) (rf-exact-integer? b) (>= (rf-int-of b) (constant-range a))) "true" ""))
-            (else "")))))
+            (else ""))))))
 
 ;;; ------------------------------------------------------------ commands
 
-(define z3-declare! (subr rf-eff (z3-state rf-value) unit)
-  (lambda (s t) (begin (remember! s (product (assert? #f) (term t))) (reference! s t) #u)))
-(define z3-assert! (subr rf-eff (z3-state rf-value) unit)
+(hide (define z3-declare! (subr rf-eff (z3-state rf-value) unit)
+  (lambda (s t) (begin (remember! s (product (assert? #f) (term t))) (reference! s t) #u))))
+(hide (define z3-assert! (subr rf-eff (z3-state rf-value) unit)
   (lambda (s f) (begin (remember! s (product (assert? #t) (term f)))
-                       (let ((ref (reference! s f))) (smt-send s (string-append "(assert " ref ")"))))))
-(define z3-push! (subr rf-eff (z3-state) unit)
-  (lambda (s) (begin (smt-send s "(push 1)") (set (extract s scopes) (cons nil (get (extract s scopes)))))))
-(define z3-pop! (subr rf-eff (z3-state) unit)
+                       (let ((ref (reference! s f))) (smt-send s (string-append "(assert " ref ")")))))))
+(hide (define z3-push! (subr rf-eff (z3-state) unit)
+  (lambda (s) (begin (smt-send s "(push 1)") (set (extract s scopes) (cons nil (get (extract s scopes))))))))
+(hide (define z3-pop! (subr rf-eff (z3-state) unit)
   (lambda (s)
     (if (> (get (extract s lost-scopes)) 0)
         (set (extract s lost-scopes) (- (get (extract s lost-scopes)) 1))
         (begin
           (smt-send s "(pop 1)")
           (for-each (lambda ((i int)) (table-set! (get (extract s defined)) i #f)) (car (get (extract s scopes))))
-          (set (extract s scopes) (cdr (get (extract s scopes))))))))
-(define z3-reset! (subr rf-eff (z3-state) unit)
+          (set (extract s scopes) (cdr (get (extract s scopes)))))))))
+(hide (define z3-reset! (subr rf-eff (z3-state) unit)
   (lambda (s)
     (begin
       (smt-send s "(reset)")
@@ -296,24 +296,24 @@ declare-index! declared it; else \"\"."
       (set (extract s defined) (the (table int bool @rf) (make-table id-hash id-same?)))
       (set (extract s scopes) nil)
       (set (extract s history) nil)
-      (set (extract s lost-scopes) 0))))
+      (set (extract s lost-scopes) 0)))))
 
-(define string-search? (subr rf-st (string string) bool)
+(hide (define string-search? (subr rf-st (string string) bool)
   (lambda (part s)
     (let ((n (string-length part)))
       (iterate loop rf-st ((i int 0)) bool
-        (and (<= (+ i n) (string-length s)) (or (string=? (substring s i (+ i n)) part) (loop (+ i 1))))))))
+        (and (<= (+ i n) (string-length s)) (or (string=? (substring s i (+ i n)) part) (loop (+ i 1)))))))))
 
 "Whether the check that answered unknown was stopped by the timeout."
-(define interrupted? (subr rf-eff (z3-state) bool)
+(hide (define interrupted? (subr rf-eff (z3-state) bool)
   (lambda (s)
     (begin
       (smt-send s "(get-info :reason-unknown)")
       (let ((r (smt-receive s)))
         (and (rf-pair? r) (rf-pair? (rf-cdr r)) (rf-string? (rf-cadr r))
-             (or (string-search? "timeout" (rf-str-of (rf-cadr r))) (string-search? "cancel" (rf-str-of (rf-cadr r)))))))))
+             (or (string-search? "timeout" (rf-str-of (rf-cadr r))) (string-search? "cancel" (rf-str-of (rf-cadr r))))))))))
 
-(define z3-check (subr rf-eff (z3-state) symbol)
+(hide (define z3-check (subr rf-eff (z3-state) symbol)
   (lambda (s)
     (begin
       (set (extract s checks) (+ 1 (get (extract s checks))))
@@ -332,23 +332,23 @@ declare-index! declared it; else \"\"."
               ((rf-eof? r) (begin (smt-fail stopped-message) 'unknown))
               ((and (rf-pair? r) (rf-eqv? (rf-car r) (rf-sym 'error)))
                (begin (rf-error "The SMT solver reported an error:" (list (rf-cadr r))) 'unknown))
-              (else (begin (rf-error "Unexpected answer to check-sat:" (list r)) 'unknown)))))))
+              (else (begin (rf-error "Unexpected answer to check-sat:" (list r)) 'unknown))))))))
 
-(define parse-value (subr rf-st (rf-value) rf-value)
+(hide (define parse-value (subr rf-st (rf-value) rf-value)
   (lambda (v)
     (cond ((rf-eqv? v (rf-sym 'true)) rf-true)
           ((rf-eqv? v (rf-sym 'false)) rf-false)
           ((rf-exact-integer? v) v)
           ((and (rf-pair? v) (rf-eqv? (rf-car v) (rf-sym '-)) (rf-exact-integer? (rf-cadr v))) (rf-int (- 0 (rf-int-of (rf-cadr v)))))
-          (else v))))
+          (else v)))))
 
-(define z3-values (subr rf-eff (z3-state rf-vals) rf-vals)
+(hide (define z3-values (subr rf-eff (z3-state rf-vals) rf-vals)
   (lambda (s terms)
     (if (null? terms) nil
         (let ((names (map (lambda ((t rf-value)) (reference! s t)) terms)))
           (begin
             (smt-send s (string-append "(get-value (" (string-concatenate (map (lambda ((n string)) (string-append " " n)) names)) "))"))
-            (map2 (lambda ((t rf-value) (entry rf-value)) (parse-value (rf-cadr entry))) terms (rf-elements (smt-receive s))))))))
+            (map2 (lambda ((t rf-value) (entry rf-value)) (parse-value (rf-cadr entry))) terms (rf-elements (smt-receive s)))))))))
 
 "Start the solver process. timeout: the limit on each check, in seconds,
 or -1."

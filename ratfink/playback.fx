@@ -43,11 +43,11 @@
       (import kit-strings string-concatenate))
 
 
-(define rd (subr rf-eff (string) rf-value) (lambda (s) (car (read-text* s "playback" #f #f))))
-(define rds (subr rf-eff (string) rf-vals) (lambda (s) (read-text* s "playback" #f #f)))
+(hide (define rd (subr rf-eff (string) rf-value) (lambda (s) (car (read-text* s "playback" #f #f)))))
+(hide (define rds (subr rf-eff (string) rf-vals) (lambda (s) (read-text* s "playback" #f #f))))
 
 "The definitions the playback program starts with."
-(define runtime-text string
+(hide (define runtime-text string
   "(define ratfink-values '())
 
         (define (ratfink-report . things)
@@ -141,15 +141,15 @@
                 (get-output-string port))
               (let ((port (open-output-string)))
                 (write e port)
-                (get-output-string port))))")
-(define runtime-cache (ref (sumof (none unit) (some rf-vals)) @rf) (new (sum none #u)))
+                (get-output-string port))))"))
+(hide (define runtime-cache (ref (sumof (none unit) (some rf-vals)) @rf) (new (sum none #u))))
 (define runtime (subr rf-eff () rf-vals)
   (lambda () (tagcase (get runtime-cache) (some r r) (none u (let ((r (rds runtime-text))) (begin (set runtime-cache (sum some r)) r))))))
 
 "Prelude procedures that (scheme base) has: the playback program uses the
 prelude's, which call procedures in the order ratfink does."
-(define in-scheme-base symbols
-  (list 'map 'for-each 'member 'memv 'memq 'assoc 'assv 'assq 'make-list 'vector-map 'vector-for-each))
+(hide (define in-scheme-base symbols
+  (list 'map 'for-each 'member 'memv 'memq 'assoc 'assv 'assq 'make-list 'vector-map 'vector-for-each)))
 
 (define defined-name (subr rf-st (rf-value) rf-value)
   (lambda (form)
@@ -158,16 +158,16 @@ prelude's, which call procedures in the order ratfink does."
           (if (rf-pair? t) (loop (rf-car t)) t))
         rf-false)))
 
-(define pb-record-type-names (subr rf-eff (rf-value) rf-vals)
+(hide (define pb-record-type-names (subr rf-eff (rf-value) rf-vals)
   (lambda (form)
     (let ((ctor (rf-caddr form)))
       (vals-append (cond ((rf-pair? ctor) (list (rf-car ctor))) ((rf-false? ctor) nil) (else (list ctor)))
                    (cons (rf-cadddr form)
                          (apply append (map (lambda ((spec rf-value)) (if (rf-pair? spec) (rf-elements (rf-cdr spec)) nil))
-                                                 (rf-elements (rf-cddddr form)))))))))
+                                                 (rf-elements (rf-cddddr form))))))))))
 
 "The names a program's top-level forms define."
-(define program-names (subr rf-eff (rf-vals) rf-vals)
+(hide (define program-names (subr rf-eff (rf-vals) rf-vals)
   (lambda (forms)
     (iterate loop rf-eff ((forms rf-vals forms) (acc rf-vals nil)) rf-vals
       (cond ((null? forms) acc)
@@ -178,20 +178,20 @@ prelude's, which call procedures in the order ratfink does."
             ((head-is? (car forms) 'define-values)
              (loop (cdr forms) (vals-append (map rf-sym (extract (defined-names (list (car forms)) pb-error) vars)) acc)))
             ((not (rf-false? (defined-name (car forms)))) (loop (cdr forms) (cons (defined-name (car forms)) acc)))
-            (else (loop (cdr forms) acc))))))
+            (else (loop (cdr forms) acc)))))))
 
 "Larceny's error, as playback calls it (a message and a form)."
-(define pb-error (subr rf-eff (string rf-value) void) (lambda (m f) (rf-error m (list f))))
+(hide (define pb-error (subr rf-eff (string rf-value) void) (lambda (m f) (rf-error m (list f)))))
 
 ;;; ------------------------------------------------------------ rewriting the program
 
-(define temp-counter (ref int @rf) (new 0))
-(define pb-fresh-temp (subr rf-st () rf-value)
+(hide (define temp-counter (ref int @rf) (new 0)))
+(hide (define pb-fresh-temp (subr rf-st () rf-value)
   (lambda () (begin (set temp-counter (+ 1 (get temp-counter)))
-                    (rf-sym (string->symbol (string-append "ratfink-t" (int->string (get temp-counter))))))))
+                    (rf-sym (string->symbol (string-append "ratfink-t" (int->string (get temp-counter)))))))))
 
-(define pb-literal? (subr rf-st (rf-value) bool)
-  (lambda (x) (or (not (or (rf-pair? x) (rf-symbol? x))) (and (rf-pair? x) (keyword? (rf-car x) 'quote)))))
+(hide (define pb-literal? (subr rf-st (rf-value) bool)
+  (lambda (x) (or (not (or (rf-pair? x) (rf-symbol? x))) (and (rf-pair? x) (keyword? (rf-car x) 'quote))))))
 
 "Bind the parts of xs (already rewritten) in order, if need be; (k parts)
 builds the form from the parts or their temporaries."
@@ -205,19 +205,19 @@ builds the form from the parts or their temporaries."
             (L3 (q 'let*)
                 (rf-list (filter-map2-vals (lambda ((t rf-value) (x rf-value)) (if (pb-literal? x) rf-false (L2 t x))) temps xs))
                 (k temps)))))))
-(define filter-map2-vals (subr rf-eff ((subr rf-eff (rf-value rf-value) rf-value) rf-vals rf-vals) rf-vals)
+(hide (define filter-map2-vals (subr rf-eff ((subr rf-eff (rf-value rf-value) rf-value) rf-vals rf-vals) rf-vals)
   (lambda (f as bs)
     (if (or (null? as) (null? bs)) nil
         (let ((v (f (car as) (car bs))))
-          (if (rf-false? v) (filter-map2-vals f (cdr as) (cdr bs)) (cons v (filter-map2-vals f (cdr as) (cdr bs))))))))
+          (if (rf-false? v) (filter-map2-vals f (cdr as) (cdr bs)) (cons v (filter-map2-vals f (cdr as) (cdr bs)))))))))
 
-(define check-call (subr rf-eff (rf-value) rf-value)
+(hide (define check-call (subr rf-eff (rf-value) rf-value)
   (lambda (x)
     (let* ((h (strip-name (rf-sym-of (rf-car x))))
            (name (q (cond ((eq? h 'assert) 'ratfink-assert) ((eq? h 'assume) 'ratfink-assume) (else 'ratfink-cover))))
            (test (playback-form (rf-cadr x)))
            (label (if (and (rf-pair? (rf-cddr x)) (rf-string? (rf-caddr x))) (rf-caddr x) (rf-str (datum->string x)))))
-      (L3 name test label))))
+      (L3 name test label)))))
 
 "Forms in order, leaving out define-syntax."
 (define body (subr rf-eff (rf-vals) rf-vals)
@@ -227,25 +227,25 @@ builds the form from the parts or their temporaries."
           (let ((f (playback-form (car forms))))
             (loop (cdr forms) (if (rf-eqv? f no-form) acc (cons f acc))))))))
 (define body-of (subr rf-eff (rf-value) rf-value) (lambda (forms) (rf-list (body (rf-elements forms)))))
-(define no-form rf-value (rf-sym '| no-form|))
+(hide (define no-form rf-value (rf-sym '| no-form|)))
 
 "Macros are expanded here, as eval.fx expands them, found by name."
 (define-type named-macro (productof (name symbol) (macro rf-macro)))
 (define macros (ref (listof named-macro acyclic) @rf) (new nil))
-(define macro-named (subr rf-st (rf-value) (sumof (none unit) (some rf-macro)))
+(hide (define macro-named (subr rf-st (rf-value) (sumof (none unit) (some rf-macro)))
   (lambda (x)
     (tagcase x
       (sym s (let ((n (strip-name s)))
                (iterate find rf-st ((l (listof named-macro acyclic) (get macros))) (sumof (none unit) (some rf-macro))
                  (cond ((null? l) (sum none #u)) ((eq? (extract (car l) name) n) (sum some (extract (car l) macro))) (else (find (cdr l)))))))
-      (else y (sum none #u)))))
-(define playback-library (ref rf-value @rf) (new rf-false))
-(define define-macro! (subr rf-eff (rf-value rf-value) unit)
+      (else y (sum none #u))))))
+(hide (define playback-library (ref rf-value @rf) (new rf-false)))
+(hide (define define-macro! (subr rf-eff (rf-value rf-value) unit)
   (lambda (name spec)
     (set macros (cons (product (name (strip-name (rf-sym-of name))) (macro (make-syntax-rules spec nil no-genv (get playback-library) pb-error)))
-                      (get macros)))))
+                      (get macros))))))
 
-(define playback-form (subr rf-eff (rf-value) rf-value)
+(hide (define playback-form (subr rf-eff (rf-value) rf-value)
   (lambda (x)
     (if (not (and (rf-pair? x) (rf-list? x))) x
         (tagcase (macro-named (rf-car x))
@@ -325,36 +325,36 @@ builds the form from the parts or their temporaries."
                             (L4 (q 'if) (rf-car (rf-caddr x))
                                 (rf-cons (q 'begin) (if (rf-null? (rf-cdr (rf-caddr x))) (L1 (L3 (q 'if) rf-false rf-false)) (rf-cdr (rf-caddr x))))
                                 (rf-cons (q 'begin) (rf-append2 (rf-cdddr x) (L1 (rf-cons loop (rf-list (map (lambda ((s rf-value)) (if (rf-pair? (rf-cddr s)) (rf-caddr s) (rf-car s))) specs)))))))))))
-                    (else (in-order (body (rf-elements x)) (lambda ((parts rf-vals)) (rf-list parts)))))))))))
+                    (else (in-order (body (rf-elements x)) (lambda ((parts rf-vals)) (rf-list parts))))))))))))
 
-(define pb-binding-init (subr rf-st (rf-value) rf-value)
-  (lambda (b) (if (rf-pair? (rf-cdr b)) (rf-cadr b) (L3 (q 'if) rf-false rf-false))))
+(hide (define pb-binding-init (subr rf-st (rf-value) rf-value)
+  (lambda (b) (if (rf-pair? (rf-cdr b)) (rf-cadr b) (L3 (q 'if) rf-false rf-false)))))
 
 "Formals with each name a new temporary: the formals, and an alist of name
 to temporary."
 (define-type name-temp (productof (name rf-value) (temp rf-value)))
 (define-type renamed-formals (productof (formals rf-value) (alist (listof name-temp acyclic))))
-(define rename-formals (subr rf-eff (rf-value) renamed-formals)
+(hide (define rename-formals (subr rf-eff (rf-value) renamed-formals)
   (lambda (b)
     (iterate loop rf-eff ((f rf-value (rf-car b)) (acc (listof name-temp acyclic) nil)) renamed-formals
       (cond ((rf-null? f) (product (formals rf-nil) (alist (the (listof name-temp acyclic) (reverse acc)))))
             ((rf-symbol? f) (let ((t (pb-fresh-temp))) (product (formals t) (alist (the (listof name-temp acyclic) (reverse (the (listof name-temp acyclic) (cons (product (name f) (temp t)) acc))))))))
             (else (let* ((t (pb-fresh-temp)) (rest (loop (rf-cdr f) (the (listof name-temp acyclic) (cons (product (name (rf-car f)) (temp t)) acc)))))
-                    (product (formals (rf-cons t (extract rest formals))) (alist (extract rest alist)))))))))
+                    (product (formals (rf-cons t (extract rest formals))) (alist (extract rest alist))))))))))
 
 "A named let's body without the clauses of a loop with an invariant."
-(define loop-body (subr rf-st (rf-vals) rf-vals)
+(hide (define loop-body (subr rf-st (rf-vals) rf-vals)
   (lambda (forms)
     (if (and (pair? forms) (rf-pair? (car forms)) (rf-symbol? (rf-car (car forms)))
              (symbols-member? (strip-name (rf-sym-of (rf-car (car forms)))) (list 'invariant 'decreases 'modifies 'shape)))
         (loop-body (cdr forms))
-        forms)))
+        forms))))
 
 "The aliases left by expanding macros, made into names: one that is bound
 by a local binding form keeps its name; the others mean their symbols, or,
 for a macro of another library, the name that library exports its
 definition of the symbol as."
-(define rename-aliases (subr rf-eff (rf-vals) rf-vals)
+(hide (define rename-aliases (subr rf-eff (rf-vals) rf-vals)
   (lambda (forms)
     (let ((bound (the (ref symbols @rf) (new nil))))
       (letrec ((bind! (subr rf-st (rf-value) unit)
@@ -414,13 +414,13 @@ definition of the symbol as."
                          (else x)))))
         (begin
           (for-each (lambda ((f rf-value)) (collect f #t)) forms)
-          (map rename forms))))))
+          (map rename forms)))))))
 
 "A contract as an ordinary procedure: it checks its pre- and
 postconditions, with the labels eval.fx gives them; it fails if it raises
 what its raises clause does not allow, and checks the signals conditions on
 what it does raise."
-(define contract->define (subr rf-eff (rf-value) rf-value)
+(hide (define contract->define (subr rf-eff (rf-value) rf-value)
   (lambda (x)
     (let* ((name (rf-car (rf-cadr x)))
            (formals (rf-cdr (rf-cadr x)))
@@ -480,40 +480,40 @@ what it does raise."
                                                                        (rf-append2 (rf-list (map2 (lambda ((p rf-value) (e rf-value))
                                                                                                     (L3 (q 'let) (L1 (L2 (rf-car p) rf-result)) (L3 (q 'assert) e (rf-str (label "postcondition" (rf-cdr p))))))
                                                                                                   (get post) es))
-                                                                                   (L1 rf-result))))))))))))))))
+                                                                                   (L1 rf-result)))))))))))))))))
 
 ;;; ------------------------------------------------------------ libraries
 
 "The procedure a proof becomes."
-(define proof-procedure (subr rf-st (rf-value) rf-value)
-  (lambda (name) (rf-sym (string->symbol (string-append "ratfink-proof-" (symbol->string (strip-name (rf-sym-of name))))))))
-(define mangle (subr rf-eff (rf-value rf-value) rf-value)
+(hide (define proof-procedure (subr rf-st (rf-value) rf-value)
+  (lambda (name) (rf-sym (string->symbol (string-append "ratfink-proof-" (symbol->string (strip-name (rf-sym-of name)))))))))
+(hide (define mangle (subr rf-eff (rf-value rf-value) rf-value)
   (lambda (library name)
     (rf-sym (string->symbol (string-append "ratfink/" (string-concatenate (map (lambda ((p rf-value)) (string-append (tagcase p (sym s (symbol->string s)) (else x (datum->string p))) "/"))
                                                                           (rf-elements library)))
-                                           (symbol->string (rf-sym-of name)))))))
+                                           (symbol->string (rf-sym-of name))))))))
 
 "The playback libraries so far: name, the variables it defines and exports
 (mangled), its macros."
 (define-type pb-library (productof (name rf-value) (vars rf-vals) (macros symbols)))
-(define playback-libraries (ref (listof pb-library acyclic) @rf) (new nil))
-(define find-playback-library (subr rf-st (rf-value) (sumof (none unit) (some pb-library)))
+(hide (define playback-libraries (ref (listof pb-library acyclic) @rf) (new nil)))
+(hide (define find-playback-library (subr rf-st (rf-value) (sumof (none unit) (some pb-library)))
   (lambda (name)
     (iterate find rf-st ((l (listof pb-library acyclic) (get playback-libraries))) (sumof (none unit) (some pb-library))
-      (cond ((null? l) (sum none #u)) ((equal-datum? (extract (car l) name) name) (sum some (car l))) (else (find (cdr l)))))))
+      (cond ((null? l) (sum none #u)) ((equal-datum? (extract (car l) name) name) (sum some (car l))) (else (find (cdr l))))))))
 
-(define standard-imports-text string
-  "((except (scheme base) map for-each member memv memq assoc assv assq make-list vector-map vector-for-each) (scheme write) (scheme cxr) (scheme char) (scheme complex) (scheme inexact) (scheme process-context) (scheme file) (scheme case-lambda) (scheme time) (rnrs hashtables) (rnrs arithmetic fixnums) (rnrs arithmetic bitwise))")
-(define standard-imports (subr rf-eff () rf-vals) (lambda () (rf-elements (rd standard-imports-text))))
-(define standard-libraries (subr rf-eff () rf-vals)
-  (lambda () (cons (rd "(rnrs sorting)") (map (lambda ((set rf-value)) (import-set-library set pb-error)) (standard-imports)))))
-(define member-datum? (subr rf-st (rf-value rf-vals) bool)
-  (lambda (x l) (and (pair? l) (or (equal-datum? x (car l)) (member-datum? x (cdr l))))))
+(hide (define standard-imports-text string
+  "((except (scheme base) map for-each member memv memq assoc assv assq make-list vector-map vector-for-each) (scheme write) (scheme cxr) (scheme char) (scheme complex) (scheme inexact) (scheme process-context) (scheme file) (scheme case-lambda) (scheme time) (rnrs hashtables) (rnrs arithmetic fixnums) (rnrs arithmetic bitwise))"))
+(hide (define standard-imports (subr rf-eff () rf-vals) (lambda () (rf-elements (rd standard-imports-text)))))
+(hide (define standard-libraries (subr rf-eff () rf-vals)
+  (lambda () (cons (rd "(rnrs sorting)") (map (lambda ((set rf-value)) (import-set-library set pb-error)) (standard-imports))))))
+(hide (define member-datum? (subr rf-st (rf-value rf-vals) bool)
+  (lambda (x l) (and (pair? l) (or (equal-datum? x (car l)) (member-datum? x (cdr l)))))))
 
 "The import sets to keep: of user libraries; of standard ones the
 standard imports and the prelude do not stand in for; and the mangled
 names of each library before."
-(define user-imports (subr rf-eff (rf-vals) rf-vals)
+(hide (define user-imports (subr rf-eff (rf-vals) rf-vals)
   (lambda (import-forms)
     (vals-append
      (apply append
@@ -525,11 +525,11 @@ names of each library before."
                           (rf-elements (rf-cdr form)))))
            import-forms))
      (map (lambda ((l pb-library)) (rf-cons (q 'only) (rf-cons (extract l name) (rf-list (map (lambda ((v rf-value)) (mangle (extract l name) v)) (extract l vars))))))
-          (filter (lambda ((l pb-library)) (pair? (extract l vars))) (the (listof pb-library acyclic) (reverse (get playback-libraries))))))))
+          (filter (lambda ((l pb-library)) (pair? (extract l vars))) (the (listof pb-library acyclic) (reverse (get playback-libraries)))))))))
 
 "Make the macros the import forms import from playback libraries known by
 the names they are imported under, as well as their own."
-(define import-macros! (subr rf-eff (rf-vals) unit)
+(hide (define import-macros! (subr rf-eff (rf-vals) unit)
   (lambda (import-forms)
     (for-each
      (lambda ((form rf-value))
@@ -544,10 +544,10 @@ the names they are imported under, as well as their own."
                               (import-renames iset (extract l macros))))
             (none u #u)))
         (rf-elements (rf-cdr form))))
-     import-forms)))
+     import-forms))))
 
 "The names an import iset imports, as (local . name)."
-(define import-renames (subr rf-eff (rf-value symbols) (listof name-temp acyclic))
+(hide (define import-renames (subr rf-eff (rf-value symbols) (listof name-temp acyclic))
   (lambda (iset names)
     (let ((head (if (and (rf-pair? iset) (rf-symbol? (rf-car iset))) (strip-name (rf-sym-of (rf-car iset))) '||)))
       (if (and (symbols-member? head (list 'only 'except 'prefix 'rename)) (rf-pair? (rf-cdr iset)) (rf-pair? (rf-cadr iset)))
@@ -565,10 +565,10 @@ the names they are imported under, as well as their own."
                                   ((rf-eqv? (rf-car (car rs)) (extract p name)) (product (name (rf-cadr (car rs))) (temp (extract p temp))))
                                   (else (find (cdr rs))))))
                         inner))))
-          (map (lambda ((n symbol)) (product (name (rf-sym n)) (temp (rf-sym n)))) names)))))
+          (map (lambda ((n symbol)) (product (name (rf-sym n)) (temp (rf-sym n)))) names))))))
 
 "An import iset without the names of macros."
-(define without-macros (subr rf-eff (rf-value) rf-value)
+(hide (define without-macros (subr rf-eff (rf-value) rf-value)
   (lambda (iset)
     (tagcase (find-playback-library (import-set-library iset pb-error))
       (none u iset)
@@ -584,22 +584,22 @@ the names they are imported under, as well as their own."
                         ((eq? h 'rename)
                          (rf-cons (q 'rename) (rf-cons inner (rf-list (filter (lambda ((r rf-value)) (not (symbols-member? (strip-name (rf-sym-of (rf-car r))) ms))) (rf-elements (rf-cddr iset)))))))
                         (else (rf-cons (rf-car iset) (rf-cons inner (rf-cddr iset))))))
-                iset)))))))
+                iset))))))))
 
-(define prelude-names (subr rf-eff () rf-vals) (lambda () (map defined-name (prelude-forms))))
-(define runtime-names (subr rf-eff () rf-vals)
-  (lambda () (filter (lambda ((n rf-value)) (not (rf-eqv? n (q 'ratfink-values)))) (map defined-name (runtime)))))
+(hide (define prelude-names (subr rf-eff () rf-vals) (lambda () (map defined-name (prelude-forms)))))
+(hide (define runtime-names (subr rf-eff () rf-vals)
+  (lambda () (filter (lambda ((n rf-value)) (not (rf-eqv? n (q 'ratfink-values)))) (map defined-name (runtime))))))
 
 "The names set! somewhere in forms."
-(define assigned-names (subr rf-eff (rf-vals) rf-vals)
+(hide (define assigned-names (subr rf-eff (rf-vals) rf-vals)
   (lambda (forms)
     (iterate walk rf-eff ((x rf-value (rf-list forms)) (acc rf-vals nil)) rf-vals
       (cond ((not (rf-pair? x)) acc)
             ((and (keyword? (rf-car x) 'set!) (rf-pair? (rf-cdr x)) (rf-symbol? (rf-cadr x))) (walk (rf-cddr x) (cons (strip-name-value (rf-cadr x)) acc)))
             ((keyword? (rf-car x) 'quote) acc)
-            (else (walk (rf-cdr x) (walk (rf-car x) acc)))))))
+            (else (walk (rf-cdr x) (walk (rf-car x) acc))))))))
 
-(define playback-define-library (subr rf-eff (rf-value) rf-value)
+(hide (define playback-define-library (subr rf-eff (rf-value) rf-value)
   (lambda (form)
     (let* ((name (rf-cadr form))
            (decls (rf-elements (rf-cddr form)))
@@ -639,11 +639,11 @@ the names they are imported under, as well as their own."
                                                   (rf-cons (if (null? in-prelude) (rd "(ratfink playback prelude)")
                                                                (rf-cons (q 'except) (rf-cons (rd "(ratfink playback prelude)") (rf-list (map rf-sym in-prelude)))))
                                                            (rf-list imports)))))
-                    (rf-cons (q 'begin) (rf-list rewritten))))))))))))
+                    (rf-cons (q 'begin) (rf-list rewritten)))))))))))))
 
 "A library's define-library form with the contracts-for forms (of the
 program) for it in its body."
-(define with-contracts (subr rf-eff (rf-value rf-vals) rf-value)
+(hide (define with-contracts (subr rf-eff (rf-value rf-vals) rf-value)
   (lambda (form contracts-fors)
     (let* ((name (rf-cadr form))
            (forms (the rf-vals (apply append (map (lambda ((c rf-value)) (rf-elements (rf-cddr c)))
@@ -684,11 +684,11 @@ program) for it in its body."
                                  (loop (cdr decls) (cons (rf-cons (rf-car d) (walk (rf-cdr d))) acc))
                                  (loop (cdr decls) (cons d acc))))
                            (rf-cons (q 'define-library) (rf-cons name (rf-append2 (rf-list (reverse acc)) (L1 (rf-cons (q 'begin) (rf-list helpers))))))))))
-            (loop (rf-elements (rf-cddr form)) nil))))))
+            (loop (rf-elements (rf-cddr form)) nil)))))))
 
 "Top-level forms with the forms of include, include-ci and load in their
 place."
-(define splice-included (subr rf-eff (rf-vals) rf-vals)
+(hide (define splice-included (subr rf-eff (rf-vals) rf-vals)
   (lambda (forms)
     (iterate loop rf-eff ((forms rf-vals forms) (acc rf-vals nil)) rf-vals
       (cond ((null? forms) (reverse acc))
@@ -696,11 +696,11 @@ place."
                   (symbols-member? (strip-name (rf-sym-of (rf-car (car forms)))) (list 'include 'include-ci 'load)))
              (loop (vals-append (included-forms (car forms) pb-error) (cdr forms)) acc))
             ((and (rf-pair? (car forms)) (keyword? (rf-car (car forms)) 'begin)) (loop (vals-append (rf-elements (rf-cdr (car forms))) (cdr forms)) acc))
-            (else (loop (cdr forms) (cons (car forms) acc)))))))
+            (else (loop (cdr forms) (cons (car forms) acc))))))))
 
 (define written (subr rf-eff (rf-value) string) (lambda (f) (datum-text f #f #t larceny-record-text)))
-(define write-forms (subr rf-eff (rf-vals) string)
-  (lambda (forms) (string-concatenate (map (lambda ((f rf-value)) (string-append (written f) "\n")) forms))))
+(hide (define write-forms (subr rf-eff (rf-vals) string)
+  (lambda (forms) (string-concatenate (map (lambda ((f rf-value)) (string-append (written f) "\n")) forms)))))
 
 "Write the playback program for a failure in proof-name (in library
 proof-library, or #f) of the program forms, which loaded libraries."
@@ -784,9 +784,9 @@ proof-library, or #f) of the program forms, which loaded libraries."
                               (let ((l (substring s start i))) (last-line s (+ i 1) (+ i 1) (if (string-prefix-10? l) l found))))
                              (else (last-line s start (+ i 1) found))))))
             (last-line (collect nil) 0 0 "")))))))
-(define string-prefix-10? (subr rf-st (string) bool)
-  (lambda (l) (and (>= (string-length l) 10) (string=? (substring l 0 10) "playback: "))))
+(hide (define string-prefix-10? (subr rf-st (string) bool)
+  (lambda (l) (and (>= (string-length l) 10) (string=? (substring l 0 10) "playback: ")))))
 
 "The Larceny that runs playback programs (bin/ratfink passes $LARCENY)."
-(define larceny-command (ref string @rf) (new "larceny"))
+(hide (define larceny-command (ref string @rf) (new "larceny")))
 (define set-larceny! (subr rf-st (string) unit) (lambda (c) (set larceny-command c)))

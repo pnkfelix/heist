@@ -15,11 +15,11 @@
       (import kit-lists map for-each filter any))
 
 "The directories to look for libraries in."
-(define the-library-path (ref strings @rf) (new (list ".")))
+(hide (define the-library-path (ref strings @rf) (new (list "."))))
 (define library-path (subr rf-st () strings) (lambda () (get the-library-path)))
 (define set-library-path! (subr rf-st (strings) unit) (lambda (dirs) (set the-library-path dirs)))
 
-(define library-features symbols (list 'r7rs 'exact-closed 'exact-complex 'ratios 'full-unicode 'larceny 'shakedown 'ratfink))
+(hide (define library-features symbols (list 'r7rs 'exact-closed 'exact-complex 'ratios 'full-unicode 'larceny 'shakedown 'ratfink)))
 
 "Libraries ratfink has itself: their names are all its primitives and
 prelude, whichever of them is imported."
@@ -28,8 +28,8 @@ prelude, whichever of them is imported."
     (and (rf-pair? name)
          (symbols-member? (rf-sym-of (rf-car name)) (list 'scheme 'srfi 'rnrs 'larceny 'primitives)))))
 
-(define part->string (subr rf-eff (rf-value) string)
-  (lambda (p) (tagcase p (sym s (symbol->string s)) (else x (datum->string p)))))
+(hide (define part->string (subr rf-eff (rf-value) string)
+  (lambda (p) (tagcase p (sym s (symbol->string s)) (else x (datum->string p))))))
 "The file of library name, dir/part/.../last.sld (or .scm), in the first
 directory of the library path that has one; or \"\"."
 (define find-library-file (subr rf-eff (rf-value) string)
@@ -47,15 +47,15 @@ directory of the library path that has one; or \"\"."
 
 (define read-forms (subr rf-eff (string) rf-vals) (lambda (file) (read-file-data file #f)))
 
-(define all-strings? (subr rf-st (rf-value) bool)
-  (lambda (l) (tagcase l (null u #t) (pair p (and (rf-string? (array-ref p 0)) (all-strings? (array-ref p 1)))) (else x #f))))
+(hide (define all-strings? (subr rf-st (rf-value) bool)
+  (lambda (l) (tagcase l (null u #t) (pair p (and (rf-string? (array-ref p 0)) (all-strings? (array-ref p 1)))) (else x #f)))))
 
 (define directory-of (subr rf-st (string) string)
   (lambda (file)
     (iterate loop rf-st ((i int (- (string-length file) 1))) string
       (cond ((< i 0) ".") ((char=? (string-ref file i) #\/) (substring file 0 i)) (else (loop (- i 1)))))))
-(define resolve-file (subr rf-st (string string) string)
-  (lambda (dir f) (if (and (> (string-length f) 0) (char=? (string-ref f 0) #\/)) f (string-append dir "/" f))))
+(hide (define resolve-file (subr rf-st (string string) string)
+  (lambda (dir f) (if (and (> (string-length f) 0) (char=? (string-ref f 0) #\/)) f (string-append dir "/" f)))))
 
 "The forms of (include file …), (include-ci file …) or (load file), each
 file relative to the directory of the file x was read from."
@@ -100,7 +100,7 @@ chosen: a list of export, import and begin forms."
                       (else (begin (error "unknown library declaration" d) nil))))))))))
 
 "The forms of the first clause of a cond-expand whose requirement holds."
-(define cond-expand-choice (subr rf-eff (rf-value (subr rf-eff (rf-value) bool) syntax-error-proc) rf-vals)
+(hide (define cond-expand-choice (subr rf-eff (rf-value (subr rf-eff (rf-value) bool) syntax-error-proc) rf-vals)
   (lambda (clauses known? error)
     (letrec ((holds? (subr rf-eff (rf-value) bool)
                (lambda (req)
@@ -122,13 +122,13 @@ chosen: a list of export, import and begin forms."
                        ((not (rf-pair? (rf-car clauses))) (begin (error "bad cond-expand clause" (rf-car clauses)) nil))
                        ((holds? (rf-caar clauses)) (rf-elements (rf-cdar clauses)))
                        (else (loop (rf-cdr clauses)))))))
-      (loop clauses))))
+      (loop clauses)))))
 
-(define import-modifier? (subr rf-st (rf-value) bool)
+(hide (define import-modifier? (subr rf-st (rf-value) bool)
   (lambda (set)
     (and (rf-pair? set) (rf-symbol? (rf-car set))
          (symbols-member? (strip-name (rf-sym-of (rf-car set))) (list 'only 'except 'prefix 'rename))
-         (rf-pair? (rf-cdr set)) (rf-pair? (rf-cadr set)))))
+         (rf-pair? (rf-cdr set)) (rf-pair? (rf-cadr set))))))
 "The library an import set imports from."
 (define import-set-library (subr rf-eff (rf-value syntax-error-proc) rf-value)
   (lambda (set error)
@@ -140,8 +140,8 @@ chosen: a list of export, import and begin forms."
 library exports."
 (define-type binding-name (productof (local symbol) (name symbol)))
 (define-type binding-names (listof binding-name acyclic))
-(define bn-assq (subr rf-st (symbol binding-names) bool)
-  (lambda (n l) (any (lambda ((b binding-name)) (eq? (extract b local) n)) l)))
+(hide (define bn-assq (subr rf-st (symbol binding-names) bool)
+  (lambda (n l) (any (lambda ((b binding-name)) (eq? (extract b local) n)) l))))
 (define import-set-names (subr rf-eff (rf-value symbols syntax-error-proc) binding-names)
   (lambda (set exported error)
     (if (import-modifier? set)
@@ -215,11 +215,11 @@ define-syntax, in begin and include too (not through macro uses)."
                    (loop (cdr forms) (append (reverse (record-type-names (strip f))) vars) macros))
                   (else (loop (cdr forms) vars macros))))))))
 
-(define record-type-names (subr rf-eff (rf-value) symbols)
+(hide (define record-type-names (subr rf-eff (rf-value) symbols)
   (lambda (form)
     (if (< (rf-length form) 4) nil
         (let ((ctor (rf-caddr form)))
           (append (cond ((rf-pair? ctor) (list (rf-sym-of (rf-car ctor)))) ((rf-symbol? ctor) (list (rf-sym-of ctor))) (else nil))
                   (list (rf-sym-of (rf-cadddr form)))
                   (apply append (map (lambda ((spec rf-value)) (if (rf-pair? spec) (map (lambda ((s rf-value)) (rf-sym-of s)) (rf-elements (rf-cdr spec))) nil))
-                                             (rf-elements (rf-cddddr form)))))))))
+                                             (rf-elements (rf-cddddr form))))))))))

@@ -99,7 +99,7 @@ line`; the text the buffers have (`texts`), else the file's."
 "M-?: the uses of the binder at point (or that the name at point refers
 to) marked, as xref-mark-references does, and listed in *xref*, in
 another window (Yank's *Uses*)."
-(define* find-references (subr pure () frame-action)
+(hide (define* find-references (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let* ((b (extract (selected-window f) buffer))
@@ -130,7 +130,7 @@ another window (Yank's *Uses*)."
                                                                                           "Uses of " name ":\n"
                                                                                           (apply string-append
                                                                                                  (map (lambda ((p int)) (place-line file p texts ""))
-                                                                                                      starts)))))))))))))))))))
+                                                                                                      starts))))))))))))))))))))
 
 (define-command! "xref-visit" (sum on-frame (xref-visit)))
 (define-command! "xref-find-references" (sum on-frame (find-references)))
@@ -149,17 +149,17 @@ another window (Yank's *Uses*)."
 "The files of the program `file` is part of, in order: those its
 directory's `program` file lists (one a line), if it has one, and `file`
 among them; else `file` alone."
-(define* program-files-of (subr (maxeff (io fs-read) spin) (string) strings)
+(hide (define* program-files-of (subr (maxeff (io fs-read) spin) (string) strings)
   (lambda (file)
     (let* ((dir (directory-of file))
            (listing (text-of-file (string-append dir "program")))
            (names (map (lambda ((l string)) (string-append dir l))
                        (remove (lambda ((l string)) (string=? l "")) (string-split listing #\newline)))))
-      (if (member? file names string=?) names (list file)))))
+      (if (member? file names string=?) names (list file))))))
 
 "Message for a buffer: `a`..`e` marked, in face `face`, alone."
-(define* mark-span (subr pure (int int face) command)
-  (lambda (a e fc) (lambda ((b buffer)) (done (with-marks b (list (product (start a) (end e) (face fc))))))))
+(hide (define* mark-span (subr pure (int int face) command)
+  (lambda (a e fc) (lambda ((b buffer)) (done (with-marks b (list (product (start a) (end e) (face fc)))))))))
 
 "C-c t: the type the checker gives the expression at point, shown and
 said; or why the program does not check."

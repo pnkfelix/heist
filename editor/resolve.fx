@@ -23,35 +23,35 @@
 (define-type syns-a (listof syn acyclic))
 
 ;; The symbol an atom is, or "".
-(define* atom-symbol (subr spin (syn) string)
+(hide (define* atom-symbol (subr spin (syn) string)
   (lambda (x)
     (tagcase x
       (atom (d a b xpn) (typecase d (symbol s (symbol->string s)) (else y "")))
-      (else y ""))))
+      (else y "")))))
 
-(define* syn-start (subr pure (syn) int)
-  (lambda (x) (tagcase x (atom (d a b xpn) a) (lst (i d a b xpn) a) (dotted (i t d a b xpn) a) (vec (i d a b xpn) a))))
-(define* syn-end (subr pure (syn) int)
-  (lambda (x) (tagcase x (atom (d a b xpn) b) (lst (i d a b xpn) b) (dotted (i t d a b xpn) b) (vec (i d a b xpn) b))))
+(hide (define* syn-start (subr pure (syn) int)
+  (lambda (x) (tagcase x (atom (d a b xpn) a) (lst (i d a b xpn) a) (dotted (i t d a b xpn) a) (vec (i d a b xpn) a)))))
+(hide (define* syn-end (subr pure (syn) int)
+  (lambda (x) (tagcase x (atom (d a b xpn) b) (lst (i d a b xpn) b) (dotted (i t d a b xpn) b) (vec (i d a b xpn) b)))))
 
 (define* items-of (subr pure (syn) syns-a)
   (lambda (x) (tagcase x (lst (i d a b xpn) i) (else y nil))))
 
 ;; The binder an atom names, if it is a symbol.
-(define* binder-of (subr spin (syn binders) binders)
+(hide (define* binder-of (subr spin (syn binders) binders)
   (lambda (x acc)
     (let ((n (atom-symbol x)))
-      (if (string=? n "") acc (cons (product (name n) (start (syn-start x)) (end (syn-end x))) acc)))))
+      (if (string=? n "") acc (cons (product (name n) (start (syn-start x)) (end (syn-end x))) acc))))))
 
 ;; A parameter: `x`, or `(x type)`.
-(define* param-binder (subr spin (syn binders) binders)
+(hide (define* param-binder (subr spin (syn binders) binders)
   (lambda (p acc)
     (tagcase p
       (lst (items d a b xpn) (if (pair? items) (binder-of (car items) acc) acc))
-      (else y (binder-of p acc)))))
+      (else y (binder-of p acc))))))
 
-(define* params-binders (subr spin (syns-a binders) binders)
-  (lambda (ps acc) (if (null? ps) acc (params-binders (cdr ps) (param-binder (car ps) acc)))))
+(hide (define* params-binders (subr spin (syns-a binders) binders)
+  (lambda (ps acc) (if (null? ps) acc (params-binders (cdr ps) (param-binder (car ps) acc))))))
 
 ;; The first of `xs`'s items that is a list, its items; or nil.
 (define* second (subr pure (syns-a) syns-a)
@@ -67,7 +67,7 @@
 `(define* x …)`, `(define-type t …)` or `(define-type (t p …) …)`,
 `(define-effect e …)`, `(define-generative t …)`, a `define-datatype`'s type
 and each variant's constructor, `define-rec`'s names, and `import`'s."
-(define* defined-binders (subr spin (syn binders) binders)
+(hide (define* defined-binders (subr spin (syn binders) binders)
   (lambda (form acc)
     (let* ((items (items-of form))
            (head (if (pair? items) (atom-symbol (car items)) ""))
@@ -105,11 +105,11 @@ and each variant's constructor, `define-rec`'s names, and `import`'s."
             ((string=? head "hide")
              (loop go spin ((xs syns-a rest) (acc binders acc)) binders
                (if (null? xs) acc (go (cdr xs) (defined-binders (car xs) acc)))))
-            (else acc)))))
+            (else acc))))))
 
 "The binders the forms `xs` define, as items in one scope."
-(define* items-binders (subr spin ((listof syn acyclic) binders) binders)
-  (lambda (xs acc) (if (null? xs) acc (items-binders (cdr xs) (defined-binders (car xs) acc)))))
+(hide (define* items-binders (subr spin ((listof syn acyclic) binders) binders)
+  (lambda (xs acc) (if (null? xs) acc (items-binders (cdr xs) (defined-binders (car xs) acc))))))
 
 ;; The walk: forms `xs` in environment `env` (locals, innermost first,
 ;; then the definitions in scope), references found onto `acc`, newest
@@ -258,7 +258,7 @@ everywhere in it."
 
 "The file a module expression loads: the string of the first
 `(load-module \"f\")` or `(load-input \"f\")` in it, or \"\"."
-(define* loaded-file (subr spin (syn) string)
+(hide (define* loaded-file (subr spin (syn) string)
   (lambda (x)
     (let ((is (items-of x)))
       (if (and (pair? is) (member? (atom-symbol (car is)) (list "load-module" "load-input") string=?)
@@ -268,7 +268,7 @@ everywhere in it."
             (else y ""))
           (loop go spin ((xs (listof syn acyclic) is)) string
             (if (null? xs) ""
-                (let ((f (loaded-file (car xs)))) (if (string=? f "") (go (cdr xs)) f))))))))
+                (let ((f (loaded-file (car xs)))) (if (string=? f "") (go (cdr xs)) f)))))))))
 
 "The names a text's top-level `import`s bring in from modules it defines
 by loading a file, `(define m (… (load-module \"f\") …))`: each name's

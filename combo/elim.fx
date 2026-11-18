@@ -28,10 +28,10 @@
 ;; when they are at most max-subsume-occs. The budget: the literals that
 ;; may be looked at in resolving, in all, after which nothing more is
 ;; eliminated.
-(define max-resolvent int 20)
-(define max-pairs int 2000)
-(define max-subsume-occs int 1000)
-(define initial-budget int 30000000)
+(hide (define max-resolvent int 20))
+(hide (define max-pairs int 2000))
+(hide (define max-subsume-occs int 1000))
+(hide (define initial-budget int 30000000))
 
 (define-type clause-list (listof ivec acyclic))
 "An elimination: the variable's positive literal, and its clauses."
@@ -57,28 +57,28 @@ clauses they subsume. stack: the latest elimination first."
    (proof bool) (proof-lines (ref strings @cb))
    (ok (ref bool @cb))))
 
-(define* ec (subr (read @cb) (elim-state int) ivec) (lambda (st i) (array-ref (get (extract st clauses)) i)))
-(define* live? (subr (read @cb) (ivec) bool) (lambda (c) (> (array-length c) 0)))
-(define* st-ok? (subr (read @cb) (elim-state) bool) (lambda (st) (get (extract st ok))))
-(define* noccs (subr (read @cb) (elim-state int) int) (lambda (st l) (array-ref (extract st noccs) l)))
+(hide (define* ec (subr (read @cb) (elim-state int) ivec) (lambda (st i) (array-ref (get (extract st clauses)) i))))
+(hide (define* live? (subr (read @cb) (ivec) bool) (lambda (c) (> (array-length c) 0))))
+(hide (define* st-ok? (subr (read @cb) (elim-state) bool) (lambda (st) (get (extract st ok)))))
+(hide (define* noccs (subr (read @cb) (elim-state int) int) (lambda (st l) (array-ref (extract st noccs) l))))
 
-(define* proof-line! (subr cb-eff (elim-state string ivec) unit)
+(hide (define* proof-line! (subr cb-eff (elim-state string ivec) unit)
   (lambda (st prefix lits)
     (unless (not (extract st proof))
       (letrec ((go (subr cb-eff (int strings) strings)
                  (lambda (k acc) (if (= k (array-length lits)) acc (go (+ k 1) (cons " " (cons (int->string (lit->int (array-ref lits k))) acc)))))))
-        (set (extract st proof-lines) (cons (string-concatenate (reverse (cons "0\n" (go 0 (list prefix))))) (get (extract st proof-lines))))))))
+        (set (extract st proof-lines) (cons (string-concatenate (reverse (cons "0\n" (go 0 (list prefix))))) (get (extract st proof-lines)))))))))
 
 "A clause's variables, as bits (v mod 32): if c subsumes d (but for a
 literal negated), c's bits are among d's."
-(define* signature (subr cb-eff (ivec) int)
+(hide (define* signature (subr cb-eff (ivec) int)
   (lambda (c) (loop go cb-eff ((k int 0) (sig int 0)) int
-                (if (= k (array-length c)) sig (go (+ k 1) (bitwise-ior sig (arithmetic-shift 1 (bitwise-and (lit-var (array-ref c k)) 31))))))))
+                (if (= k (array-length c)) sig (go (+ k 1) (bitwise-ior sig (arithmetic-shift 1 (bitwise-and (lit-var (array-ref c k)) 31)))))))))
 
 "Add a clause (distinct literals, not a tautology, with no literal of a
 unit): a unit becomes one, and the empty clause makes the CNF
 unsatisfiable."
-(define el-add! (subr cb-eff (elim-state ivec) unit)
+(hide (define el-add! (subr cb-eff (elim-state ivec) unit)
   (lambda (st c)
     (cond ((= 0 (array-length c)) (set (extract st ok) #f))
           ((= 1 (array-length c)) (el-unit! st (array-ref c 0)))
@@ -98,11 +98,11 @@ unsatisfiable."
                      (begin (array-set! (extract st occs) l (cons n (array-ref (extract st occs) l)))
                             (array-set! (extract st noccs) l (+ 1 (noccs st l)))
                             (array-set! (extract st touched) (lit-var l) #t)
-                            (go (+ k 1))))))))))))
+                            (go (+ k 1)))))))))))))
 
 (define* no-clause (subr (alloc @cb) () ivec) (lambda () (the ivec (make-array 0 0))))
 
-(define* el-delete! (subr cb-eff (elim-state int) unit)
+(hide (define* el-delete! (subr cb-eff (elim-state int) unit)
   (lambda (st i)
     (let ((c (ec st i)))
       (begin
@@ -113,16 +113,16 @@ unsatisfiable."
             (let ((l (array-ref c k)))
               (begin (array-set! (extract st noccs) l (- (noccs st l) 1))
                      (array-set! (extract st touched) (lit-var l) #t)
-                     (go (+ k 1))))))))))
+                     (go (+ k 1)))))))))))
 
-(define el-unit! (subr cb-eff (elim-state int) unit)
+(hide (define el-unit! (subr cb-eff (elim-state int) unit)
   (lambda (st l)
     (let ((vals (extract st vals)))
       (cond ((array-ref vals l) #u)
             ((array-ref vals (lit-neg l)) (set (extract st ok) #f))
             (else (begin (array-set! vals l #t)
                          (set (extract st units) (cons l (get (extract st units))))
-                         (set (extract st queue) (cons l (get (extract st queue))))))))))
+                         (set (extract st queue) (cons l (get (extract st queue)))))))))))
 
 "c without x."
 (define* without (subr cb-eff (ivec int) ivec)
@@ -135,7 +135,7 @@ unsatisfiable."
 
 "Propagate the units: delete the clauses they satisfy, and remove their
 negations from the others."
-(define* el-propagate! (subr cb-eff (elim-state) unit)
+(hide (define* el-propagate! (subr cb-eff (elim-state) unit)
   (lambda (st)
     (unless (not (and (st-ok? st) (pair? (get (extract st queue)))))
       (let ((l (car (get (extract st queue)))) (occs (extract st occs)))
@@ -155,32 +155,32 @@ negations from the others."
                           (begin (proof-line! st "" d) (el-delete! st (car is)) (el-add! st d))))
                       (shorten (cdr is))))))
               (array-set! occs nl nil)))
-          (el-propagate! st))))))
+          (el-propagate! st)))))))
 
 "The live clauses with literal l, which also become l's occurrences."
-(define* live-occs! (subr cb-eff (elim-state int) ints)
+(hide (define* live-occs! (subr cb-eff (elim-state int) ints)
   (lambda (st l)
     (let ((is (loop go cb-eff ((is ints (array-ref (extract st occs) l)) (acc ints nil)) ints
                 (cond ((null? is) acc) ((live? (ec st (car is))) (go (cdr is) (cons (car is) acc))) (else (go (cdr is) acc))))))
-      (begin (array-set! (extract st occs) l is) is))))
+      (begin (array-set! (extract st occs) l is) is)))))
 
 ;;; ------------------------------------------------------------ resolving
 ;;; On x: the clauses with x are marked one at a time (mark-clause!), and
 ;;; resolved with each of those with not-x. The resolvents are counted
 ;;; first, and built only when x is to be eliminated.
 
-(define* mark-clause! (subr cb-eff (elim-state ivec) unit)
+(hide (define* mark-clause! (subr cb-eff (elim-state ivec) unit)
   (lambda (st p)
     (let ((stamp (+ 1 (get (extract st stamp)))))
       (begin (set (extract st stamp) stamp)
              (loop go cb-eff ((k int 0)) unit
-               (unless (= k (array-length p)) (array-set! (extract st mark) (array-ref p k) stamp) (go (+ k 1))))))))
-(define* marked? (subr (read @cb) (elim-state int) bool)
-  (lambda (st l) (= (array-ref (extract st mark) l) (get (extract st stamp)))))
+               (unless (= k (array-length p)) (array-set! (extract st mark) (array-ref p k) stamp) (go (+ k 1)))))))))
+(hide (define* marked? (subr (read @cb) (elim-state int) bool)
+  (lambda (st l) (= (array-ref (extract st mark) l) (get (extract st stamp))))))
 
 "The size of the resolvent of the marked clause p with n (with nx), or -1
 if it is a tautology."
-(define* resolvent-size (subr cb-eff (elim-state ivec ivec int) int)
+(hide (define* resolvent-size (subr cb-eff (elim-state ivec ivec int) int)
   (lambda (st p n nx)
     (loop go cb-eff ((k int 0) (size int (- (array-length p) 1))) int
       (if (= k (array-length n)) size
@@ -188,10 +188,10 @@ if it is a tautology."
             (cond ((= l nx) (go (+ k 1) size))
                   ((marked? st (lit-neg l)) -1)
                   ((marked? st l) (go (+ k 1) size))
-                  (else (go (+ k 1) (+ size 1)))))))))
+                  (else (go (+ k 1) (+ size 1))))))))))
 
 "The resolvent of the marked clause p (with x) with n, of size literals."
-(define* resolvent (subr cb-eff (elim-state ivec ivec int int) ivec)
+(hide (define* resolvent (subr cb-eff (elim-state ivec ivec int int) ivec)
   (lambda (st p n x size)
     (let ((r (the ivec (make-array size 0))))
       (letrec ((fill-p (subr cb-eff (int int) int)
@@ -203,12 +203,12 @@ if it is a tautology."
                                    (let ((l (array-ref n k)))
                                      (if (or (marked? st l) (= l (lit-neg x))) (fill-n (+ k 1) j)
                                          (begin (array-set! r j l) (fill-n (+ k 1) (+ j 1)))))))))
-        (fill-n 0 (fill-p 0 0))))))
+        (fill-n 0 (fill-p 0 0)))))))
 
 "The number of resolvents on x (not tautologies) of the clauses pos with
 those neg, or -1 if there are more than limit or one has more than
 max-resolvent literals."
-(define* count-resolvents (subr cb-eff (elim-state int ints ints int) int)
+(hide (define* count-resolvents (subr cb-eff (elim-state int ints ints int) int)
   (lambda (st x pos neg limit)
     (begin
       (set (extract st limit) limit)
@@ -227,10 +227,10 @@ max-resolvent literals."
                    (cond ((< count 0) -1)
                          ((null? ps) count)
                          (else (let ((p (ec st (car ps)))) (begin (mark-clause! st p) (outer (cdr ps) (pair-up p neg count)))))))))
-        (outer pos 0)))))
+        (outer pos 0))))))
 
 "The resolvents (not tautologies) of the clauses pos with those neg on x."
-(define* build-resolvents (subr cb-eff (elim-state int ints ints) clause-list)
+(hide (define* build-resolvents (subr cb-eff (elim-state int ints ints) clause-list)
   (lambda (st x pos neg)
     (letrec ((pair-up (subr cb-eff (ivec ints clause-list) clause-list)
                (lambda (p ns acc)
@@ -241,10 +241,10 @@ max-resolvent literals."
                (lambda (ps acc)
                  (if (null? ps) acc
                      (let ((p (ec st (car ps)))) (begin (mark-clause! st p) (outer (cdr ps) (pair-up p neg acc))))))))
-      (outer pos nil))))
+      (outer pos nil)))))
 
 "Eliminate variable v if that adds no clauses. Whether it did."
-(define try-eliminate! (subr cb-eff (elim-state int) bool)
+(hide (define try-eliminate! (subr cb-eff (elim-state int) bool)
   (lambda (st v)
     (let* ((x (make-lit v #f)) (pos (live-occs! st x)) (neg (live-occs! st (lit-neg x)))
            (np (list-length pos)) (nn (list-length neg)))
@@ -265,9 +265,9 @@ max-resolvent literals."
                    (each rs (lambda ((r ivec)) (el-add! st r)))))
                (el-propagate! st)
                (subsume-all! st)
-               #t))))))
+               #t)))))))
 
-(define* el-append (subr spin (ints ints) ints) (lambda (a b) (if (null? a) b (cons (car a) (el-append (cdr a) b)))))
+(hide (define* el-append (subr spin (ints ints) ints) (lambda (a b) (if (null? a) b (cons (car a) (el-append (cdr a) b))))))
 
 ;;; ------------------------------------------------------------ subsumption
 ;;; Each clause of the queue deletes the clauses it subsumes, and
@@ -276,40 +276,40 @@ max-resolvent literals."
 ;;; which replaces the second). The clauses to look at are those with the
 ;;; clause's rarest variable, either way.
 
-(define subsume-all! (subr cb-eff (elim-state) unit)
+(hide (define subsume-all! (subr cb-eff (elim-state) unit)
   (lambda (st)
     (unless (not (and (st-ok? st) (pair? (get (extract st squeue))) (> (get (extract st budget)) 0)))
       (let ((i (car (get (extract st squeue)))))
         (begin (set (extract st squeue) (cdr (get (extract st squeue))))
                (when (live? (ec st i)) (subsume-with! st i) (el-propagate! st))
-               (subsume-all! st))))))
+               (subsume-all! st)))))))
 
 "The literal of c whose variable has the fewest occurrences."
-(define* rarest (subr cb-eff (elim-state ivec) int)
+(hide (define* rarest (subr cb-eff (elim-state ivec) int)
   (lambda (st c)
     (loop go cb-eff ((k int 1) (best int (array-ref c 0))) int
       (if (= k (array-length c)) best
           (let ((l (array-ref c k)))
-            (go (+ k 1) (if (< (+ (noccs st l) (noccs st (lit-neg l))) (+ (noccs st best) (noccs st (lit-neg best)))) l best)))))))
+            (go (+ k 1) (if (< (+ (noccs st l) (noccs st (lit-neg l))) (+ (noccs st best) (noccs st (lit-neg best)))) l best))))))))
 
-(define subsume-with! (subr cb-eff (elim-state int) unit)
+(hide (define subsume-with! (subr cb-eff (elim-state int) unit)
   (lambda (st i)
     (let* ((c (ec st i)) (x (rarest st c)))
       (unless (> (+ (noccs st x) (noccs st (lit-neg x))) max-subsume-occs)
         (mark-clause! st c)
         (set (extract st limit) (array-length c))
         (subsume-each! st i (live-occs! st x))
-        (subsume-each! st i (live-occs! st (lit-neg x)))))))
+        (subsume-each! st i (live-occs! st (lit-neg x))))))))
 
 ;; What subsume-check finds.
-(define not-subsumed int -1)
-(define subsumed int 0)
+(hide (define not-subsumed int -1))
+(hide (define subsumed int 0))
 
 "Whether the marked clause, of (limit) literals, subsumes d: `subsumed`,
 or the literal of d whose negation is in it if it subsumes d but for that,
 or `not-subsumed`. Of d's first k literals, matched are in it, and flipped
 is negated there (0: none)."
-(define* subsume-check (subr cb-eff (elim-state ivec int int int) int)
+(hide (define* subsume-check (subr cb-eff (elim-state ivec int int int) int)
   (lambda (st d k matched flipped)
     (if (= k (array-length d))
         (cond ((and (= matched (get (extract st limit))) (= flipped 0)) subsumed)
@@ -318,10 +318,10 @@ is negated there (0: none)."
         (let ((l (array-ref d k)))
           (cond ((marked? st l) (subsume-check st d (+ k 1) (+ matched 1) flipped))
                 ((marked? st (lit-neg l)) (if (> flipped 0) not-subsumed (subsume-check st d (+ k 1) matched l)))
-                (else (subsume-check st d (+ k 1) matched flipped)))))))
+                (else (subsume-check st d (+ k 1) matched flipped))))))))
 
 "Check the marked clause i against the clauses js."
-(define subsume-each! (subr cb-eff (elim-state int ints) unit)
+(hide (define subsume-each! (subr cb-eff (elim-state int ints) unit)
   (lambda (st i js)
     (unless (or (null? js) (not (live? (ec st i))))
       (let* ((j (car js)) (d (ec st j)))
@@ -333,16 +333,16 @@ is negated there (0: none)."
               (cond ((= r subsumed) (el-delete! st j))
                     ((> r 0) (let ((e (without d r))) (begin (proof-line! st "" e) (el-delete! st j) (el-add! st e))))
                     (else #u))))
-          (subsume-each! st i (cdr js)))))))
+          (subsume-each! st i (cdr js))))))))
 
 ;;; ------------------------------------------------------------ rounds
 
-(define* eliminated? (subr (read @cb) (elim-state int) bool)
-  (lambda (st v) (and (= 0 (noccs st (make-lit v #f))) (= 0 (noccs st (make-lit v #t))))))
-(define* eligible? (subr cb-eff (elim-state int) bool)
+(hide (define* eliminated? (subr (read @cb) (elim-state int) bool)
+  (lambda (st v) (and (= 0 (noccs st (make-lit v #f))) (= 0 (noccs st (make-lit v #t)))))))
+(hide (define* eligible? (subr cb-eff (elim-state int) bool)
   (lambda (st v)
     (let ((x (make-lit v #f)) (vals (extract st vals)))
-      (not (or (array-ref vals x) (array-ref vals (lit-neg x)) (eliminated? st v))))))
+      (not (or (array-ref vals x) (array-ref vals (lit-neg x)) (eliminated? st v)))))))
 
 "The touched variables, by the product of their numbers of occurrences,
 which are then no longer touched."
@@ -360,19 +360,19 @@ which are then no longer touched."
 
 "Eliminate what can be, in rounds: each looks at the variables touched
 since the last, the fewest occurrences first."
-(define* eliminate-all! (subr cb-eff (elim-state int) unit)
+(hide (define* eliminate-all! (subr cb-eff (elim-state int) unit)
   (lambda (st nvars)
     (let ((vs (candidates st nvars)))
       (unless (null? vs)
         (let ((any? (loop go cb-eff ((vs ints vs) (any? bool #f)) bool
                       (if (or (null? vs) (not (st-ok? st)) (<= (get (extract st budget)) 0)) any?
                           (go (cdr vs) (or (and (eligible? st (car vs)) (try-eliminate! st (car vs))) any?))))))
-          (when (and any? (st-ok? st) (> (get (extract st budget)) 0)) (eliminate-all! st nvars)))))))
+          (when (and any? (st-ok? st) (> (get (extract st budget)) 0)) (eliminate-all! st nvars))))))))
 
 "The literals as a sorted array without duplicates, or an empty one for a
 tautology (a clause read is never empty: lockpick's #f)."
 (define-type normalized (productof (taut bool) (c ivec)))
-(define* normalize (subr cb-eff (ints) normalized)
+(hide (define* normalize (subr cb-eff (ints) normalized)
   (lambda (lits)
     (let ((v (list->ivec lits)))
       (begin
@@ -381,7 +381,7 @@ tautology (a clause read is never empty: lockpick's #f)."
           (cond ((= i (array-length v)) (product (taut #f) (c (list->ivec (reverse acc)))))
                 ((and (pair? acc) (= (car acc) (array-ref v i))) (go (+ i 1) acc))
                 ((and (pair? acc) (= (car acc) (lit-neg (array-ref v i)))) (product (taut #t) (c (no-clause))))
-                (else (go (+ i 1) (cons (array-ref v i) acc)))))))))
+                (else (go (+ i 1) (cons (array-ref v i) acc))))))))))
 
 "What elimination gives: whether the clauses may be satisfiable; if so,
 clauses (lists of literals) to solve, and the stack for `extend-model!`;
@@ -426,17 +426,17 @@ nvars), keeping a proof if `proof`."
             (product (ok #f) (clauses nil) (stack nil) (proof (get (extract st proof-lines)))))))))
 
 "Whether a literal of c is a unit already."
-(define* exists-unit? (subr cb-eff (elim-state ivec) bool)
+(hide (define* exists-unit? (subr cb-eff (elim-state ivec) bool)
   (lambda (st c) (loop go cb-eff ((k int 0)) bool
-                   (and (< k (array-length c)) (or (array-ref (extract st vals) (array-ref c k)) (go (+ k 1)))))))
+                   (and (< k (array-length c)) (or (array-ref (extract st vals) (array-ref c k)) (go (+ k 1))))))))
 "c without the negations of units (written to the proof if any)."
-(define* remove-false (subr cb-eff (elim-state ivec) ivec)
+(hide (define* remove-false (subr cb-eff (elim-state ivec) ivec)
   (lambda (st c)
     (loop go cb-eff ((c ivec c) (k int 0)) ivec
       (cond ((= k (array-length c)) c)
             ((array-ref (extract st vals) (lit-neg (array-ref c k)))
              (let ((d (without c (array-ref c k)))) (begin (proof-line! st "" d) (go d k))))
-            (else (go c (+ k 1)))))))
+            (else (go c (+ k 1))))))))
 
 "model: by variable, satisfying the clauses `eliminate` gave; it is changed
 into one of the clauses it was given. Of the clauses of an eliminated x,
@@ -461,9 +461,9 @@ to make the others true."
                                        (go (cdr cs)))))))
               (each (cdr es)))))))))
 
-(define* ivec-member? (subr cb-eff (int ivec) bool)
+(hide (define* ivec-member? (subr cb-eff (int ivec) bool)
   (lambda (x c) (loop go cb-eff ((k int 0)) bool
-                  (and (< k (array-length c)) (or (= x (array-ref c k)) (go (+ k 1)))))))
+                  (and (< k (array-length c)) (or (= x (array-ref c k)) (go (+ k 1))))))))
 "The variables eliminated."
 (define* eliminated-vars (subr spin (elim-stack) ints)
   (lambda (stack) (if (null? stack) nil (cons (lit-var (extract (car stack) x)) (eliminated-vars (cdr stack))))))

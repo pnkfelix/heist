@@ -38,8 +38,8 @@
 (define* num? (subr cb-eff (int) bool) (lambda (t) (term-op? t "num")))
 (define* num-value (subr cb-eff (int) rat)
   (lambda (t) (product (n (term-param0 t)) (d (term-param1 t)))))
-(define* scale-coeff (subr cb-eff (int) rat)
-  (lambda (t) (product (n (term-param0 t)) (d (term-param1 t)))))
+(hide (define* scale-coeff (subr cb-eff (int) rat)
+  (lambda (t) (product (n (term-param0 t)) (d (term-param1 t))))))
 
 ;;; ------------------------------------------------------------ linear forms
 ;;; Monomials sorted by their variables' ids, no zero coefficients, and a
@@ -66,7 +66,7 @@
             (else (product (ms (list (product (x t) (c rat-1)))) (k rat-0)))))))
 
 "The sum of two forms' monomials."
-(define* form+ (subr cb-eff (monos monos) monos)
+(hide (define* form+ (subr cb-eff (monos monos) monos)
   (lambda (ms ns)
     (cond ((null? ms) ns)
           ((null? ns) ms)
@@ -75,18 +75,18 @@
              (if (rat-zero? c) (form+ (cdr ms) (cdr ns))
                  (cons (product (x (extract (car ms) x)) (c c)) (form+ (cdr ms) (cdr ns))))))
           ((< (extract (car ms) x) (extract (car ns) x)) (cons (car ms) (form+ (cdr ms) ns)))
-          (else (cons (car ns) (form+ ms (cdr ns)))))))
-(define* form-scale (subr cb-eff (rat monos) monos)
+          (else (cons (car ns) (form+ ms (cdr ns))))))))
+(hide (define* form-scale (subr cb-eff (rat monos) monos)
   (lambda (c ms)
     (if (rat-zero? c) nil
         (loop go cb-eff ((ms monos ms)) monos
-          (if (null? ms) nil (cons (product (x (extract (car ms) x)) (c (rat* c (extract (car ms) c)))) (go (cdr ms))))))))
+          (if (null? ms) nil (cons (product (x (extract (car ms) x)) (c (rat* c (extract (car ms) c)))) (go (cdr ms)))))))))
 
-(define* monomial (subr cb-eff (int rat int) int)
-  (lambda (x c sort) (if (rat= c rat-1) x (make-app "scale" (list (rat-num c) (rat-den c)) (list x) sort))))
+(hide (define* monomial (subr cb-eff (int rat int) int)
+  (lambda (x c sort) (if (rat= c rat-1) x (make-app "scale" (list (rat-num c) (rat-den c)) (list x) sort)))))
 
 "The term of a form and constant."
-(define* linear-term (subr cb-eff (monos rat int) int)
+(hide (define* linear-term (subr cb-eff (monos rat int) int)
   (lambda (ms k sort)
     (cond ((null? ms) (num k sort))
           ((and (null? (cdr ms)) (rat-zero? k)) (monomial (extract (car ms) x) (extract (car ms) c) sort))
@@ -94,12 +94,12 @@
            (letrec ((go (subr cb-eff (monos) ints)
                       (lambda (ms) (if (null? ms) (if (rat-zero? k) nil (list (num k sort)))
                                        (let ((m (monomial (extract (car ms) x) (extract (car ms) c) sort))) (cons m (go (cdr ms))))))))
-             (make-app "+" nil (go ms) sort))))))
+             (make-app "+" nil (go ms) sort)))))))
 
-(define* sum-sort (subr cb-eff (ints) int)
+(hide (define* sum-sort (subr cb-eff (ints) int)
   (lambda (ts) (if (loop go cb-eff ((l ints ts)) bool
                      (and (pair? l) (or (= (term-sort (car l)) real-sort) (go (cdr l)))))
-                   real-sort int-sort)))
+                   real-sort int-sort))))
 
 ;;; ------------------------------------------------------------ arithmetic
 
@@ -172,7 +172,7 @@ nonlinear product, which the theory does not handle."
 
 ;;; ------------------------------------------------------------ atoms
 
-(define* atom? (subr cb-eff (int) bool) (lambda (t) (or (term-op? t "<=") (term-op? t ">="))))
+(hide (define* atom? (subr cb-eff (int) bool) (lambda (t) (or (term-op? t "<=") (term-op? t ">=")))))
 (define* atom-form (subr cb-eff (int) int) (lambda (t) (term-arg0 t)))
 (define* atom-bound (subr cb-eff (int) rat) (lambda (t) (num-value (term-arg1 t))))
 
@@ -180,7 +180,7 @@ nonlinear product, which the theory does not handle."
   (lambda (ms) (or (null? ms) (and (int-term? (extract (car ms) x)) (all-int? (cdr ms))))))
 
 "The atom ms op k (op \"<=\" or \">=\"), normalized."
-(define* make-atom (subr cb-eff (string monos rat) int)
+(hide (define* make-atom (subr cb-eff (string monos rat) int)
   (lambda (op ms k)
     (if (null? ms)
         (bool-term (if (string=? op "<=") (rat<= rat-0 k) (rat<= k rat-0)))
@@ -199,7 +199,7 @@ nonlinear product, which the theory does not handle."
                (k (rat* scale k))
                (k (if int? (int->rat (if (string=? op "<=") (rat-floor k) (rat-ceiling k))) k))
                (sort (if int? int-sort real-sort)))
-          (make-app op nil (list (linear-term ms rat-0 sort) (num k sort)) bool-sort)))))
+          (make-app op nil (list (linear-term ms rat-0 sort) (num k sort)) bool-sort))))))
 
 "a op b, as (a - b) op 0."
 (define* compare (subr cb-eff (string int int) int)

@@ -41,15 +41,15 @@
   (lambda () (begin (say-err "usage: combo --dimacs FILE [--proof PROOF] [--stats] [--no-elim] | --icnf FILE | --serve | [-in] [FILE.smt2]\n") 2)))
 
 "The text of file `f` (\"-\": not read from here), as bytes."
-(define* file-bytes (subr main-eff (string) (sumof (bytes bytes) (failed string)))
+(hide (define* file-bytes (subr main-eff (string) (sumof (bytes bytes) (failed string)))
   (lambda (f)
     (tagcase (the (sumof (data (bytevectorof @cb)) (failed io-error)) (read-file f))
       (data d (sum bytes d))
-      (failed e (sum failed (string-append "combo: cannot read " f))))))
+      (failed e (sum failed (string-append "combo: cannot read " f)))))))
 
 "A CNF solved: read into a new solver, after eliminating variables if
 `elim?`, its proof written to `proof-file` (\"\": none)."
-(define* run-dimacs (subr main-eff (string string bool bool) int)
+(hide (define* run-dimacs (subr main-eff (string string bool bool) int)
   (lambda (file proof-file stats? elim?)
     (tagcase (file-bytes file)
       (failed why (begin (say-err (string-append why "\n")) 2))
@@ -90,9 +90,9 @@
                                      (go (cdr l)))))
                         #u)
                     (say (dimacs-result s answer))
-                    answer))))))))))
+                    answer)))))))))))
 
-(define* run-icnf (subr main-eff (string) int)
+(hide (define* run-icnf (subr main-eff (string) int)
   (lambda (file)
     (tagcase (file-bytes file)
       (failed why (begin (say-err (string-append why "\n")) 2))
@@ -110,7 +110,7 @@
                           (let ((answer (sat-solve s lits)))
                             (begin (say (dimacs-result s answer))
                                    (if (= answer sat-unsat) (say (dimacs-failed s)) #u)))))
-                      (go (cdr l))))))))))))
+                      (go (cdr l)))))))))))))
 
 "The value of option `name` in `as`, or \"\"."
 (define* option (subr (maxeff spin (read @a)) (string (listof string @a)) string)
@@ -118,19 +118,19 @@
     (cond ((null? as) "")
           ((and (string=? (car as) name) (pair? (cdr as))) (car (cdr as)))
           (else (option name (cdr as))))))
-(define* flag? (subr (maxeff spin (read @a)) (string (listof string @a)) bool)
-  (lambda (name as) (and (pair? as) (or (string=? (car as) name) (flag? name (cdr as))))))
+(hide (define* flag? (subr (maxeff spin (read @a)) (string (listof string @a)) bool)
+  (lambda (name as) (and (pair? as) (or (string=? (car as) name) (flag? name (cdr as)))))))
 
 "Run a session's commands, writing its answers. Where the run stopped."
-(define* run-and-say! (subr main-eff (session sexp-reader) int)
+(hide (define* run-and-say! (subr main-eff (session sexp-reader) int)
   (lambda (s r)
     (let ((status (smtlib-run! s r)))
       (begin (say (session-take-output! s))
              (let ((e (session-take-errors! s))) (if (string=? e "") #u (say-err e)))
-             status))))
+             status)))))
 
 "SMT-LIB2 commands from a file, all at once."
-(define* run-smtlib-file (subr main-eff (string) int)
+(hide (define* run-smtlib-file (subr main-eff (string) int)
   (lambda (file)
     (tagcase (file-bytes file)
       (failed why (begin (say-err (string-append why "\n")) 1))
@@ -140,18 +140,18 @@
           (text t
             (let ((s (make-session)) (r (make-sexp-reader)))
               (begin (sexp-feed! r t) (sexp-close! r) (run-and-say! s r)
-                     (if (session-errors? s) 1 0)))))))))
+                     (if (session-errors? s) 1 0))))))))))
 
 "SMT-LIB2 commands from the standard input, a line at a time: each
 command is answered as soon as it is read whole."
-(define* run-smtlib-stdin (subr main-eff () int)
+(hide (define* run-smtlib-stdin (subr main-eff () int)
   (lambda ()
     (let ((s (make-session)) (r (make-sexp-reader)))
       (loop go main-eff () int
         (tagcase (read-line)
           (line l (begin (sexp-feed! r (string-append l "\n"))
                          (if (= (run-and-say! s r) run-more) (go) (if (session-errors? s) 1 0))))
-          (else y (begin (sexp-close! r) (run-and-say! s r) (if (session-errors? s) 1 0))))))))
+          (else y (begin (sexp-close! r) (run-and-say! s r) (if (session-errors? s) 1 0)))))))))
 
 (define* main (subr main-eff () int)
   (lambda ()

@@ -37,14 +37,14 @@
       (import kit-lists map any))
 
 "The text of the line point is on in `st`, and its number."
-(define* point-line (subr spin (buffer) (productof (text string) (line int)))
+(hide (define* point-line (subr spin (buffer) (productof (text string) (line int)))
   (lambda (st)
     (let* ((t (extract st text)) (i (rope-line-of t (extract st point))))
-      (product (text (rope-substring t (rope-line-start t i) (rope-line-end t i))) (line i)))))
+      (product (text (rope-substring t (rope-line-start t i) (rope-line-end t i))) (line i))))))
 
 "RET, f, e in a listing: the name on this line visited, relative to the
 directory the listing is of; o, in another window."
-(define* listing-visit (subr pure (bool) frame-action)
+(hide (define* listing-visit (subr pure (bool) frame-action)
   (lambda (other)
     (lambda ((fr (actor frame)) (f frame))
       (let* ((st (actor-state (extract (selected-window f) buffer)))
@@ -57,19 +57,19 @@ directory the listing is of; o, in another window."
             (let ((file (if (string=? name "..") (simplify-directory (string-append dir "../")) (string-append dir name))))
               (if other
                   (and-then fr ((other-window-or-split) fr f) (lambda ((fr (actor frame)) (f frame)) (visit-file fr f file)))
-                  (visit-file fr f file)))))))))
+                  (visit-file fr f file))))))))))
 
 "^ in a listing: the directory above listed."
-(define* listing-up (subr pure () frame-action)
+(hide (define* listing-up (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let ((dir (extract (actor-state (extract (selected-window f) buffer)) file)))
         (if (string=? dir "/")
             (draw (with-echo f "No directory above /"))
-            (visit-file fr f (simplify-directory (string-append dir "../"))))))))
+            (visit-file fr f (simplify-directory (string-append dir "../")))))))))
 
 "A listing's names and their marks: those of its lines with a mark."
-(define* listing-marks (subr spin (rope) (listof (productof (name string) (mark char)) acyclic))
+(hide (define* listing-marks (subr spin (rope) (listof (productof (name string) (mark char)) acyclic))
   (lambda (t)
     (loop go spin ((line int 2)) (listof (productof (name string) (mark char)) acyclic)
       (if (>= line (- (rope-line-count t) 1)) nil
@@ -78,24 +78,24 @@ directory the listing is of; o, in another window."
               (some name (if (and (> (string-length s) 0) (not (char=? (string-ref s 0) #\space)) (not (string=? name "..")))
                              (cons (product (name name) (mark (string-ref s 0))) (go (+ line 1)))
                              (go (+ line 1))))
-              (none u (go (+ line 1)))))))))
+              (none u (go (+ line 1))))))))))
 
 "Message for a listing: its text made `t`, point on line `line`, at its
 name. Not a change: not modified, not undone."
-(define* listing-refilled (subr pure (rope int) (msg buffer))
+(hide (define* listing-refilled (subr pure (rope int) (msg buffer))
   (lambda (t line)
     (lambda ((b buffer))
       (let* ((n (max 0 (min line (- (rope-line-count t) 1))))
              (b2 (buffer-of b t (min (rope-line-end t n) (+ (rope-line-start t n) listing-name-column)) -1
                             (+ 1 (extract b revision)) #f (extract b undo) (extract b subscribers))))
-        (reply-with b2 (notify b2))))))
+        (reply-with b2 (notify b2)))))))
 
 "In a command: listing buffer `b` (of `dir`) made again, its marks kept
 (`marks`), point at the file `at`, else at the first."
-(define* listing-refill! (subr cmd-eff ((actor buffer) string (listof (productof (name string) (mark char)) acyclic) string) unit)
+(hide (define* listing-refill! (subr cmd-eff ((actor buffer) string (listof (productof (name string) (mark char)) acyclic) string) unit)
   (lambda (b dir marks at)
     (let ((l (listing-of dir marks at)))
-      (tell! b (listing-refilled (string->rope (extract l text)) (extract l line))))))
+      (tell! b (listing-refilled (string->rope (extract l text)) (extract l line)))))))
 
 "g in a listing (Yank's dired-revert): the directory listed again, its
 marks kept on the files still there, point at the file it was at."
@@ -109,7 +109,7 @@ marks kept on the files still there, point at the file it was at."
         (reply-with f (list (lambda () (listing-refill! b (extract st file) marks here))))))))
 
 "U in a listing: every mark and flag taken off."
-(define* dired-unmark-all (subr pure () command)
+(hide (define* dired-unmark-all (subr pure () command)
   (lambda ()
     (lambda ((b buffer))
       (let* ((t (extract b text))
@@ -121,11 +121,11 @@ marks kept on the files still there, point at the file it was at."
                                  t)
                              (+ line 1)))))))
         (done (buffer-of b t2 (extract b point) (extract b mark) (+ 1 (extract b revision)) (extract b modified)
-                         (extract b undo) (extract b subscribers)))))))
+                         (extract b undo) (extract b subscribers))))))))
 
 "The names a listing's command acts on: those marked *, else the one on
 point's line."
-(define* listing-targets (subr spin (buffer) strings)
+(hide (define* listing-targets (subr spin (buffer) strings)
   (lambda (st)
     (let ((marked (loop go spin ((ms (listof (productof (name string) (mark char)) acyclic) (listing-marks (extract st text)))) strings
                     (cond ((null? ms) nil)
@@ -135,36 +135,36 @@ point's line."
           (let ((l (point-line st)))
             (tagcase (if (< (extract l line) 2) (sum none #u) (listing-name (extract l text)))
               (some n (if (string=? n "..") nil (list n)))
-              (none u nil)))))))
+              (none u nil))))))))
 
 "Names `ns` said: the one, or how many."
-(define* describe-names (subr spin (strings) string)
-  (lambda (ns) (if (and (pair? ns) (null? (cdr ns))) (car ns) (string-append (int->string (length ns)) " files"))))
+(hide (define* describe-names (subr spin (strings) string)
+  (lambda (ns) (if (and (pair? ns) (null? (cdr ns))) (car ns) (string-append (int->string (length ns)) " files")))))
 
 "What a file operation gave: done, or why not."
 (define-type fs-outcome (sumof (done unit) (failed string)))
-(define* directory? (subr (io fs-read) (string) bool)
+(hide (define* directory? (subr (io fs-read) (string) bool)
   (lambda (path) (tagcase (the (sumof (info file-facts) (failed io-error)) (file-info path))
                    (info i (tagcase (extract i kind) (directory u #t) (else y #f)))
-                   (failed e #f))))
+                   (failed e #f)))))
 
 "After a listing's operation: the listing of `dir` made again, marks
 `marks` kept, and `said` (or the failure) in the echo area."
-(define* after-listing-op! (subr cmd-eff ((actor frame) (actor buffer) string (listof (productof (name string) (mark char)) acyclic) string fs-outcome string) unit)
+(hide (define* after-listing-op! (subr cmd-eff ((actor frame) (actor buffer) string (listof (productof (name string) (mark char)) acyclic) string fs-outcome string) unit)
   (lambda (fr b dir marks at outcome said)
     (begin (listing-refill! b dir marks at)
-      (tell! fr (echo (tagcase outcome (done u said) (failed m m)))))))
+      (tell! fr (echo (tagcase outcome (done u said) (failed m m))))))))
 
 "A question answered y or n, then `yes` done."
-(define* if-yes (subr turn-eff (frame string frame-action) (reply frame))
+(hide (define* if-yes (subr turn-eff (frame string frame-action) (reply frame))
   (lambda (f question yes)
     (read-string f (string-append question "(y or n) ") ""
                  (lambda ((fr (actor frame)) (f frame) (answer string))
-                   (if (string=? answer "y") (yes fr f) (draw (with-echo f "")))))))
+                   (if (string=? answer "y") (yes fr f) (draw (with-echo f ""))))))))
 
 "D in a listing: the files marked deleted, or the one on point's line,
 after asking; x, those flagged D. A directory with what is in it."
-(define* dired-delete (subr pure (bool) frame-action)
+(hide (define* dired-delete (subr pure (bool) frame-action)
   (lambda (flagged)
     (lambda ((fr (actor frame)) (f frame))
       (let* ((b (extract (selected-window f) buffer))
@@ -185,12 +185,12 @@ after asking; x, those flagged D. A directory with what is in it."
                          (reply-with f (list (lambda ()
                                                (after-listing-op! fr b dir marks ""
                                                                   (run-command! (append (list "rm" "-r" "--") ns) dir)
-                                                                  (string-append "Deleted " (describe-names ns))))))))))))))
+                                                                  (string-append "Deleted " (describe-names ns)))))))))))))))
 
 "R (`copy` #f) and C (#t) in a listing: the files marked, or the one on
 point's line, renamed (moved) or copied to a name read: one, to it (into
 it, if a directory); several, into the directory read."
-(define* dired-move-or-copy (subr pure (bool) frame-action)
+(hide (define* dired-move-or-copy (subr pure (bool) frame-action)
   (lambda (copy)
     (lambda ((fr (actor frame)) (f frame))
       (let* ((b (extract (selected-window f) buffer))
@@ -225,7 +225,7 @@ it, if a directory); several, into the directory read."
                                                                                                     (append ns (list to)))
                                                                                             dir)))))
                                                          (after-listing-op! fr b dir marks "" outcome
-                                                                            (string-append (if copy "Copied " "Moved ") (describe-names ns)))))))))))))))
+                                                                            (string-append (if copy "Copied " "Moved ") (describe-names ns))))))))))))))))
 
 "+ in a listing: a directory made, and its parents if need be."
 (define* dired-create-directory (subr pure () frame-action)
@@ -244,7 +244,7 @@ it, if a directory); several, into the directory read."
 
 "The buffer *Buffer List* names on line `s` (line `line` of it) -- the
 longest name the line has after its flags -- if there is one."
-(define* buffer-named-on (subr spin (buffer-infos string int) (sumof (none unit) (found buffer-info)))
+(hide (define* buffer-named-on (subr spin (buffer-infos string int) (sumof (none unit) (found buffer-info)))
   (lambda (bs s line)
     (let ((rest (if (< (string-length s) 3) "" (substring s 3 (string-length s)))))
       (letrec ((go (subr spin (buffer-infos (sumof (none unit) (found buffer-info))) (sumof (none unit) (found buffer-info)))
@@ -258,17 +258,17 @@ longest name the line has after its flags -- if there is one."
                                         (none u #t)))
                                  (sum found (car bs))
                                  best)))))))
-        (if (= line 0) (sum none #u) (go bs (sum none #u)))))))
+        (if (= line 0) (sum none #u) (go bs (sum none #u))))))))
 
 "RET (and f) in *Buffer List*: the buffer on this line shown in this
 window; o, in another."
-(define* buffer-list-visit (subr pure (bool) frame-action)
+(hide (define* buffer-list-visit (subr pure (bool) frame-action)
   (lambda (other)
     (lambda ((fr (actor frame)) (f frame))
       (let ((l (point-line (actor-state (extract (selected-window f) buffer)))))
         (tagcase (buffer-named-on (extract f buffers) (extract l text) (extract l line))
           (found info (if other (show-other-window fr f (extract info actor)) (show-buffer fr f (extract info actor))))
-          (none u (draw (with-echo f "No buffer on this line"))))))))
+          (none u (draw (with-echo f "No buffer on this line")))))))))
 
 "In a list whose items start on line `first` (*Buffer List*'s 1, a
 listing's 2): this line's flag (column 0) made `c` -- in *Buffer List*
@@ -276,7 +276,7 @@ D, to be killed by x, S, to be saved; in a listing * marked, D flagged to
 delete; a space, neither -- then point moved `move` lines, to column
 `column`; or, if `before`, moved up a line first (DEL). Not a change of
 the buffer's: not modified, not undone."
-(define* line-flag (subr pure (int int char int bool) command)
+(hide (define* line-flag (subr pure (int int char int bool) command)
   (lambda (first column c move before)
     (lambda ((b buffer))
       (let* ((t (extract b text))
@@ -290,13 +290,13 @@ the buffer's: not modified, not undone."
                    (t2 (rope-insert (rope-delete t ls (+ ls 1)) ls (char->string c)))
                    (to (if before line (max first (min last (+ line move))))))
               (done (buffer-of b t2 (at t2 to) (extract b mark) (+ 1 (extract b revision)) (extract b modified)
-                               (extract b undo) (extract b subscribers)))))))))
-(define* buffer-list-flag (subr pure (char int bool) command)
-  (lambda (c move before) (line-flag 1 0 c move before)))
+                               (extract b undo) (extract b subscribers))))))))))
+(hide (define* buffer-list-flag (subr pure (char int bool) command)
+  (lambda (c move before) (line-flag 1 0 c move before))))
 
 "x in *Buffer List*: each buffer flagged S saved, each flagged D killed;
 then the list made again."
-(define* buffer-list-execute (subr pure () frame-action)
+(hide (define* buffer-list-execute (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let* ((t (extract (actor-state (extract (selected-window f) buffer)) text))
@@ -320,26 +320,26 @@ then the list made again."
                            (and-then fr (kill-buffer-info fr f (car bs))
                                      (lambda ((fr (actor frame)) (f frame)) (go f (cdr bs)))))))
              (listed ((list-buffers-saving (map (lambda ((i buffer-info)) (extract i actor)) to-save)) fr (extract killed state))))
-        (reply-with (extract listed state) (append saves (append (extract killed cmds) (extract listed cmds))))))))
+        (reply-with (extract listed state) (append saves (append (extract killed cmds) (extract listed cmds)))))))))
 
 "g in *Buffer List*: the list made again, point on the same line."
-(define* buffer-list-refresh (subr pure () frame-action)
+(hide (define* buffer-list-refresh (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame))
       (let* ((b (extract (selected-window f) buffer))
              (line (extract (point-line (actor-state b)) line))
              (r ((list-buffers) fr f)))
-        (reply-with (extract r state) (append (extract r cmds) (list (tell b (in-buffer fr (goto-line (+ line 1)))))))))))
+        (reply-with (extract r state) (append (extract r cmds) (list (tell b (in-buffer fr (goto-line (+ line 1))))))))))))
 
 "Message for a buffer: its text replaced by `t`, read again from its file:
 point kept where it can be, not modified, the old text kept for undo."
-(define* reverted (subr pure (rope) (msg buffer))
+(hide (define* reverted (subr pure (rope) (msg buffer))
   (lambda (t)
     (lambda ((b buffer))
       (let* ((b1 (with-text b t (extract b point)))
              (b2 (buffer-of b1 t (extract b1 point) (extract b1 mark) (extract b1 revision) #f
                             (all-modified (extract b1 undo)) (extract b1 subscribers))))
-        (reply-with b2 (notify b2))))))
+        (reply-with b2 (notify b2)))))))
 
 "M-x revert-buffer, g in a listing: the selected buffer's file (or
 directory) read again."
@@ -361,18 +361,18 @@ directory) read again."
                                            (tell! fr (echo (string-append "No file " file))))))))))))))
 
 "The buffers visiting files (not listings) changed and not saved."
-(define* unsaved-buffers (subr turn-eff (buffer-infos) buffer-infos)
+(hide (define* unsaved-buffers (subr turn-eff (buffer-infos) buffer-infos)
   (lambda (bs)
     (cond ((null? bs) nil)
           ((let* ((file (extract (car bs) file)) (n (string-length file)))
              (and (> n 0) (not (char=? (string-ref file (- n 1)) #\/))
                   (extract (actor-state (extract (car bs) actor)) modified)))
            (cons (car bs) (unsaved-buffers (cdr bs))))
-          (else (unsaved-buffers (cdr bs))))))
+          (else (unsaved-buffers (cdr bs)))))))
 
 "C-x s: each of `todo` asked about, and saved if the answer is y; ! saves
 it and the rest, q the rest not. `saved`: how many so far."
-(define* save-some (subr turn-eff ((actor frame) frame buffer-infos int) (reply frame))
+(hide (define* save-some (subr turn-eff ((actor frame) frame buffer-infos int) (reply frame))
   (lambda (fr f todo saved)
     (let ((save (lambda ((info buffer-info)) (tell (extract info actor) (save-buffer-to fr (extract info actor))))))
       (if (null? todo)
@@ -390,17 +390,17 @@ it and the rest, q the rest not. `saved`: how many so far."
                                                         (if (null? bs) nil (cons (save (car bs)) (go (cdr bs)))))
                                                       (extract r cmds)))))
                                ((string=? answer "q") (save-some fr f nil saved))
-                               (else (save-some fr f (cdr todo) saved)))))))))
+                               (else (save-some fr f (cdr todo) saved))))))))))
 
 (define* save-some-buffers (subr pure () frame-action)
   (lambda ()
     (lambda ((fr (actor frame)) (f frame)) (save-some fr f (unsaved-buffers (extract f buffers)) 0))))
 
 "Directory name `typed`, absolute, without its last `/`."
-(define* typed-directory (subr spin (string string) string)
+(hide (define* typed-directory (subr spin (string string) string)
   (lambda (typed dir)
     (let* ((d (expand-file-name typed dir)) (n (string-length d)))
-      (if (and (> n 1) (char=? (string-ref d (- n 1)) #\/)) (substring d 0 (- n 1)) d))))
+      (if (and (> n 1) (char=? (string-ref d (- n 1)) #\/)) (substring d 0 (- n 1)) d)))))
 
 "C-x d: a directory read, and its listing visited."
 (define* dired (subr pure () frame-action)

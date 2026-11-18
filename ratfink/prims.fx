@@ -41,7 +41,7 @@ the arguments."
 (define-type prim-body (subr rf-eff (rf-ctx rf-value rf-vals) rf-value))
 (define-type prim-entry (productof (name symbol) (value rf-value)))
 (define-type prim-entries (listof prim-entry acyclic))
-(define primitive-table (ref prim-entries @rf) (new nil))
+(hide (define primitive-table (ref prim-entries @rf) (new nil)))
 (define primitives (subr rf-st () prim-entries) (lambda () (get primitive-table)))
 "The primitive of a name (the latest defined)."
 (define primitive-named (subr rf-st (symbol) rf-value)
@@ -54,8 +54,8 @@ the arguments."
 (define exactly (subr rf-st (int) arity) (lambda (n) (product (min n) (max n))))
 (define at-least (subr rf-st (int) arity) (lambda (n) (product (min n) (max -1))))
 (define between (subr rf-st (int int) arity) (lambda (n m) (product (min n) (max m))))
-(define arity-ok? (subr rf-st (arity int) bool)
-  (lambda (a n) (and (>= n (extract a min)) (or (< (extract a max) 0) (<= n (extract a max))))))
+(hide (define arity-ok? (subr rf-st (arity int) bool)
+  (lambda (a n) (and (>= n (extract a min)) (or (< (extract a max) 0) (<= n (extract a max)))))))
 
 "A primitive value: with its arity checked."
 (define make-checked-prim (subr rf-st (symbol arity prim-body) rf-value)
@@ -67,18 +67,18 @@ the arguments."
                                    (fail! ctx 'error (describe-call src "wrong number of arguments")))))))))
 (define make-primitive (subr rf-st (symbol rf-pproc) rf-value)
   (lambda (name proc) (sum prim (product (name name) (proc proc)))))
-(define define-primitive! (subr rf-st (symbol arity prim-body) unit)
+(hide (define define-primitive! (subr rf-st (symbol arity prim-body) unit)
   (lambda (name arity proc)
-    (set primitive-table (cons (product (name name) (value (make-checked-prim name arity proc))) (get primitive-table)))))
+    (set primitive-table (cons (product (name name) (value (make-checked-prim name arity proc))) (get primitive-table))))))
 "A primitive whose arguments are never unions."
-(define define-lifted! (subr rf-st (symbol arity prim-body) unit)
+(hide (define define-lifted! (subr rf-st (symbol arity prim-body) unit)
   (lambda (name arity proc)
     (define-primitive! name arity
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
-        (lift ctx args (lambda ((ctx rf-ctx) (args rf-vals)) (proc ctx src args)))))))
+        (lift ctx args (lambda ((ctx rf-ctx) (args rf-vals)) (proc ctx src args))))))))
 (define prim-name (subr rf-st (rf-value) symbol) (lambda (v) (tagcase v (prim p (extract p name)) (else x '||))))
-(define prim-proc (subr rf-st (rf-value) rf-pproc)
-  (lambda (v) (tagcase v (prim p (extract p proc)) (else x (lambda ((c rf-ctx) (a rf-vals) (s rf-value)) rf-unspecified)))))
+(hide (define prim-proc (subr rf-st (rf-value) rf-pproc)
+  (lambda (v) (tagcase v (prim p (extract p proc)) (else x (lambda ((c rf-ctx) (a rf-vals) (s rf-value)) rf-unspecified))))))
 
 "(k ctx args), once for each choice of members of the union arguments."
 (define lift (subr rf-eff (rf-ctx rf-vals (subr rf-eff (rf-ctx rf-vals) rf-value)) rf-value)
@@ -101,13 +101,13 @@ the arguments."
 
 ;;; ------------------------------------------------------------ numbers
 
-(define memp-term? (subr rf-st (rf-vals) bool)
-  (lambda (l) (and (pair? l) (or (rf-term? (car l)) (memp-term? (cdr l))))))
-(define all-int-like? (subr rf-st (rf-vals) bool)
-  (lambda (l) (or (null? l) (and (int-like? (car l)) (all-int-like? (cdr l))))))
+(hide (define memp-term? (subr rf-st (rf-vals) bool)
+  (lambda (l) (and (pair? l) (or (rf-term? (car l)) (memp-term? (cdr l)))))))
+(hide (define all-int-like? (subr rf-st (rf-vals) bool)
+  (lambda (l) (or (null? l) (and (int-like? (car l)) (all-int-like? (cdr l)))))))
 "Fails unless the arguments are numbers; true if they are all concrete,
 false if some are integer terms. Terms with other numbers are unsupported."
-(define check-number-args (subr rf-eff (rf-ctx rf-value rf-vals) bool)
+(hide (define check-number-args (subr rf-eff (rf-ctx rf-value rf-vals) bool)
   (lambda (ctx src args)
     (begin
       (for-each (lambda ((a rf-value))
@@ -115,78 +115,78 @@ false if some are integer terms. Terms with other numbers are unsupported."
                 args)
       (cond ((not (memp-term? args)) #t)
             ((all-int-like? args) #f)
-            (else (begin (fail! ctx 'unsupported (describe-call src "symbolic integers with inexact or non-integer numbers")) #f))))))
-(define check-integer-args (subr rf-eff (rf-ctx rf-value rf-vals) unit)
+            (else (begin (fail! ctx 'unsupported (describe-call src "symbolic integers with inexact or non-integer numbers")) #f)))))))
+(hide (define check-integer-args (subr rf-eff (rf-ctx rf-value rf-vals) unit)
   (lambda (ctx src args)
-    (for-each (lambda ((a rf-value)) (if (int-like? a) #u (fail! ctx 'error (describe-call src "argument is not an integer")))) args)))
+    (for-each (lambda ((a rf-value)) (if (int-like? a) #u (fail! ctx 'error (describe-call src "argument is not an integer")))) args))))
 
 (define fold (subr rf-eff ((subr rf-eff (rf-value rf-value) rf-value) rf-value rf-vals) rf-value)
   (lambda (f init xs) (if (null? xs) init (fold f (f init (car xs)) (cdr xs)))))
 
 "A primitive on numbers: host on concrete ones, symbolic on terms."
-(define define-arithmetic! (subr rf-st (symbol arity (subr rf-eff (rf-ctx rf-value rf-vals) rf-value) (subr rf-eff (rf-vals) rf-value)) unit)
+(hide (define define-arithmetic! (subr rf-st (symbol arity (subr rf-eff (rf-ctx rf-value rf-vals) rf-value) (subr rf-eff (rf-vals) rf-value)) unit)
   (lambda (name arity host symbolic)
     (define-lifted! name arity
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
-        (if (check-number-args ctx src args) (host ctx src args) (symbolic args))))))
+        (if (check-number-args ctx src args) (host ctx src args) (symbolic args)))))))
 "A host procedure of concrete numbers that cannot fail."
-(define pure-host (subr rf-st ((subr rf-eff (rf-vals) rf-value)) (subr rf-eff (rf-ctx rf-value rf-vals) rf-value))
-  (lambda (f) (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) (f args))))
+(hide (define pure-host (subr rf-st ((subr rf-eff (rf-vals) rf-value)) (subr rf-eff (rf-ctx rf-value rf-vals) rf-value))
+  (lambda (f) (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) (f args)))))
 
-(define host-sub (subr rf-eff (rf-vals) rf-value)
-  (lambda (args) (if (null? (cdr args)) (num-neg (car args)) (fold num-sub (car args) (cdr args)))))
-(define sym-sub (subr rf-eff (rf-vals) rf-value)
-  (lambda (args) (if (null? (cdr args)) (t-neg (car args)) (fold t-- (car args) (cdr args)))))
+(hide (define host-sub (subr rf-eff (rf-vals) rf-value)
+  (lambda (args) (if (null? (cdr args)) (num-neg (car args)) (fold num-sub (car args) (cdr args))))))
+(hide (define sym-sub (subr rf-eff (rf-vals) rf-value)
+  (lambda (args) (if (null? (cdr args)) (t-neg (car args)) (fold t-- (car args) (cdr args))))))
 
 (define pairwise (subr rf-eff ((subr rf-eff (rf-value rf-value) rf-value) rf-vals) rf-value)
   (lambda (f args)
     (if (or (null? args) (null? (cdr args))) rf-true
         (let* ((a (f (car args) (car (cdr args)))) (b (pairwise f (cdr args)))) (t-and a b)))))
 "A chain of comparisons of concrete numbers: test of num-compare's answer."
-(define host-chain (subr rf-st ((subr rf-st (int) bool)) (subr rf-eff (rf-vals) rf-value))
+(hide (define host-chain (subr rf-st ((subr rf-st (int) bool)) (subr rf-eff (rf-vals) rf-value))
   (lambda (ok?)
     (lambda ((args rf-vals))
       (letrec ((go (subr rf-eff (rf-vals) bool)
                  (lambda (l) (or (null? l) (null? (cdr l)) (and (ok? (num-compare (car l) (car (cdr l)))) (go (cdr l)))))))
-        (rf-bool (go args))))))
-(define define-comparison! (subr rf-st (symbol (subr rf-st (int) bool) (subr rf-eff (rf-value rf-value) rf-value)) unit)
+        (rf-bool (go args)))))))
+(hide (define define-comparison! (subr rf-st (symbol (subr rf-st (int) bool) (subr rf-eff (rf-value rf-value) rf-value)) unit)
   (lambda (name ok? symbolic)
-    (define-arithmetic! name (at-least 1) (pure-host (host-chain ok?)) (lambda ((args rf-vals)) (pairwise symbolic args)))))
-(define define-unary! (subr rf-st (symbol (subr rf-eff (rf-value) rf-value) (subr rf-eff (rf-value) rf-value)) unit)
+    (define-arithmetic! name (at-least 1) (pure-host (host-chain ok?)) (lambda ((args rf-vals)) (pairwise symbolic args))))))
+(hide (define define-unary! (subr rf-st (symbol (subr rf-eff (rf-value) rf-value) (subr rf-eff (rf-value) rf-value)) unit)
   (lambda (name host symbolic)
-    (define-arithmetic! name (exactly 1) (pure-host (lambda ((args rf-vals)) (host (car args)))) (lambda ((args rf-vals)) (symbolic (car args))))))
+    (define-arithmetic! name (exactly 1) (pure-host (lambda ((args rf-vals)) (host (car args)))) (lambda ((args rf-vals)) (symbolic (car args)))))))
 
-(define t-max (subr rf-eff (rf-value rf-value) rf-value) (lambda (a b) (let ((c (t-< a b))) (t-ite c b a))))
-(define t-min (subr rf-eff (rf-value rf-value) rf-value) (lambda (a b) (let ((c (t-< b a))) (t-ite c b a))))
-(define t-even? (subr rf-eff (rf-value) rf-value) (lambda (x) (t-= (t-mod x (rf-int 2)) (rf-int 0))))
+(hide (define t-max (subr rf-eff (rf-value rf-value) rf-value) (lambda (a b) (let ((c (t-< a b))) (t-ite c b a)))))
+(hide (define t-min (subr rf-eff (rf-value rf-value) rf-value) (lambda (a b) (let ((c (t-< b a))) (t-ite c b a)))))
+(hide (define t-even? (subr rf-eff (rf-value) rf-value) (lambda (x) (t-= (t-mod x (rf-int 2)) (rf-int 0)))))
 
 "Scheme's division operators from SMT-LIB's div and mod."
-(define t-quotient (subr rf-eff (rf-value rf-value) rf-value)
+(hide (define t-quotient (subr rf-eff (rf-value rf-value) rf-value)
   (lambda (a b)
     (let* ((aa (t-abs a)) (ab (t-abs b)) (q (t-div aa ab))
            (la (t-< a (rf-int 0))) (lb (t-< b (rf-int 0))) (c (t-= la lb)) (nq (t-neg q)))
-      (t-ite c q nq))))
-(define t-remainder (subr rf-eff (rf-value rf-value) rf-value)
+      (t-ite c q nq)))))
+(hide (define t-remainder (subr rf-eff (rf-value rf-value) rf-value)
   (lambda (a b)
     (let* ((aa (t-abs a)) (ab (t-abs b)) (r (t-mod aa ab)) (c (t-< a (rf-int 0))) (nr (t-neg r)))
-      (t-ite c nr r))))
-(define t-modulo (subr rf-eff (rf-value rf-value) rf-value)
+      (t-ite c nr r)))))
+(hide (define t-modulo (subr rf-eff (rf-value rf-value) rf-value)
   (lambda (a b)
     (if (and (rf-exact-integer? b) (> (rf-int-of b) 0))
         (t-mod a b)
         (let* ((r (t-remainder a b))
                (c1 (t-= r (rf-int 0))) (lr (t-< r (rf-int 0))) (lb (t-< b (rf-int 0))) (c2 (t-= lr lb)) (c (t-or c1 c2))
                (rb (t-+ r b)))
-          (t-ite c r rb)))))
-(define t-floor-quotient (subr rf-eff (rf-value rf-value) rf-value)
-  (lambda (a b) (let* ((m (t-modulo a b)) (d (t-- a m))) (t-div d b))))
+          (t-ite c r rb))))))
+(hide (define t-floor-quotient (subr rf-eff (rf-value rf-value) rf-value)
+  (lambda (a b) (let* ((m (t-modulo a b)) (d (t-- a m))) (t-div d b)))))
 
-(define host-quotient (subr rf-st (int int) int) (lambda (a b) (quotient a b)))
-(define host-remainder (subr rf-st (int int) int) (lambda (a b) (remainder a b)))
-(define host-modulo (subr rf-st (int int) int) (lambda (a b) (modulo a b)))
-(define host-floor-quotient (subr rf-st (int int) int) (lambda (a b) (floor-div a b)))
+(hide (define host-quotient (subr rf-st (int int) int) (lambda (a b) (quotient a b))))
+(hide (define host-remainder (subr rf-st (int int) int) (lambda (a b) (remainder a b))))
+(hide (define host-modulo (subr rf-st (int int) int) (lambda (a b) (modulo a b))))
+(hide (define host-floor-quotient (subr rf-st (int int) int) (lambda (a b) (floor-div a b))))
 
-(define define-division! (subr rf-st (symbols (subr rf-st (int int) int) (subr rf-eff (rf-value rf-value) rf-value)) unit)
+(hide (define define-division! (subr rf-st (symbols (subr rf-st (int int) int) (subr rf-eff (rf-value rf-value) rf-value)) unit)
   (lambda (names host symbolic)
     (for-each
      (lambda ((name symbol))
@@ -198,8 +198,8 @@ false if some are integer terms. Terms with other numbers are unsupported."
                (check-integer-args ctx src args)
                (check! ctx 'error (describe-call src "division by zero") (t-not (t-= b (rf-int 0))))
                (if concrete? (int-op host a b) (symbolic a b)))))))
-     names)))
-(define define-division/! (subr rf-st (symbol (subr rf-st (int int) int) (subr rf-st (int int) int)
+     names))))
+(hide (define define-division/! (subr rf-st (symbol (subr rf-st (int int) int) (subr rf-st (int int) int)
                                         (subr rf-eff (rf-value rf-value) rf-value) (subr rf-eff (rf-value rf-value) rf-value)) unit)
   (lambda (name hq hr q r)
     (define-lifted! name (exactly 2)
@@ -211,16 +211,16 @@ false if some are integer terms. Terms with other numbers are unsupported."
             (check! ctx 'error (describe-call src "division by zero") (t-not (t-= b (rf-int 0))))
             (sum multiple (if concrete?
                               (list (int-op hq a b) (int-op hr a b))
-                              (let* ((x (q a b)) (y (r a b))) (list x y))))))))))
+                              (let* ((x (q a b)) (y (r a b))) (list x y)))))))))))
 
-(define max-expt int 64)
+(hide (define max-expt int 64))
 
 "Bitwise operations of exact integers (as Larceny's on fixnums)."
-(define host-bitwise (subr rf-st ((subr rf-st (int int) int) int) (subr rf-eff (rf-vals) rf-value))
+(hide (define host-bitwise (subr rf-st ((subr rf-st (int int) int) int) (subr rf-eff (rf-vals) rf-value))
   (lambda (op identity) (lambda ((args rf-vals)) (rf-int (iterate go rf-st ((l rf-vals args) (acc int identity)) int
-                                                           (if (null? l) acc (go (cdr l) (op acc (rf-int-of (car l))))))))))
+                                                           (if (null? l) acc (go (cdr l) (op acc (rf-int-of (car l)))))))))))
 
-(define install-number-primitives! (subr rf-st () unit)
+(hide (define install-number-primitives! (subr rf-st () unit)
   (lambda ()
     (begin
       (define-arithmetic! '+ (at-least 0) (pure-host (lambda ((args rf-vals)) (fold num-add (rf-int 0) args))) (lambda ((args rf-vals)) (fold t-+ (rf-int 0) args)))
@@ -300,15 +300,15 @@ false if some are integer terms. Terms with other numbers are unsupported."
                   ((and (rf-exact-integer? n) (<= 0 (rf-int-of n)) (<= (rf-int-of n) max-expt))
                    (iterate loop rf-eff ((i int 0) (acc rf-value (rf-int 1))) rf-value
                      (if (= i (rf-int-of n)) acc (loop (+ i 1) (t-* acc base)))))
-                  (else (begin (fail! ctx 'unsupported (describe-call src "a symbolic exponent")) rf-unspecified)))))))))
-(define memv-exact-zero? (subr rf-st (rf-vals) bool)
-  (lambda (l) (and (pair? l) (or (rf-eqv? (car l) (rf-int 0)) (memv-exact-zero? (cdr l))))))
-(define numerator-of (subr rf-st (rf-value) rf-value)
-  (lambda (v) (tagcase v (real r (num-inexact (numerator-of (num-exact v)))) (else x (rf-int (num-of v))))))
-(define denominator-of (subr rf-st (rf-value) rf-value)
-  (lambda (v) (tagcase v (real r (num-inexact (denominator-of (num-exact v)))) (else x (rf-int (den-of v))))))
+                  (else (begin (fail! ctx 'unsupported (describe-call src "a symbolic exponent")) rf-unspecified))))))))))
+(hide (define memv-exact-zero? (subr rf-st (rf-vals) bool)
+  (lambda (l) (and (pair? l) (or (rf-eqv? (car l) (rf-int 0)) (memv-exact-zero? (cdr l)))))))
+(hide (define numerator-of (subr rf-st (rf-value) rf-value)
+  (lambda (v) (tagcase v (real r (num-inexact (numerator-of (num-exact v)))) (else x (rf-int (num-of v)))))))
+(hide (define denominator-of (subr rf-st (rf-value) rf-value)
+  (lambda (v) (tagcase v (real r (num-inexact (denominator-of (num-exact v)))) (else x (rf-int (den-of v)))))))
 "With one argument 1 and the other symbolic: x's low bit."
-(define define-bitwise! (subr rf-st (symbols (subr rf-eff (rf-vals) rf-value) (subr rf-eff (rf-value) rf-value)) unit)
+(hide (define define-bitwise! (subr rf-st (symbols (subr rf-eff (rf-vals) rf-value) (subr rf-eff (rf-value) rf-value)) unit)
   (lambda (names host with-1)
     (for-each
      (lambda ((name symbol))
@@ -318,24 +318,24 @@ false if some are integer terms. Terms with other numbers are unsupported."
                  ((and (= (list-length args) 2) (memq-val? (rf-int 1) args))
                   (with-1 (if (rf-eqv? (car args) (rf-int 1)) (car (cdr args)) (car args))))
                  (else (begin (fail! ctx 'unsupported (describe-call src "bitwise operations on symbolic integers")) rf-unspecified))))))
-     names)))
-(define define-shift! (subr rf-st (symbol (subr rf-st (int int) int) (subr rf-eff (rf-value rf-value) rf-value)) unit)
+     names))))
+(hide (define define-shift! (subr rf-st (symbol (subr rf-st (int int) int) (subr rf-eff (rf-value rf-value) rf-value)) unit)
   (lambda (name host symbolic)
     (define-lifted! name (exactly 2)
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
         (let ((x (car args)) (k (car (cdr args))))
           (cond ((check-number-args ctx src args) (rf-int (host (rf-int-of x) (rf-int-of k))))
                 ((and (rf-exact-integer? k) (<= 0 (rf-int-of k)) (<= (rf-int-of k) 62)) (symbolic x (rf-int (arithmetic-shift 1 (rf-int-of k)))))
-                (else (begin (fail! ctx 'unsupported (describe-call src "a shift by a symbolic count")) rf-unspecified))))))))
+                (else (begin (fail! ctx 'unsupported (describe-call src "a shift by a symbolic count")) rf-unspecified)))))))))
 
 ;;; ------------------------------------------------------------ predicates and equivalence
 
-(define define-predicate! (subr rf-st (symbol (subr rf-eff (rf-value) bool)) unit)
+(hide (define define-predicate! (subr rf-st (symbol (subr rf-eff (rf-value) bool)) unit)
   (lambda (name p)
     (define-primitive! name (exactly 1)
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
         (merge-members (map (lambda ((m rf-member)) (member (extract m g) (rf-bool (p (extract m v)))))
-                            (guarded-members rf-true (car args))))))))
+                            (guarded-members rf-true (car args)))))))))
 
 "eqv?, on values that may be unions or terms."
 (define eqv-value (subr rf-eff (rf-value rf-value) rf-value)
@@ -360,16 +360,16 @@ false if some are integer terms. Terms with other numbers are unsupported."
                rf-false))
           ((and (rf-string? a) (rf-string? b)) (rf-bool (string=? (rf-str-of a) (rf-str-of b))))
           (else (eqv-value a b)))))
-(define over-members (subr rf-eff (rf-value (subr rf-eff (rf-value) rf-value)) rf-value)
-  (lambda (u f) (t-or* (map (lambda ((m rf-member)) (let ((x (f (extract m v)))) (t-and (extract m g) x))) (union-members u)))))
+(hide (define over-members (subr rf-eff (rf-value (subr rf-eff (rf-value) rf-value)) rf-value)
+  (lambda (u f) (t-or* (map (lambda ((m rf-member)) (let ((x (f (extract m v)))) (t-and (extract m g) x))) (union-members u))))))
 
 ;;; ------------------------------------------------------------ pairs and lists
 
-(define pair-arg (subr rf-eff (rf-ctx rf-value rf-value) rf-value)
-  (lambda (ctx src v) (begin (if (rf-pair? v) #u (fail! ctx 'error (describe-call src "argument is not a pair"))) v)))
+(hide (define pair-arg (subr rf-eff (rf-ctx rf-value rf-value) rf-value)
+  (lambda (ctx src v) (begin (if (rf-pair? v) #u (fail! ctx 'error (describe-call src "argument is not a pair"))) v))))
 
 "c[ad]+r: the path applied right to left, as in the name."
-(define define-cxr! (subr rf-st (symbol) unit)
+(hide (define define-cxr! (subr rf-st (symbol) unit)
   (lambda (name)
     (let* ((s (symbol->string name))
            (ops (the (listof char acyclic) (reverse (string->list (substring s 1 (- (string-length s) 1)))))))
@@ -379,7 +379,7 @@ false if some are integer terms. Terms with other numbers are unsupported."
             (cond ((null? ops) v)
                   ((rf-union? v) (join-union ctx v (lambda ((ctx rf-ctx) (v rf-value)) (loop ops ctx v))))
                   (else (let ((p (pair-arg ctx src v)))
-                          (loop (cdr ops) ctx (if (char=? (car ops) #\a) (rf-car p) (rf-cdr p))))))))))))
+                          (loop (cdr ops) ctx (if (char=? (car ops) #\a) (rf-car p) (rf-cdr p)))))))))))))
 
 "(k ctx elements) for the elements of the list l, once for each way its
 spine can be. Fails if it is not a proper list."
@@ -393,17 +393,17 @@ spine can be. Fails if it is not a proper list."
         (else x (begin (fail! ctx 'error (describe-call src "argument is not a proper list")) rf-unspecified))))))
 
 "The cases of a symbolic index i within [0, n), as integer-cases gives them."
-(define index-cases (subr rf-eff (rf-value int) (sumof (none unit) (some cases)))
+(hide (define index-cases (subr rf-eff (rf-value int) (sumof (none unit) (some cases)))
   (lambda (i n)
     (tagcase (integer-cases i)
       (none u (sum none #u))
-      (some cs (sum some (filter (lambda ((c a-case)) (and (< -1 (extract c value)) (< (extract c value) n))) cs))))))
+      (some cs (sum some (filter (lambda ((c a-case)) (and (< -1 (extract c value)) (< (extract c value) n))) cs)))))))
 
 "The element of xs at index i, which may be symbolic."
 (define select (subr rf-eff (rf-ctx rf-value rf-vals rf-value) rf-value)
   (lambda (ctx src xs i) (select-from ctx src (the rf-slots (list->array xs)) i)))
 "The element of vector v at index i, which may be symbolic."
-(define select-from (subr rf-eff (rf-ctx rf-value rf-slots rf-value) rf-value)
+(hide (define select-from (subr rf-eff (rf-ctx rf-value rf-slots rf-value) rf-value)
   (lambda (ctx src v i)
     (begin
       (check-integer-args ctx src (list i))
@@ -419,16 +419,16 @@ spine can be. Fails if it is not a proper list."
                                 (merge-members (map (lambda ((c a-case)) (member (extract c cond) (array-ref v (extract c value)))) cs))))
                    (none u
                      (iterate loop rf-eff ((j int (- n 2)) (acc rf-value (array-ref v (- n 1)))) rf-value
-                       (if (< j 0) acc (loop (- j 1) (let ((c (t-= i (rf-int j)))) (merge c (array-ref v j) acc))))))))))))))
+                       (if (< j 0) acc (loop (- j 1) (let ((c (t-= i (rf-int j)))) (merge c (array-ref v j) acc)))))))))))))))
 
 ;;; ------------------------------------------------------------ vectors
 
-(define vector-arg (subr rf-eff (rf-ctx rf-value rf-value) rf-slots)
-  (lambda (ctx src v) (begin (if (rf-vector? v) #u (fail! ctx 'error (describe-call src "argument is not a vector"))) (rf-slots-of v))))
+(hide (define vector-arg (subr rf-eff (rf-ctx rf-value rf-value) rf-slots)
+  (lambda (ctx src v) (begin (if (rf-vector? v) #u (fail! ctx 'error (describe-call src "argument is not a vector"))) (rf-slots-of v)))))
 (define new-vector (subr rf-st (rf-vals) rf-value)
   (lambda (xs) (sum vec (note-allocation! (the rf-slots (list->array xs))))))
 "The bounds (v [start [end]]), concrete, after the arguments are checked."
-(define vector-range (subr rf-eff (rf-ctx rf-value rf-value rf-vals) (productof (start int) (end int)))
+(hide (define vector-range (subr rf-eff (rf-ctx rf-value rf-value rf-vals) (productof (start int) (end int)))
   (lambda (ctx src v bounds)
     (let* ((n (array-length (vector-arg ctx src v)))
            (start (if (pair? bounds) (car bounds) (rf-int 0)))
@@ -437,9 +437,9 @@ spine can be. Fails if it is not a proper list."
         (if (and (rf-exact-integer? start) (rf-exact-integer? end)) #u (fail! ctx 'unsupported (describe-call src "symbolic bounds")))
         (check! ctx 'error (describe-call src "index out of range")
                 (rf-bool (and (<= 0 (rf-int-of start)) (<= (rf-int-of start) (rf-int-of end)) (<= (rf-int-of end) n))))
-        (product (start (rf-int-of start)) (end (rf-int-of end)))))))
-(define slots->vals (subr rf-st (rf-slots int int) rf-vals)
-  (lambda (v from to) (if (>= from to) nil (cons (array-ref v from) (slots->vals v (+ from 1) to)))))
+        (product (start (rf-int-of start)) (end (rf-int-of end))))))))
+(hide (define slots->vals (subr rf-st (rf-slots int int) rf-vals)
+  (lambda (v from to) (if (>= from to) nil (cons (array-ref v from) (slots->vals v (+ from 1) to))))))
 
 ;;; ------------------------------------------------------------ concrete-only primitives
 
@@ -447,19 +447,19 @@ spine can be. Fails if it is not a proper list."
 (define-type host-result (sumof (ok rf-value) (failed string)))
 (define-type host-proc (subr rf-eff (rf-vals) host-result))
 
-(define holds-symbolic? (subr rf-st (rf-value) bool)
+(hide (define holds-symbolic? (subr rf-st (rf-value) bool)
   (lambda (v)
     (tagcase v
       (term t #t) (union u #t) (choice c #t)
       (pair p (or (holds-symbolic? (array-ref p 0)) (holds-symbolic? (array-ref p 1))))
       (vec a (iterate loop rf-st ((i int 0)) bool
                (and (< i (array-length a)) (or (holds-symbolic? (array-ref a i)) (loop (+ i 1))))))
-      (else x #f))))
+      (else x #f)))))
 
 "(host arg …), whose arguments are lifted: unsupported if one is symbolic,
 or holds something symbolic. An argument that is a choice among a few
 integers is taken one value at a time, in a join."
-(define apply-concrete (subr rf-eff (rf-ctx rf-value host-proc rf-vals) rf-value)
+(hide (define apply-concrete (subr rf-eff (rf-ctx rf-value host-proc rf-vals) rf-value)
   (lambda (ctx src host args)
     (iterate loop rf-eff ((before rf-vals nil) (after rf-vals args)) rf-value
       (cond ((null? after) (apply-concrete-now ctx src host args))
@@ -473,19 +473,19 @@ integers is taken one value at a time, in a join."
                                 cs)
                        #f))
                (none u rf-unspecified)))
-            (else (loop (cons (car after) before) (cdr after)))))))
-(define apply-concrete-now (subr rf-eff (rf-ctx rf-value host-proc rf-vals) rf-value)
+            (else (loop (cons (car after) before) (cdr after))))))))
+(hide (define apply-concrete-now (subr rf-eff (rf-ctx rf-value host-proc rf-vals) rf-value)
   (lambda (ctx src host args)
     (begin
       (if (any-holds-symbolic? args) (fail! ctx 'unsupported (describe-call src "symbolic argument")) #u)
       (tagcase (host args)
         (ok v v)
-        (failed message (begin (fail! ctx 'error (describe-call src message)) rf-unspecified))))))
-(define any-holds-symbolic? (subr rf-st (rf-vals) bool)
-  (lambda (l) (and (pair? l) (or (holds-symbolic? (car l)) (any-holds-symbolic? (cdr l))))))
-(define define-concrete! (subr rf-st (symbol arity host-proc) unit)
+        (failed message (begin (fail! ctx 'error (describe-call src message)) rf-unspecified)))))))
+(hide (define any-holds-symbolic? (subr rf-st (rf-vals) bool)
+  (lambda (l) (and (pair? l) (or (holds-symbolic? (car l)) (any-holds-symbolic? (cdr l)))))))
+(hide (define define-concrete! (subr rf-st (symbol arity host-proc) unit)
   (lambda (name arity host)
-    (define-lifted! name arity (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) (apply-concrete ctx src host args)))))
+    (define-lifted! name arity (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) (apply-concrete ctx src host args))))))
 
 "How Larceny writes a value in its messages."
 (define w (subr rf-eff (rf-value) string) (lambda (v) (datum-text v #f #t larceny-record-text)))
@@ -493,45 +493,45 @@ integers is taken one value at a time, in a join."
 (define failed (subr rf-st (string) host-result) (lambda (m) (sum failed m)))
 
 "The first argument that is not a string, or none."
-(define first-non (subr rf-st ((subr rf-st (rf-value) bool) rf-vals) (sumof (none unit) (some rf-value)))
-  (lambda (ok? l) (cond ((null? l) (sum none #u)) ((ok? (car l)) (first-non ok? (cdr l))) (else (sum some (car l))))))
-(define not-a-string (subr rf-eff (rf-value) host-result)
-  (lambda (v) (failed (string-append "string-length: not a string: " (w v) " \n"))))
-(define not-a-char (subr rf-eff (string rf-value) host-result)
-  (lambda (who v) (failed (string-append who ": not a char: " (w v) " \n"))))
+(hide (define first-non (subr rf-st ((subr rf-st (rf-value) bool) rf-vals) (sumof (none unit) (some rf-value)))
+  (lambda (ok? l) (cond ((null? l) (sum none #u)) ((ok? (car l)) (first-non ok? (cdr l))) (else (sum some (car l)))))))
+(hide (define not-a-string (subr rf-eff (rf-value) host-result)
+  (lambda (v) (failed (string-append "string-length: not a string: " (w v) " \n")))))
+(hide (define not-a-char (subr rf-eff (string rf-value) host-result)
+  (lambda (who v) (failed (string-append who ": not a char: " (w v) " \n")))))
 "With every argument a string, (f strings); else Larceny's failure."
-(define on-strings (subr rf-eff (rf-vals (subr rf-eff (strings) host-result)) host-result)
+(hide (define on-strings (subr rf-eff (rf-vals (subr rf-eff (strings) host-result)) host-result)
   (lambda (args f)
     (tagcase (first-non rf-string? args)
       (some v (not-a-string v))
-      (none u (f (map (lambda ((a rf-value)) (rf-str-of a)) args))))))
-(define on-chars (subr rf-eff (string rf-vals (subr rf-eff ((listof char acyclic)) host-result)) host-result)
+      (none u (f (map (lambda ((a rf-value)) (rf-str-of a)) args)))))))
+(hide (define on-chars (subr rf-eff (string rf-vals (subr rf-eff ((listof char acyclic)) host-result)) host-result)
   (lambda (who args f)
     (tagcase (first-non rf-char? args)
       (some v (not-a-char who v))
-      (none u (f (map (lambda ((a rf-value)) (tagcase a (char c c) (else x #\space))) args))))))
+      (none u (f (map (lambda ((a rf-value)) (tagcase a (char c c) (else x #\space))) args)))))))
 (define chain (subr rf-eff ((subr rf-eff (string string) bool) strings) bool)
   (lambda (ok? l) (or (null? l) (null? (cdr l)) (and (ok? (car l) (car (cdr l))) (chain ok? (cdr l))))))
-(define char-chain (subr rf-eff ((subr rf-eff (int int) bool) (listof char acyclic)) bool)
-  (lambda (ok? l) (or (null? l) (null? (cdr l)) (and (ok? (char->integer (car l)) (char->integer (car (cdr l)))) (char-chain ok? (cdr l))))))
+(hide (define char-chain (subr rf-eff ((subr rf-eff (int int) bool) (listof char acyclic)) bool)
+  (lambda (ok? l) (or (null? l) (null? (cdr l)) (and (ok? (char->integer (car l)) (char->integer (car (cdr l)))) (char-chain ok? (cdr l)))))))
 "A string of characters, or Larceny's failure for one that is not."
-(define chars->string (subr rf-eff (rf-vals) host-result)
+(hide (define chars->string (subr rf-eff (rf-vals) host-result)
   (lambda (l)
     (tagcase (first-non rf-char? l)
       (some v (failed (string-append "string-set!: illegal third argument: " (w v) "  cannot be stored in a string\n")))
-      (none u (ok (rf-str (list->string (map (lambda ((a rf-value)) (tagcase a (char c c) (else x #\space))) l))))))))
-(define list->string-host (subr rf-eff (rf-vals) host-result) (lambda (a) (chars->string (rf-elements (car a)))))
-(define string-chars (subr rf-st (string) rf-vals)
-  (lambda (s) (map (lambda ((c char)) (sum char c)) (the (listof char acyclic) (string->list s)))))
-(define arg2 (subr rf-st (rf-vals) rf-value) (lambda (l) (car (cdr l))))
-(define arg3 (subr rf-st (rf-vals) rf-value) (lambda (l) (car (cdr (cdr l)))))
-(define char-of (subr rf-st (rf-value) char) (lambda (v) (tagcase v (char c c) (else x #\space))))
-(define on-char (subr rf-eff (string rf-value (subr rf-eff (char) host-result)) host-result)
-  (lambda (who v f) (tagcase v (char c (f c)) (else x (not-a-char who v)))))
-(define on-number (subr rf-eff (string rf-value (subr rf-eff (rf-value) host-result)) host-result)
-  (lambda (who v f) (if (rf-number? v) (f v) (failed (string-append who ": not a number: " (w v) " \n")))))
+      (none u (ok (rf-str (list->string (map (lambda ((a rf-value)) (tagcase a (char c c) (else x #\space))) l)))))))))
+(hide (define list->string-host (subr rf-eff (rf-vals) host-result) (lambda (a) (chars->string (rf-elements (car a))))))
+(hide (define string-chars (subr rf-st (string) rf-vals)
+  (lambda (s) (map (lambda ((c char)) (sum char c)) (the (listof char acyclic) (string->list s))))))
+(hide (define arg2 (subr rf-st (rf-vals) rf-value) (lambda (l) (car (cdr l)))))
+(hide (define arg3 (subr rf-st (rf-vals) rf-value) (lambda (l) (car (cdr (cdr l))))))
+(hide (define char-of (subr rf-st (rf-value) char) (lambda (v) (tagcase v (char c c) (else x #\space)))))
+(hide (define on-char (subr rf-eff (string rf-value (subr rf-eff (char) host-result)) host-result)
+  (lambda (who v f) (tagcase v (char c (f c)) (else x (not-a-char who v))))))
+(hide (define on-number (subr rf-eff (string rf-value (subr rf-eff (rf-value) host-result)) host-result)
+  (lambda (who v f) (if (rf-number? v) (f v) (failed (string-append who ": not a number: " (w v) " \n"))))))
 
-(define install-concrete-primitives! (subr rf-st () unit)
+(hide (define install-concrete-primitives! (subr rf-st () unit)
   (lambda ()
     (begin
       (define-concrete! 'symbol->string (exactly 1)
@@ -623,12 +623,12 @@ integers is taken one value at a time, in a join."
         (lambda ((a rf-vals)) (if (num-zero? (arg2 a)) (ok (car a)) (failed "make-polar: complex numbers are not supported"))))
       (define-concrete! 'magnitude (exactly 1) (lambda ((a rf-vals)) (on-number "magnitude" (car a) (lambda ((v rf-value)) (ok (num-abs v))))))
       (define-concrete! 'angle (exactly 1)
-        (lambda ((a rf-vals)) (on-number "angle" (car a) (lambda ((v rf-value)) (ok (if (< (num-sign v) 0) (sum real 3.141592653589793) (rf-int 0))))))))))
+        (lambda ((a rf-vals)) (on-number "angle" (car a) (lambda ((v rf-value)) (ok (if (< (num-sign v) 0) (sum real 3.141592653589793) (rf-int 0)))))))))))
 
-(define parse-number-radix (subr rf-st (string int) (sumof (none unit) (some rf-value)))
+(hide (define parse-number-radix (subr rf-st (string int) (sumof (none unit) (some rf-value)))
   (lambda (s radix)
     (if (= radix 10) (parse-number s)
-        (parse-number (string-append (cond ((= radix 16) "#x") ((= radix 8) "#o") ((= radix 2) "#b") (else "")) s)))))
+        (parse-number (string-append (cond ((= radix 16) "#x") ((= radix 8) "#o") ((= radix 2) "#b") (else "")) s))))))
 
 ;;; ------------------------------------------------------------ the environment
 
@@ -651,10 +651,10 @@ so bin/ratfink gives it (env -0's output, --environment)."
                                     (the (listof env-entry acyclic) (cons (product (name (substring entry 0 eq)) (value (substring entry (+ eq 1) (string-length entry)))) acc))))))
                        (else (loop (+ i 1) start acc))))))
       (set environment (loop 0 0 nil)))))
-(define environment-variable (subr rf-st (string) rf-value)
+(hide (define environment-variable (subr rf-st (string) rf-value)
   (lambda (name)
     (iterate find rf-st ((l (listof env-entry acyclic) (get environment))) rf-value
-      (cond ((null? l) rf-false) ((string=? (extract (car l) name) name) (rf-str (extract (car l) value))) (else (find (cdr l)))))))
+      (cond ((null? l) rf-false) ((string=? (extract (car l) name) name) (rf-str (extract (car l) value))) (else (find (cdr l))))))))
 
 ;;; ------------------------------------------------------------ output and errors
 
@@ -673,15 +673,15 @@ and symbol choices as #<union a | b>, and the rest as write writes it."
                     (unspec u "#<unspecified>")
                     (multiple vs (string-append "#<values" (string-concatenate (map (lambda ((v rf-value)) (string-append " " (show v))) vs)) ">"))
                     (else y (host-record-text y)))))))
-(define show-members (subr rf-eff (rf-members) string)
+(hide (define show-members (subr rf-eff (rf-members) string)
   (lambda (ms)
     (letrec ((loop (subr rf-eff (rf-members string) strings)
                (lambda (ms sep) (if (null? ms) nil (cons (string-append sep (show (extract (car ms) v))) (loop (cdr ms) " | "))))))
-      (string-concatenate (loop ms " ")))))
+      (string-concatenate (loop ms " "))))))
 "How Larceny writes what is not data in shakedown: its own records."
 (define host-record-text (subr rf-st (rf-value) string) (lambda (v) (larceny-record-text v)))
 
-(define install-other-primitives! (subr rf-st () unit)
+(hide (define install-other-primitives! (subr rf-st () unit)
   (lambda ()
     (begin
       (define-lifted! 'get-environment-variable (exactly 1)
@@ -718,13 +718,13 @@ and symbol choices as #<union a | b>, and the rest as write writes it."
                                                  rf-true))
                                      (none u rf-true)))
                                  bs))
-                          as)))))))))
-(define error-field (subr rf-st (symbol int) unit)
+                          as))))))))))
+(hide (define error-field (subr rf-st (symbol int) unit)
   (lambda (name i)
     (define-lifted! name (exactly 1)
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
         (begin (if (error-value? (car args)) #u (fail! ctx 'error (describe-call src "argument is not an error object")))
-               (array-ref (instance-fields (car args)) i))))))
+               (array-ref (instance-fields (car args)) i)))))))
 
 ;;; ------------------------------------------------------------ footprints, for contracts' modifies clauses
 
@@ -923,7 +923,7 @@ first)."
       (install-other-primitives!))))
 
 "A pair's car and cdr are slots of the store."
-(define define-pair-setter! (subr rf-st (symbol int) unit)
+(hide (define define-pair-setter! (subr rf-st (symbol int) unit)
   (lambda (name i)
     (define-primitive! name (exactly 2)
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
@@ -932,4 +932,4 @@ first)."
                 (begin
                   (if (rf-pair? (car ps)) #u (fail! ctx 'error (describe-call src "argument is not a pair")))
                   (write! ctx (rf-slots-of (car ps)) i (arg2 args))
-                  rf-unspecified)))))))
+                  rf-unspecified))))))))

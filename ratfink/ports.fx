@@ -26,19 +26,19 @@
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate))
 
-(define make-port (subr rf-st (symbol string rf-slots) rf-value)
-  (lambda (kind text cell) (sum port (product (kind kind) (text text) (cell cell)))))
-(define new-cell2 (subr rf-st (rf-value rf-value) rf-slots)
-  (lambda (a b) (let ((c (the rf-slots (make-array 2 a)))) (begin (array-set! c 1 b) c))))
+(hide (define make-port (subr rf-st (symbol string rf-slots) rf-value)
+  (lambda (kind text cell) (sum port (product (kind kind) (text text) (cell cell))))))
+(hide (define new-cell2 (subr rf-st (rf-value rf-value) rf-slots)
+  (lambda (a b) (let ((c (the rf-slots (make-array 2 a)))) (begin (array-set! c 1 b) c)))))
 (define console rf-value (make-port 'console "" (new-cell2 rf-nil rf-true)))
-(define input-port (subr rf-st (string) rf-value)
-  (lambda (text) (make-port 'input text (note-allocation! (new-cell2 (rf-int 0) rf-true)))))
-(define output-port (subr rf-st () rf-value)
-  (lambda () (make-port 'output "" (note-allocation! (new-cell2 rf-nil rf-true)))))
-(define port-of (subr rf-st (rf-value) rf-port)
-  (lambda (v) (tagcase v (port p p) (else x (product (kind 'none) (text "") (cell no-slots))))))
-(define port-kind-is? (subr rf-st (rf-value symbols) bool)
-  (lambda (v kinds) (tagcase v (port p (symbols-member? (extract p kind) kinds)) (else x #f))))
+(hide (define input-port (subr rf-st (string) rf-value)
+  (lambda (text) (make-port 'input text (note-allocation! (new-cell2 (rf-int 0) rf-true))))))
+(hide (define output-port (subr rf-st () rf-value)
+  (lambda () (make-port 'output "" (note-allocation! (new-cell2 rf-nil rf-true))))))
+(hide (define port-of (subr rf-st (rf-value) rf-port)
+  (lambda (v) (tagcase v (port p p) (else x (product (kind 'none) (text "") (cell no-slots)))))))
+(hide (define port-kind-is? (subr rf-st (rf-value symbols) bool)
+  (lambda (v kinds) (tagcase v (port p (symbols-member? (extract p kind) kinds)) (else x #f)))))
 
 "Whether v is concrete through and through, so Larceny can write it."
 (define concrete? (subr rf-st (rf-value) bool)
@@ -58,7 +58,7 @@
         (show v))))
 
 "The text of a file, or none."
-(define whole-file (subr rf-eff (string) (sumof (none unit) (some string))) (lambda (f) (file-text f)))
+(hide (define whole-file (subr rf-eff (string) (sumof (none unit) (some string))) (lambda (f) (file-text f))))
 
 "The primitives, newest first; apply-value applies a procedure value."
 (define port-primitives (subr rf-st (applier) prim-entries)

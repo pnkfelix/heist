@@ -43,23 +43,23 @@
 
 (define say (subr rf-eff (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u))))
 
-(define usage-text string
-  "usage: ratfink [--unwind N] [--split] [--max-calls N] [--timeout SECONDS] [--playback DIR] [--library-path DIR]... [--proof NAME]... [--solver z3|combo] [--verbose] file.scm ...\n")
+(hide (define usage-text string
+  "usage: ratfink [--unwind N] [--split] [--max-calls N] [--timeout SECONDS] [--playback DIR] [--library-path DIR]... [--proof NAME]... [--solver z3|combo] [--verbose] file.scm ...\n"))
 
 "An error's text: its message and irritants, as shakedown describes a
 condition."
-(define describe-signal (subr rf-eff (rf-signal) string)
+(hide (define describe-signal (subr rf-eff (rf-signal) string)
   (lambda (s)
     (tagcase s
       (err e (string-append (extract e message) (string-concatenate (map (lambda ((i rf-value)) (string-append " " (datum->string i))) (extract e irritants)))))
-      (else x "path aborted"))))
+      (else x "path aborted")))))
 
-(define parse-count (subr rf-st (string) int)
-  (lambda (s) (tagcase (parse-number s) (some v (if (and (rf-exact-integer? v) (>= (rf-int-of v) 0)) (rf-int-of v) -1)) (none u -1))))
+(hide (define parse-count (subr rf-st (string) int)
+  (lambda (s) (tagcase (parse-number s) (some v (if (and (rf-exact-integer? v) (>= (rf-int-of v) 0)) (rf-int-of v) -1)) (none u -1)))))
 
 "The files and options of a command line; or none, for usage."
 (define-type parsed (productof (files strings) (options check-options) (library-dirs strings)))
-(define parse-arguments (subr rf-eff (strings) (sumof (usage unit) (ok parsed)))
+(hide (define parse-arguments (subr rf-eff (strings) (sumof (usage unit) (ok parsed)))
   (lambda (arguments)
     (iterate loop rf-eff ((args strings arguments) (files strings nil) (o check-options default-options) (dirs strings nil)) (sumof (usage unit) (ok parsed))
       (let ((next-value (lambda ((k (subr rf-eff (string) (sumof (usage unit) (ok parsed)))))
@@ -92,38 +92,38 @@ condition."
                (next-value (lambda ((v string)) (begin (tagcase (file-text v) (some t (set-environment! t)) (none u #u)) (loop (cdr (cdr args)) files o dirs)))))
               ((string=? (car args) "--larceny") (next-value (lambda ((v string)) (begin (set-larceny! v) (loop (cdr (cdr args)) files o dirs)))))
               ((and (> (string-length (car args)) 0) (char=? (string-ref (car args) 0) #\-)) (sum usage #u))
-              (else (loop (cdr args) (cons (car args) files) o dirs)))))))
+              (else (loop (cdr args) (cons (car args) files) o dirs))))))))
 
-(define set-verbose (subr rf-st (check-options) check-options)
-  (lambda (o) (check-options-but o (verbose #t))))
-(define set-split (subr rf-st (check-options) check-options)
-  (lambda (o) (check-options-but o (split #t))))
-(define set-unwind (subr rf-st (check-options int) check-options)
-  (lambda (o n) (check-options-but o (unwind n))))
-(define set-timeout (subr rf-st (check-options int) check-options)
-  (lambda (o n) (check-options-but o (timeout n))))
-(define set-max-calls (subr rf-st (check-options int) check-options)
-  (lambda (o n) (check-options-but o (max-calls n))))
-(define set-playback (subr rf-st (check-options string) check-options)
-  (lambda (o d) (check-options-but o (playback d))))
-(define add-proof (subr rf-st (check-options symbol) check-options)
-  (lambda (o p) (check-options-but o (proofs (sum some (cons p (tagcase (extract o proofs) (some ps ps) (none u nil))))))))
-(define set-solver (subr rf-st (check-options symbol) check-options)
-  (lambda (o s) (check-options-but o (solver s))))
-(define with-library-path (subr rf-st (check-options strings) check-options)
-  (lambda (o dirs) (check-options-but o (library-path dirs))))
+(hide (define set-verbose (subr rf-st (check-options) check-options)
+  (lambda (o) (check-options-but o (verbose #t)))))
+(hide (define set-split (subr rf-st (check-options) check-options)
+  (lambda (o) (check-options-but o (split #t)))))
+(hide (define set-unwind (subr rf-st (check-options int) check-options)
+  (lambda (o n) (check-options-but o (unwind n)))))
+(hide (define set-timeout (subr rf-st (check-options int) check-options)
+  (lambda (o n) (check-options-but o (timeout n)))))
+(hide (define set-max-calls (subr rf-st (check-options int) check-options)
+  (lambda (o n) (check-options-but o (max-calls n)))))
+(hide (define set-playback (subr rf-st (check-options string) check-options)
+  (lambda (o d) (check-options-but o (playback d)))))
+(hide (define add-proof (subr rf-st (check-options symbol) check-options)
+  (lambda (o p) (check-options-but o (proofs (sum some (cons p (tagcase (extract o proofs) (some ps ps) (none u nil)))))))))
+(hide (define set-solver (subr rf-st (check-options symbol) check-options)
+  (lambda (o s) (check-options-but o (solver s)))))
+(hide (define with-library-path (subr rf-st (check-options strings) check-options)
+  (lambda (o dirs) (check-options-but o (library-path dirs)))))
 
 "A file's forms: an FX-26 program's (.fx) through fx26.fx, which also
 makes FX-26's forms known to the compiler; a Scheme program's as read."
 (define fx26-file? (subr rf-st (string) bool)
   (lambda (f) (and (>= (string-length f) 3) (string=? (substring f (- (string-length f) 3) (string-length f)) ".fx"))))
-(define program-forms (subr rf-eff (string) rf-vals)
+(hide (define program-forms (subr rf-eff (string) rf-vals)
   (lambda (file)
     (begin (set-fx26! (fx26-file? file))
-           (if (fx26-file? file) (fx26-program file) (read-file-data file #f)))))
+           (if (fx26-file? file) (fx26-program file) (read-file-data file #f))))))
 
 "Check the files; the exit status."
-(define check-files (subr rf-eff (strings check-options strings) int)
+(hide (define check-files (subr rf-eff (strings check-options strings) int)
   (lambda (files options dirs)
     (iterate loop rf-eff ((fs strings files) (status int 0)) int
       (if (null? fs) status
@@ -141,7 +141,7 @@ makes FX-26's forms known to the compiler; a Scheme program's as read."
                  (begin (say (string-append "ratfink: " file ": " (describe-signal s) "\n"))
                         (set code 2)
                         rf-unspecified)))
-              (loop (cdr fs) (max status (get code)))))))))
+              (loop (cdr fs) (max status (get code))))))))))
 
 "Check the files the arguments name: the exit status."
 (define ratfink-main (subr rf-eff (strings) int)

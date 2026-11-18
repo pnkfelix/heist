@@ -40,7 +40,7 @@
 
 (define-effect serve-eff (maxeff cb-eff (io stdout) (io stdin)))
 
-(define* serve-say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u))))
+(hide (define* serve-say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u)))))
 
 "`s` with backslashes, newlines and tabs escaped."
 (define* escape (subr spin (string) string)
@@ -66,7 +66,7 @@
 
 "A request's word, and its fields, unescaped."
 (define-type request (productof (word string) (fields strings)))
-(define* parse-request (subr spin (string) request)
+(hide (define* parse-request (subr spin (string) request)
   (lambda (line)
     (let* ((n (string-length line))
            (sp (loop go spin ((i int 0)) int
@@ -78,7 +78,7 @@
                    (cond ((>= i (string-length rest)) (reverse (cons (unescape (substring rest start i)) acc)))
                          ((char=? (string-ref rest i) #\tab) (split (+ i 1) (+ i 1) (cons (unescape (substring rest start i)) acc)))
                          (else (split (+ i 1) start acc))))))
-        (product (word word) (fields (if (< sp 0) nil (split 0 0 nil))))))))
+        (product (word word) (fields (if (< sp 0) nil (split 0 0 nil)))))))))
 (define* field (subr spin (strings int) string)
   (lambda (l i) (cond ((null? l) "") ((= i 0) (car l)) (else (field (cdr l) (- i 1))))))
 "An answer whose fields are `fields`, each escaped, separated by tabs."
@@ -94,21 +94,21 @@
 (define-type named-session (productof (name string) (session session) (reader sexp-reader)))
 (hide (define sessions (ref (listof named-session acyclic) @cb) (new nil)))
 
-(define* find-session (subr cb-eff (string) named-session)
+(hide (define* find-session (subr cb-eff (string) named-session)
   (lambda (name)
     (loop go cb-eff ((l (listof named-session acyclic) (get sessions))) named-session
       (cond ((null? l)
              (let ((ns (product (name name) (session (make-session)) (reader (make-sexp-reader)))))
                (begin (set sessions (cons ns (get sessions))) ns)))
             ((string=? (extract (car l) name) name) (car l))
-            (else (go (cdr l)))))))
-(define* forget-session! (subr cb-eff (string) unit)
+            (else (go (cdr l))))))))
+(hide (define* forget-session! (subr cb-eff (string) unit)
   (lambda (name)
     (set sessions (loop go cb-eff ((l (listof named-session acyclic) (get sessions))) (listof named-session acyclic)
-                    (cond ((null? l) nil) ((string=? (extract (car l) name) name) (cdr l)) (else (cons (car l) (go (cdr l)))))))))
+                    (cond ((null? l) nil) ((string=? (extract (car l) name) name) (cdr l)) (else (cons (car l) (go (cdr l))))))))))
 
 "Request `line` done."
-(define* serve-request! (subr serve-eff (string) unit)
+(hide (define* serve-request! (subr serve-eff (string) unit)
   (lambda (line)
     (let* ((r (parse-request line)) (w (extract r word)) (f (extract r fields)))
       (cond
@@ -122,7 +122,7 @@
                 (if (= status run-more) #u (forget-session! name))
                 (answer "smt" (list name out (cond ((= status run-more) "more") ((= status run-end) "exit") (else "stop")))))))))
        ((string=? w "close") (begin (forget-session! (field f 0)) (answer "closed" (list (field f 0)))))
-       (else #u)))))
+       (else #u))))))
 
 "The server: requests read and answered until the input ends."
 (define* serve (subr serve-eff () int)

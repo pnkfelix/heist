@@ -26,10 +26,10 @@
 ;;; ------------------------------------------------------------ places
 
 "Pairs to \"file:line\"."
-(define locations (ref (eqtable rf-slots string @rf @rf) @rf)
-  (new (the (eqtable rf-slots string @rf @rf) (make-eqtable (array-identity)))))
-(define reset-locations! (subr rf-st () unit)
-  (lambda () (set locations (the (eqtable rf-slots string @rf @rf) (make-eqtable (array-identity))))))
+(hide (define locations (ref (eqtable rf-slots string @rf @rf) @rf)
+  (new (the (eqtable rf-slots string @rf @rf) (make-eqtable (array-identity))))))
+(hide (define reset-locations! (subr rf-st () unit)
+  (lambda () (set locations (the (eqtable rf-slots string @rf @rf) (make-eqtable (array-identity)))))))
 
 "Where a list was read, \"file:line\", or \"\"."
 (define source-location (subr rf-st (rf-value) string)
@@ -45,20 +45,20 @@
 
 (define digit-value (subr rf-st (char int) int)
   (lambda (c radix) (let ((d (hex-value c))) (if (< d radix) d -1))))
-(define exact->flonum (subr rf-st (rf-value) f64) (lambda (v) (->flonum v)))
+(hide (define exact->flonum (subr rf-st (rf-value) f64) (lambda (v) (->flonum v))))
 
 "The integer of digits s[i..j) in radix, or none."
-(define parse-digits (subr rf-st (string int int int) (sumof (none unit) (some int)))
+(hide (define parse-digits (subr rf-st (string int int int) (sumof (none unit) (some int)))
   (lambda (s i j radix)
     (if (>= i j) (sum none #u)
         (iterate go rf-st ((k int i) (acc int 0)) (sumof (none unit) (some int))
           (if (>= k j) (sum some acc)
               (let ((d (digit-value (string-ref s k) radix)))
-                (if (< d 0) (sum none #u) (go (+ k 1) (+ (* acc radix) d)))))))))
+                (if (< d 0) (sum none #u) (go (+ k 1) (+ (* acc radix) d))))))))))
 
 "Whether s[i..j) is a decimal: digits, a point, digits (one at least in
 all), then an exponent."
-(define decimal? (subr rf-st (string int int) bool)
+(hide (define decimal? (subr rf-st (string int int) bool)
   (lambda (s i j)
     (letrec ((digits (subr rf-st (int) int)
                (lambda (k) (if (and (< k j) (char-numeric? (string-ref s k))) (digits (+ k 1)) k))))
@@ -70,10 +70,10 @@ all), then an exponent."
                  (and (or (char=? (string-ref s b) #\e) (char=? (string-ref s b) #\E))
                       (let* ((c (+ b 1))
                              (c (if (and (< c j) (or (char=? (string-ref s c) #\+) (char=? (string-ref s c) #\-))) (+ c 1) c)))
-                        (and (< c j) (= (digits c) j))))))))))
+                        (and (< c j) (= (digits c) j)))))))))))
 
 "A decimal s[i..j) as an exact rational."
-(define decimal->exact (subr rf-st (string int int) rf-value)
+(hide (define decimal->exact (subr rf-st (string int int) rf-value)
   (lambda (s i j)
     (letrec ((go (subr rf-st (int int int bool) rf-value)
                ;; mantissa so far, digits after the point, in the fraction?
@@ -85,13 +85,13 @@ all), then an exponent."
                               (let ((e (tagcase (parse-signed s (+ k 1) j) (some e e) (none u 0))))
                                 (if (>= e scale) (make-ratio (* m (expt 10 (- e scale))) 1) (make-ratio m (expt 10 (- scale e))))))
                              (else (go (+ k 1) (+ (* m 10) (digit-value c 10)) (if frac? (+ scale 1) scale) frac?))))))))
-      (go i 0 0 #f))))
-(define parse-signed (subr rf-st (string int int) (sumof (none unit) (some int)))
+      (go i 0 0 #f)))))
+(hide (define parse-signed (subr rf-st (string int int) (sumof (none unit) (some int)))
   (lambda (s i j)
     (cond ((>= i j) (sum none #u))
           ((char=? (string-ref s i) #\-) (tagcase (parse-digits s (+ i 1) j 10) (some n (sum some (- 0 n))) (none u (sum none #u))))
           ((char=? (string-ref s i) #\+) (parse-digits s (+ i 1) j 10))
-          (else (parse-digits s i j 10)))))
+          (else (parse-digits s i j 10))))))
 
 "The number s is, or none."
 (define parse-number (subr rf-st (string) (sumof (none unit) (some rf-value)))
@@ -143,17 +143,17 @@ all), then an exponent."
       (prefixes 0 10 0))))
 (define negate (subr rf-st (rf-value) rf-value)
   (lambda (v) (tagcase v (int i (rf-int (- 0 i))) (ratio q (make-ratio (- 0 (extract q num)) (extract q den))) (else x v))))
-(define exactness-of (subr rf-st (rf-value int) (sumof (none unit) (some rf-value)))
-  (lambda (v exactness) (sum some (if (= exactness 2) (sum real (exact->flonum v)) v))))
+(hide (define exactness-of (subr rf-st (rf-value int) (sumof (none unit) (some rf-value)))
+  (lambda (v exactness) (sum some (if (= exactness 2) (sum real (exact->flonum v)) v)))))
 
-(define char-named (subr rf-st (string) int)
+(hide (define char-named (subr rf-st (string) int)
   (lambda (n)
     (cond ((string=? n "space") 32) ((string=? n "newline") 10) ((string=? n "tab") 9)
           ((or (string=? n "nul") (string=? n "null")) 0) ((string=? n "alarm") 7)
           ((string=? n "backspace") 8) ((string=? n "delete") 127) ((string=? n "vtab") 11)
           ((string=? n "escape") 27) ((string=? n "linefeed") 10)
           ((string=? n "page") 12) ((string=? n "return") 13)
-          (else -1))))
+          (else -1)))))
 
 "The text of a string or |symbol| between its delimiters, with its escapes."
 (define unescape (subr rf-st (string int int) string)
@@ -191,11 +191,11 @@ all), then an exponent."
 
 "Whether FX-26 is being read: then #u is the unit value (as eval.fx has
 it, the unspecified value)."
-(define fx26-syntax? (ref bool @rf) (new #f))
+(hide (define fx26-syntax? (ref bool @rf) (new #f)))
 (define set-fx26-syntax! (subr rf-st (bool) unit) (lambda (b) (set fx26-syntax? b)))
 
 "An atom's text as a datum; none if it is no datum."
-(define parse-atom (subr rf-st (string bool) (sumof (none unit) (some rf-value)))
+(hide (define parse-atom (subr rf-st (string bool) (sumof (none unit) (some rf-value)))
   (lambda (text fold?)
     (let ((n (string-length text)))
       (cond ((= n 0) (sum none #u))
@@ -223,7 +223,7 @@ it, the unspecified value)."
                (none u
                  (if (char=? (string-ref text 0) #\#)
                      (sum none #u)
-                     (sum some (rf-sym (string->symbol (if fold? (string-downcase text) text))))))))))))
+                     (sum some (rf-sym (string->symbol (if fold? (string-downcase text) text)))))))))))))
 
 ;;; ------------------------------------------------------------ reading
 
@@ -233,30 +233,30 @@ not yet read, the file (for places and messages), and fold-case."
   (productof (text string) (pos (ref int @rf)) (line (ref int @rf)) (pending-hash (ref bool @rf))
              (file string) (fold (ref bool @rf)) (note? bool)))
 
-(define rd-peek (subr rf-st (reader) int)
-  (lambda (r) (let ((i (get (extract r pos)))) (if (< i (string-length (extract r text))) (char->integer (string-ref (extract r text) i)) -1))))
-(define rd-next! (subr rf-st (reader) int)
+(hide (define rd-peek (subr rf-st (reader) int)
+  (lambda (r) (let ((i (get (extract r pos)))) (if (< i (string-length (extract r text))) (char->integer (string-ref (extract r text) i)) -1)))))
+(hide (define rd-next! (subr rf-st (reader) int)
   (lambda (r)
     (let ((c (rd-peek r)))
       (begin
         (if (>= c 0) (set (extract r pos) (+ 1 (get (extract r pos)))) #u)
         (if (= c 10) (set (extract r line) (+ 1 (get (extract r line)))) #u)
-        c))))
-(define rd-fail (subr rf-eff (reader string) void)
+        c)))))
+(hide (define rd-fail (subr rf-eff (reader string) void)
   (lambda (r message)
-    (rf-error (string-append "ratfink: " (extract r file) ":" (int->string (get (extract r line))) ": " message) nil)))
-(define note! (subr rf-st (rf-value int reader) rf-value)
+    (rf-error (string-append "ratfink: " (extract r file) ":" (int->string (get (extract r line))) ": " message) nil))))
+(hide (define note! (subr rf-st (rf-value int reader) rf-value)
   (lambda (x at r)
     (tagcase x
       (pair p (begin (if (extract r note?) (eqtable-set! (get locations) p (string-append (extract r file) ":" (int->string at))) #u) x))
-      (else y x))))
+      (else y x)))))
 (define is? (subr rf-st (int char) bool) (lambda (c ch) (= c (char->integer ch))))
-(define whitespace? (subr rf-st (int) bool) (lambda (c) (and (>= c 0) (char-whitespace? (integer->char c)))))
+(hide (define whitespace? (subr rf-st (int) bool) (lambda (c) (and (>= c 0) (char-whitespace? (integer->char c))))))
 (define delimiter? (subr rf-st (int) bool)
   (lambda (c) (or (< c 0) (whitespace? c) (is? c #\() (is? c #\)) (is? c #\[) (is? c #\]) (is? c #\") (is? c #\;) (is? c #\'))))
 
 "Skip whitespace and comments; the next character, -1 at the end."
-(define skip! (subr rf-eff (reader) int)
+(hide (define skip! (subr rf-eff (reader) int)
   (lambda (r)
     (let ((c (rd-peek r)))
       (cond ((< c 0) c)
@@ -271,15 +271,15 @@ not yet read, the file (for places and messages), and fold-case."
                  (cond ((is? d #\|) (begin (rd-next! r) (block-comment! r) (skip! r)))
                        ((is? d #\;) (begin (rd-next! r) (datum r) (skip! r)))
                        (else (begin (set (extract r pending-hash) #t) c))))))
-            (else c)))))
-(define block-comment! (subr rf-eff (reader) unit)
+            (else c))))))
+(hide (define block-comment! (subr rf-eff (reader) unit)
   (lambda (r)
     (iterate loop rf-eff ((depth int 1)) unit
       (let ((c (rd-next! r)))
         (cond ((< c 0) (rd-fail r "unterminated #| comment"))
               ((and (is? c #\|) (is? (rd-peek r) #\#)) (begin (rd-next! r) (if (= depth 1) #u (loop (- depth 1)))))
               ((and (is? c #\#) (is? (rd-peek r) #\|)) (begin (rd-next! r) (loop (+ depth 1))))
-              (else (loop depth)))))))
+              (else (loop depth))))))))
 "The text of an atom from here, after prefix."
 (define token (subr rf-st (reader string) string)
   (lambda (r prefix)
@@ -314,13 +314,13 @@ not yet read, the file (for places and messages), and fold-case."
                      ((is? c #\") (atom r (read-string-text r)))
                      ((is? c #\|) (begin (rd-next! r) (atom r (string-append "|" (read-bar-text r)))))
                      (else (atom r (token r ""))))))))))
-(define read-abbreviation (subr rf-eff (reader symbol int) rf-value)
+(hide (define read-abbreviation (subr rf-eff (reader symbol int) rf-value)
   (lambda (r name at)
     (let ((x (datum r)))
       (begin (if (rf-eof? x) (rd-fail r "end of file after an abbreviation") #u)
-             (note! (rf-list2 (rf-sym name) x) at r)))))
+             (note! (rf-list2 (rf-sym name) x) at r))))))
 "After #: a vector, a bytevector (as a vector), a character or another atom."
-(define hash-datum (subr rf-eff (reader) rf-value)
+(hide (define hash-datum (subr rf-eff (reader) rf-value)
   (lambda (r)
     (let ((c (rd-peek r)))
       (cond ((is? c #\() (begin (rd-next! r) (sum vec (list->array (rf-elements (read-list r))))))
@@ -334,8 +334,8 @@ not yet read, the file (for places and messages), and fold-case."
                (if (and (string=? text "#u8") (is? (rd-peek r) #\())
                    (begin (rd-next! r) (sum vec (list->array (rf-elements (read-list r)))))
                    (atom r text))))
-            (else (atom r (token r "#")))))))
-(define read-list (subr rf-eff (reader) rf-value)
+            (else (atom r (token r "#"))))))))
+(hide (define read-list (subr rf-eff (reader) rf-value)
   (lambda (r)
     (iterate loop rf-eff ((acc rf-value rf-nil)) rf-value
       (let ((c (skip! r)))
@@ -349,10 +349,10 @@ not yet read, the file (for places and messages), and fold-case."
                    (rd-next! r)
                    (append-reverse acc tail))))
               ((is? c #\.) (loop (rf-cons (atom r (token r ".")) acc)))
-              (else (loop (rf-cons (datum r) acc))))))))
-(define append-reverse (subr rf-st (rf-value rf-value) rf-value)
-  (lambda (rev tail) (if (rf-pair? rev) (append-reverse (rf-cdr rev) (rf-cons (rf-car rev) tail)) tail)))
-(define read-string-text (subr rf-eff (reader) string)
+              (else (loop (rf-cons (datum r) acc)))))))))
+(hide (define append-reverse (subr rf-st (rf-value rf-value) rf-value)
+  (lambda (rev tail) (if (rf-pair? rev) (append-reverse (rf-cdr rev) (rf-cons (rf-car rev) tail)) tail))))
+(hide (define read-string-text (subr rf-eff (reader) string)
   (lambda (r)
     (begin
       (rd-next! r)
@@ -361,20 +361,20 @@ not yet read, the file (for places and messages), and fold-case."
           (cond ((< c 0) (rd-fail r "end of file in a string"))
                 ((is? c #\\) (let ((d (rd-next! r))) (loop (cons (integer->char (if (< d 0) 32 d)) (cons #\\ acc)))))
                 ((is? c #\") (reverse-list->string (the (listof char acyclic) (cons #\" acc))))
-                (else (loop (cons (integer->char c) acc)))))))))
-(define read-bar-text (subr rf-eff (reader) string)
+                (else (loop (cons (integer->char c) acc))))))))))
+(hide (define read-bar-text (subr rf-eff (reader) string)
   (lambda (r)
     (iterate loop rf-eff ((acc (listof char acyclic) nil)) string
       (let ((c (rd-next! r)))
         (cond ((< c 0) (rd-fail r "end of file in a |symbol|"))
               ((is? c #\\) (let ((d (rd-next! r))) (loop (cons (integer->char (if (< d 0) 32 d)) (cons #\\ acc)))))
               ((is? c #\|) (reverse-list->string (the (listof char acyclic) (cons #\| acc))))
-              (else (loop (cons (integer->char c) acc))))))))
+              (else (loop (cons (integer->char c) acc)))))))))
 
 "The data of text, in order, its lists noted as read from file; with
 fold-case, its symbols and character names folded to lower case."
-(define read-text (subr rf-eff (string string bool) rf-vals)
-  (lambda (text file fold?) (read-text* text file fold? #t)))
+(hide (define read-text (subr rf-eff (string string bool) rf-vals)
+  (lambda (text file fold?) (read-text* text file fold? #t))))
 "The data of text, its lists noted as read from file if note?."
 (define read-text* (subr rf-eff (string string bool bool) rf-vals)
   (lambda (text file fold? note?)
