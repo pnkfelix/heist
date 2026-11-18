@@ -8,7 +8,18 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 5d4e932e (2026-11-18), pulled from GitHub: our report
+- Fixpt `main` at 272aebcf (2026-11-18), pulled from GitHub: local
+  binders shadow macros (TODO §295: a `let`'s, a `lambda`'s or a use's
+  binder of a macro's name was refused, and a list a macro's name heads
+  is read by its scope); `a::b::c` paths in both front ends (TODO §296,
+  step 1). Heist needed no change: its only `::` in FX-26 is in a string
+  (`editor/eval.fx`'s doc of `M-:`). `fixpt/` is Fixpt's tree exactly.
+  After `fixpt prewarm` and `bin/heist-compile --force all` (17.2 s; the
+  first run, 43 s, said every `.fasl` stale, as before), all 209 tests
+  pass, with dumps (10.1 s) and without (24.4 s); ratfink's corpus 123 of
+  124, playback 12 of 12, its FX-26 tests' reports unchanged, with its
+  dump and without; `main.fasl` 505 KB.
+- Before: Fixpt `main` at 5d4e932e (2026-11-18), pulled from GitHub: our report
   of a batch `compile-file`'s 6 MB `main.fasl` fixed (TODO §294: a file's
   text read for its maker without expanding it at the session's top
   level, where `fx26.fx`'s macro `loop` refused `main.fx`'s `iterate`);
