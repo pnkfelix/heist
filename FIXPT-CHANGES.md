@@ -8,7 +8,24 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 7d5ab26d (2026-11-18), pulled from GitHub: our
+- Fixpt `main` at e5a55c09 (2026-11-18), pulled from GitHub: our
+  `fixpt-macro-imports-2.md` items 1 and 2 fixed (TODO §298, §300: a
+  file's `syntax-rules` macro expanding to its procedural one in a module
+  file; `rename` of a file's own macro); item 3 in part (TODO §300, steps
+  1–3): a module file imports a module parameter's macros in a `hide`,
+  `(hide (import-with-syntax m))`, their expansions reaching what the
+  parameter's file hides through its "frame"; a top-level instance
+  (step 4) deferred. Also `should-work.md` §13 fixed (a program's
+  `import-with-syntax` reads from the program's directory), and a
+  `.fasl` not as a build left it is now refused rather than read around
+  (TODO §299; FIXPT_STALE_FASL=source to read from source). Heist needed
+  no change. `fixpt/` is Fixpt's tree exactly. After `fixpt prewarm` and
+  `bin/heist-compile --force all` (58.9 s, then 16.9 s, nothing stale or
+  refused), all 210 tests pass, with dumps (9.9 s) and without (21.8 s);
+  ratfink's corpus 123 of 124, playback 12 of 12, its FX-26 tests'
+  reports unchanged, with its dump and without; the editor's tests 9 of
+  9, its UI scenarios 101 of 101, the CFA's 14 of 14.
+- Before: Fixpt `main` at 7d5ab26d (2026-11-18), pulled from GitHub: our
   `fixpt-macro-imports.md` fixed (TODO §298: a parameter chain that
   imports macros compiled in time doubling with each file; a `.fasl`'s
   load recorded by another file's relative path); a `.fasl` names a
