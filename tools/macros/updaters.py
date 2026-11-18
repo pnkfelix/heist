@@ -7,16 +7,13 @@ variable (docs/macros.md, "Records").
 A site is `(product (f1 v1) ... (fn vn))` whose fields are, in order, those
 of some `productof` type Heist defines, and where some `vi` is `(extract x
 fi)` for one variable `x`. It becomes `(T-but x (fj vj) ...)`, naming only
-the fields it changes, where `T` is the type and `T-but` is the file's own
-`syntax-rules` macro over kit's `product-with`:
+the fields it changes, where `T` is the type and `T-but` is the file's
+updater, defined with kit's `define-updater`:
 
-  (define-syntax T-but (macro (_ expr (label expr) ...) expr)
-    (syntax-rules ((_ e (g v) ...) (product-with e (f1 ... fn) (g v) ...))))
+  (define-updater T-but (f1 ... fn))
 
-(kit's `define-updater` would say that in one line, but on Fixpt 7d5ab26d a
-module file can't use it: docs/requests/fixpt-macro-imports-2.md.) Each
-type's updater is defined only where its sites save more than it costs, and
-a file is changed only if it is shorter for it, the import counted.
+Each type's updater is defined only where its sites save more than it costs,
+and a file is changed only if it is shorter for it, the import counted.
 Without `--write`, says what it would do.
 """
 import sys, os, re, glob
@@ -25,9 +22,8 @@ from sx import Src, is_list, head, walk
 
 HEIST = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..'))
 IMPORT = ('(hide (define kit-records (load-module "{path}"))\n'
-          '      (import-with-syntax kit-records (only product-with)))\n')
-UPDATER = ('(define-syntax {name} (macro (_ expr (label expr) ...) expr)\n'
-           '  (syntax-rules ((_ e (g v) ...) (product-with e ({fields}) (g v) ...))))\n')
+          '      (import-with-syntax kit-records (only define-updater)))\n')
+UPDATER = '(define-updater {name} ({fields}))\n'
 
 
 def atom(n):

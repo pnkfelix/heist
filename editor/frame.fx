@@ -19,6 +19,12 @@
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
+(hide (define kit-records (load-module "../kit/records.fx"))
+      (import-with-syntax kit-records (only define-updater)))
+(define-updater frame-but (height width windows selected buffers next-id echo prefix mini painter))
+(define-updater isearch-but (prompt esc))
+(define-updater minibuffer-but (prompt text point then complete hint))
+(define-updater window-but (id buffer view height rows mode cursor-row cursor-column))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member?))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
@@ -70,9 +76,8 @@ buffer, or one on the frame."
 (define* frame-of
   (subr pure (frame windows int buffer-infos int string keys mini-state) frame)
   (lambda (f ws sel bufs next echo prefix mini)
-    (product (height (extract f height)) (width (extract f width)) (windows ws) (selected sel)
-             (buffers bufs) (next-id next) (echo echo) (prefix prefix) (mini mini)
-             (painter (extract f painter)))))
+    (frame-but f (windows ws) (selected sel)
+                 (buffers bufs) (next-id next) (echo echo) (prefix prefix) (mini mini))))
 
 (define* with-echo (subr pure (frame string) frame)
   (lambda (f m)
@@ -93,8 +98,7 @@ buffer, or one on the frame."
 
 (hide (define* window-of (subr pure (window (actor buffer) (actor view) int int) window)
   (lambda (w b v id h)
-    (product (id id) (buffer b) (view v) (height h) (rows (extract w rows)) (mode (extract w mode))
-             (cursor-row (extract w cursor-row)) (cursor-column (extract w cursor-column))))))
+    (window-but w (id id) (buffer b) (view v) (height h)))))
 
 (define* selected-window (subr spin (frame) window)
   (lambda (f)
@@ -264,9 +268,8 @@ height counting its mode line; and each view told its new size."
                             (cond ((null? ws) nil)
                                   ((= (extract (car ws) id) id)
                                    (let ((w (car ws)))
-                                     (cons (product (id id) (buffer (extract w buffer)) (view (extract w view))
-                                                    (height (extract w height)) (rows rs) (mode mode)
-                                                    (cursor-row cr) (cursor-column cc))
+                                     (cons (window-but w (id id) (rows rs) (mode mode)
+                                                         (cursor-row cr) (cursor-column cc))
                                            (cdr ws))))
                                   (else (cons (car ws) (go (cdr ws))))))
                           (extract f selected) (extract f buffers) (extract f next-id)
@@ -973,7 +976,7 @@ the name comes from."
     (lambda ((f frame))
       (tagcase (extract f mini)
         (searching i (tagcase st
-                       (prompt p (draw (with-mini f (sum searching (product (prompt p) (esc (extract i esc)))))))
+                       (prompt p (draw (with-mini f (sum searching (isearch-but i (prompt p))))))
                        (over u (draw (with-mini f no-mini)))))
         (else y (same f)))))))
 
@@ -1203,8 +1206,7 @@ names of their commands."
 "`m` with text `t`, point at `q`, and hint `h`."
 (hide (define* mini-with (subr pure (minibuffer string int string) minibuffer)
   (lambda (m t q h)
-    (product (prompt (extract m prompt)) (text t) (point q) (then (extract m then))
-             (complete (extract m complete)) (hint h)))))
+    (minibuffer-but m (text t) (point q) (hint h)))))
 
 "TAB on `typed`, among `names`: the longest start that all the names
 starting with it share, and what to say after it -- nothing, or no
@@ -1338,7 +1340,7 @@ what it does."
 (hide (define* isearch-key (subr turn-eff ((actor frame) frame isearch key) (reply frame))
   (lambda (fr f i k0)
     (let* ((k (if (extract i esc) (meta-key k0) k0))
-           (f (if (extract i esc) (with-mini f (sum searching (product (prompt (extract i prompt)) (esc #f)))) f))
+           (f (if (extract i esc) (with-mini f (sum searching (isearch-but i (esc #f)))) f))
            (b (extract (selected-window f) buffer))
            (report (search-reporter fr))
            (take (lambda ((sk search-key)) (reply-with f (list (tell b (in-buffer fr (isearch-key-in sk report)))))))
@@ -1353,7 +1355,7 @@ what it does."
             (("C-s" "C-M-s") (take (sum again #t)))
             (("C-r" "C-M-r") (take (sum again #f)))
             (("M-r") (take (sum toggle-regexp #u)))
-            (("ESC") (same (with-mini f (sum searching (product (prompt (extract i prompt)) (esc #t))))))
+            (("ESC") (same (with-mini f (sum searching (isearch-but i (esc #t))))))
             (("DEL") (take (sum back #u)))
             (("C-w") (take (sum word #u)))
             (("C-g") (take (sum quit #u)))
@@ -1376,9 +1378,7 @@ what it does."
 (define* resized (subr pure (int int) (msg frame))
   (lambda (h w)
     (lambda ((f frame))
-      (let* ((f2 (product (height h) (width w) (windows (extract f windows)) (selected (extract f selected))
-                          (buffers (extract f buffers)) (next-id (extract f next-id)) (echo (extract f echo))
-                          (prefix (extract f prefix)) (mini (extract f mini)) (painter (extract f painter))))
+      (let* ((f2 (frame-but f (height h) (width w)))
              (laid (relayout f2 (extract f windows)))
              (f3 (frame-of f2 (extract laid windows) (extract f selected) (extract f buffers) (extract f next-id)
                            (extract f echo) (extract f prefix) (extract f mini))))

@@ -32,9 +32,8 @@
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only iterate)))
 (hide (define kit-records (load-module "../kit/records.fx"))
-      (import-with-syntax kit-records (only product-with)))
-(define-syntax check-options-but (macro (_ expr (label expr) ...) expr)
-  (syntax-rules ((_ e (g v) ...) (product-with e (unwind timeout verbose playback library-path proofs split max-calls solver) (g v) ...))))
+      (import-with-syntax kit-records (only define-updater)))
+(define-updater check-options-but (unwind timeout verbose playback library-path proofs split max-calls solver))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))
