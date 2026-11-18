@@ -497,6 +497,10 @@ enum Action {
     /// (`binding-shapes.md`, step 4 (c)): `(select lib T)`, `lib` an alias,
     /// so that a binder at the use is kept from capturing it (`hygiene`).
     InstanceType(Sym),
+    /// A description a file's frame holds (`TODO.md` §300): `(select (with
+    /// lib frame) %ft:T)`, `lib` the file's module, an alias if it is an
+    /// instance's, as `InstanceType`'s.
+    FrameType(Sym, Sym, bool),
     StandardType,
     MacroHead(Sym),
     /// A trailmark of a file's, written by a template: the name the
@@ -516,7 +520,31 @@ pub struct FileScope<'a> {
     pub values: fixpt_hash::HashSet<Sym>,
     pub types: fixpt_hash::HashSet<Sym>,
     pub internal: HashMap<Sym, Sym>,
+    pub frame: Frame,
     pub is_standard: &'a dyn Fn(Sym) -> bool,
+}
+
+/// A module file's frame (`TODO.md` §300; `Checker::frame_text`), if it
+/// has one: its member's name, and the values and the descriptions it
+/// holds, which the file does not show and its macros' expansions may
+/// reach, through it (a description by its alias there, `%ft:name`).
+pub type Frame = Option<Rc<FrameOf>>;
+
+#[derive(Debug)]
+pub struct FrameOf {
+    pub name: Sym,
+    pub values: HashSet<Sym>,
+    pub descs: HashSet<Sym>,
+}
+
+/// Whether frame `frame` holds value `n`.
+pub(crate) fn frame_holds(frame: &Frame, n: Sym) -> bool {
+    frame.as_ref().is_some_and(|f| f.values.contains(&n))
+}
+
+/// Whether frame `frame` holds description `n`.
+pub(crate) fn frame_holds_desc(frame: &Frame, n: Sym) -> bool {
+    frame.as_ref().is_some_and(|f| f.descs.contains(&n))
 }
 
 /// What `import-with-syntax` of a file reads of it, in order
@@ -544,6 +572,7 @@ pub struct FileMacros {
     pub shared: Sym,
     pub values: HashSet<Sym>,
     pub types: HashSet<Sym>,
+    pub frame: Frame,
     pub key: String,
     pub prefix: String,
     pub text: std::sync::Arc<str>,
@@ -1655,7 +1684,7 @@ impl Macros {
     fn def_env_of(&self, file: Option<&FileScope>) -> hygiene::DefEnv {
         match file {
             None => self.withs.def_env.clone(),
-            Some(f) => hygiene::DefEnv::File { shared: f.shared, values: Rc::new(f.values.clone()), instance: f.instance },
+            Some(f) => hygiene::DefEnv::File { shared: f.shared, values: Rc::new(f.values.clone()), instance: f.instance, internal: Rc::new(f.internal.clone()), frame: f.frame.clone() },
         }
     }
 
@@ -1682,7 +1711,7 @@ impl Macros {
         // Its recursive syntax types go on from the program's, which take
         // them back: the signatures refer to them by place.
         let shared = instance.unwrap_or(file.shared);
-        let def_env = hygiene::DefEnv::File { shared, values: Rc::new(file.values.clone()), instance: instance.is_some() };
+        let def_env = hygiene::DefEnv::File { shared, values: Rc::new(file.values.clone()), instance: instance.is_some(), internal: Rc::default(), frame: file.frame.clone() };
         let (key, prefix) = match instance {
             Some(lib) => (format!("{}@{}", file.key, interner.name(lib)), instance_prefix(&file.prefix, interner.name(lib))),
             None => (file.key.clone(), file.prefix.clone()),
@@ -1726,7 +1755,7 @@ impl Macros {
                     // The file's phase-1 forms, in force for its macros after them.
                     FileEntry::Syntax(form, _) if form.head_sym().is_some_and(|h| interner.name(h) == "begin-for-syntax") => own.for_syntax(form, interner)?,
                     FileEntry::Syntax(form, hidden) => {
-                        let scope = FileScope { shared, instance: instance.is_some(), values: file.values.clone(), types: file.types.clone(), internal: internal.clone(), is_standard };
+                        let scope = FileScope { shared, instance: instance.is_some(), values: file.values.clone(), types: file.types.clone(), internal: internal.clone(), frame: file.frame.clone(), is_standard };
                         for n in own.define_in(form, interner, Some(&scope))? {
                             by_internal(&mut own, n, internal[&n]);
                             given.push((n, *hidden));
@@ -2311,13 +2340,14 @@ impl Macros {
                         // and a use's parts in it are left as they are.
                         (None, Free::Qualified, Some(f)) if f.types.contains(n) && f.instance => Action::InstanceType(f.shared),
                         (None, Free::Qualified, Some(f)) if f.types.contains(n) => Action::ModuleType(f.shared),
+                        (None, Free::Qualified, Some(f)) if frame_holds_desc(&f.frame, *n) => Action::FrameType(f.shared, f.frame.as_ref().map(|r| r.name).expect("a frame"), f.instance),
                         (None, Free::Qualified, Some(_)) => Action::StandardType,
                         (None, Free::Toplevel, None) => Action::Alias,
-                        (None, Free::Toplevel, Some(f)) if f.values.contains(n) || (f.is_standard)(*n) => Action::Alias,
+                        (None, Free::Toplevel, Some(f)) if f.values.contains(n) || frame_holds(&f.frame, *n) || (f.is_standard)(*n) => Action::Alias,
                         (None, Free::Toplevel, Some(_)) => {
                             return Err(FxError::at(
                                 span,
-                                format!("`{}` is neither a value the file's module shows nor a standard binding: a file's macro names only those, as they are where it is imported", interner.name(*n)),
+                                format!("`{}` is neither a value the file defines nor a standard binding: a file's macro names only those, as they are where it is imported", interner.name(*n)),
                             ));
                         }
                     };
@@ -3303,6 +3333,17 @@ impl Macros {
             procedural::Style::Sc => procedural::closed(&at, true, &self.tag_of(made), interner)?,
             procedural::Style::Rsc => procedural::closed(&at, false, &self.tag_of(made), interner)?,
         };
+        // A name the transformer renamed that is another of its file's
+        // macros: that macro, by the name the importer has it by (Heist's
+        // report, 2026-11-18: else a standard name, `(with #%fx name)`).
+        let opened = match &p.def_env {
+            hygiene::DefEnv::File { internal, .. } if !internal.is_empty() => {
+                let tag = self.tag_of(made);
+                let renames: HashMap<Sym, Sym> = internal.iter().map(|(n, i)| (interner.intern(&procedural::alias(interner.name(*n), &tag)), *i)).collect();
+                renamed_syn(&opened, &renames, interner)
+            }
+            _ => opened,
+        };
         let defined: HashSet<String> = self.defined.keys().map(|k| interner.name(*k).to_string()).collect();
         let is_keyword = |n: &str| {
             self.k.forms.contains_key(n)
@@ -3336,6 +3377,13 @@ impl Macros {
         };
         if let Some(m) = typed {
             return Ok(selected(m, t, made, interner));
+        }
+        if let (Some(Action::FrameType(m, frame, instance)), Some(n)) = (c.actions.get(&path), t.sym()) {
+            let m = if *instance { interner.intern(&procedural::alias(interner.name(*m), &self.tag_of(made))) } else { *m };
+            let (select, with) = (interner.intern("select"), interner.intern("with"));
+            let alias = interner.intern(&format!("%ft:{}", interner.name(n)));
+            let module = Syn::lst(at, vec![Syn::symbol(at, with, interner), Syn::symbol(at, m, interner), Syn::symbol(at, *frame, interner)]);
+            return Ok(Syn::lst(at, vec![Syn::symbol(at, select, interner), module, Syn::symbol(at, alias, interner)]));
         }
         match &t.view() {
             V::Symbol(n) => {

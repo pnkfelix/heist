@@ -7881,3 +7881,150 @@ cannot be made from its directory was refused, "cannot read `macros.fx`",
 until deleted by hand. Now it is stale, its file read from source
 (`fasl_load`). Tests: fasl.rs (a parameter chain importing macros compiles
 in its length; a `.fasl` whose load cannot be made is stale).
+(3, entry 13 of Heist's should-work note) A program's `import-with-syntax`
+read its file from the working directory: `fixpt run prog/main.fx`, and
+`compile-file` of a program's file, read its forms, which expands their
+macros, before setting its directory, set for running alone. Now from its
+reading on (`fx26.rs`'s run, `compile_program_file`). Test:
+import_with_syntax.rs (a program's import reads from its directory).
+(4, Heist's `fixpt-macro-imports-2.md`, items 1 and 2) A file's macro whose
+expansion uses another of its file's, a procedural one, imported only by
+the name the importer gives it (`%syntax:key:pw`): in a module file, a
+`syntax-rules` template's use of it was taken by the expander written in
+FX-26 for a `syntax-rules` macro of no clauses, its transformer kept by the
+file's name alone (now by the importer's too, `procedural-as!`); and a
+transformer's renamed name of it (`(rename 'pw)`) was taken for a standard
+name, `(with #%fx pw)`, at a top level and in a module file (now the
+importer's name for it, by the file's macros' map each of its macros'
+environment carries: `DefEnv::File`'s `internal`, `def-env`'s fourth;
+`procedural_opened`, `file-macros`). Test: import_with_syntax.rs (a file's
+macro expanding to its procedural one). Their item 3, the macros of a file
+with module parameters imported of a module parameter, is §300.
+
+## 299. A stale `.fasl` answered by its caller (the user's, 2026-11-18)
+
+A `.fasl` not used is out of date, as a build expects (another fixpt made
+it, its source, a type it names or a load changed: its file read from
+source, said), or not as a build left it (its header damaged, a load it
+makes cannot be made, a route reaches no load, its type does not read
+back: a bug's, or a build's damage). Decided (the user's): the second an
+error by default, and the caller may answer either; a handler written in
+FX-26 may write to stderr alone, for now.
+
+Built 2026-11-18, the Rust side: `fasl::Staleness` (`Expected`,
+`Suspicious`), `fasl::StaleAnswer` (`Source`, `Refuse`), the checker's
+`suspicious_fasl` (refused by default; `FIXPT_STALE_FASL=source`, or a
+driver's setting, reads the source), a refusal saying what to do (delete
+it, or the variable). Module files' `.fasl`s; a program's (`,load`'s) as
+before, each reason read from source.
+
+Built 2026-11-18, the front end's policy: `conductor.fx`'s
+`stale-policy`, `(subr (io stderr) (string string string bool bool)
+stale-answer)`, given the `.fasl`, its file, why, whether suspicious and
+the driver's setting's answer, `stale-answer` `(sumof (source unit)
+(refuse unit))`; at first the setting's answer; entries
+`stale-fasl-answer`, which the checker asks through the runtime lent it
+(`fasl.rs`'s `stale_answer_asked`), wherever a front end is, and
+`stale-fasl-policy!`, which replaces it. A refusal of one out of date says
+the policy refused it.
+
+Left: a driver's or a REPL's way to give a policy written in FX-26 (a
+session's method taking its text, made a procedure and given to
+`stale-fasl-policy!`), and its test, the answer changed by it. And later
+(the user's, 2026-11-18: plausible, saved for later), a handler found by a
+mark key around code that checks code (`session-check`, `stage`), each
+staging form's lowering reading it (`first-mark`) and passing it on, in
+every place those forms are handled.
+
+## 300. A module file importing the macros of a module parameter (Heist's `fixpt-macro-imports-2.md`, item 3, 2026-11-18)
+
+Heist's editor: `frame.fx` takes module parameters, and so does each of
+the 7 files that would use a `define-frame-command` macro, each receiving
+`frame.fx`'s instance as a parameter of its own (`(m-frame (load-moduleof
+"frame.fx" …))`). The macro must be `frame.fx`'s (its template names
+`frame-action` and `frame`, which `frame.fx` defines), imported of the
+instance the parameter is: `(import-with-syntax m-frame)`. Refused today,
+as is an instance made at a top level, `((load-module "lib.fx") base)`
+(only `(proj …)` of regions is taken). This is `binding-shapes.md`'s
+"Macros in shapes", Bawden's case: a parameter's declared `moduleof`
+(a `load-moduleof` of a file) names the file, so which macro definitions
+its instance's macros are is known before checking, and a template's free
+names reach the instance through the parameter, `(with m-frame x)`. To
+design (the user's), with Heist's second wish: an instance made at a top
+level, `((load-module "f") m …)`.
+
+Decided (the user's, 2026-11-18), after discussion:
+- A module parameter's macros: `(hide (import-with-syntax m-frame))` in
+  the file that has the parameter, refused outside a `hide` (they are not
+  given on: `m-frame` is that file's parameter, which no importer of it
+  sees; giving them on is §291's re-export). Macros only: how the
+  parameter's values are seen is its declaration's (included, or
+  `qualified`).
+- Expansions reach the hidden members of the file a macro is defined in,
+  as syntactic closures carry their environment (Bawden and Rees 1988),
+  at run time as Bawden's frames (POPL 2000): a free name of a template
+  that its file does not show becomes a closed reference to a member of
+  the instance it reaches, `(%member m-frame k)`, the expansion carrying a
+  table of what each `k` is (the definition it names, its type in the
+  file's terms), which the checkers are given as they are given the
+  expander's other tables (`Withs::projections`, `with-uses`); not a
+  written path, no `%hidden:` name in a type a program writes. An instance
+  of a file whose macros need such members carries one more member, a
+  record of exactly those values, Bawden's frame, `k` a slot of it; the
+  checker's type of the file has it, unwritten, so no module without it
+  passes for one with it. Not 3-D syntax: the instance is made at run
+  time (`m-frame` a parameter), so no value could be put in an expansion.
+  A procedural macro's renamed name of a hidden member not kept: refused,
+  for now. Steps: the frame and its types (both checkers, the compilers,
+  `.fasl`s, the verifier); the closed references and their table (both
+  expanders); a parameter's macros imported; an instance made at a top
+  level, `((load-module "f") m …)`, taken as `(proj …)`'s is.
+
+Refined (the user's, 2026-11-18): a transformer may pass `rename` to code
+no reader of the file sees, so what a name means must be the renaming's
+own, and the environment it closes over complete. So the frame is an
+ordinary shown member of its own name, `%frame:F` (`F` a hash of the
+file's text), `(let ((%fr:x x) …) (module (define x %fr:x) …))`: every
+hidden value if a macro of the file is procedural; else those its macros'
+text names. A name a file's macro means resolves shown, then frame, then
+(a name the file binds but does not keep) refused, then standard.
+
+Built 2026-11-18, step 1, the frame; step 2, a file's macros' names
+resolved through it. The Rust checker makes it (`Checker::frame_text`),
+from the file's forms its own macros' uses expanded (a hidden
+`define-datatype`'s and `import`'s expanded too) and its parameters' files'
+shapes, where it shapes the file (`file_shapes_of`) and reads it
+(`read_module_file_at`), kept by the text's digest and directory
+(`syn::frame_made`); the parser written in FX-26 is handed the file's text
+with it (`syn::file_text`), made then by a checker of its own if none read
+the file before (`Checker::frame_made_for`: a test may run the FX-26
+checker first). A file's macro's name it does not show resolves `(with
+(with inst %frame:F) x)` if the frame holds it, before any standard name
+(`DefEnv::File`'s `frame`; FX-26 `def-env`'s fifth and sixth, the scope's
+sixth and seventh, `frame-of`, `alias-written`); a template's name the
+frame holds is no longer refused. Nothing the file binds and does not keep
+can be reached: a procedural macro's frame keeps every hidden value, a
+`syntax-rules` one's every name its macros' text writes. The expander's
+shapes keep `%frame:` names (`Macros::own`). Later, if wanted: the frame
+made by the front end written in FX-26 itself, which needs a file whose
+macros are imported expanded and shaped before its importer is (the Rust
+checker's order), not after every file's own expansion.
+
+Built 2026-11-18, step 3, a parameter's macros, and the frame's
+descriptions. `(hide (import-with-syntax m))` of a module parameter `(m
+(load-moduleof "f" …))` defines `f`'s macros as that instance has them
+(`define_file`'s `instance`; FX-26 `import-in-file`'s `ps`, `params-loaded`),
+no `include`; refused outside a `hide`. The frame holds the descriptions too
+(Heist's `lib.fx` names a type its parameter gives it), each by an alias
+of its own, `%ft:T` (a module's `define-type T T` would name itself):
+`(define-type %ft:t t)`, `(define-effect %ft:e e)`, `(define-type (%ft:f
+(p k) …) (f p …))`, its kind read from the definition, the file's own or
+its parameter's file's (`Checker::desc_alias`; an `import`'s `(type t)`
+taken for a type's); a template's name of one is `(select (with lib
+%frame:F) %ft:T)` (`Action::FrameType`; FX-26 `act-frame-type`,
+`frame-selected`). Kept for now (the user's, 2026-11-18, after asking
+whether to forbid a parameter's macros instead; Heist's first wish).
+
+Step 4, an instance made at a top level, `((load-module "f") m …)`, taken
+as `(proj …)`'s is: deferred (the user's, 2026-11-18), as Heist's files
+are module files and it was their lesser wish.

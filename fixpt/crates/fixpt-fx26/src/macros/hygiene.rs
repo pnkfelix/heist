@@ -32,7 +32,13 @@ use std::rc::Rc;
 pub(crate) enum DefEnv {
     #[default]
     Top,
-    File { shared: Sym, values: Rc<HashSet<Sym>>, instance: bool },
+    /// And, `internal`, each of the file's macros, by its name there, as
+    /// its importer has it (`%syntax:key:name`): what a transformer's
+    /// renamed name that is one means (`Macros::procedural_opened`).
+    /// And `frame`, the file's frame, whose values a name it does not show
+    /// that its macros write reaches, `(with (with shared frame) x)`, before
+    /// any standard one (`TODO.md` §300).
+    File { shared: Sym, values: Rc<HashSet<Sym>>, instance: bool, internal: Rc<HashMap<Sym, Sym>>, frame: super::Frame },
     Within,
 }
 
@@ -42,6 +48,8 @@ enum Made {
     TopValue(String),
     TopDesc(String),
     Of(Sym, String),
+    /// A value of a module's frame, `(with (with m frame) x)`.
+    Framed(Sym, Sym, String),
     Plain(String),
 }
 
@@ -155,16 +163,21 @@ impl Macros {
                     // An instance's value, `(with lib name)`, and its name
                     // as a type's module, `(select lib T)` (`InstanceType`):
                     // `lib` the importer's, which nothing at the use captures.
-                    Some(DefEnv::File { shared, values, instance: true }) if free == Free::Toplevel && a.interner.get(base).is_some_and(|v| values.contains(&v)) => {
+                    Some(DefEnv::File { shared, values, instance: true, .. }) if free == Free::Toplevel && a.interner.get(base).is_some_and(|v| values.contains(&v)) => {
                         captured(*shared, Ns::Value, true)?;
                         Made::Of(*shared, base.to_string())
+                    }
+                    Some(DefEnv::File { shared, instance: true, frame: frame @ Some(f), .. }) if free == Free::Toplevel && a.interner.get(base).is_some_and(|v| super::frame_holds(frame, v)) => {
+                        captured(*shared, Ns::Value, true)?;
+                        Made::Framed(*shared, f.name, base.to_string())
                     }
                     Some(DefEnv::File { shared, instance: true, .. }) if free == Free::Qualified && a.interner.get(base) == Some(*shared) => {
                         captured(*shared, Ns::Value, true)?;
                         Made::Plain(base.to_string())
                     }
-                    Some(DefEnv::File { shared, values, .. }) => match free {
+                    Some(DefEnv::File { shared, values, frame, .. }) => match free {
                         Free::Toplevel if a.interner.get(base).is_some_and(|v| values.contains(&v)) => Made::Of(*shared, base.to_string()),
+                        Free::Toplevel if let Some(f) = frame.as_ref().filter(|_| a.interner.get(base).is_some_and(|v| super::frame_holds(frame, v))) => Made::Framed(*shared, f.name, base.to_string()),
                         Free::Toplevel => Made::Of(fx, base.to_string()),
                         Free::Plain => Made::Plain(base.to_string()),
                         // A file's macro writes its descriptions through
@@ -218,6 +231,11 @@ impl Macros {
                 Made::Of(m, n) => {
                     let n = interner.intern(&n);
                     Syn::lst(span, vec![Syn::symbol(span, with, interner), Syn::symbol(span, m, interner), Syn::symbol(span, n, interner)])
+                }
+                Made::Framed(m, f, n) => {
+                    let n = interner.intern(&n);
+                    let inner = Syn::lst(span, vec![Syn::symbol(span, with, interner), Syn::symbol(span, m, interner), Syn::symbol(span, f, interner)]);
+                    Syn::lst(span, vec![Syn::symbol(span, with, interner), inner, Syn::symbol(span, n, interner)])
                 }
             };
             written.insert(p, s);

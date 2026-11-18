@@ -3151,8 +3151,16 @@ impl Fx26Session {
             _ => std::path::PathBuf::from(path),
         };
         let text = std::fs::read_to_string(&at).map_err(|e| format!("cannot read `{path}`: {e}"))?;
-        let forms = checking(&mut self.checker, &mut self.scheme, |c| c.read_in(FileId(0), &text)).map_err(|e| format!("in `{path}`: {}", e.message))?;
+        // Its loads from its directory, from its reading on: an
+        // `import-with-syntax` is read as its forms are.
         let outer = std::mem::replace(&mut self.checker.base_dir, at.parent().map(|d| d.to_path_buf()));
+        let forms = match checking(&mut self.checker, &mut self.scheme, |c| c.read_in(FileId(0), &text)) {
+            Ok(forms) => forms,
+            Err(e) => {
+                self.checker.base_dir = outer;
+                return Err(format!("in `{path}`: {}", e.message));
+            }
+        };
         self.program_ran = self.checker.value_names().into_iter().filter(|n| self.checker.global_type(*n).is_some()).collect();
         self.program_record = Some(Vec::new());
         let ran = self.run_forms(&forms);
@@ -3672,8 +3680,8 @@ impl Fx26Session {
 
     /// The front end's entry points the Rust side calls by name
     /// (`READER_PREFIX`), each rebound by [`Self::front_end_as_register_code`].
-    pub const FRONT_ENTRIES: [&'static str; 68] = [
-        "read-text-at", "check-program", "check-more", "checked-tops", "checked-extracts", "checked-effects", "check-conv-native!", "checked-withs!", "checked-reshapes!",
+    pub const FRONT_ENTRIES: [&'static str; 70] = [
+        "read-text-at", "stale-fasl-answer", "stale-fasl-policy!", "check-program", "check-more", "checked-tops", "checked-extracts", "checked-effects", "check-conv-native!", "checked-withs!", "checked-reshapes!",
         "check-globals-effects!", "check-defer-reruns!", "check-hold-breaks!", "check-lines!", "parse-program", "loaded-files!", "includes-given!", "standard-names!", "check-macro-uses!", "keys-mirrored!", "expansions-made", "macro-source", "run-checked", "run-checked-more", "compile-program", "compile-checked", "compile-registers!", "compile-conv-native!",
         "compile-global-cell", "compile-new-global", "compile-adopt-globals!", "compile-adopt-broken?", "compile-name-word!", "compile-defining!", "compile-keep-global!", "compile-note-inline!", "compile-forget-globals!", "native-assemble",
         "check-built-in!", "check-syscalls!", "checked-settings", "make-stage-check", "make-session-compiler",

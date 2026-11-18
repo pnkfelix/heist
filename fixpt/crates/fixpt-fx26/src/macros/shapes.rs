@@ -138,6 +138,9 @@ pub(crate) struct Known {
     /// Each file's forms as they were read for its shape, by its path, for
     /// the parser to take rather than read the file again.
     read: HashMap<String, (String, Vec<Kept>)>,
+    /// Each file's shown descriptions, by its key, each with the item that
+    /// is a frame's alias of it (`Checker::desc_alias`).
+    desc_aliases: HashMap<String, Vec<(String, String)>>,
     /// Each top-level form before and after its shapes were written, if
     /// they are kept (`Checker::keep_shapes_seen`).
     seen: Option<Vec<(String, String)>>,
@@ -249,6 +252,48 @@ pub(crate) fn load_key(dir: Option<&std::path::Path>, path: &str, input: bool) -
     };
     let key = format!("{}{}", if input { "input:" } else { "" }, at.display());
     (at, key)
+}
+
+/// The frame named in `frame`, a frame's text (`Checker::frame_text`):
+/// its name, the values it keeps, and the descriptions, by their own names
+/// (each kept as `%ft:name`).
+pub(crate) fn frame_names(frame: &str) -> Option<(String, Vec<String>, Vec<String>)> {
+    use fixpt_read::Datum;
+    let mut interner = Interner::new();
+    let mut sources = fixpt_read::SourceMap::default();
+    let read = fixpt_read::read_string(&mut sources, &mut interner, "frame", frame, fixpt_read::SyntaxProfile::FX26).ok()?;
+    let items = |d: &Datum| match d {
+        Datum::List { items, .. } => items.clone(),
+        _ => Vec::new(),
+    };
+    let name = |d: &Datum| match d {
+        Datum::Symbol(n) => Some(interner.name(*n).to_string()),
+        _ => None,
+    };
+    let def = items(&read.first()?.datum);
+    let n = name(&def.get(1)?.datum)?;
+    let module = items(&items(&def.get(2)?.datum).get(2)?.datum);
+    let (mut vals, mut descs) = (Vec::new(), Vec::new());
+    for d in &module[1..] {
+        let parts = items(&d.datum);
+        let head = parts.first().and_then(|h| name(&h.datum));
+        // A description's alias names it `%ft:name`, or `(%ft:name (p k) …)`.
+        let named = parts.get(1).and_then(|x| name(&x.datum).or_else(|| items(&x.datum).first().and_then(|y| name(&y.datum))));
+        match (head.as_deref(), named) {
+            (Some("define"), Some(x)) => vals.push(x),
+            (Some("define-type" | "define-effect"), Some(x)) => descs.extend(x.strip_prefix("%ft:").map(str::to_string)),
+            _ => {}
+        }
+    }
+    Some((n, vals, descs))
+}
+
+/// The name of the frame of the module file of text `text`
+/// (`Checker::frame_text`): its own, so that no two files' meet where an
+/// `include` brings them; and of its text, not of where it is read from, so
+/// that it is the same from its source and from its `.fasl`, wherever.
+pub(crate) fn frame_name(text: &str) -> String {
+    format!("%frame:{:016x}", crate::fasl::digest(text))
 }
 
 /// The paths each `load-module`, `load-input`, `load-moduleof` and
@@ -366,7 +411,8 @@ impl<'a, 'm> Shaper<'a, 'm> {
     }
 
     /// Shape `s` without the checkers' own names (`%…`), which no program
-    /// reads, as a type has them.
+    /// reads, as a type has them; but a file's frame (`%frame:…`, `TODO.md`
+    /// §300), which its macros' expansions read.
     fn own(&self, s: &Rc<Shape>) -> Rc<Shape> {
         match &**s {
             Shape::Fun { params, result } => Rc::new(Shape::Fun {
@@ -374,7 +420,7 @@ impl<'a, 'm> Shaper<'a, 'm> {
                 result: result.as_ref().map(|r| self.own(r)),
             }),
             Shape::Module { vals, descs } => {
-                let mine = |n: &Sym| !self.name(*n).starts_with('%');
+                let mine = |n: &Sym| !self.name(*n).starts_with('%') || self.name(*n).starts_with("%frame:");
                 Rc::new(Shape::Module {
                     vals: vals.iter().filter(|(n, _)| mine(n)).map(|(n, x)| (*n, x.as_ref().map(|x| self.own(x)))).collect(),
                     descs: descs.iter().filter(|(n, _)| mine(n)).cloned().collect(),
@@ -1084,6 +1130,26 @@ impl Macros {
         let kept = walked.written.into_iter().map(|(p, s)| (p, s.map(Kept::new))).collect();
         self.withs.shapes.files.insert(key, FileShape { value, module, written: Some(Rc::new(kept)) });
         Ok(())
+    }
+
+    /// The aliases of the descriptions the file of key `key` shows
+    /// (`Checker::desc_alias`), if they are known.
+    pub(crate) fn desc_aliases(&self, key: &str) -> Option<&[(String, String)]> {
+        self.withs.shapes.desc_aliases.get(key).map(Vec::as_slice)
+    }
+
+    /// Keep the aliases of the descriptions the file of key `key` shows.
+    pub(crate) fn keep_desc_aliases(&mut self, key: String, aliases: Vec<(String, String)>) {
+        self.withs.shapes.desc_aliases.insert(key, aliases);
+    }
+
+    /// The names of the values the module of the file of key `key` (`load_key`)
+    /// gives, if its shape is known.
+    pub(crate) fn file_module_values(&self, key: &str) -> Option<Vec<Sym>> {
+        match self.withs.shapes.files.get(key)?.module.as_deref()? {
+            Shape::Module { vals, .. } => Some(vals.iter().map(|(n, _)| *n).collect()),
+            Shape::Fun { .. } => None,
+        }
     }
 
     /// A file's forms, `forms`, as it is read to be checked, with the
