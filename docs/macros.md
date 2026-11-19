@@ -113,6 +113,26 @@ saving 5,865 characters. The editor's resolver and highlighter know both
 forms, so go-to-definition and the definitions index still find the
 commands.
 
+## s7st's `want`
+
+`s7st/prims.fx` defines `want`, a tag check that fails with `s7-wrong`:
+
+```scheme
+(want "car" pair p (car a) "a pair" (sum ok (get (extract p car))))
+;; is
+(tagcase (car a) (pair p (sum ok (get (extract p car)))) (else y (s7-wrong "car" "a pair" y)))
+```
+
+It is explicit-renaming, as `syntax-rules` still refuses a tag a use
+gives (`should-work.md` §5, rechecked on Fixpt e5a55c09).
+`tools/macros/want.py [--write] FILE…` rewrote 106 sites in `prims.fx`,
+`table.fx` and `machine.fx`, saving 5,940 characters.
+
+Its cost, on s7st's start-up without its dump (`fixpt run` of the program,
+median of interleaved runs): the macro defined and unused, nothing; one
+use, about 40 ms; all 106, about 65–80 ms (0.62 → 0.70 s). From the dump,
+as `bin/s7st` and the editor run it, nothing (0.05 s either way).
+
 ## What is not rewritten, and why
 
 - **A use with an FX-26 keyword alone as one of its parts**, other than

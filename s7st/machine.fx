@@ -530,6 +530,5 @@ or a definition's name."
       (s7-alias! " call-with-values" "call-with-values")
       (def-prim "force" 1 1 (a) (sum ok (s7-force (car a))))
       (def-prim "%promise-type!" 1 1 (a)
-        (tagcase (car a)
-          (rtd t (begin (set s7-promise-rtd (list t)) (sum ok s7-unspecified)))
-          (else y (s7-wrong "%promise-type!" "a record type" y)))))))
+        (want "%promise-type!" rtd t (car a) "a record type"
+          (begin (set s7-promise-rtd (list t)) (sum ok s7-unspecified)))))))
