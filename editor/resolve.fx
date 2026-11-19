@@ -67,15 +67,16 @@
 `(define* x …)`, `(define-type t …)` or `(define-type (t p …) …)`,
 `(define-effect e …)`, `(define-generative t …)`, a `define-datatype`'s type
 and each variant's constructor, `define-rec`'s names, and `import`'s; and
-the names `define-frame-command` (frame.fx) and `define-updater` (kit)
-define."
+the names `define-frame-command` (frame.fx), `define-buffer-command` and
+`define-buffer-msg` (buffer.fx) and `define-updater` (kit) define."
 (hide (define* defined-binders (subr spin (syn binders) binders)
   (lambda (form acc)
     (let* ((items (items-of form))
            (head (if (pair? items) (atom-symbol (car items)) ""))
            (rest (if (pair? items) (cdr items) nil)))
       (cond ((member? head (list "define" "define*" "define-type" "define-effect" "define-generative"
-                                  "define-frame-command" "define-updater") string=?)
+                                  "define-frame-command" "define-buffer-command" "define-buffer-msg"
+                                  "define-updater") string=?)
              (if (pair? rest)
                  (tagcase (car rest)
                    (lst (is d a b xpn) (if (pair? is) (binder-of (car is) acc) acc))
@@ -222,8 +223,10 @@ define."
         ((string=? head "extract") (if (pair? rest) (resolve-syn (car rest) env acc) acc))
         ((string=? head "sum") (resolve-all (second rest) env acc))
         ;; `(define-frame-command (name (x T) …) (fr f) body)` (frame.fx's
-        ;; macro): the types outside; the body in the `x`s, `fr` and `f`.
-        ((string=? head "define-frame-command")
+        ;; macro), and `define-buffer-command` and `define-buffer-msg` of
+        ;; `(b)` (buffer.fx's): the types outside; the body in the `x`s and
+        ;; the frame's or buffer's names.
+        ((member? head (list "define-frame-command" "define-buffer-command" "define-buffer-msg") string=?)
          (if (and (pair? rest) (pair? (cdr rest)))
              (let ((xs (let ((is (items-of (car rest)))) (if (pair? is) (cdr is) nil))))
                (resolve-all (cdr (cdr rest)) (params-binders (items-of (car (cdr rest))) (params-binders xs env))

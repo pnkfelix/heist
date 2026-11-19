@@ -83,7 +83,7 @@ option setters; 1,991). On Fixpt e5a55c09, with `define-updater`:
 `editor/frame.fx` (`frame-but`, `isearch-but`, `minibuffer-but`,
 `window-but`; 346); no other file saves 200.
 
-## The editor's frame commands
+## The editor's commands
 
 `editor/frame.fx` defines `define-frame-command` and `frame-lambda`:
 
@@ -98,20 +98,29 @@ option setters; 1,991). On Fixpt e5a55c09, with `define-updater`:
 ```
 
 and `(frame-lambda (fr f) body)` is `(lambda ((fr (actor frame)) (f
-frame)) body)`. They are `frame.fx`'s, not kit's, because their templates
-name its types. The files after it import them from their module
-parameter, which Fixpt allows since e5a55c09, in a `hide`:
+frame)) body)`. `editor/buffer.fx` defines `define-buffer-command` and
+`define-buffer-msg`, the same of `(b)` with `(lambda ((b buffer)) body)`
+inside, of result `command` and `(msg buffer)`. They are those files', not
+kit's, because their templates name the files' types. The files after
+them import them from their module parameters, which Fixpt allows since
+e5a55c09, in a `hide`:
 
 ```scheme
+(hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 ```
 
-The pair `(fr f)` is one rib, so the contracts name it with a
-`letrec-shape` node (`should-work.md` §1). `tools/macros/frame_commands.py
-[--write] FILE…` rewrote 58 commands and 20 other lambdas in 9 files,
-saving 5,865 characters. The editor's resolver and highlighter know both
-forms, so go-to-definition and the definitions index still find the
-commands.
+The pair `(fr f)` is one rib, so `define-frame-command`'s and
+`frame-lambda`'s contracts name it with a `letrec-shape` node
+(`should-work.md` §1). `tools/macros/commands.py [--write] FILE…` rewrote
+58 frame commands and 20 other lambdas in 9 files (5,865 characters), and
+57 buffer commands in 6 (3,472). It leaves alone a command with an FX-26
+keyword among its names (`frame.fx`'s `save-buffer-to` has a parameter
+`self`), and `frame.fx`'s 4 buffer commands: a file whose own macros later
+files import can't import from a parameter itself
+(`fixpt-macro-imports-2.md`, item 4). The editor's resolver and
+highlighter know all four forms, so go-to-definition and the definitions
+index still find the commands.
 
 ## s7st's `want`
 

@@ -11,6 +11,7 @@
                     (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
                     (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))))
+(hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -155,8 +156,8 @@ among them; else `file` alone."
       (if (member? file names string=?) names (list file))))))
 
 "Message for a buffer: `a`..`e` marked, in face `face`, alone."
-(hide (define* mark-span (subr pure (int int face) command)
-  (lambda (a e fc) (lambda ((b buffer)) (done (with-marks b (list (product (start a) (end e) (face fc)))))))))
+(hide (define-buffer-command (mark-span (a int) (e int) (fc face)) (b)
+  (done (with-marks b (list (product (start a) (end e) (face fc)))))))
 
 "C-c t: the type the checker gives the expression at point, shown and
 said; or why the program does not check."

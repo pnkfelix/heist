@@ -27,6 +27,7 @@
                     (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
                     (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))))
+(hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -80,20 +81,18 @@ typed and not yet sent."
 has reached, before any input typed after it; point kept after it if it
 was there or later (as comint does); and the process told where its
 output now ends. The buffer is no more modified than it was."
-(hide (define* process-insert (subr pure (int string) (msg buffer))
-  (lambda (id s)
-    (lambda ((b buffer))
-      (let* ((t (extract b text))
-             (at (tagcase (process-of-id id)
-                   (found p (min (extract p input-start) (rope-length t)))
-                   (none u (rope-length t))))
-             (n (string-length s))
-             (p (extract b point))
-             (b1 (with-text b (rope-insert t at s) (if (>= p at) (+ p n) p)))
-             ;; Output is no change of the user's: modified only if it was.
-             (b2 (buffer-of b1 (extract b1 text) (extract b1 point) (extract b1 mark) (extract b1 revision)
-                            (extract b modified) (extract b1 undo) (extract b1 subscribers))))
-        (reply-with b2 (cons (lambda () (set-input-start! id (+ at n))) (notify b2))))))))
+(hide (define-buffer-msg (process-insert (id int) (s string)) (b)
+  (let* ((t (extract b text))
+         (at (tagcase (process-of-id id)
+               (found p (min (extract p input-start) (rope-length t)))
+               (none u (rope-length t))))
+         (n (string-length s))
+         (p (extract b point))
+         (b1 (with-text b (rope-insert t at s) (if (>= p at) (+ p n) p)))
+         ;; Output is no change of the user's: modified only if it was.
+         (b2 (buffer-of b1 (extract b1 text) (extract b1 point) (extract b1 mark) (extract b1 revision)
+                        (extract b modified) (extract b1 undo) (extract b1 subscribers))))
+    (reply-with b2 (cons (lambda () (set-input-start! id (+ at n))) (notify b2))))))
 
 "What is said in its buffer when a process ends, and in the echo area."
 (hide (define* end-words (subr spin (string bool int) (productof (line string) (echo string)))
@@ -239,12 +238,10 @@ elsewhere (`display-buffer`)."
 
 "Message for a buffer: its text replaced by `s`, point at its end if
 `at-end`, else at its start."
-(hide (define* reset-text (subr pure (string bool) (msg buffer))
-  (lambda (s at-end)
-    (lambda ((b buffer))
-      (let ((b2 (buffer-of b (string->rope s) (if at-end (string-length s) 0) -1 (+ 1 (extract b revision)) #f
-                           nil (extract b subscribers))))
-        (reply-with b2 (notify b2)))))))
+(hide (define-buffer-msg (reset-text (s string) (at-end bool)) (b)
+  (let ((b2 (buffer-of b (string->rope s) (if at-end (string-length s) 0) -1 (+ 1 (extract b revision)) #f
+                       nil (extract b subscribers))))
+    (reply-with b2 (notify b2)))))
 
 "Program `argv` run in `dir`, its output in buffer `name` after `header`
 (the buffer made, or emptied and its process stopped), shown elsewhere --
@@ -418,26 +415,24 @@ which is started, and shown in another window, if it runs nothing."
 
 "RET in a process's buffer: the text after its output sent to it, with a
 newline."
-(hide (define* send-input (subr pure () command)
-  (lambda ()
-    (lambda ((b buffer))
-      (let ((t (extract b text)))
-        (tagcase (letrec ((go (->* ((listof running-process acyclic)) (sumof (none unit) (found running-process)))
-                                (lambda (ps) (cond ((null? ps) (sum none #u))
-                                                   ((string=? (extract (actor-state (extract (car ps) buffer)) name) (extract b name))
-                                                    (sum found (car ps)))
-                                                   (else (go (cdr ps)))))))
-                   (go (get live-processes)))
-          (none u (say b "No process"))
-          (found p
-            (let* ((n (rope-length t))
-                   (from (min (extract p input-start) n))
-                   (line (rope-substring t from n))
-                   (b2 (with-text b (rope-insert t n "\n") (+ n 1))))
-              (product (buffer b2)
-                       (cmds (list (lambda () (begin (process-write (extract p id) (string-append line "\n"))
-                                                (set-input-start! (extract p id) (+ n 1))))))
-                       (message ""))))))))))
+(hide (define-buffer-command (send-input) (b)
+  (let ((t (extract b text)))
+    (tagcase (letrec ((go (->* ((listof running-process acyclic)) (sumof (none unit) (found running-process)))
+                            (lambda (ps) (cond ((null? ps) (sum none #u))
+                                               ((string=? (extract (actor-state (extract (car ps) buffer)) name) (extract b name))
+                                                (sum found (car ps)))
+                                               (else (go (cdr ps)))))))
+               (go (get live-processes)))
+      (none u (say b "No process"))
+      (found p
+        (let* ((n (rope-length t))
+               (from (min (extract p input-start) n))
+               (line (rope-substring t from n))
+               (b2 (with-text b (rope-insert t n "\n") (+ n 1))))
+          (product (buffer b2)
+                   (cmds (list (lambda () (begin (process-write (extract p id) (string-append line "\n"))
+                                            (set-input-start! (extract p id) (+ n 1))))))
+                   (message ""))))))))
 
 "A signal sent to the process of the selected window's buffer."
 (hide (define-frame-command (signal-process (sig int) (what string)) (fr f)

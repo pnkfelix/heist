@@ -1,7 +1,7 @@
 ;;; resolve.fx: uses resolved to binders, scope by scope.
 ;;; needs: base.fx buffer.fx resolve.fx syntax.fx
 (define sample string
-  "(define x 1)\n(define* f (subr pure (int) int)\n  (lambda (x) (let ((y x)) (+ y x))))\n(define* g (subr pure () int) (lambda () (letrec ((h (subr pure () int) (lambda () (h)))) x)))\n(tagcase v (some (a b) a) (else z 'x))\n(foo x)\n(define-frame-command (k (n int)) (fr f) (k fr f n x))\n(frame-lambda (fr f) (k f))")
+  "(define x 1)\n(define* f (subr pure (int) int)\n  (lambda (x) (let ((y x)) (+ y x))))\n(define* g (subr pure () int) (lambda () (letrec ((h (subr pure () int) (lambda () (h)))) x)))\n(tagcase v (some (a b) a) (else z 'x))\n(foo x)\n(define-frame-command (k (n int)) (fr f) (k fr f n x))\n(frame-lambda (fr f) (k f))\n(define-buffer-msg (m (s string)) (f) (k f s))")
 (define* syntax-of (subr (maxeff reader-eff spin) (string) (listof syn acyclic))
   (lambda (s) (eager-state-syntax (eager-feed (eager-feed-string (eager-start-fx26) s) #\newline))))
 "Each reference as `name@start->binder` (binder -1 if none)."
@@ -24,7 +24,9 @@
    ;; frame.fx's macros: the command's name, its parameter, and fr and f
    ;; (not the global f); x the global.
    "int@254->-1 k@268->249 fr@270->261 f@273->264 n@275->252 x@277->8 "
-   "k@303->249 f@305->299 "))
+   "k@303->249 f@305->299 "
+   ;; buffer.fx's: the buffer's name (not the global f) and the parameter.
+   "string@334->-1 k@348->249 f@350->344 s@352->332 "))
 (define* resolve-test (subr (maxeff reader-eff spin (io stdout) (read @globals)) () unit)
   (lambda ()
     (let ((got (show-refs sample (resolve-text (syntax-of sample)))))

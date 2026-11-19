@@ -5,8 +5,8 @@ Status: items 1 and 2 fixed, item 3 in part, in Fixpt e5a55c09 (TODO §298,
 runs once `user-param.fx` imports in a `hide`, `(hide (import-with-syntax
 m-lib …))`, which Fixpt now asks for. `main-own.fx` (an instance a module
 file makes itself) and the top-level instances (`main-top.fx`,
-`main-top-proj.fx`, Fixpt's step 4) are still refused. Drafted 2026-11-18
-by Heist, against Fixpt 7d5ab26d.
+`main-top-proj.fx`, Fixpt's step 4) are still refused. Item 4, found
+since, is open. Drafted 2026-11-18 by Heist, against Fixpt 7d5ab26d.
 
 `kit/records.fx` holds `product-with`, an explicit-renaming macro (with a
 contract) that copies a record but for the fields its use gives, and
@@ -94,3 +94,25 @@ characters each, and Heist hasn't written it.
   are built, and it needs no `include` of an item.
 - `import-with-syntax` of an instance of a file with module parameters,
   `((load-module "f") m …)`, at a program's top level.
+
+## 4. A file whose macros are imported from a parameter can't import from one itself
+
+Found 2026-11-18 on Fixpt e5a55c09, with `define-buffer-command`. The
+editor's `buffer.fx` defines it; `frame.fx` would import it from its
+parameter `m-buffer`; and `calls.fx`, `files.fx` and the rest already
+import `frame.fx`'s own macros from their parameter `m-frame`. `frame.fx`
+compiles on its own, but loading it as `calls.fx`'s parameter refuses its
+import. The repro is `chain/`: `a.fx` defines `inc`; `b.fx` imports it from
+its parameter `m-a` and defines `inc2`; `c.fx` imports `inc2` from its
+parameter `m-b`.
+
+    fixpt: main.fx:7:12: in `c.fx`, 3:7: in `b.fx`, 3:7: `import-with-syntax`
+      takes a name defined as `(load-module "path")`, and `m-a` is not one
+
+Without `c.fx`'s import, `main.fx` gives 3. So `b.fx`'s
+`(hide (import-with-syntax m-a …))` is taken when `b.fx` is checked alone
+or loaded, but not when `b.fx` is read for the macros another file imports
+of it.
+
+**Expected:** 3. **Workaround:** `frame.fx` keeps its 4 buffer commands
+written out (`tools/macros/commands.py`).

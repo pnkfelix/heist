@@ -27,6 +27,7 @@
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
                     (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))))
+(hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -79,13 +80,11 @@ directory the listing is of; o, in another window."
 
 "Message for a listing: its text made `t`, point on line `line`, at its
 name. Not a change: not modified, not undone."
-(hide (define* listing-refilled (subr pure (rope int) (msg buffer))
-  (lambda (t line)
-    (lambda ((b buffer))
-      (let* ((n (max 0 (min line (- (rope-line-count t) 1))))
-             (b2 (buffer-of b t (min (rope-line-end t n) (+ (rope-line-start t n) listing-name-column)) -1
-                            (+ 1 (extract b revision)) #f (extract b undo) (extract b subscribers))))
-        (reply-with b2 (notify b2)))))))
+(hide (define-buffer-msg (listing-refilled (t rope) (line int)) (b)
+  (let* ((n (max 0 (min line (- (rope-line-count t) 1))))
+         (b2 (buffer-of b t (min (rope-line-end t n) (+ (rope-line-start t n) listing-name-column)) -1
+                        (+ 1 (extract b revision)) #f (extract b undo) (extract b subscribers))))
+    (reply-with b2 (notify b2)))))
 
 "In a command: listing buffer `b` (of `dir`) made again, its marks kept
 (`marks`), point at the file `at`, else at the first."
@@ -104,19 +103,17 @@ marks kept on the files still there, point at the file it was at."
     (reply-with f (list (lambda () (listing-refill! b (extract st file) marks here))))))
 
 "U in a listing: every mark and flag taken off."
-(hide (define* dired-unmark-all (subr pure () command)
-  (lambda ()
-    (lambda ((b buffer))
-      (let* ((t (extract b text))
-             (t2 (loop go spin ((t rope t) (line int 2)) rope
-                   (if (>= line (- (rope-line-count t) 1)) t
-                       (let ((ls (rope-line-start t line)))
-                         (go (if (and (< ls (rope-length t)) (not (char=? (rope-ref t ls) #\space)))
-                                 (rope-insert (rope-delete t ls (+ ls 1)) ls " ")
-                                 t)
-                             (+ line 1)))))))
-        (done (buffer-of b t2 (extract b point) (extract b mark) (+ 1 (extract b revision)) (extract b modified)
-                         (extract b undo) (extract b subscribers))))))))
+(hide (define-buffer-command (dired-unmark-all) (b)
+  (let* ((t (extract b text))
+         (t2 (loop go spin ((t rope t) (line int 2)) rope
+               (if (>= line (- (rope-line-count t) 1)) t
+                   (let ((ls (rope-line-start t line)))
+                     (go (if (and (< ls (rope-length t)) (not (char=? (rope-ref t ls) #\space)))
+                             (rope-insert (rope-delete t ls (+ ls 1)) ls " ")
+                             t)
+                         (+ line 1)))))))
+    (done (buffer-of b t2 (extract b point) (extract b mark) (+ 1 (extract b revision)) (extract b modified)
+                     (extract b undo) (extract b subscribers))))))
 
 "The names a listing's command acts on: those marked *, else the one on
 point's line."
@@ -263,21 +260,19 @@ D, to be killed by x, S, to be saved; in a listing * marked, D flagged to
 delete; a space, neither -- then point moved `move` lines, to column
 `column`; or, if `before`, moved up a line first (DEL). Not a change of
 the buffer's: not modified, not undone."
-(hide (define* line-flag (subr pure (int int char int bool) command)
-  (lambda (first column c move before)
-    (lambda ((b buffer))
-      (let* ((t (extract b text))
-             (last (- (rope-line-count t) 2))         ; the last item's line (the text ends with a newline)
-             (here (rope-line-of t (extract b point)))
-             (line (if before (max first (- here 1)) here))
-             (at (lambda ((t2 rope) (n int)) (min (rope-line-end t2 n) (+ (rope-line-start t2 n) column)))))
-        (if (or (< line first) (> line last))
-            (done (with-point b (at t (max first (min last line)))))
-            (let* ((ls (rope-line-start t line))
-                   (t2 (rope-insert (rope-delete t ls (+ ls 1)) ls (char->string c)))
-                   (to (if before line (max first (min last (+ line move))))))
-              (done (buffer-of b t2 (at t2 to) (extract b mark) (+ 1 (extract b revision)) (extract b modified)
-                               (extract b undo) (extract b subscribers))))))))))
+(hide (define-buffer-command (line-flag (first int) (column int) (c char) (move int) (before bool)) (b)
+  (let* ((t (extract b text))
+         (last (- (rope-line-count t) 2))         ; the last item's line (the text ends with a newline)
+         (here (rope-line-of t (extract b point)))
+         (line (if before (max first (- here 1)) here))
+         (at (lambda ((t2 rope) (n int)) (min (rope-line-end t2 n) (+ (rope-line-start t2 n) column)))))
+    (if (or (< line first) (> line last))
+        (done (with-point b (at t (max first (min last line)))))
+        (let* ((ls (rope-line-start t line))
+               (t2 (rope-insert (rope-delete t ls (+ ls 1)) ls (char->string c)))
+               (to (if before line (max first (min last (+ line move))))))
+          (done (buffer-of b t2 (at t2 to) (extract b mark) (+ 1 (extract b revision)) (extract b modified)
+                           (extract b undo) (extract b subscribers))))))))
 (hide (define* buffer-list-flag (subr pure (char int bool) command)
   (lambda (c move before) (line-flag 1 0 c move before))))
 
@@ -316,13 +311,11 @@ then the list made again."
 
 "Message for a buffer: its text replaced by `t`, read again from its file:
 point kept where it can be, not modified, the old text kept for undo."
-(hide (define* reverted (subr pure (rope) (msg buffer))
-  (lambda (t)
-    (lambda ((b buffer))
-      (let* ((b1 (with-text b t (extract b point)))
-             (b2 (buffer-of b1 t (extract b1 point) (extract b1 mark) (extract b1 revision) #f
-                            (all-modified (extract b1 undo)) (extract b1 subscribers))))
-        (reply-with b2 (notify b2)))))))
+(hide (define-buffer-msg (reverted (t rope)) (b)
+  (let* ((b1 (with-text b t (extract b point)))
+         (b2 (buffer-of b1 t (extract b1 point) (extract b1 mark) (extract b1 revision) #f
+                        (all-modified (extract b1 undo)) (extract b1 subscribers))))
+    (reply-with b2 (notify b2)))))
 
 "M-x revert-buffer, g in a listing: the selected buffer's file (or
 directory) read again."

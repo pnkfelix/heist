@@ -38,7 +38,7 @@
 (hide (define definers strings
   (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative"
         ;; frame.fx's and kit's macros.
-        "define-frame-command" "define-updater")))
+        "define-frame-command" "define-buffer-command" "define-buffer-msg" "define-updater")))
 
 
 
