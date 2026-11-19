@@ -6,7 +6,11 @@ Gathered 2026-11-16 by the survey of Heist's FX-26 for modules and macros
 again on 7d5ab26d (2026-11-18): entries 12 and 21 are fixed, marked so
 below; 22's sizes moved a little; every other refusal is as quoted. Two
 more found since are in `fixpt-macro-imports-2.md`. On e5a55c09, entry 13
-is fixed too (its repro alone run again).
+is fixed too (its repro alone run again). Every repro run again on
+f2b2dc42 (2026-11-19): 12, 13 and 21 stay fixed, and the other 21 are as
+quoted, refusals word for word; 22's sizes are 909,039 and 65,109 bytes,
+21's `main.fasl` 294,191 either way, and 23's cost about 17 ms (37.1 ms
+to 53.9, medians of 10).
 
 Each entry has a repro in `bench/should-work/NN-…/`. Run each with
 `fixpt eval FILE` in its directory, or with `repro.sh` where there is one.

@@ -8,7 +8,18 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at e5a55c09 (2026-11-18), pulled from GitHub: our
+- Fixpt `main` at f2b2dc42 (2026-11-19), pulled from GitHub: the FX-26
+  parse's check that no later form makes a definition's name a macro is
+  linear in the program, not its square (1e8b983a); TODO §292 (gensyms'
+  printed names) and §301 (scaling tests) written. Heist needed no
+  change. Every repro of `docs/requests/should-work.md` run again: the 21
+  open entries are as quoted there. `fixpt/` is Fixpt's tree exactly.
+  After `fixpt prewarm` and `bin/heist-compile --force all` twice (83 s;
+  nothing stale after), all 210 tests pass, with dumps (10.2 s) and
+  without (24.0 s); ratfink's corpus 123 of 124, playback 12 of 12, its
+  FX-26 tests' reports unchanged, with its dump and without; the
+  editor's tests 9 of 9, its UI scenarios 101 of 101, the CFA's 14 of 14.
+- Before: Fixpt `main` at e5a55c09 (2026-11-18), pulled from GitHub: our
   `fixpt-macro-imports-2.md` items 1 and 2 fixed (TODO §298, §300: a
   file's `syntax-rules` macro expanding to its procedural one in a module
   file; `rename` of a file's own macro); item 3 in part (TODO §300, steps
