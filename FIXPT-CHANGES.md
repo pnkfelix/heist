@@ -911,6 +911,35 @@ Still open in Fixpt's `TODO.md`:
 - **Kayak will need:** staged code compiled as a program's code is, and
   callable from it in tail position.
 
+### F9. The native code of cellular words kept for one heap only (bug fix)
+
+- **Needed for:** the editor's build. `bin/heist-compile editor` (one
+  `fixpt compile-file` of every file) panicked at the 24th file, claude.fx,
+  each time: `index out of bounds: the len is 42 but the index is 84`, in
+  `Heap::weak_get`. Each file compiled alone was fine.
+- **What changed:** `crates/fixpt-native/src/direct.rs`. `NATIVE_OF_WORD`,
+  the thread-local cache of the native code `adapt` made for each cellular
+  closure's word, holds weak references by number, and so is good only in
+  the heap they were made in; `compile-file` makes a heap for each file,
+  and the cache outlived them. It now records the serial of its heap
+  (`Heap::serial`, which exists for this) and starts empty in another;
+  the entries dropped are not released, their numbers being the old
+  heap's.
+- **Why not a library:** the cache is Fixpt's runtime.
+- **Machines covered:** those whose native code `direct.rs` makes (the
+  default, `fx-regs-rsjit-nativecc`).
+- **Kayak will need:** nothing of this; a cache of a heap's objects kept
+  outside it should be the heap's own, or say which heap it is of.
+- **Fixpt's suite** with it: 1308 passed, 15 failed. The same 15 fail
+  without it (checked 2026-11-26, f2b2dc42 on this machine): 11 of
+  `remembered_set` (a minor collection scans past its card budget),
+  `checker every_program_meant_to_run_checks` (`made-code/allocated.fx`'s
+  `pack-code` has `(read @heap)` beyond its declared effect),
+  `made_code a_bloblet_made_by_the_routine`, `jit_lines
+  lldb_shows_the_frames_values` (lldb's `fixpt_debug_show` ambiguous) and
+  `direct crossings_too_deep_for_the_rust_stack_overflow`. Not looked
+  into further. Upstream's request: `docs/requests/fixpt-native-cache-across-heaps.md`.
+
 Each entry takes this form:
 
 ### Fn. Title (library | primitive | language)

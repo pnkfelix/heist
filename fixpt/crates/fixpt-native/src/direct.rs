@@ -761,8 +761,12 @@ thread_local! {
     /// Each cellular word `adapt` compiled, by its reference when compiled:
     /// the word's weak reference, and its code's, or none if the compiler
     /// declined it. An entry is the word's only while its weak reference
-    /// still finds it there; one whose word moved or died is let go.
-    static NATIVE_OF_WORD: std::cell::RefCell<(HashMap<u64, (usize, Option<usize>)>, usize)> = std::cell::RefCell::new((HashMap::default(), 64));
+    /// still finds it there; one whose word moved or died is let go. The
+    /// last field is the serial of the heap the weak references are in
+    /// (`Heap::serial`): a process may make more than one heap (`fixpt
+    /// compile-file` of several files), and another's numbers mean
+    /// nothing in this one (Heist's FIXPT-CHANGES.md, F9).
+    static NATIVE_OF_WORD: std::cell::RefCell<(HashMap<u64, (usize, Option<usize>)>, usize, u64)> = std::cell::RefCell::new((HashMap::default(), 64, u64::MAX));
 }
 
 /// The native code of cellular closure `f`'s word, compiled the first time
@@ -771,6 +775,16 @@ thread_local! {
 /// called), which is asked again next time.
 fn native_code_of(heap: &mut Heap, f: Value) -> Option<Value> {
     let word = heap.bloblet_slot(f, CLOSURE_WORD);
+    // Entries of another heap's, dropped unreleased: their weak references
+    // are that heap's.
+    NATIVE_OF_WORD.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.2 != heap.serial() {
+            t.0.clear();
+            t.1 = 64;
+            t.2 = heap.serial();
+        }
+    });
     let known = NATIVE_OF_WORD.with(|t| t.borrow().0.get(&word.raw()).copied());
     match known {
         Some((w, code)) if heap.weak_get(w) == Some(word) => match code.map(|c| heap.weak_get(c)) {
