@@ -307,6 +307,7 @@ their commands, in *Help*."
 (define-doc! "dired-revert" "The listing read again, its marks kept, point at the file it was at.")
 (define-doc! "revert-buffer" "The buffer's file, or directory, read again.")
 (define-doc! "save-some-buffers" "Each file changed and not saved, saved if you say so.")
+(define-doc! "toggle-truncate-lines" "Long lines in this buffer wrapped onto the rows below (a \\ where one goes on), or cut at the window's edge.")
 (define-doc! "paredit-mode" "Paredit turned on or off: parentheses and quotes kept balanced.")
 (define-doc! "forward-sexp" "Point moved past the next expression.")
 (define-doc! "backward-sexp" "Point moved to the start of the expression before.")

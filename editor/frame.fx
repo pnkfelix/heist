@@ -1404,7 +1404,20 @@ what it does."
                 (cons (lambda () (set paredit-on on))
                       (extract (draw (with-echo f (if on "Paredit mode enabled (in FX-26 and Scheme buffers)" "Paredit mode disabled"))) cmds)))))
 
+"M-x toggle-truncate-lines: the selected window's buffer's long lines
+wrapped onto the rows below, or cut at the window's edge again."
+(define-frame-command (toggle-truncate-lines) (fr f)
+  (let* ((b (extract (selected-window f) buffer))
+         (name (extract (actor-state b) name))
+         (wrap (not (wraps? name)))
+         (r (draw (with-echo f (if wrap "Truncate long lines disabled" "Truncate long lines enabled")))))
+    (reply-with (extract r state)
+                (cons (lambda () (begin (set-wrap! name wrap)
+                                   ;; Its views laid out again.
+                                   (tell! b (lambda ((b buffer)) (reply-with b (notify b))))))
+                      (extract r cmds)))))
 (define-command! "paredit-mode" (sum on-frame (paredit-mode)))
+(define-command! "toggle-truncate-lines" (sum on-frame (toggle-truncate-lines)))
 (define-command! "forward-sexp" (sum on-buffer (sexp-motion forward-sexp "No sexp after point")))
 (define-command! "backward-sexp" (sum on-buffer (sexp-motion backward-sexp "No sexp before point")))
 (define-command! "backward-up-list" (sum on-buffer (sexp-motion up-list "Not in a list")))

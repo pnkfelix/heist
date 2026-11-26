@@ -15,11 +15,11 @@ gamma                                                                           
     -> Replaced, at line 1, column 1                                            |
     -> claude-reset   Claude's conversation forgotten.                          |
     !! No tool nonesuch                                                         |
-Done: alpha is beta now.                                                        |
+Done: alpha is beta now. The buffer is not saved; C-x C-s in a.txt saves it, an\|
+d C-/ there undoes the change if you would rather keep alpha after all.         |
 [$0.0013 this question: 2 req, 325 in (220 cached), 40 out; $0.0013 in all]     |
                                                                                 |
 >                                                                               |
-                                                                                |
 ---- *claude*   L23  opus-5.5 $4/$20/Mtok medium | $0.0013 | 2 req 325 in 40 out|
                                                                                 |
-cursor 20,2
+cursor 21,2

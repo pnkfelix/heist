@@ -872,6 +872,8 @@ it can read it."
                      (reply-with f (list (lambda () (begin (set model s) (update-mode!)
                                                       (tell! fr (echo (string-append "Claude's model: " (model-words! s)))))))))))
 
+;; Its long lines wrapped: an answer's paragraph is one line.
+(set-wrap! "*claude*" #t)
 (define-command! "claude" (sum on-frame (claude)))
 (define-command! "claude-ask" (sum on-frame (claude-ask)))
 (define-command! "claude-send" (sum on-buffer (claude-send)))

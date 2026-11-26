@@ -376,3 +376,27 @@ The editor can now run programs, which needed Fixpt's F4
 emptied it. A UI test run was using the file at that moment. I restored
 it from git and redid the edits. That run's results were thrown away,
 and the screens it might have written were made again.
+
+## Long lines wrapped, and Claude (2026-11-26)
+
+**Wrapping** (view.fx). `M-x toggle-truncate-lines` makes the selected
+buffer's long lines go on in the rows below, a `\` in the last column of
+each row that goes on, as Emacs's continuation lines do. A line of `n`
+columns takes `1 + n / (w - 1)` rows, `w` being the window's width, so a
+line that exactly fills its rows leaves an empty one after it, where the
+cursor at its end shows. The setting is the buffer's, by name
+(`set-wrap!`, `wraps?`). The default is still to cut a line at the edge
+and scroll the window sideways (the UI tests' screens are of that).
+`*claude*` wraps (claude.fx). The view's top is still a line, never a
+row inside one. When point's row falls outside the window, the top is
+chosen so that point's row is about half the window down, counting
+wrapped rows. Not yet:
+- **Breaking between words** (Emacs's `visual-line-mode`).
+- **A line taller than the window.** It shows from its start, and the
+  cursor stays in the last row if point is further down.
+- **Commands that count screen lines.** `C-v`, `M-v` and `C-n` count
+  buffer lines, not rows.
+
+**Claude** (claude.fx, json.fx, bin/heist-claude): `M-x claude`, a
+conversation with Claude through Anthropic's API, which can look at the
+editor and act in it through tools. See [claude-in-the-editor.md](claude-in-the-editor.md).

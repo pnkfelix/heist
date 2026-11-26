@@ -133,6 +133,7 @@ debugging.
 - **The editor's analyses as tools.** The type at a place (`type-at`),
   definitions, the CFA's callers and callees: what makes this editor
   different, and not offered to Claude yet.
+- **Breaking lines between words** in `*claude*` (it wraps at the window's edge, mid-word; cahoots-on-fx26.md).
 - **Multi-line questions.** `RET` sends, so a question is one line. A
   key for a newline in `*claude*` is wanted.
 - **Compaction or a token budget** for long conversations. Nothing limits

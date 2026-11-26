@@ -1,0 +1,13 @@
+short                                   |
+The quick brown fox jumps over the lazy\|
+ dog, then naps in the sun for hours.   |
+        and     a tab, then more words \|
+to go past the edge here                |
+end                                     |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.txt   L3                         |
+                                        |
+cursor 4,24
