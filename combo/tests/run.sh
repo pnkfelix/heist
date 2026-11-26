@@ -24,12 +24,12 @@ for t in "$@"; do
   [ -e "$t" ] || continue
   name=$(basename "$t")
   got=$(cd "$here" && case "$name" in
-    *.smt2) "$combo" "$name" 2>/dev/null; echo "[exit $?]";;
-    *.cnf) "$combo" --dimacs "$name" --stats 2>&1; echo "[exit $?]"
+    (*.smt2) "$combo" "$name" 2>/dev/null; echo "[exit $?]";;
+    (*.cnf) "$combo" --dimacs "$name" --stats 2>&1; echo "[exit $?]"
            "$combo" --dimacs "$name" --stats --no-elim 2>&1; echo "[exit $?]";;
-    *.icnf) "$combo" --icnf "$name" 2>&1; echo "[exit $?]";;
-    *.serve) "$combo" --serve < "$name" 2>&1; echo "[exit $?]";;
-    *.fx) "$here/../../fixpt/target/release/fixpt" run "$name" 2>&1; echo "[exit $?]";;
+    (*.icnf) "$combo" --icnf "$name" 2>&1; echo "[exit $?]";;
+    (*.serve) "$combo" --serve < "$name" 2>&1; echo "[exit $?]";;
+    (*.fx) "$here/../../fixpt/target/release/fixpt" run "$name" 2>&1; echo "[exit $?]";;
   esac)
   if [ -n "$UPDATE" ]; then
     printf '%s\n' "$got" > "$here/$name.out"; echo "wrote $name.out"

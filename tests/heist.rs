@@ -52,8 +52,12 @@ fn run(mut cmd: Command) -> Result<String, Failed> {
     if out.status.success() { Ok(text) } else { Err(format!("{cmd:?}: {}\n{text}", out.status).into()) }
 }
 
+/// The runners are POSIX sh. macOS's `sh` is bash 3.2, which misparses
+/// some POSIX forms (a `case` inside `$(…)`, say), so use dash where it
+/// is installed: it is what `sh` is on Debian, and it is stricter.
 fn script(path: &Path, args: &[&str]) -> Command {
-    let mut c = Command::new("sh");
+    let shell = if Path::new("/bin/dash").exists() { "/bin/dash" } else { "sh" };
+    let mut c = Command::new(shell);
     c.arg(path).args(args);
     c
 }
