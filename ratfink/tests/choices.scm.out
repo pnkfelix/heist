@@ -1,0 +1,11 @@
+proof zero-or-one:
+  SUCCESS       (assert (>= (count n) 0))
+  (1 other check passed)
+  VERIFICATION SUCCESSFUL
+proof at-most:
+  SUCCESS       (assert (<= (count n) 7))
+  SUCCESS       (assert (if (<= 2 n) #f #t))
+  (1 other check passed)
+  VERIFICATION SUCCESSFUL
+2 proofs, 0 failed.
+[exit 0]

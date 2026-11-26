@@ -26,6 +26,7 @@ dirs_of() {
   case "$1" in
     cfa) echo "$heist/s7st $heist/cfa $heist/kit";;
     casing) echo "$heist/casing $heist/combo $heist/kit";;
+    ratfink) echo "$heist/ratfink $heist/combo $heist/kit";;
     *) echo "$heist/$1 $heist/kit";;
   esac
 }

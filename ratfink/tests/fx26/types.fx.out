@@ -1,0 +1,83 @@
+proof swap:
+  VERIFICATION SUCCESSFUL
+proof swap-wrong:
+  FAILURE       contract: postcondition of swap-wrong: (= (px r) (px p))
+      p = (product (x -1) (y 0))
+  VERIFICATION FAILED (1 check failed)
+proof get-or:
+  SUCCESS       contract: postcondition of get-or: (implies (none? o) (= r d))
+  VERIFICATION SUCCESSFUL
+proof get-or-wrong:
+  FAILURE       contract: postcondition of get-or-wrong: (= r d)
+      o = (sum some 0)
+      d = 1
+  VERIFICATION FAILED (1 check failed)
+proof size:
+  SUCCESS       contract: postcondition of size: (>= r 0)
+  VERIFICATION SUCCESSFUL
+proof size-wrong:
+  FAILURE       contract: postcondition of size-wrong: (> r 0)
+      t = (leaf)
+      result of (size-wrong l)  ->  1
+      result of (size-wrong r)  ->  1
+  VERIFICATION FAILED (1 check failed)
+proof leaves:
+  SUCCESS       contract: postcondition of leaves: (>= r 0)
+  VERIFICATION SUCCESSFUL
+proof total-of-nats:
+  SUCCESS       (assert (>= (total l) 0))
+  (1 other check passed)
+  VERIFICATION SUCCESSFUL
+proof total-wrong:
+  SUCCESS       (assert (>= (total l) 0))
+  FAILURE       (assert (>= (total l) 0))
+      l = (sum more (product (head -1) (tail (sum end #u))))
+  VERIFICATION FAILED (1 check failed)
+proof yes?:
+  SUCCESS       contract: postcondition of yes?: (implies r (= (len s) 3))
+  VERIFICATION SUCCESSFUL
+proof yes-wrong:
+  FAILURE       contract: postcondition of yes-wrong: (not r)
+      s = "yes"
+  VERIFICATION FAILED (1 check failed)
+proof digit-value:
+  VERIFICATION SUCCESSFUL
+proof colour-code:
+  VERIFICATION SUCCESSFUL
+proof colour-code-wrong:
+  FAILURE       contract: postcondition of colour-code-wrong: (<= r 1)
+      s = 'ratfink-other
+      path:
+        (eq? s 'red)  ->  #f
+        (eq? s 'green)  ->  #f
+  VERIFICATION FAILED (1 check failed)
+proof widen:
+  SUCCESS       contract: postcondition of widen: (and (<= -2147483648 r) (< r 2147483648))
+  VERIFICATION SUCCESSFUL
+proof widen-wrong:
+  FAILURE       contract: postcondition of widen-wrong: (< r 65536)
+      x = 65536
+  VERIFICATION FAILED (1 check failed)
+proof magnitude:
+  SUCCESS       (assert (f64>= (f64-abs x) 0.0))
+  (2 other checks passed)
+  VERIFICATION SUCCESSFUL
+proof magnitude-wrong:
+  FAILURE       (assert (f64> (f64-abs x) 0.0))
+      x = 0.0
+  SUCCESS       (assert (f64> (f64-abs x) 0.0))
+  (1 other check passed)
+  VERIFICATION FAILED (1 check failed)
+proof pair-sum:
+  SUCCESS       (assert (= (+ (car p) (cdr p)) (+ (cdr p) (car p))))
+  VERIFICATION SUCCESSFUL
+proof first-or:
+  SUCCESS       (assert (or (= v d) (= v (array-ref a 0))))
+  (4 other checks passed)
+  VERIFICATION SUCCESSFUL
+proof deref-wrong:
+  FAILURE       (assert (> (get b) 0))
+      b = (new -1)
+  VERIFICATION FAILED (1 check failed)
+21 proofs, 9 failed.
+[exit 1]

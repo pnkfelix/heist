@@ -11,7 +11,8 @@
 #   (slow: minutes); `cfa`: the CFA's program, s7st's files (but main.fx)
 #   then cfa/'s, a `.fasl` beside each; `combo`: combo's module files, in
 #   the order combo/program lists them; `ratfink`: ratfink's module files,
-#   in the order ratfink/program lists them; `casing`: casing's module
+#   in the order ratfink/program lists them (it loads combo's solver, for
+#   `--solver combo`: compile combo first); `casing`: casing's module
 #   files, in the order casing/program lists them (it loads combo's
 #   sat.fx: compile combo first); `kit`: kit's module files, which the
 #   others load; `all`: the seven, kit first.

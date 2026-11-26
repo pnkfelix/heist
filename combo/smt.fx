@@ -58,7 +58,7 @@
 (hide (define* smt-level (subr (read @cb) (smt) int) (lambda (c) (list-length (get (extract c frames))))))
 (define* smt-timeout (subr (read @cb) (smt) int) (lambda (c) (get (extract c timeout))))
 (define* smt-set-timeout! (subr (write @cb) (smt int) unit) (lambda (c ms) (set (extract c timeout) ms)))
-(hide (define* smt-set-check-models! (subr (write @cb) (smt bool) unit) (lambda (c b) (set (extract c check-models) b))))
+(define* smt-set-check-models! (subr (write @cb) (smt bool) unit) (lambda (c b) (set (extract c check-models) b)))
 (define* smt-model-available? (subr (read @cb) (smt) bool) (lambda (c) (get (extract c has-model))))
 (define* smt-reason-unknown (subr (read @cb) (smt) string) (lambda (c) (get (extract c reason))))
 (hide (define* smt-failed-assumptions (subr (read @cb) (smt) ints) (lambda (c) (get (extract c failed)))))

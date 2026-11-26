@@ -11,8 +11,8 @@
 ;;; or UNSATISFIABLE. A proof passes if it has no FAILURE and no
 ;;; UNDETERMINED.
 ;;;
-;;; A proof's body runs under a prompt of rf-tag, up to which a split
-;;; captures the rest of the proof (machine.fx).
+;;; A proof's body runs under a prompt of rf-split-tag (rf-delimit), up to
+;;; which a split captures the rest of the proof (machine.fx).
 
 (module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
                     (m-value (load-moduleof "value.fx" m-core m-term))
@@ -53,9 +53,9 @@ none (all), split #f, max-calls 10000000, solver z3."
 (define-type writer (subr rf-eff (string) unit))
 
 "A solver of the kind named: z3 (a process) or combo (in this process;
-set by solver-combo.fx when it is linked in)."
+given by whoever links solver-combo.fx in, as ratfink.fx does)."
 (hide (define combo-solver-maker (ref (sumof (none unit) (some (subr rf-eff (int) solver))) @rf) (new (sum none #u))))
-(hide (define set-combo-solver-maker! (subr rf-st ((subr rf-eff (int) solver)) unit) (lambda (f) (set combo-solver-maker (sum some f)))))
+(define set-combo-solver-maker! (subr rf-st ((subr rf-eff (int) solver)) unit) (lambda (f) (set combo-solver-maker (sum some f))))
 (hide (define start-solver (subr rf-eff (int symbol) solver)
   (lambda (timeout name)
     (if (eq? name 'z3) (start-z3 timeout)
@@ -134,8 +134,10 @@ number of proofs that did not pass, or -1 if there were none."
       (begin-session! (if (>= (extract p unwind) 0) (extract p unwind) (extract options unwind)) (or (extract options split) (extract p split)))
       (begin-proof-mode! (sum some p))
       (reset-proof-inputs!)
-      (rf-catch (lambda () (begin (apply-value (make-ctx rf-true 0 nil) (extract p body) nil (rf-sym (extract p name))) rf-unspecified))
-                (lambda ((s rf-signal)) (tagcase s (abort u rf-unspecified) (finished v rf-unspecified) (err e (rf-signal! s)))))
+      (rf-delimit
+       (lambda ()
+         (rf-catch (lambda () (begin (apply-value (make-ctx rf-true 0 nil) (extract p body) nil (rf-sym (extract p name))) rf-unspecified))
+                   (lambda ((s rf-signal)) (if (rf-abort? s) rf-unspecified (rf-signal! s))))))
       (finish-splits!)
       (check-contract-use! p)
       ((extract solver reset!))

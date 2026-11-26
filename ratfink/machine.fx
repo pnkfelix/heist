@@ -26,9 +26,17 @@
 ;;;
 ;;; Splitting (a proof's `(split)`): a join outside any other runs the rest
 ;;; of the proof once for each arm. shakedown calls Larceny's continuation
-;;; again for each arm after the first; here the rest is a composable
-;;; continuation, up to the proof's prompt (check.fx), resumed for each
-;;; arm; when it returns (the proof's body done), the arm is `finished`.
+;;; again for each arm; here the rest is a composable continuation, up to
+;;; the proof's prompt (rf-split-tag: check.fx's rf-delimit). A split keeps
+;;; it and ends its path; finish-splits! then runs each arm, and the rest
+;;; with the arm's value, from one loop.
+;;;   - The prompt is not the signals' rf-tag: an arm runs under an
+;;;     rf-catch, and a split inside it must keep the rest of the proof
+;;;     beyond that catch.
+;;;   - No arm is run where the split is, nor a continuation resumed where
+;;;     another is running: a continuation captured there would hold the
+;;;     frames under it as well, and with one split in the rest of another
+;;;     their sizes would double at each (a search of 24 splits did not end).
 
 (module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
                     (m-value (load-moduleof "value.fx" m-core m-term))))
@@ -335,12 +343,15 @@ is a list of (guard . target) that may be written to as well."
 
 ;;; ------------------------------------------------------------ joins
 
-"Run (thunk), noting whether it aborted: its value, and whether it did."
+"Run (thunk), noting whether it aborted: its value, and whether it did.
+The note is cleared when (thunk) returns: a split in it ends the path (an
+abort, noted), and its continuation, resumed, returns here again."
 (define-type outcome (productof (aborted bool) (value rf-value)))
 (hide (define catch-abort (subr rf-eff ((subr rf-eff () rf-value)) outcome)
   (lambda (thunk)
     (let* ((aborted (the (ref bool @rf) (new #f)))
-           (v (rf-catch thunk (lambda ((s rf-signal)) (if (rf-abort? s) (begin (set aborted #t) rf-unspecified) (rf-signal! s))))))
+           (v (rf-catch (lambda () (let ((v (thunk))) (begin (set aborted #f) v)))
+                         (lambda ((s rf-signal)) (if (rf-abort? s) (begin (set aborted #t) rf-unspecified) (rf-signal! s))))))
       (product (aborted (get aborted)) (value v))))))
 
 "An arm done: its guard, value, and writes #(vec i old new)."
@@ -537,8 +548,10 @@ looks only at what is new."
         (set source (extract state source))
         (set calls (extract state calls)))))))
 
-"A join that splits: the rest of the proof, up to its prompt, is kept, and
-run for each arm, the first now."
+"A join that splits: the rest of the proof, up to its prompt, is kept with
+the arms, and the path ends here; finish-splits! runs the arms. (shakedown
+runs the first arm at once: the order is the same, the arms of the
+innermost split first.)"
 (define split (subr rf-eff (rf-ctx arms) rf-value)
   (lambda (ctx arms)
     (begin
@@ -547,13 +560,12 @@ run for each arm, the first now."
        (lambda ((k rf-kont))
          (begin
            (set splits (cons (product (arms (new arms)) (k k) (state (save-split-state)) (ctx ctx)) (get splits)))
-           ;; If every arm aborts, so does the path.
-           (if (next-arm!) rf-unspecified (begin (abort-path) rf-unspecified))))
-       rf-tag))))
+           (abort-path)
+           rf-unspecified))
+       rf-split-tag))))
 
-"Go on with the next arm of the innermost split with arms left: the rest
-of the proof is run with its value, and then the arm is finished (a
-signal). #f if there is none."
+"Run the next arm of the innermost split with arms left, and the rest of
+the proof with its value. #f if there is none."
 (hide (define next-arm! (subr rf-eff () bool)
   (lambda ()
     (if (null? (get splits)) #f
@@ -574,20 +586,22 @@ signal). #f if there is none."
                       (begin
                         (set split-pc (t-and (get split-pc) g))
                         (let ((o (catch-abort (lambda () ((extract (car arms) k) (make-ctx (ctx-pc ctx) (+ (ctx-depth ctx) 1) (ctx-unwind ctx)))))))
-                          (if (extract o aborted)
-                              (next-arm!)
-                              (let ((answer ((extract s k) (extract o value))))
-                                (begin (rf-signal! (sum finished answer)) #t))))))))))))))
+                          (begin
+                            (if (extract o aborted) #u
+                                (begin ((extract s k) (extract o value)) #u))
+                            #t))))))))))))
 
-"After the evaluation of a proof's body (or its path's end): go on with
-the arms of splits left, each under a prompt of its own."
+"After the evaluation of a proof's body (or its path's end): run the arms
+of the splits, each under a prompt of its own, until none is left. A path
+that ends (an abort) ends its arm."
 (define finish-splits! (subr rf-eff () unit)
   (lambda ()
     (begin
       (iterate loop rf-eff () unit
-        (let ((more (rf-catch (lambda () (if (next-arm!) rf-true rf-false))
-                              (lambda ((s rf-signal))
-                                (tagcase s (abort u rf-true) (finished v rf-true) (err e (rf-signal! s)))))))
+        (let ((more (rf-delimit
+                     (lambda ()
+                       (rf-catch (lambda () (if (next-arm!) rf-true rf-false))
+                                 (lambda ((s rf-signal)) (if (rf-abort? s) rf-true (rf-signal! s))))))))
           (if (rf-true? more) (loop) #u)))
       (set trail (sum none #u))
       (set split-pc rf-true))))

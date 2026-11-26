@@ -1,0 +1,211 @@
+proof p1:
+  SUCCESS       (assert (< n 3))
+  FAILURE       (assert (< n 3))
+      at split.scm:18
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #f
+  (2 other checks passed)
+  VERIFICATION FAILED (1 check failed)
+proof p2:
+  FAILURE       (assert (if b #f #t))
+      at split.scm:21
+      b = (any-boolean)  ->  #t
+      path:
+        b  ->  #t
+  SUCCESS       (assert (if b #f #t))
+  VERIFICATION FAILED (1 check failed)
+proof p3:
+  FAILURE       (assert (= x 2))
+      at split.scm:24
+      b = (any-boolean)  ->  #t
+      path:
+        b  ->  #t
+  SUCCESS       (assert (= x 2))
+  VERIFICATION FAILED (1 check failed)
+proof p4:
+  FAILURE       (assert (= (+ x y) 21))
+      at split.scm:27
+      b = (any-boolean)  ->  #t
+      c = (any-boolean)  ->  #t
+      path:
+        b  ->  #t
+        c  ->  #t
+  SUCCESS       (assert (= (+ x y) 21))
+  FAILURE       (assert (= (+ x y) 21))
+      at split.scm:27
+      b = (any-boolean)  ->  #f
+      c = (any-boolean)  ->  #t
+      path:
+        b  ->  #f
+        c  ->  #t
+  FAILURE       (assert (= (+ x y) 21))
+      at split.scm:27
+      b = (any-boolean)  ->  #f
+      c = (any-boolean)  ->  #f
+      path:
+        b  ->  #f
+        c  ->  #f
+  VERIFICATION FAILED (3 checks failed)
+proof q1:
+  SUCCESS       (assert (< n 1))
+  SUCCESS       (assert (< n 5))
+  FAILURE       (assert (< n 1))
+      at split.scm:31
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #t
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #t
+  FAILURE       (assert (< n 1))
+      at split.scm:31
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #f
+  VERIFICATION FAILED (2 checks failed)
+proof q2:
+  FAILURE       error: (vector-ref v 1): index out of range
+      at split.scm:35
+      (any-boolean)  ->  #t
+      path:
+        (or (= i n) (any-boolean))  ->  #t
+  FAILURE       error: (vector-ref v 1): index out of range
+      at split.scm:35
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #t
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #t
+  SUCCESS       (assert (< n 5))
+  VERIFICATION FAILED (2 checks failed)
+proof q3:
+  FAILURE       error: (vector-ref (make-vector n 0) n): index out of range
+      at split.scm:39
+      (any-boolean)  ->  #t
+      x = (any-integer)  ->  -1
+      path:
+        (or (= i n) (any-boolean))  ->  #t
+        (< x n)  ->  #t
+  SUCCESS       (assert (< n 5))
+  FAILURE       error: (vector-ref (make-vector n 0) n): index out of range
+      at split.scm:39
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #t
+      x = (any-integer)  ->  0
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #t
+        (< x n)  ->  #t
+  FAILURE       error: (vector-ref (make-vector n 0) n): index out of range
+      at split.scm:39
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      x = (any-integer)  ->  0
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #f
+        (< x n)  ->  #t
+  (2 other checks passed)
+  VERIFICATION FAILED (3 checks failed)
+proof search:
+  FAILURE       error: (vector-ref arr mid): index out of range
+      at split.scm:48
+      (any-boolean)  ->  #t
+      path:
+        (or (= i n) (any-boolean))  ->  #t
+  SUCCESS       (assert (>= (find-first arr x) -1))
+  FAILURE       unwinding: unwinding loop more than 10 times
+      at split.scm:51
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #t
+      x = (any-integer)  ->  -1
+      (any-integer)  ->  0
+      path:
+        (12 branches before)
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+  FAILURE       error: (vector-ref arr mid): index out of range
+      at split.scm:48
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #t
+      x = (any-integer)  ->  1
+      (any-integer)  ->  0
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #f
+  FAILURE       unwinding: unwinding loop more than 10 times
+      at split.scm:51
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      x = (any-integer)  ->  0
+      (any-integer)  ->  1
+      (any-integer)  ->  1
+      path:
+        (12 branches before)
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+  FAILURE       unwinding: unwinding loop more than 10 times
+      at split.scm:51
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      x = (any-integer)  ->  0
+      (any-integer)  ->  -1
+      (any-integer)  ->  1
+      path:
+        (12 branches before)
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #t
+  FAILURE       error: (vector-ref arr mid): index out of range
+      at split.scm:48
+      (any-boolean)  ->  #f
+      (any-boolean)  ->  #f
+      x = (any-integer)  ->  0
+      (any-integer)  ->  -1
+      (any-integer)  ->  -1
+      path:
+        (or (= i n) (any-boolean))  ->  #f
+        (or (= i n) (any-boolean))  ->  #f
+        (= x (vector-ref arr mid))  ->  #f
+        (<= x (vector-ref arr mid))  ->  #f
+  (4 other checks passed)
+  VERIFICATION FAILED (6 checks failed)
+8 proofs, 8 failed.
+[exit 1]

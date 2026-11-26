@@ -9,6 +9,8 @@
 //!   combo::FILE        combo/tests/run.sh FILE (NAME.smt2, .cnf, .icnf, .serve or .fx)
 //!   kit::NAME          kit/tests/run.sh NAME (NAME-test.fx)
 //!   casing::FILE       casing/tests/run.sh FILE (NAME.cs or NAME.fx)
+//!   ratfink::FILE      ratfink/tests/run.sh FILE (NAME.scm or fx26/NAME.fx), with
+//!                      combo its solver: no z3 is needed
 //!   conformance::LIB   s7st/conformance/run.sh LIB (its summary all passed);
 //!                      the libraries s7st does not have yet, ignored
 //! Each needs Fixpt built (`cd fixpt && cargo build --release -p fixpt-cli`).
@@ -112,6 +114,15 @@ fn main() {
     for n in casing_tests {
         let sh = casing.join("run.sh");
         trials.push(Trial::test(format!("casing::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+
+    let ratfink = h.join("ratfink/tests");
+    let mut ratfink_tests: Vec<String> = names(&ratfink, ".scm").into_iter().map(|n| n + ".scm")
+        .chain(names(&ratfink.join("fx26"), ".fx").into_iter().map(|n| format!("fx26/{n}.fx"))).collect();
+    ratfink_tests.sort();
+    for n in ratfink_tests {
+        let sh = ratfink.join("run.sh");
+        trials.push(Trial::test(format!("ratfink::{n}"), move || run(script(&sh, &[&n])).map(drop)));
     }
 
     let kit = h.join("kit/tests");

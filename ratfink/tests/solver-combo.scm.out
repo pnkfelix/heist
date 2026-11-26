@@ -1,0 +1,38 @@
+proof abs-nonnegative:
+  SUCCESS       (assert (>= (my-abs x) 0))
+  VERIFICATION SUCCESSFUL
+proof abs-positive:
+  FAILURE       (assert (> (my-abs x) 0))
+      at solver-combo.scm:15
+      x = (any-integer)  ->  0
+      path:
+        (< x 0)  ->  #f
+  VERIFICATION FAILED (1 check failed)
+proof halves:
+  SUCCESS       (assert (<= (* 2 (quotient x 2)) x))
+  SATISFIED     (cover (= (remainder x 2) 1))
+      at solver-combo.scm:22
+      x = (any-integer)  ->  1
+  VERIFICATION SUCCESSFUL
+proof cheap:
+  FAILURE       (assert (< (price k) 6))
+      at solver-combo.scm:30
+      index of (any-of 'apple 'pear 'plum)  ->  2
+  VERIFICATION FAILED (1 check failed)
+proof both-ways:
+  SUCCESS       (assert (= (if b (+ x 1) (- x -1)) (+ 1 x)))
+  VERIFICATION SUCCESSFUL
+proof sums-grow:
+  FAILURE       (assert (>= (sum l) 0))
+      at solver-combo.scm:42
+      (any-list 3 any-integer)  ->  0
+      (any-list 3 any-integer)  ->  -1
+      (any-list 3 any-integer)  ->  1
+      length of (any-list 3 any-integer)  ->  2
+  VERIFICATION FAILED (1 check failed)
+proof squares:
+  UNDETERMINED  (assert (>= (* x x) 0))
+      at solver-combo.scm:47
+  VERIFICATION FAILED (1 check failed)
+7 proofs, 4 failed.
+[exit 1]

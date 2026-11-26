@@ -154,13 +154,16 @@ name."
 
 ;;; ------------------------------------------------------------ aborts
 
-"Where shakedown raises: the end of a path, a split's arm done, or an error
+"Where shakedown raises: the end of a path, or an error
 of ratfink's own (a message and irritants, as Scheme's `error` takes)."
 (define-type rf-signal
   (sumof (abort unit)
-         (finished rf-value)
          (err (productof (message string) (irritants rf-vals)))))
 (define rf-tag (prompt-tag rf-value rf-signal rf-eff @rk) (make-continuation-prompt-tag))
+"The prompt a split's continuation goes up to: a tag of its own, since a
+signal's prompts (rf-catch, rf-protect) lie between a split and the end of
+its proof, and are part of what is run again for each arm."
+(define rf-split-tag (prompt-tag rf-value rf-signal rf-eff @rk) (make-continuation-prompt-tag))
 "A split's continuation: the rest of a proof, up to its prompt."
 (define-type rf-kont (composable rf-value rf-value rf-eff @rk))
 
@@ -176,6 +179,9 @@ of ratfink's own (a message and irritants, as Scheme's `error` takes)."
 `(guard (e (#t (cleanup) (raise e))) …)`."
 (define* rf-protect (subr rf-eff ((subr rf-eff () rf-value) (subr rf-eff () unit)) rf-value)
   (lambda (thunk cleanup) (prompt rf-tag (thunk) (lambda ((s rf-signal)) (begin (cleanup) (rf-signal! s))))))
+"(thunk), under the prompt that splits in it go up to. Nothing aborts to it."
+(define* rf-delimit (subr rf-eff ((subr rf-eff () rf-value)) rf-value)
+  (lambda (thunk) (prompt rf-split-tag (thunk) (lambda ((s rf-signal)) rf-unspecified))))
 (define* rf-abort? (subr pure (rf-signal) bool) (lambda (s) (tagcase s (abort u #t) (else x #f))))
 
 ;;; ------------------------------------------------------------ small values

@@ -1,0 +1,24 @@
+proof proof-floor-div:
+  UNDETERMINED  (assert (<= (* q d) n))
+  UNDETERMINED  (assert (< n (* (+ q 1) d)))
+  (2 other checks passed)
+  VERIFICATION FAILED (2 checks failed)
+proof proof-sign:
+  SUCCESS       (assert (= (rat-sign r) (cond ((< n 0) -1) ((> n 0) 1) (else 0))))
+  SUCCESS       (assert (= (rat-sign (rat-neg r)) (- 0 (rat-sign r))))
+  VERIFICATION SUCCESSFUL
+proof proof-max:
+  SUCCESS       (assert (not (rat< m a)))
+  SUCCESS       (assert (not (rat< m b)))
+  SATISFIED     (cover (rat< a b))
+      (any-integer)  ->  -1
+      (any-integer)  ->  0
+      path:
+        (rat< a b)  ->  #t
+  VERIFICATION SUCCESSFUL
+proof proof-euclid-is-quotient:
+  UNDETERMINED  (assert (= (euclid-div a b) (quotient a b)))
+  (5 other checks passed)
+  VERIFICATION FAILED (1 check failed)
+4 proofs, 2 failed.
+[exit 1]

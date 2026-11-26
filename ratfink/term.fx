@@ -318,19 +318,25 @@ ite are often shared (a DAG)."
 
 ;;; ------------------------------------------------------------ integers
 
+;;; A comparison of choices that is false in every case stays a term:
+;;; shakedown's `(cond ((combine-cases < a b)) (else (mk '< …)))` takes the
+;;; answer #f for "no answer". So a loop on (< i n), n a choice of 0 and 1,
+;;; unwinds to its bound, and its unwinding check is made (and passes).
+;;; ratfink keeps that, to make the checks shakedown makes.
+
 (define t-< (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
     (cond ((and (rf-exact-integer? a) (rf-exact-integer? b)) (rf-bool (< (rf-int-of a) (rf-int-of b))))
           ((rf-eqv? a b) rf-false)
           (else (tagcase (combine-cases (lambda ((x int) (y int)) (if (< x y) 1 0)) #t a b)
-                  (some v v)
+                  (some v (if (rf-false? v) (mk op-lt sort-bool (list a b)) v))
                   (none u (mk op-lt sort-bool (list a b))))))))
 (define t-<= (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
     (cond ((and (rf-exact-integer? a) (rf-exact-integer? b)) (rf-bool (<= (rf-int-of a) (rf-int-of b))))
           ((rf-eqv? a b) rf-true)
           (else (tagcase (combine-cases (lambda ((x int) (y int)) (if (<= x y) 1 0)) #t a b)
-                  (some v v)
+                  (some v (if (rf-false? v) (mk op-le sort-bool (list a b)) v))
                   (none u (mk op-le sort-bool (list a b))))))))
 
 "The concrete addend of a sum (+ k t), or 0; and the rest."
