@@ -15,5 +15,6 @@
 (define m-scheme ((load-module "scheme.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc))
 (define m-cfa ((load-module "cfa.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme))
 (define m-eval ((load-module "eval.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))
-(define m-main ((load-module "main.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme m-cfa))
+(define m-claude ((load-module "claude.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eval))
+(define m-main ((load-module "main.fx") m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme m-cfa m-eval m-claude))
 (define main m-main::main)

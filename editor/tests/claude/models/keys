@@ -1,0 +1,12 @@
+\x1bx
+claude\r
+\x03m
+\x01\x0b
+claude-haiku-5-5\r
+one\r
+@until Haiku here
+\x03m
+\x01\x0b
+claude-sonnet-5-5\r
+two\r
+@until Sonnet here

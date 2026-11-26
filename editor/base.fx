@@ -33,6 +33,11 @@
 (import screen-m no-screen make-row face-row blank-row make-screen screen-update
         (type row rows screen span spans face))
 
+(hide (define json-m (load-module "json.fx")))
+(import json-m json-parse json-write json-quote json-ref json-ref-string json-ref-int json-elements
+        json-str json-int json-bool json-null json-array json-object json-field
+        (type json json-member json-members jsons))
+
 (define-type strings (listof string acyclic))
 (define-type ints (listof int acyclic))
 

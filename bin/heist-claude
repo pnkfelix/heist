@@ -1,0 +1,68 @@
+#!/bin/sh
+# One request to Claude's Messages API, for the editor (editor/claude.fx).
+#   bin/heist-claude < REQUEST.json > RESPONSE.json
+# The request body comes on stdin; the response body, or an error the API
+# gave, goes to stdout as JSON. A failure of this script's own (no key, no
+# network) is written as an API-shaped error, so the editor reads one kind
+# of answer.
+#
+# The key: $ANTHROPIC_API_KEY if set, else the file
+# ~/.config/heist/anthropic-api-key (its first line; keep it mode 600).
+#
+# For tests: with HEIST_CLAUDE_REPLAY=DIR, no request is made; the answers
+# are DIR/1.json, DIR/2.json, ... in turn (a counter in DIR/.next), and
+# each request is kept as DIR/request-N.json.
+# For debugging: with HEIST_CLAUDE_LOG=DIR, each request and response is
+# kept there too.
+err() {
+  # $1: what went wrong, as an API error's message (no quotes or backslashes in it).
+  printf '{"type":"error","error":{"type":"heist_claude_error","message":"%s"}}\n' "$1"
+  exit 0
+}
+
+if [ -n "$HEIST_CLAUDE_REPLAY" ]; then
+  d=$HEIST_CLAUDE_REPLAY
+  n=$(cat "$d/.next" 2>/dev/null || echo 1)
+  cat > "$d/request-$n.json"
+  echo $((n + 1)) > "$d/.next"
+  [ -f "$d/$n.json" ] || err "no replayed answer $n"
+  cat "$d/$n.json"
+  exit 0
+fi
+
+key=$ANTHROPIC_API_KEY
+keyfile=${HOME:-}/.config/heist/anthropic-api-key
+if [ -z "$key" ] && [ -r "$keyfile" ]; then
+  key=$(head -n 1 "$keyfile" | tr -d ' \t\r\n')
+fi
+[ -n "$key" ] || err "No API key: set ANTHROPIC_API_KEY, or put the key in ~/.config/heist/anthropic-api-key"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/heist-claude.XXXXXX") || err "mktemp failed"
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/request.json"
+
+# The key goes in a header file, not on curl's command line, where ps shows it.
+umask 077
+printf 'x-api-key: %s\n' "$key" > "$tmp/headers"
+
+code=$(curl -sS --max-time 600 -o "$tmp/response.json" -w '%{http_code}' \
+  https://api.anthropic.com/v1/messages \
+  -H "content-type: application/json" \
+  -H "anthropic-version: 2026-10-21" \
+  -H "anthropic-beta: server-side-fallback-2026-07-01" \
+  -H @"$tmp/headers" \
+  --data-binary @"$tmp/request.json" 2>"$tmp/curl-err") \
+  || err "curl failed: $(head -n 1 "$tmp/curl-err" | tr -d '"\\')"
+
+if [ -n "$HEIST_CLAUDE_LOG" ]; then
+  mkdir -p "$HEIST_CLAUDE_LOG"
+  stamp=$(date +%Y%m%d-%H%M%S)-$$
+  cp "$tmp/request.json" "$HEIST_CLAUDE_LOG/$stamp-request.json"
+  cp "$tmp/response.json" "$HEIST_CLAUDE_LOG/$stamp-response.json"
+fi
+
+if [ -s "$tmp/response.json" ]; then
+  cat "$tmp/response.json"
+else
+  err "HTTP $code with no body"
+fi

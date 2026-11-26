@@ -1,0 +1,25 @@
+alpha                                                                           |
+gamma                                                                           |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+---- a.txt   L1                                                                 |
+                                                                                |
+[Error: overloaded_error: Overloaded -- this question is forgotten]             |
+[$0.0000 this question: 1 req, 1 in (0 cached), 1 out; $0.0000 in all]          |
+                                                                                |
+> second                                                                        |
+Second answer.                                                                  |
+[$0.0000 this question: 1 req, 1 in (0 cached), 1 out; $0.0000 in all]          |
+                                                                                |
+>                                                                               |
+                                                                                |
+---- *claude*   L21  opus-5.5 $4/$20/Mtok medium | $0.0000 | 2 req 2 in 2 out, 0|
+                                                                                |
+cursor 20,2

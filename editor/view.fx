@@ -20,6 +20,24 @@
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings reverse-list->string))
 
+"Words added to the mode line of a buffer of a name, by a file after this
+one (claude.fx: Claude's model, and what it has cost)."
+(hide (define mode-notes (ref (listof (productof (name string) (note string)) acyclic) @ed) (new nil)))
+(define* set-mode-note! (subr (maxeff (read @ed) (write @ed) spin) (string string) unit)
+  (lambda (name note)
+    (set mode-notes (cons (product (name name) (note note))
+                          (loop go spin ((l (listof (productof (name string) (note string)) acyclic) (get mode-notes)))
+                                (listof (productof (name string) (note string)) acyclic)
+                            (cond ((null? l) nil)
+                                  ((string=? (extract (car l) name) name) (go (cdr l)))
+                                  (else (cons (car l) (go (cdr l))))))))))
+(hide (define* mode-note-of (subr (maxeff (read @ed) spin) (string) string)
+  (lambda (name)
+    (loop go spin ((l (listof (productof (name string) (note string)) acyclic) (get mode-notes))) string
+      (cond ((null? l) "")
+            ((string=? (extract (car l) name) name) (extract (car l) note))
+            (else (go (cdr l))))))))
+
 "A view's report: its window, its rows, its mode line's text, and the
 cursor's row and column in it."
 (define-type reporter (subr turn-eff (int rows string int int) cmd))
@@ -188,6 +206,7 @@ and the command that reports it."
            (mode (string-append (if (extract snap modified) "-**- " "---- ")
                                 (extract snap name)
                                 "   L" (int->string (+ pline 1))
+                                (mode-note-of (extract snap name))
                                 (if (string=? (extract ann problem) "")
                                     ""
                                     (string-append "   ! " (extract ann problem) " (L"

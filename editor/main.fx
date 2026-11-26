@@ -8,7 +8,7 @@
 ;;; such turn. With none waiting, it waits for a key or a process's news
 ;;; (its output, or its end: Fixpt's `(process-news)`, Heist's F6) --
 ;;; compile's and grep's (process.fx), s7st's (scheme.fx), the CFA's
-;;; (cfa.fx) -- and every half second looks at the terminal's size.
+;;; (cfa.fx), Claude's (claude.fx) -- and every half second looks at the terminal's size.
 ;;;
 ;;; `bin/heist-edit --report-idle [FILE]`, as tests/drive.py runs it, says
 ;;; when the editor has settled (`report-idle!`), so that what drives it
@@ -27,7 +27,9 @@
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))
                     (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))
                     (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc))
-                    (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme))))
+                    (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme))
+                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help))
+                    (m-claude (load-moduleof "claude.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eval))))
 
 "Whether the last wait for a key ended for a process's news, not for the
 time: a news is not the quiet that eldoc waits for, nor the half second
@@ -121,7 +123,8 @@ process such as *shell*'s writes it cannot know is coming."
       ;; What the processes said, taken: else it is news still.
       (poll-processes!)
       (let* ((s7 (s7-poll!))
-             (awaited (or (cfa-poll!) s7)))
+             (claude (claude-poll!))
+             (awaited (or (cfa-poll!) (or s7 claude))))
         (begin
           (pump-keys! fr)
           (run-turns! 100)
@@ -131,7 +134,7 @@ process such as *shell*'s writes it cannot know is coming."
                 ;; A key, or a process's news, awaited; after a key, eldoc's
                 ;; turn when 100 ms pass with no other. Whether an answer is
                 ;; awaited asked again: the turns may have asked for one.
-                ((begin (report-idle! (or awaited (s7-awaited?) (cfa-awaited?))) (send-keys! fr (if (get eldoc-due) 100 500)))
+                ((begin (report-idle! (or awaited (s7-awaited?) (cfa-awaited?) (claude-awaited?))) (send-keys! fr (if (get eldoc-due) 100 500)))
                  (begin (set idle-reported #f) (run-loop fr rows columns)))
                 ((get news-came) (begin (set news-came #f) (set idle-reported #f) (run-loop fr rows columns)))
                 ((not (get running)) #u)
@@ -169,7 +172,7 @@ process such as *shell*'s writes it cannot know is coming."
         (let ((ix (spawn-actor "index" (product (directories (the strings nil)) (pending (the strings nil))
                                                 (files (the (listof indexed acyclic) nil))))))
           (begin (set-class! ix idle) (set the-index (list ix))))
-        (on-turn-failure! (lambda ((who string) (why string)) (tell! fr (echo (string-append who ": " why)))))
+        (on-turn-failure! (lambda ((who string) (why string)) (begin (tell! fr (echo (string-append who ": " why))) (claude-turn-failed! who why))))
         (terminal-raw)
         (write-out "\x1b;[?1049h")
         (tell! fr (first-window fr name file b))
@@ -178,6 +181,7 @@ process such as *shell*'s writes it cannot know is coming."
         (signal-processes! 1)
         (s7-stop!)
         (cfa-stop!)
+        (claude-stop!)
         (write-out "\x1b;[?1049l")
         (terminal-restore)
         0))))

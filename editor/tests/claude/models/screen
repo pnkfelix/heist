@@ -1,0 +1,25 @@
+alpha                                                                           |
+gamma                                                                           |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+                                                                                |
+---- a.txt   L1                                                                 |
+> one                                                                           |
+Haiku here.                                                                     |
+[$0.0013 this question: 1 req, 10.0k in (0 cached), 100 out; $0.0013 in all]    |
+                                                                                |
+> two                                                                           |
+Sonnet here.                                                                    |
+[$0.0271 this question: 1 req, 10.0k in (0 cached), 200 out; $0.0284 in all]    |
+                                                                                |
+>                                                                               |
+                                                                                |
+---- *claude*   L14  sonnet-5.5 $2/$10/Mtok medium | $0.0284 | 2 req 20.0k in 30|
+                                                                                |
+cursor 20,2

@@ -3,6 +3,7 @@
 //! its runner exits 0 and the runners stay what one runs by hand.
 //!   editor::NAME       editor/tests/run.sh NAME-test.fx
 //!   ui::NAME           editor/tests/ui.sh NAME
+//!   claude::NAME       editor/tests/claude.sh NAME (claude/NAME/, answers replayed)
 //!   s7st::NAME         s7st/tests/run.sh NAME
 //!   s7st::prelude      s7st/gen-prelude.py --check
 //!   cfa::FILE          cfa/tests/run.sh FILE (NAME.fx or NAME.scm)
@@ -77,6 +78,15 @@ fn main() {
     for n in names(&editor.join("ui"), ".keys") {
         let sh = editor.join("ui.sh");
         trials.push(Trial::test(format!("ui::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+    let mut chats: Vec<String> = std::fs::read_dir(editor.join("claude"))
+        .unwrap_or_else(|e| panic!("editor/tests/claude: {e}"))
+        .filter_map(|e| { let e = e.ok()?; e.file_type().ok()?.is_dir().then(|| e.file_name().into_string().ok())? })
+        .collect();
+    chats.sort();
+    for n in chats {
+        let sh = editor.join("claude.sh");
+        trials.push(Trial::test(format!("claude::{n}"), move || run(script(&sh, &[&n])).map(drop)));
     }
 
     let s7st = h.join("s7st/tests");

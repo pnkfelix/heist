@@ -1,0 +1,119 @@
+[
+  {
+    "name": "editor_state",
+    "description": "The editor's windows, top to bottom: which buffer each shows, its file, where point and mark are (line and column, from 1), and which window is selected; the echo area; whether the minibuffer is reading. Call this first when the user says 'this', 'here' or 'my code': the selected window is usually *claude*, and the user's code is in another window.",
+    "input_schema": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "name": "list_buffers",
+    "description": "Every buffer: its name, the file it visits (if any), whether it is modified, how many lines it has, and its kind (fx26, scheme, or none). Buffers named *like-this* are the editor's own (*Messages*, *compilation*, *Help*, *claude*).",
+    "input_schema": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "name": "read_buffer",
+    "description": "Lines of a buffer's text as it is now, unsaved changes included, each after its line number and a tab. At most 2000 lines a call.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "buffer": {"type": "string", "description": "The buffer's name, as list_buffers gives it."},
+        "start_line": {"type": "integer", "description": "The first line, from 1. Default 1."},
+        "end_line": {"type": "integer", "description": "The last line, inclusive. Default: the last."}
+      },
+      "required": ["buffer"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_buffers",
+    "description": "The lines matching a regular expression (the editor's own syntax, as C-M-s takes it: Emacs-style, with \\( \\) groups, \\| alternation, [...] classes; case is ignored unless the pattern has a capital), in one buffer or in all. Each match as BUFFER:LINE: text. At most 200.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "regexp": {"type": "string"},
+        "buffer": {"type": "string", "description": "One buffer to search. Default: all of them."}
+      },
+      "required": ["regexp"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read_file",
+    "description": "Lines of a file on disk, numbered as read_buffer numbers them. Relative paths are relative to the editor's own directory, heist/editor/ (so ../README.md is Heist's README). For a file the user has open, read_buffer shows the unsaved text.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "start_line": {"type": "integer"},
+        "end_line": {"type": "integer"}
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_directory",
+    "description": "A directory's entries, as the editor's directory listing (dired) shows them: mode, size, time, name. Relative paths are relative to heist/editor/.",
+    "input_schema": {
+      "type": "object",
+      "properties": {"path": {"type": "string"}},
+      "required": ["path"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_commands",
+    "description": "The editor's commands (what M-x runs) whose names contain every one of the given words, each with the keys it is on and what it does. With no words, every command's name alone.",
+    "input_schema": {
+      "type": "object",
+      "properties": {"words": {"type": "string", "description": "Words separated by spaces, e.g. \"buffer kill\"."}},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "eval_fx26",
+    "description": "One FX-26 form run inside the editor, as M-: runs it, in a session that keeps definitions from one call to the next. The result is what the echo area would say: a string's, int's, bool's or char's value written out, the type of any other value, or why the form was refused. The form sees FX-26's standard names and the editor's eval API, nothing else of the editor: `nothing`, `(message s)`, `(insert s)` (at point in the selected window's buffer), `(then a b)`, `(define-command name (lambda () action))`, `(define-key keys command-name)`, all of type ed-action. It may read, allocate and loop, but not write state or do I/O. Use it to define commands and keys for the user, or to work something out in FX-26.",
+    "input_schema": {
+      "type": "object",
+      "properties": {"form": {"type": "string", "description": "Exactly one FX-26 form."}},
+      "required": ["form"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "edit_buffer",
+    "description": "A change to a buffer's text, as one step the user can undo (C-/ or C-x u). old_text must appear exactly once in the buffer, whitespace and all; it is replaced by new_text. With old_text empty, new_text is inserted at the buffer's point. The buffer is not saved: tell the user, or run save-buffer in it. *claude* cannot be edited.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "buffer": {"type": "string"},
+        "old_text": {"type": "string"},
+        "new_text": {"type": "string"}
+      },
+      "required": ["buffer", "old_text", "new_text"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "run_command",
+    "description": "An editor command run by name, as M-x runs it. A command on text (motion, save-buffer, undo, ...) runs in the given buffer, or the selected window's; a command on the frame (windows, find-file, compile, ...) runs in the selected window. A command that asks for something opens the minibuffer for the user to answer; the result says so. Commands that end the editor are refused.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "buffer": {"type": "string", "description": "For a command on text: the buffer to run it in."}
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "open_file",
+    "description": "A file visited in a buffer and shown in another window, the selected window staying selected (or, if a buffer visits it already, that buffer shown). Gives the buffer's name, for read_buffer and edit_buffer. Use an absolute path, or one relative to heist/editor/.",
+    "input_schema": {
+      "type": "object",
+      "properties": {"path": {"type": "string"}},
+      "required": ["path"],
+      "additionalProperties": false
+    }
+  }
+]

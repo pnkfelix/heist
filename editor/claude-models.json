@@ -1,0 +1,14 @@
+{
+  "about": "The models M-x claude-model offers (claude.fx), and their prices: thousandths of a dollar per million tokens (4000 is $4/Mtok), so that a token's cost in billionths of a dollar is the number itself. cache_write is the 5-minute cache's. A model with long_above uses its long prices for a request whose prompt is longer. Prices as of 2026-11 (Anthropic's pricing page: https://platform.claude.com/docs/en/about-claude/pricing); edit them here if they change: the file is read for each request. fallbacks: whether the request may ask for a fallback model on a refusal (Haiku 5.5 has none).",
+  "models": [
+    {"id": "claude-haiku-5-5", "short": "haiku-5.5", "input": 100, "output": 500, "cache_read": 10, "cache_write": 125,
+     "long_above": 100000, "long": {"input": 500, "output": 2500, "cache_read": 50, "cache_write": 625},
+     "fallbacks": false},
+    {"id": "claude-sonnet-5-5", "short": "sonnet-5.5", "input": 2000, "output": 10000, "cache_read": 100, "cache_write": 2500,
+     "fallbacks": true},
+    {"id": "claude-opus-5-5", "short": "opus-5.5", "input": 4000, "output": 20000, "cache_read": 200, "cache_write": 5000,
+     "fallbacks": true},
+    {"id": "claude-fable-5-2", "short": "fable-5.2", "input": 8000, "output": 40000, "cache_read": 200, "cache_write": 10000,
+     "fallbacks": true}
+  ]
+}

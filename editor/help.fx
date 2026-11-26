@@ -100,6 +100,16 @@ what it does."
                            (else (string-append "It is on " (string-join ks ", ") ".\n")))
                      "\n" (if (string=? doc "") "Not documented." doc) "\n"))))
 
+"For Claude's `list_commands` (claude.fx): every command's name, sorted;
+and what *Apropos* says of one -- its name, its keys, what it does."
+(define* sorted-command-names (subr (maxeff (read @ed) spin) () strings)
+  (lambda () (list-sort string<? (command-names))))
+(define* command-summary (subr (maxeff (read @ed) spin) (string) string)
+  (lambda (name)
+    (let ((doc (doc-of name)) (ks (keys-of name)))
+      (string-append name (if (null? ks) "" (string-append "  [" (string-join ks ", ") "]")) "\n"
+                     (if (string=? doc "") "" (string-append "  " doc "\n"))))))
+
 "What *Apropos* says of commands `ns`: each name, its keys, and what it does."
 (hide (define* apropos-text (subr (maxeff (read @ed) spin) (strings) string)
   (lambda (ns)

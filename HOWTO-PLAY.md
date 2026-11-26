@@ -70,6 +70,13 @@ Things to try once you are in:
   `.scm` file, `C-M-x` runs the definition the cursor is in.
 - **Run FX-26 inside the editor.** `M-:`, then type a form. It runs in the editor's own process.
 - **Start a shell.** `M-x shell`. Also `M-x compile` and `M-x grep`.
+- **Talk to Claude.** `M-x claude` opens `*claude*` beside your buffer;
+  type after the `>` and press `RET`. Claude can read your buffers and
+  files, find commands, run FX-26, and edit a buffer (undoably, never
+  saving it). It needs an API key: `ANTHROPIC_API_KEY`, or the file
+  `~/.config/heist/anthropic-api-key`. Every question costs money. The
+  mode line keeps count, and `C-c m` switches model (Haiku is about 1/40
+  of Opus's price). [docs/claude-in-the-editor.md](docs/claude-in-the-editor.md) says more.
 - **Stop fighting parentheses.** `M-x paredit-mode` keeps them balanced.
 - **Crash it on purpose.** `C-c !` runs a command that fails. The editor
   says so and carries on, which is the point of building it from actors.
