@@ -1,0 +1,111 @@
+# Guidance for LLMs working on Heist
+
+Heist is a suite of FX-26 programs on Fixpt: an editor, a Scheme (s7st),
+a SAT/SMT solver (combo), a model finder (casing), a bounded model
+checker (ratfink), a control-flow analysis (the CFA) and a shared library
+(kit). [README.md](README.md) introduces them, and
+[HOWTO-BUILD.md](HOWTO-BUILD.md) has the build and update steps.
+
+It is prototype code, written to learn what FX-26 needs. Try a design,
+build it, measure it, and report what was learned. Don't ask before each
+design step. Commit only working states.
+
+## Build, test, run
+
+```sh
+(cd fixpt && cargo build --release -p fixpt-cli)   # Fixpt, once and after any change to fixpt/
+fixpt/target/release/fixpt prewarm                 # after each Fixpt build
+bin/heist-compile all                              # .fasl files and heap dumps
+cargo nextest run                                  # every test, from the repository's top
+```
+
+- **After editing `.fx` files**, run `bin/heist-compile TARGET` for the
+  programs you touched before testing. A stale `.fasl` makes Fixpt print
+  a warning, and that warning fails every s7st and CFA test.
+  - s7st's files are also the CFA's: `bin/heist-compile s7st cfa`.
+  - ratfink and casing load combo's files: `bin/heist-compile combo ratfink casing`.
+  - Everything loads kit: after a change to `kit/`, `bin/heist-compile all`.
+- **One test or one program's tests:** `cargo nextest run combo::` or
+  `cargo nextest run ui::dired`. The names are listed at the top of
+  `tests/heist.rs`. Each test is a shell runner (`PROGRAM/tests/run.sh`)
+  you can also run by hand.
+- **ratfink's tests** use `--solver combo`, so they need no z3. Its
+  agreement with shakedown is checked by hand (`docs/ratfink.md`).
+- **Don't edit `.fx` files while the UI tests run**, and don't run two
+  suites at once. UI scenarios compile the current sources and read the
+  screen by time. The same holds for any long run of the launchers (a
+  corpus comparison, say): an edit makes the `.fasl`s stale, and every
+  program started after it prints the warning and runs the new source.
+- `HEIST_NO_DUMP=1` makes the launchers load from source, to test that
+  path. `bin/heist-dump --stale` lists dumps that are out of date.
+
+## Reporting results
+
+- Report a test run from nextest's `Summary` line, or from a runner's exit
+  status plus its count of passes. Never judge a pass from output piped
+  through `tail`, `head` or `grep`: that has hidden failures here before.
+- Send a long command's whole output to a file first (`… 2>&1 | tee
+  FILE | grep …`), so that what a filter dropped can still be read.
+- Timings of FX-26 code move 10–25% with code placement alone. Treat a
+  smaller difference between two builds as noise unless a profile
+  explains it.
+
+## Fixpt (`fixpt/`)
+
+- `fixpt/` is a squashed git subtree of Fixpt. Heist may edit it. **Every
+  change is logged in `FIXPT-CHANGES.md`**: what needed it, why a library
+  could not do it, and what Kayak will need later. Pulling a new Fixpt is
+  in HOWTO-BUILD.md, "Updating Fixpt".
+- After changing Fixpt, run its own full suite (`cd fixpt && cargo nextest
+  run`). If a failure is only on a machine the editor does not use, or is
+  a harness quirk, time-box it, log it in `FIXPT-CHANGES.md` and move on.
+- **Finding a name or its type:** ask the REPL, don't grep Fixpt's source:
+  `printf ',apropos string\n' | fixpt/target/release/fixpt repl`.
+- **Fixpt's docs can be stale.** Check a claim by running it.
+- **When Fixpt refuses a program** for an effect "beyond what is
+  expected", widen our own declared effects first, at each `subr` between
+  the effect's source and its mask. Only then call it a limit of Fixpt.
+- **Requests to Fixpt or Kayak** go in `docs/requests/`, self-contained,
+  with a repro, the exact commands and the answers. Never write into
+  another repository. A gap that costs a few annotations is not worth a
+  request: annotate and mention it. Request when the cost is large or
+  recurs across programs.
+- **OS actions** (moving files, making directories): run a host program
+  and wait for it (`run-command!` in `editor/process.fx`) before
+  proposing a Fixpt primitive. A primitive is for a frequent query whose
+  answer is structured data.
+
+## Other repositories on this machine
+
+Yank, cahoots, lockpick, shakedown, Kayak, Alloy and Fixpt's own checkout
+live beside Heist. Read them at a commit (`git show COMMIT:path`, `git
+archive`), and cite that commit. Do not read their working trees, use
+binaries or heaps found there, or build or write in them.
+
+## Conventions in the FX-26 code
+
+- **kit** (`docs/kit.md`): shared procedures go there when two programs
+  need them. A module file loads kit inside `(hide …)`. A program keeps
+  its own version where its behaviour differs.
+- **Macros** (`docs/macros.md`): use one only where its uses save more
+  characters than its definition costs.
+- **Ports from Scheme** (combo, ratfink) are checked for exact agreement
+  with the original's output. Larceny's compiler evaluates `let`
+  initialisers right to left, so where they have side effects the port
+  mirrors that order.
+- **s7st**: every global begins `s7-`. Edit `s7st/prelude.scm` and run
+  `s7st/gen-prelude.py`. Never edit `prelude.fx` by hand. Only glue goes
+  in `editor/scheme.fx`.
+- **The editor's analyses** (names, types, flow) target FX-26 first.
+  Reuse Fixpt's own reader, parser and checker as libraries.
+- **casing** keeps Alloy's semantics. Check a change against Alloy's
+  analyser, and record every departure in `docs/casing.md`.
+- **Arithmetic never wraps** in anything designed here. Wrapping is
+  offered only as separately named operations (`+%`, `-%`, `*%`).
+
+## Documents
+
+- A program's design, measurements and "not yet" list are in its note
+  under `docs/`. Update the note in the commit that changes the program.
+- `TODO.md` holds what is to be done. When an item is done it is removed,
+  and the commit that did it says so.

@@ -1,0 +1,229 @@
+# How to play with Heist
+
+You have built it ([HOWTO-BUILD.md](HOWTO-BUILD.md)). Now break into
+things. Every command below runs from the top of the repository, and
+every output shown is what the command printed here.
+
+If a term below is new, [README.md](README.md) explains it.
+
+## Poke the language first
+
+Fixpt will tell you the type and the effect of anything you hand it:
+
+    $ fixpt/target/release/fixpt eval '(+ 1 2)'
+    3 : (nat 3) ! pure
+
+Read that as: the value 3, whose type is "the natural number 3", and
+computing it did nothing to anyone (`pure`).
+
+Now lie to it. Put this in `collatz.fx`, a loop nobody has proved ends,
+and claim it is `pure`:
+
+```scheme
+(define steps (subr pure (int) int)
+  (letrec ((go (subr pure (int int) int)
+             (lambda (n k) (if (= n 1) k (go (if (= 0 (remainder n 2)) (quotient n 2) (+ (* 3 n) 1)) (+ k 1))))))
+    (lambda (n) (go n 0))))
+```
+
+    $ fixpt/target/release/fixpt eval collatz.fx
+    fixpt: collatz.fx:3:14: `go` is declared a (subr pure (int int) int): a (subr pure (int int) int) is expected here, and this is a (subr spin (int int) int)
+      beyond what is expected, it has spin; it may not end: nothing smaller, or related, is passed by the call of `go` in `go` (it counts up, but nothing fixed bounds the count above)
+
+It caught you. Change both `pure`s to `spin` ("this may run forever") and
+it lets you through.
+
+For a longer look, run `fixpt/target/release/fixpt` with no arguments for
+a REPL. `,help` lists its commands, and `,apropos string` lists every
+standard name with "string" in it, with its type. `^D` leaves.
+
+## The editor
+
+    $ bin/heist-edit README.md
+
+If you know Emacs, your fingers know what to do. If you do not: `C-x`
+means hold Control and press x, `M-x` means hold Alt (or press Escape
+first) and press x.
+
+| Keys | What happens |
+| --- | --- |
+| `C-x C-c` | Leave. Learn this one first. |
+| `C-g` | Give up whatever is going on |
+| `C-x C-f` | Open a file |
+| `C-x C-s` | Save |
+| `C-x d` | List a directory; `RET` opens what the cursor is on |
+| `M-x` | Run a command by name |
+| `C-h b` | List every key and what it does |
+| `C-h k` | Say what the next key you press does |
+| `C-h a` | Find commands by a word |
+
+Things to try once you are in:
+
+- **Ask it about its own source.** Open `editor/rope.fx`. Put the cursor
+  on an expression and press `C-c t`: that is its type, from Fixpt's
+  checker. `M-x eldoc-mode` shows types as you move.
+- **Follow a name.** `M-.` jumps to the definition of the name under the
+  cursor, and `M-,` jumps back. `M-?` lists every use.
+- **Ask who calls whom.** On a call, `C-c e` lists the procedures it may
+  reach, and `C-c r` lists the callers. That is the CFA answering.
+- **Run Scheme.** `M-x run-s7st` opens a Scheme REPL in a buffer. In a
+  `.scm` file, `C-M-x` runs the definition the cursor is in.
+- **Run FX-26 inside the editor.** `M-:`, then type a form. It runs in the editor's own process.
+- **Start a shell.** `M-x shell`. Also `M-x compile` and `M-x grep`.
+- **Stop fighting parentheses.** `M-x paredit-mode` keeps them balanced.
+- **Crash it on purpose.** `C-c !` runs a command that fails. The editor
+  says so and carries on, which is the point of building it from actors.
+
+## s7st: Scheme
+
+    $ bin/s7st
+    s7st> (map (lambda (x) (* x x)) (list 1 2 3))
+    (1 4 9)
+
+`^D` leaves. Or give it a file. Put this in `fact.scm`:
+
+```scheme
+(define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))
+(display (fact 30)) (newline)
+(display (call-with-current-continuation (lambda (k) (+ 1 (k 42))))) (newline)
+```
+
+    $ bin/s7st fact.scm
+    265252859812191058636308480000000
+    42
+
+Big numbers stay exact, and continuations work. `s7st/tests/*.scm` has
+more to run.
+
+## combo: ask a solver
+
+A puzzle: two numbers add to 10 and differ by 4. Put it in `p.smt2`:
+
+```
+(set-logic QF_LIA)
+(declare-const x Int)
+(declare-const y Int)
+(assert (= (+ x y) 10))
+(assert (= (- x y) 4))
+(check-sat)
+(get-model)
+```
+
+    $ bin/combo p.smt2
+    sat
+    (
+      (define-fun x () Int
+        7)
+      (define-fun y () Int
+        3)
+    )
+
+Change the 4 to a 5 and it answers `unsat`: no such integers. (It then
+complains that there is no model to show, which is fair.)
+
+It does plain true-or-false problems too. This one asks whether a set of
+pigeons fits in fewer holes:
+
+    $ bin/combo --dimacs combo/tests/php32.cnf
+    s UNSATISFIABLE
+
+## casing: break a design
+
+`casing/tests/light.cs` describes a light and a switch, and claims the
+light stays off for ever:
+
+    $ bin/casing casing/tests/light.cs
+    check stays-off: counterexample found (scope 3, 1 Light, steps 1..4), 2 states
+      Light = {Light$0}
+      Switch = {Switch$0}
+    state 0 (the loop comes back here):
+      on = {}
+      pressed = {}
+    state 1:
+      on = {Light$0->Light$0}
+      pressed = {}
+    ...
+
+casing found a two-state history where the light comes on, and shows it.
+Now ask how many ways a claim about pets and owners can go wrong:
+
+    $ bin/casing --count casing/tests/pets.cs | grep -v '^  '
+    run two-cats: instance found (scope 3)
+    5 instances in all
+    check dog-or-cat: no counterexample found (scope 5)
+    check everyone-owns: counterexample found (scope 3)
+    43 counterexamples in all
+
+Open a `.cs` file, change a `fact`, and see what breaks.
+[docs/casing.md](docs/casing.md) has the notation.
+
+## ratfink: prove it, or get caught
+
+Put this in `abs.scm`, claiming an absolute value is always above zero:
+
+```scheme
+(define (my-abs x) (if (< x 0) (- x) x))
+
+(define-proof (abs-positive)
+  (let ((x (any-integer)))
+    (assert (> (my-abs x) 0))))
+```
+
+    $ bin/ratfink --solver combo abs.scm
+    proof abs-positive:
+      FAILURE       (assert (> (my-abs x) 0))
+          at abs.scm:5
+          x = (any-integer)  ->  0
+          path:
+            (< x 0)  ->  #f
+      VERIFICATION FAILED (1 check failed)
+    1 proof, 1 failed.
+
+It ratted you out: zero. Change `>` to `>=` and the proof passes, for
+every integer there is.
+
+`--solver combo` asks Heist's own solver, inside ratfink. Leave it off and
+ratfink asks `z3`, if you have it installed, which can also decide
+questions that multiply two unknowns.
+
+It checks FX-26 too. This one proves things about combo's own arithmetic,
+and needs z3 for the multiplying:
+
+    $ bin/ratfink ratfink/tests/fx26/rat.fx
+    proof proof-floor-div:
+      SUCCESS       (assert (<= (* q d) n))
+      SUCCESS       (assert (< n (* (+ q 1) d)))
+      (2 other checks passed)
+      VERIFICATION SUCCESSFUL
+    ...
+
+## The CFA: who calls whom
+
+`cfa/tests/basic.scm` passes procedures around:
+
+```scheme
+(define (twice f x) (f (f x)))
+(define (inc n) (+ n 1))
+(define (dec n) (- n 1))
+(define a (twice inc 1))
+(define b (twice dec 2))
+```
+
+    $ bin/cfa cfa/tests/basic.scm
+    cfa/tests/basic.scm:21-22: calls inc | dec
+    cfa/tests/basic.scm:24-25: calls inc | dec
+    cfa/tests/basic.scm:26-27: x: number
+    ...
+
+Each line is a place in the file (character offsets) and what the
+analysis knows there. The `f` inside `twice` may be `inc` or `dec`,
+because `twice` is called with both. Add `--contexts -m 1` to see what
+each caller sees on its own. It reads `.fx` files the same way.
+
+## When something is slow or odd
+
+- A launcher that takes a second to start instead of an instant has a
+  stale heap dump. `bin/heist-dump --stale` says which, and
+  `bin/heist-compile all` remakes everything.
+- `HEIST_NO_DUMP=1 bin/s7st` runs a program from its source, dumps or no.
+- Each program's design note in `docs/` says what it cannot do yet.
