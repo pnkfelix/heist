@@ -1,0 +1,25 @@
+(define f (lambda (n)                   |
+  (letrec ((go (subr pure (int) int)    |
+             (lambda (i) (go i))))      |
+    (go n))))                           |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L1                          |
+                                        |
+cursor 0,1
+ kkkkkk f  kkkkkk  v                    |
+   kkkkkk   vv  tttt                    |
+              kkkkkk  v                 |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |

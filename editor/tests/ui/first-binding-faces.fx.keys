@@ -1,0 +1,2 @@
+(define f (lambda (n)\n  (letrec ((go (subr pure (int) int)\n             (lambda (i) (go i))))\n    (go n))))\n
+\x06

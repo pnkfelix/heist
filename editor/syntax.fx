@@ -241,7 +241,9 @@ in a `hide` or `module`; their uses' heads are coloured as a keyword's."
                                                   (if (<= depth 1) (add-definition acc defined) acc))))))
                                         (else y acc)))))
                             acc)))
-              (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc ms)))))
+              ;; The rest, after a head; all of it if the first is no symbol
+              ;; (a `let`'s bindings, `((go T e) …)`: its first binding too).
+              (tree-faces (if (and (pair? items) (not (string=? head-name ""))) (cdr items) items) (+ depth 1) acc ms)))))
         (#:dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc ms) ms))
         (#:vec (items d a b xpn) (tree-faces items (+ depth 1) acc ms))
         (#:atom (d a b xpn) acc))))))
