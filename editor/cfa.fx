@@ -241,12 +241,15 @@ start, end and name."
          (tagcase (cfa-take-query! key)
            (found q
              (let ((fr (extract q frame)))
-               (if (string=? (s7-nth-field fields 2) "0") (tell! fr (echo "Not on a procedure's name or in a lambda"))
-                   (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+               (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "Not on a procedure's name or in a lambda")))
+                     ;; None, and it does not escape: say so, no empty list.
+                     ((and (null? (cfa-places fields 5)) (not (string=? (s7-nth-field fields 4) "1")))
+                      (tell! fr (echo (string-append "Nothing calls " (s7-nth-field fields 3) " (of the .fx files in " (extract q dir) ")"))))
+                     (else (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
                                                           "Calls that can call " (s7-nth-field fields 3)
                                                           (if (string=? (s7-nth-field fields 4) "1") " (it escapes: code not known may too)" "")
                                                           ":\n"
-                                                          (cfa-xref-lines (cfa-places fields 5) (extract q texts))))))))
+                                                          (cfa-xref-lines (cfa-places fields 5) (extract q texts)))))))))
            (none u #u)))
         (else #u))))))
 

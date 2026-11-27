@@ -1,0 +1,3 @@
+(define inc (lambda (n) (+ n 1)))\n(define unused (lambda (n) (inc n)))\n
+\x0e\x06\x06\x06\x06\x06\x06\x06\x06\x06
+\x03r

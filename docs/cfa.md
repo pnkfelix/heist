@@ -78,6 +78,10 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
      the name at point, read from the server's copy of the text when
      the request arrives. Not yet: a local binding that shadows a
      global's name is taken for the global.
+   - C-c r with no caller, where the lambda does not escape, says
+     `Nothing calls NAME (of the .fx files in DIR)` instead of showing
+     an empty list: the world is the directory's files (serve.fx,
+     `cf-world-files`), and the message says so.
    - Eldoc shows a note where an FX-26 text declares no type. In a Scheme
      buffer, notes come in place of s7st's, unless a note only says a
      name holds its own procedure.

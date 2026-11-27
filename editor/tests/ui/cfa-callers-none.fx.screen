@@ -1,0 +1,25 @@
+(define inc (lambda (n) (+ n 1)))       |
+(define unused (lambda (n) (inc n)))    |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L2                          |
+Nothing calls unused (of the .fx files i|
+cursor 1,9
+ kkkkkk fff  kkkkkk                     |
+ kkkkkk ffffff  kkkkkk                  |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |
