@@ -277,9 +277,91 @@ and the command that reports it."
                         (last (sum some snap)))))
       (reply-with v2 (list ((extract v report) (extract v window) lines mode crow column)))))))
 
+;;; ------------------------------------------------------------ live
+
+"How views lay themselves out: `lay-out`, until a definition of it is
+staged while the editor runs (C-M-x, `eval-defun-live` in eval.fx), checked
+against this type and `view-api`'s names alone."
+(define-type lay-out-type (subr turn-eff (view snapshot) (reply view)))
+(define live-lay-out (ref lay-out-type @ed) (new lay-out))
+
+;; What a definition of `lay-out` staged sees, beside the standard names:
+;; the types and procedures view.fx's own sees, by the same names. Each
+;; given through a name outside the module, since one inside naming
+;; itself would be its own definition.
+(hide
+  (define-type live-view view) (define-type live-snapshot snapshot) (define-type live-rows rows)
+  (define-type live-row row) (define-type live-spans spans) (define-type live-text-faces text-faces)
+  (define-type live-rope rope) (define-type live-cmds cmds) (define-effect live-turn-eff turn-eff)
+  (define live-rope-length (subr pure (rope) int) rope-length)
+  (define live-rope-line-of (subr spin (rope int) int) rope-line-of)
+  (define live-rope-line-start (subr spin (rope int) int) rope-line-start)
+  (define live-rope-line-end (subr spin (rope int) int) rope-line-end)
+  (define live-rope-line-count (subr pure (rope) int) rope-line-count)
+  (define live-rope-substring (subr spin (rope int int) string) rope-substring)
+  (define live-paren-match (subr spin (rope int) int) paren-match)
+  (define live-make-row (subr spin (int string spans) row) make-row)
+  (define live-blank-row (subr spin (int) row) blank-row)
+  (define live-reply-with (subr pure (view cmds) (reply view)) (proj reply-with view))
+  (define live-column-of (subr spin (string int) int) column-of)
+  (define live-expand-tabs (subr spin (string) string) expand-tabs)
+  (define live-faces-between (subr spin (text-faces int int) text-faces) faces-between)
+  (define live-merge-by-start (subr spin (text-faces text-faces) text-faces) merge-by-start)
+  (define live-line-spans (subr spin (snapshot text-faces text-faces int int string) spans) line-spans)
+  (define live-scrolled-row (subr spin (int string spans int) row) scrolled-row)
+  (define live-segment-row (subr spin (int string spans int int bool) row) segment-row)
+  (define live-wraps? (subr (maxeff (read @ed) spin) (string) bool) wraps?)
+  (define live-mode-note-of (subr (maxeff (read @ed) spin) (string) string) mode-note-of))
+(define-type view-api-type
+  (moduleof (desc view view) (desc snapshot snapshot) (desc rows rows) (desc row row) (desc spans spans)
+            (desc text-faces text-faces) (desc rope rope) (desc cmds cmds) (desc turn-eff turn-eff)
+            (val rope-length (subr pure (rope) int))
+            (val rope-line-of (subr spin (rope int) int))
+            (val rope-line-start (subr spin (rope int) int))
+            (val rope-line-end (subr spin (rope int) int))
+            (val rope-line-count (subr pure (rope) int))
+            (val rope-substring (subr spin (rope int int) string))
+            (val paren-match (subr spin (rope int) int))
+            (val make-row (subr spin (int string spans) row))
+            (val blank-row (subr spin (int) row))
+            (val reply-with (subr pure (view cmds) (reply view)))
+            (val column-of (subr spin (string int) int))
+            (val expand-tabs (subr spin (string) string))
+            (val faces-between (subr spin (text-faces int int) text-faces))
+            (val merge-by-start (subr spin (text-faces text-faces) text-faces))
+            (val line-spans (subr spin (snapshot text-faces text-faces int int string) spans))
+            (val scrolled-row (subr spin (int string spans int) row))
+            (val segment-row (subr spin (int string spans int int bool) row))
+            (val wraps? (subr (maxeff (read @ed) spin) (string) bool))
+            (val mode-note-of (subr (maxeff (read @ed) spin) (string) string))))
+(define view-api view-api-type
+  (module
+    (define-type view live-view) (define-type snapshot live-snapshot) (define-type rows live-rows)
+    (define-type row live-row) (define-type spans live-spans) (define-type text-faces live-text-faces)
+    (define-type rope live-rope) (define-type cmds live-cmds) (define-effect turn-eff live-turn-eff)
+    (define rope-length (subr pure (rope) int) live-rope-length)
+    (define rope-line-of (subr spin (rope int) int) live-rope-line-of)
+    (define rope-line-start (subr spin (rope int) int) live-rope-line-start)
+    (define rope-line-end (subr spin (rope int) int) live-rope-line-end)
+    (define rope-line-count (subr pure (rope) int) live-rope-line-count)
+    (define rope-substring (subr spin (rope int int) string) live-rope-substring)
+    (define paren-match (subr spin (rope int) int) live-paren-match)
+    (define make-row (subr spin (int string spans) row) live-make-row)
+    (define blank-row (subr spin (int) row) live-blank-row)
+    (define reply-with (subr pure (view cmds) (reply view)) live-reply-with)
+    (define column-of (subr spin (string int) int) live-column-of)
+    (define expand-tabs (subr spin (string) string) live-expand-tabs)
+    (define faces-between (subr spin (text-faces int int) text-faces) live-faces-between)
+    (define merge-by-start (subr spin (text-faces text-faces) text-faces) live-merge-by-start)
+    (define line-spans (subr spin (snapshot text-faces text-faces int int string) spans) live-line-spans)
+    (define scrolled-row (subr spin (int string spans int) row) live-scrolled-row)
+    (define segment-row (subr spin (int string spans int int bool) row) live-segment-row)
+    (define wraps? (subr (maxeff (read @ed) spin) (string) bool) live-wraps?)
+    (define mode-note-of (subr (maxeff (read @ed) spin) (string) string) live-mode-note-of)))
+
 "Message for a view: a snapshot of its buffer."
 (define* view-snapshot (subr pure (snapshot) (msg view))
-  (lambda (snap) (lambda ((v view)) (lay-out v snap))))
+  (lambda (snap) (lambda ((v view)) ((get live-lay-out) v snap))))
 
 "Message for a view: its window's text area is now `h` rows by `w`."
 (define* view-resize (subr pure (int int) (msg view))
@@ -288,7 +370,7 @@ and the command that reports it."
       (let ((v2 (product (window (extract v window)) (report (extract v report)) (top (extract v top))
                          (height h) (width w) (hscroll (extract v hscroll)) (last (extract v last)))))
         (tagcase (extract v last)
-          (some snap (lay-out v2 snap))
+          (some snap ((get live-lay-out) v2 snap))
           (none u (same v2)))))))
 
 "A new view, of the display class, for window `id`."

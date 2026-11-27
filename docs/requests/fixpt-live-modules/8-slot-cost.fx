@@ -1,0 +1,13 @@
+;;; A call direct, and through a typed ref (a live slot), 10^7 times each.
+(define* step (subr pure (int) int) (lambda (n) (+ n 3)))
+(define slot (ref (subr pure (int) int) @ed) (new step))
+(define* direct (subr spin (int int) int) (lambda (i acc) (if (= i 0) acc (direct (- i 1) (step acc)))))
+(define* via (subr (maxeff spin (read @ed)) (int int) int) (lambda (i acc) (if (= i 0) acc (via (- i 1) ((get slot) acc)))))
+(define* time (subr (maxeff (io clock) (io stdout) spin (read @ed) (read @globals)) (string (subr (maxeff spin (read @ed) (read @globals)) () int)) unit)
+  (lambda (what f)
+    (let* ((t0 (clock)) (r (f)) (t1 (clock)))
+      (begin (write-out (string-append what ": " (int->string (quotient (i64->int (i64- t1 t0)) 1000000)) " ms (" (int->string r) ")\n")) #u))))
+(time "direct" (lambda () (direct 10000000 0)))
+(time "slot" (lambda () (via 10000000 0)))
+(time "direct" (lambda () (direct 10000000 0)))
+(time "slot" (lambda () (via 10000000 0)))

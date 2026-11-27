@@ -400,3 +400,29 @@ wrapped rows. Not yet:
 **Claude** (claude.fx, json.fx, bin/heist-claude): `M-x claude`, a
 conversation with Claude through Anthropic's API, which can look at the
 editor and act in it through tools. See [claude-in-the-editor.md](claude-in-the-editor.md).
+
+## A definition replaced while the editor runs (2026-11-26, later)
+
+`C-M-x` in an FX-26 buffer (`M-x eval-defun-live`, eval.fx) takes the
+top-level definition around point, reads it, and, if it is one of the
+editor's live slots, stages it and puts it in the slot: the running
+editor uses it from then on, no restart. The one slot so far is view.fx's
+`lay-out`, which views now call through `live-lay-out`, a ref of type
+`lay-out-type`. The new code is checked against `view-api` (the types and
+procedures `lay-out` uses, by the same names) at that type. A
+definition with more effect than a view's turn may have, or of another
+type, is refused with the checker's reason, and the old `lay-out` stays.
+Tested by `ui::eval-defun-live.fx`, which puts in a `lay-out` of its own.
+
+Two things are workarounds. `view-api` restates each name's type by
+hand, and eval.fx expands kit's `loop`, `iterate`, `when` and `unless`
+itself, since staged code can load no file and use no macro. What Fixpt
+would need to make these go is in
+[requests/fixpt-live-modules.md](requests/fixpt-live-modules.md), with
+repros. A call through a slot costs 1.3–1.9 ns more than a direct one.
+Not yet:
+- **More slots.** Each new one needs its names added to an API module.
+- **Redefining a helper** (`segment-row`, say). It is no slot, so a new
+  one is used only by a `lay-out` that defines it itself.
+- **Saving.** A redefinition lasts until the editor ends. To keep it,
+  save the file and rebuild.

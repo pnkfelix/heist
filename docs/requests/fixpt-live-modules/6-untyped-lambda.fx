@@ -1,0 +1,12 @@
+(define-type pt (productof (x int) (y int)))
+(define-type api-type (moduleof (desc pt (productof (#:x int) (#:y int))) (val scale int)))
+(define api api-type (module (define-type pt (productof (x int) (y int))) (define scale int 10)))
+(define-type behaviour (subr (maxeff spin (read @ed)) (pt) string))
+(define shown (ref behaviour @ed) (new (lambda ((p pt)) "old")))
+(define* try! (subr (maxeff stage spin (read @ed) (write @ed) (read @globals) (io stdout)) (string datum) unit)
+  (lambda (what code)
+    (stage api (maxeff spin (read @ed)) behaviour code
+      (p (begin (set shown (p)) (write-out (string-append what ": " ((get shown) (product (x 3) (y 4))) "\n")) #u))
+      (why (begin (write-out (string-append what " refused: " (extract why message) "\n")) #u)))))
+(try! "untyped lambda" '(lambda (p) (string-append "untyped " (int->string (extract p y)))))
+(try! "the" '(the (subr (maxeff spin (read @ed)) (pt) string) (lambda (p) (string-append "the " (int->string (extract p y))))))

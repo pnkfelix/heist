@@ -1,0 +1,31 @@
+== 1-swap.fx
+old 3
+swapped
+new 70
+refused: a (subr (maxeff (read @ed) spin) ((select stage-module pt)) string) is expected here, and this is a (
+  beyond what is expected, it has (io stdout)
+refused: a string is expected here, and this is a int
+new 70
+== 2-load-in-stage.fx
+refused: cannot read `shower.fx`: it was not read
+old
+== 3-load-preloaded.fx
+refused: cannot read `shower.fx`: it was not read
+old
+== 4-module-and-macro.fx
+module: module 60
+macro refused: `eff` is not an effect
+macro outside a module refused: not an expression in the FX-26 kernel
+== 5-define-syntax.fx
+plain macro refused: unbound variable `define-syntax`
+effect macro refused: `eff` is not an effect
+== 6-untyped-lambda.fx
+untyped lambda: untyped 4
+the: the 4
+== 7-aliases.fx
+aliases: aliases 8
+== 8-slot-cost.fx
+direct: 4 ms (30000000)
+slot: 17 ms (30000000)
+direct: 4 ms (30000000)
+slot: 23 ms (30000000)

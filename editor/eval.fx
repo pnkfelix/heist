@@ -39,6 +39,8 @@
                     (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only loop)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings written-string))
 
@@ -308,6 +310,119 @@ area."
                  (let ((r (draw f)))
                    (reply-with (extract r state) (append (extract r cmds) (list (lambda () (eval-text! fr text))))))))))
 
+;;; ------------------------------------------------------------ live definitions
+
+"Whether datum `x` is the symbol `name`."
+(hide (define* sym? (subr pure (datum string) bool)
+  (lambda (x name) (and (symbol? x) (string=? (symbol->string x) name)))))
+
+"The elements of datum list `x`."
+(hide (define* elements (subr spin (datum) (listof datum acyclic))
+  (lambda (x) (if (pair? x) (cons (car x) (elements (cdr x))) nil))))
+
+"Element `i` of datum list `x`, or #u."
+(hide (define* element (subr spin (datum int) datum)
+  (lambda (x i) (cond ((not (pair? x)) (the datum '#u)) ((= i 0) (car x)) (else (element (cdr x) (- i 1)))))))
+
+"Datum `x` with kit's macros (`loop`, `iterate`, `when`, `unless`;
+kit/macros.fx) expanded, as kit expands them: staged code can use no
+macro (docs/requests/fixpt-live-modules.md)."
+(hide (define* kit-expanded (subr spin (datum) datum)
+  (lambda (x)
+    (letrec ((all (subr spin ((listof datum acyclic)) (listof datum acyclic))
+               (lambda (l) (if (null? l) nil (cons (kit-expanded (car l)) (all (cdr l))))))
+             (d (subr pure ((listof datum acyclic)) datum) (lambda (l) (the datum l))))
+      (if (not (pair? x)) x
+          (let ((h (car x)))
+            (cond ((and (or (sym? h "loop") (sym? h "iterate")) (= (length (elements x)) 6))
+                   ;; (loop go eff ((x t i) ...) r body)
+                   ;;   => (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...))
+                   (let* ((go (element x 1)) (bs (elements (element x 3))))
+                     (d (list (the datum 'letrec)
+                              (d (list (d (list go
+                                                (d (list (the datum 'subr) (element x 2)
+                                                         (d (loop each spin ((bs (listof datum acyclic) bs)) (listof datum acyclic)
+                                                              (if (null? bs) nil (cons (element (car bs) 1) (each (cdr bs))))))
+                                                         (element x 4)))
+                                                (d (list (the datum 'lambda)
+                                                         (d (loop each spin ((bs (listof datum acyclic) bs)) (listof datum acyclic)
+                                                              (if (null? bs) nil (cons (element (car bs) 0) (each (cdr bs))))))
+                                                         (kit-expanded (element x 5))))))))
+                              (d (cons go (loop each spin ((bs (listof datum acyclic) bs)) (listof datum acyclic)
+                                            (if (null? bs) nil (cons (kit-expanded (element (car bs) 2)) (each (cdr bs)))))))))))
+                  ((and (or (sym? h "when") (sym? h "unless")) (pair? (cdr x)))
+                   (let ((body (d (cons (the datum 'begin) (all (cdr (elements (cdr x))))))))
+                     (d (list (the datum 'if) (kit-expanded (element x 1))
+                              (if (sym? h "when") body (the datum '#u))
+                              (if (sym? h "when") (the datum '#u) body)))))
+                  (else (d (all (elements x)))))))))))
+
+"The start of the top-level form around point `p`: the last line at or
+before its line that begins with `(`; -1 if none (scheme.fx's, for s7st)."
+(hide (define* defun-start (subr spin (rope int) int)
+  (lambda (t p)
+    (letrec ((go (subr spin (int) int)
+               (lambda (line)
+                 (if (< line 0) -1
+                     (let ((s (rope-line-start t line)))
+                       (if (and (< s (rope-length t)) (char=? (rope-ref t s) #\())
+                           s
+                           (go (- line 1))))))))
+      (go (rope-line-of t (min p (rope-length t))))))))
+
+"Views laid out again: each window's buffer sends its snapshot."
+(hide (define* relaid (subr pure () (msg frame))
+  (lambda ()
+    (lambda ((f frame))
+      (let ((r (draw f)))
+        (reply-with (extract r state)
+                    (append (letrec ((go (subr pure (windows) cmds)
+                                       (lambda (ws) (if (null? ws) nil
+                                                        (cons (tell (extract (car ws) buffer) (lambda ((b buffer)) (reply-with b (notify b))))
+                                                              (go (cdr ws)))))))
+                              (go (extract f windows)))
+                            (extract r cmds))))))))
+
+"Definition `code`, `(define* name type init)` (in a `hide` or not), made
+the running editor's own, if `name` is a live slot's: its `init` staged
+against the slot's module and type, the slot set, and what was done said.
+The slots: view.fx's `lay-out`."
+(hide (define* redefine-live! (subr cmd-eff ((actor frame) datum) unit)
+  (lambda (fr code0)
+    (let* ((code (if (and (pair? code0) (sym? (car code0) "hide")) (element code0 1) code0))
+           (name (element code 1)))
+      (cond ((not (and (pair? code) (or (sym? (car code) "define*") (sym? (car code) "define")) (= (length (elements code)) 4)))
+             (tell! fr (echo "Not a definition (define* name type init)")))
+            ((sym? name "lay-out")
+             (stage view-api (maxeff spin) lay-out-type (kit-expanded (element code 3))
+               (p (begin (set live-lay-out (p))
+                         (tell! fr (relaid))
+                         (tell! fr (echo "lay-out redefined: every view laid out by the new one"))))
+               (why (tell! fr (echo (string-append "lay-out not redefined: " (extract why message)))))))
+            (else (tell! fr (echo (string-append "No live slot for this definition: only lay-out (view.fx) is one")))))))))
+
+"C-M-x in an FX-26 buffer, M-x eval-defun-live: the top-level definition
+around point made the running editor's, if it is one the editor can take
+while it runs (`redefine-live!`)."
+(hide (define-frame-command (eval-defun-live) (fr f)
+  (let* ((st (actor-state (extract (selected-window f) buffer)))
+         (t (extract st text))
+         (a (defun-start t (extract st point)))
+         (e (if (< a 0) -1 (forward-sexp t a))))
+    (cond ((< a 0) (draw (with-echo f "No top-level form here")))
+          ((< e 0) (draw (with-echo f "The form here is not closed")))
+          (else
+           (let ((r (draw f)) (text (rope-substring t a e)))
+             (reply-with (extract r state)
+                         (append (extract r cmds)
+                                 (list (lambda ()
+                                         (tagcase (read-form text)
+                                           (bad m (tell! fr (echo m)))
+                                           (form code (redefine-live! fr code)))))))))))))
+
+(define-command! "eval-defun-live" (sum on-frame (eval-defun-live)))
+(define-buffer-key! "<fx26>" "C-M-x" "eval-defun-live")
+(define-doc! "eval-defun-live" "The definition around point made the running editor's, checked against its type: for view.fx's lay-out.")
 (define-command! "eval-expression" (sum on-frame (eval-expression)))
 (define-key! "M-:" "eval-expression")
 (define-doc! "eval-expression" "An FX-26 form read in the minibuffer and run in the editor; its value in the echo area.")
