@@ -1,7 +1,7 @@
 In TMP/   |
 Calls that can call inc:                |
-a.fx:1:   (define twice (lambda (f x) (f|
-a.fx:1:   (define twice (lambda (f x) (f|
+a.fx:1: (define twice (lambda (f x) (f (|
+a.fx:1: (define twice (lambda (f x) (f (|
                                         |
                                         |
                                         |

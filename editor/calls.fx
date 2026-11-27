@@ -40,9 +40,14 @@ line`; the text the buffers have (`texts`), else the file's."
                               (cond ((null? ts) (text-of-file file))
                                     ((string=? (extract (car ts) file) file) (extract (car ts) text))
                                     (else (go (cdr ts)))))))
-           (line (rope-line-of t start)))
-      (string-append (base-name file) ":" (int->string (+ line 1)) ": " what "  "
-                     (rope-substring t (rope-line-start t line) (min (rope-line-end t line) (+ (rope-line-start t line) 80)))
+           (line (rope-line-of t start))
+           (end (rope-line-end t line))
+           ;; The line without its indentation, whole: *xref*'s window
+           ;; cuts it, or wraps it (M-x toggle-truncate-lines).
+           (from (loop go spin ((i int (rope-line-start t line))) int
+                   (if (and (< i end) (let ((c (rope-ref t i))) (or (char=? c #\space) (char=? c #\tab)))) (go (+ i 1)) i))))
+      (string-append (base-name file) ":" (int->string (+ line 1)) ": " what (if (string=? what "") "" "  ")
+                     (rope-substring t from end)
                      "\n"))))
 
 "Message for the frame: *xref* to say `text`, and be shown."
