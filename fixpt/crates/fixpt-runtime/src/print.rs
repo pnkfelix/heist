@@ -168,6 +168,22 @@ fn put(
         return;
     }
 
+    // A slice of a string or of bytes (`TODO.md` §310): as the piece it
+    // views, a string's or a bytevector's way.
+    if heap.is_view_slice(v) {
+        if heap.str_span(v).is_some() {
+            let s: String = heap.str_chars(v).into_iter().collect();
+            if write {
+                put_string(out, &s);
+            } else {
+                out.push_str(&s);
+            }
+        } else {
+            let bytes: Vec<String> = heap.bytes_of(v).iter().map(|b| b.to_string()).collect();
+            let _ = write!(out, "#u8({})", bytes.join(" "));
+        }
+        return;
+    }
     match heap.obj_type(v) {
         Some(ObjType::String) => {
             if write {
@@ -256,6 +272,15 @@ fn put(
                 // `#:` and its name, written as a symbol is.
                 out.push_str("#:");
                 put(heap, heap.keyword_symbol(v), write, labels, out);
+            } else if heap.is_utf8(v) {
+                // UTF-8 text (`TODO.md` §306): written `#utf8"…"`, its text
+                // as a string's is; displayed, the text.
+                if write {
+                    out.push_str("#utf8");
+                    put_string(out, &heap.utf8_string(v));
+                } else {
+                    out.push_str(&heap.utf8_string(v));
+                }
             } else if kind == "sum" {
                 let tag = heap.sum_tag(v);
                 out.push_str(&format!("#<sum {}>", write_value(heap, tag)));

@@ -454,6 +454,111 @@ next"): §8's specifications, in the Rust checker and the verifier.
   not claim them (§54's rule, kept); one written otherwise, `(or (not r)
   p)`, the verifier proves and uses, the checkers carry.
 
+A path's types (2026-11-22, the user's "attack path types"; `TODO.md`
+§307). The checkers name a module's abstract types by the path that
+reaches it, `mid.a..t`: a path from one binding is one module wherever it
+is read. The verifier took such a value at the module's own `t`, so it
+refused every word that moved one between two reads. Now the certificate
+says, of each binding whose paths the checkers named, its anchor and each
+path's variable (`Certs::path_roots`, `Certs::path_vars`, made by
+`settle` from the checker's records), and the verifier checks each use
+against the cells:
+- **A root** is a global's cell, if the program writes it once and no
+  other cell is of its binding; or a word's module parameter, if none of
+  its paths' variables is in a type of the word's signature or of a
+  global, so that a value of one never leaves the call. A global that
+  keeps a path's types, `(define q (with outer mid))`, is a root at that
+  path, and its one write must be of that very path, by its term.
+- **A read** of a member from a root, or from a path from one, by its
+  term (`(field k (global mid))`), is at the path's types: each abstract
+  type the path's variable, transparent, and a member a later one names
+  (`(select base t)`) that member's path's (`open_path`).
+- **A write** to a root whose type names its paths, `e.base..t`, and a
+  value taken as a dependent module type: each such type the one the
+  value's member at that path has, as its own type says
+  (`witnessed`, `members_given`), and a module made of values whose
+  types tie one member's abstract type to another's keeps those types.
+- A module's item is opened as it is bound, as a `let`'s binding is
+  (`Facts::let_opened`, `Cert::opens`, its variables fresh).
+
+A redefinition that assigned such a global would break the first rule,
+and the checkers' own soundness too; found so, it is now never made
+(`docs/fx26.md`, "Redefinition"). A read of one root's path redirected
+to another's, in every verified word, is refused
+(`a_path_read_from_another_root_is_refused`). Left: a module taken as a
+dependent module type and given where a member is left out, whose packed
+type the checker names through the dependent type's own binder
+(`dependent-moduleof-drop.fx`, `-restrict.fx`); and a module defined
+twice, each cell certified at the last one's type.
+
+A module read where no path names it (2026-11-22, `TODO.md` §307). A
+module's type binds its abstract types, and two modules of one type, made
+by one maker, bind the same variable: the verifier took a member read from
+either at that variable, so a value of one given to the other's procedure
+was not caught. Now a member read from a module is at its type's
+variables only where the value is certified to be the module they name
+(`Verifier::owns`): a global's cell whose type alone binds them, written
+once (`Certs::binder_owners`); a parameter or a free value whose type
+alone binds them among the word's (`claimed`); a module opened as a `let`
+opens one, its variables fresh (`Cert::opens`, its term made one value if
+it was not); a module made here at no other witness (`witnesses`), or at
+one, claiming them. Any other is opened as it is read (`unpack`): each of
+its abstract types a fresh variable, one for its term if the term is one
+value wherever read (a slot's, a free value's, a value made here, a global
+written once, a field of a module, a product or frozen data so read;
+`is_stable`), at each read otherwise. A field of frozen data made here is
+the value it was made of (`made_of`, `canonical`), and a module made of
+values so opened has their variable for its own type, if they have one
+only (`packs_unpacked`). In `modules/include-two-of-one-type.fx`, each read
+of `p` made `q`'s, and the reverse, is refused, all four verified before
+(`a_module_read_for_another_of_its_type_is_refused`); and the two globals
+of a module defined twice, at one type, are no longer taken for one
+(`redefine/module-abstract.fx`, a known gap with
+`module-abstract-path.fx`'s). Found doing so: both checkers accept a
+module's include of two modules of one type, as members, using one's
+procedure on the other's value (`TODO.md` §308).
+
+Unpack points, not inferred owners (2026-11-22, `TODO.md` §308, step 3;
+the user's, from the literature: TAL's `unpack`, an annotation each
+of which makes fresh variables, and F-ing modules'). A module value's
+type is an existential, equal to any other of its form up to its bound
+variables (`Checker::module_sub`), so its type says nothing of which
+module it is. A member read from it is at its type's own variables only
+where the certificate says, at a point it can check, that the value is
+the module they name; anywhere else the read opens it (`unpack`), which
+is always sound. The points:
+
+- A binding opened as checking bound it, a `let`'s, a module's item's,
+  a `with`'s member's (`Cert::opens`, from `Facts::let_opened` and
+  `Facts::with_opened`): its variables fresh, checked so, the value's.
+- A parameter opened at entry (`Cert::inside`), its variables fresh in
+  the signature: the parameter's, whatever module a caller gives.
+- A dependent procedure's module parameter, whose abstract type another
+  type of its signature selects (`(select $k t)`): the parameter's; each
+  caller gives that type as a member read from its argument has it
+  (`unpack` of the argument), so only the module it names gives it.
+- A free value whose type alone binds a variable another type of the
+  word's signature names (`Verifier::free_claims`): the free value's; a
+  closure of the word, made, must show the value it gives for it is that
+  module (`shown_free`, at `closure`, a region closure, or the `field!`
+  giving a placeholder's value). One whose variable no other type names
+  is claimed of nothing, each read as good opened.
+- A global's cell, written once, the one whose type binds the variable
+  (`Certs::binder_owners`): its one write is where the module is opened,
+  the binding's variables made by checking there. Each definition's cell
+  is certified at its own binding's type (`Facts::defined`), not the
+  name's last, so a module defined again, a new global, has a cell and
+  variables of its own.
+- A module made here at its own variables, packed at no other witness
+  (`witnesses`): its values were checked at those very types.
+
+Before, a parameter or free value whose type alone bound a variable was
+taken for its module unshown: a closure made over another module of the
+type was verified (`a_closure_over_another_module_of_its_type_is_refused`,
+on `modules/closure-two-of-one-type.fx`); now refused. The redefinition
+gaps close with it (`redefine/module-abstract.fx`, `-path.fx`,
+`knot-spin.fx`, `rerun-chain.fx`, `stable-path.fx`).
+
 ## 11. Open questions (the user's)
 
 1. ~~**Where propositions come from in a program.**~~ From `requires`

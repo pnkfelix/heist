@@ -125,6 +125,10 @@
 ;; what each `(select $k n)` is, `(k n)` and the type; none otherwise.
 (define-type k-param-given (productof (1 int) (2 symbol) (3 int)))
 (define-type k-params-given (listof k-param-given acyclic))
+;; And a dependent procedure's, `(select (with $k m …) n)`: `(k n)`, the path
+;; of the `k`th parameter's members, and the type (`ty-param`).
+(define-type k-path-given (productof (1 int) (2 symbol) (3 k-names) (4 int)))
+(define-type k-paths-given (listof k-path-given acyclic))
 
 ;;; ------------------------------------------------------------ signatures
 
@@ -160,6 +164,8 @@
    (val k-std-dscope (ref k-scope @t))
    (val k-shared-name? (subr (maxeff (read @globals) spin) (symbol) bool))
    (val k-lookup-raw (subr (maxeff (read @globals) (read @t) spin) (symbol) int))
+   (val k-shared-abs-named
+        (subr (maxeff (read @globals) (read @t) (alloc @t) (write @t) spin) (symbol) int))
    (val k-bound-since? (subr (maxeff (read @globals) (read @t) spin) (symbol int) bool))
    (val k-mark (subr (maxeff (read @globals) spin (read @t)) () int))
    (val k-rebind
@@ -210,9 +216,11 @@
    (val k-operator-mark (subr spin (kx) k-op-mark))
    (val k-fresh-region
         (subr (maxeff (alloc @t) (read @globals) spin (read @t) (write @t)) (string) k-region))
+   (val k-fresh-begin! (subr (maxeff (read @globals) (write @t)) (string) unit))
    (val k-include-free (subr (maxeff (read @t) (read @globals) spin) (symbol k-names) k-names))
    (val k-note-with
         (subr (maxeff (alloc @t) (read @globals) spin (read @t) (write @t)) (k-with-noted) unit))
+   (val k-written-globals (ref k-parts @t))
    (val k-env
         (ref (bloblet (fields (subr pure (symbol) int)
                               (subr pure (symbol symbol) bool)
@@ -226,11 +234,12 @@
    (val k-with-names (subr (maxeff (read @globals) spin (read @t)) (int int int int) k-names))
    (val k-at-is? (subr pure (k-at int int int int) bool))
    (val k-summary (subr (maxeff (read @globals) spin) (k-eff) int))
-   (val k-param-map (ref k-params-given @t))
+   (val k-param-map (ref k-paths-given @t))
    (val k-param-in
         (subr (maxeff (read @globals) spin (read @t)) (k-params-given int symbol int) int))
    (val k-known? (subr (maxeff (read @globals) (read @t) spin) (symbol) bool))
    (val k-globals-effects (ref bool @t))
+   (val k-checking-staged (ref bool @t))
    (val k-global? (subr (maxeff (read @globals) (read @t) spin) (symbol) bool))
    (val k-fixed? (subr (maxeff (read @globals) (read @t) spin) (symbol) bool))
    (val k-module-vars (ref k-ids @t))
@@ -266,7 +275,12 @@
    (val k-ids-but-last (subr (maxeff (alloc @t) (read @globals) spin) (k-ids) k-ids))
    (val k-ids-last (subr (maxeff (read @globals) spin) (k-ids) int))
    (val k-select-of (subr (maxeff (read @globals) spin (read @t)) (symbol symbol int) int))
-   (val k-param-sel-of (subr (maxeff (read @globals) spin (read @t)) (int symbol int) int))
+   (val k-param-sel-of
+        (subr (maxeff (read @globals) spin (read @t)) (int symbol k-names int) int))
+   (val k-path-in
+        (subr (maxeff (read @globals) spin (read @t)) (k-paths-given int symbol k-names int) int))
+   (val k-member-map (ref k-params-given @t))
+   (val k-member-sel-of (subr (maxeff (read @globals) spin (read @t)) (int symbol int) int))
    (val k-globals-region? (subr pure (k-region) bool))
    (val k-with-depth (ref int @t))
    (val k-with-mark (subr kstate (symbol k-record) int))

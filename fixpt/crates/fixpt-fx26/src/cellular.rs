@@ -278,7 +278,7 @@ pub struct Compiler<'a> {
     /// (`Item::Source`).
     sources: Vec<fixpt_read::Span>,
     last_sources: Vec<(usize, usize, fixpt_read::Span)>,
-    last_gens: Vec<(usize, usize, Vec<(crate::ast::DVar, crate::ast::Kind)>)>,
+    last_gens: Vec<(usize, usize, Vec<(crate::ast::DVar, crate::ast::Kind)>, usize)>,
     /// The name of the lambda whose body is compiled, without where it
     /// starts: an inner lambda's word is named within it, `outer/inner@N`.
     scope_name: Option<String>,
@@ -287,6 +287,9 @@ pub struct Compiler<'a> {
     bind_name: Option<Sym>,
     /// The top-level definition whose lambda is compiled next: its name.
     defining: Option<Sym>,
+    /// The type of the binding a definition's global is made for
+    /// (`global_defined`), while it is.
+    binding_ty: Option<TyId>,
     /// While a body's fast version is compiled (`regcode::register_code`):
     /// the globals it assumes hold what they held, by their cells, each
     /// once; what its `global-guard`s test, each that the cell has not been
@@ -433,6 +436,7 @@ impl<'a> Compiler<'a> {
             scope_name: None,
             bind_name: None,
             defining: None,
+            binding_ty: None,
             assume: None,
             writes: HashMap::default(),
             form_writes: Vec::new(),
@@ -571,7 +575,7 @@ impl<'a> Compiler<'a> {
                 }
                 Item::Gen(k, false) => {
                     if let Some(start) = gen_starts.remove(k) {
-                        self.last_gens.push((start, pos as usize, self.gens[*k].clone()));
+                        self.last_gens.push((start, pos as usize, self.gens[*k].clone(), self.last_ops.len()));
                     }
                 }
                 Item::Branch(n) | Item::ZBranch(n) => {
@@ -787,7 +791,24 @@ impl<'a> Compiler<'a> {
             code.push(Item::Source(self.sources.len() - 1, true));
             self.sources.len() - 1
         });
+        // A value generalized over binders, made instantiated at them
+        // (`NodeFacts::gen_values`): where, said for the verifier, as a
+        // `plambda`'s.
+        let mut gens = Vec::new();
+        if self.certs.is_some()
+            && !tail
+            && let Some(levels) = self.c.facts.gen_values.get(&x).cloned()
+        {
+            for binders in levels {
+                self.gens.push(binders);
+                gens.push(self.gens.len() - 1);
+                code.push(Item::Gen(self.gens.len() - 1, true));
+            }
+        }
         self.exp_noted(x, e, depth, code, tail)?;
+        for k in gens.into_iter().rev() {
+            code.push(Item::Gen(k, false));
+        }
         if let Some(k) = source {
             code.push(Item::Source(k, false));
         }
@@ -1098,6 +1119,14 @@ impl<'a> Compiler<'a> {
                             }
                         }
                         inner.push((n, Loc::Slot(d)));
+                        // Opened as checking bound it, as a `let`'s is.
+                        if self.certs.is_some()
+                            && matches!(item, crate::ast::ModItem::Val { .. })
+                            && let Some((t, vars)) = self.c.facts.let_opened.get(&x).cloned()
+                        {
+                            self.opens.push((d, t, vars));
+                            code.push(Item::Open(self.opens.len() - 1));
+                        }
                         if !matches!(item, crate::ast::ModItem::Abs { .. }) {
                             vals.push(d);
                         }
@@ -1148,6 +1177,14 @@ impl<'a> Compiler<'a> {
                     self.load(code, m);
                     self.field(code, *i as i64 + 2);
                     inner.push((*n, Loc::Slot(depth + k)));
+                }
+                // Each member module opened as checking bound it, as a
+                // `let`'s is (`Facts::with_opened`).
+                if self.certs.is_some() {
+                    for (k, t, vars) in self.c.facts.with_opened.get(&x).cloned().unwrap_or_default() {
+                        self.opens.push((depth + k, t, vars));
+                        code.push(Item::Open(self.opens.len() - 1));
+                    }
                 }
                 self.exp(body, &inner, depth + names.len(), code, tail)?;
                 self.unbind(code, depth, names.len(), tail);
@@ -2778,8 +2815,12 @@ impl<'a> Compiler<'a> {
         self.heap.set_bloblet_slot(g, GLOBAL_WRITES, Value::fixnum(first));
         self.genv_index.entry(n).or_default().push((self.genv.len(), Loc::Global(g)));
         self.genv.push((n, Loc::Global(g)));
+        // At its binding's type, if a definition's (`Facts::defined`): a
+        // name defined again at another type is another global, of a type
+        // of its own.
+        let t = self.binding_ty.take().or_else(|| self.c.global_type(n));
         if let Some(certs) = &mut self.certs
-            && let Some(t) = self.c.global_type(n)
+            && let Some(t) = t
         {
             certs.globals.insert(g.raw(), t);
         }
@@ -3006,6 +3047,8 @@ impl<'a> Compiler<'a> {
                 let s = self.heap.intern(n);
                 self.heap.make_keyword(s)
             }
+            Sx::Utf8(t) => self.heap.make_utf8(t),
+            Sx::Bytes(b) => self.heap.make_bytevector(b),
             Sx::List(items) => self.list_value(items, Value::NULL),
             Sx::Dotted(items, tail) => {
                 let t = self.datum_value(tail);
@@ -3136,6 +3179,15 @@ impl<'a> Compiler<'a> {
 
     /// The global a definition of `n` sets: the one `n` has, if the
     /// definition assigns it (`Top`'s `assigns`); else a new one.
+    /// The global for definition `exp` of `n` (`global_for`), its cell's
+    /// type its binding's (`Facts::defined`).
+    fn global_defined(&mut self, n: Sym, exp: ExpId, assigns: bool) -> Value {
+        self.binding_ty = self.c.facts.defined.get(&exp).copied();
+        let g = self.global_for(n, assigns);
+        self.binding_ty = None;
+        g
+    }
+
     fn global_for(&mut self, n: Sym, assigns: bool) -> Value {
         self.inlines.retain(|i| i.name != n);
         self.specials.retain(|i| i.name != n);
@@ -3185,13 +3237,13 @@ impl<'a> Compiler<'a> {
                         if let (true, Some(ms)) = (is_module, self.module_members.take()) {
                             self.modules.push((*name, genv_len, ms));
                         }
-                        let g = self.global_for(*name, *assigns);
+                        let g = self.global_defined(*name, *exp, *assigns);
                         // After its global, which forgets what the name was.
                         self.reexport_inline(*name, *exp);
                         self.note_constant(g, *exp);
                         g
                     } else {
-                        let g = self.global_for(*name, *assigns);
+                        let g = self.global_defined(*name, *exp, *assigns);
                         self.form_writes = vec![g];
                         self.note_constant(g, *exp);
                         if let Some((_, _, None)) = self.lambda_of(*exp) {

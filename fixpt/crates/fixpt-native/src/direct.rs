@@ -758,15 +758,33 @@ pub fn note_cached_code(heap: &Heap, codes: &[Value]) {
 thread_local! {
     /// Whether `adapt` compiles what it is given (`compile_when_adapting`).
     static COMPILE_ADAPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Each cellular word `adapt` compiled, by its reference when compiled:
-    /// the word's weak reference, and its code's, or none if the compiler
-    /// declined it. An entry is the word's only while its weak reference
-    /// still finds it there; one whose word moved or died is let go. The
-    /// last field is the serial of the heap the weak references are in
-    /// (`Heap::serial`): a process may make more than one heap (`fixpt
-    /// compile-file` of several files), and another's numbers mean
-    /// nothing in this one (Heist's FIXPT-CHANGES.md, F9).
-    static NATIVE_OF_WORD: std::cell::RefCell<(HashMap<u64, (usize, Option<usize>)>, usize, u64)> = std::cell::RefCell::new((HashMap::default(), 64, u64::MAX));
+    /// Each cellular word `adapt` compiled, by its heap's serial and then
+    /// by its reference when compiled: the word's weak reference, and its
+    /// code's, or none if the compiler declined it. A weak reference's
+    /// number is good only in the heap that made it, and one thread may
+    /// make many heaps in turn (`compile-file`, a heap a file) or use two
+    /// at once (`crossing::apart`), so each heap has its own table; a dead
+    /// heap's is dropped, its numbers released with it. An entry is the
+    /// word's only while its weak reference still finds it there; one whose
+    /// word moved or died is let go.
+    static NATIVE_OF_WORD: std::cell::RefCell<HashMap<u64, NativeOfWord>> = std::cell::RefCell::new(HashMap::default());
+}
+
+/// One heap's table in `NATIVE_OF_WORD`, and its size when it is next
+/// swept of entries whose words moved or died.
+struct NativeOfWord(HashMap<u64, (usize, Option<usize>)>, usize);
+
+/// `heap`'s table in `NATIVE_OF_WORD`, made if it has none (dead heaps'
+/// tables dropped then).
+fn native_of_word<R>(heap: &Heap, f: impl FnOnce(&mut NativeOfWord) -> R) -> R {
+    NATIVE_OF_WORD.with(|t| {
+        let mut t = t.borrow_mut();
+        let serial = heap.serial();
+        if !t.contains_key(&serial) {
+            t.retain(|&s, _| Heap::serial_live(s));
+        }
+        f(t.entry(serial).or_insert_with(|| NativeOfWord(HashMap::default(), 64)))
+    })
 }
 
 /// The native code of cellular closure `f`'s word, compiled the first time
@@ -775,17 +793,7 @@ thread_local! {
 /// called), which is asked again next time.
 fn native_code_of(heap: &mut Heap, f: Value) -> Option<Value> {
     let word = heap.bloblet_slot(f, CLOSURE_WORD);
-    // Entries of another heap's, dropped unreleased: their weak references
-    // are that heap's.
-    NATIVE_OF_WORD.with(|t| {
-        let mut t = t.borrow_mut();
-        if t.2 != heap.serial() {
-            t.0.clear();
-            t.1 = 64;
-            t.2 = heap.serial();
-        }
-    });
-    let known = NATIVE_OF_WORD.with(|t| t.borrow().0.get(&word.raw()).copied());
+    let known = native_of_word(heap, |t| t.0.get(&word.raw()).copied());
     match known {
         Some((w, code)) if heap.weak_get(w) == Some(word) => match code.map(|c| heap.weak_get(c)) {
             Some(Some(code)) => return Some(code),
@@ -804,22 +812,26 @@ fn native_code_of(heap: &mut Heap, f: Value) -> Option<Value> {
     }
     let code = compile_closure(heap, f).ok().map(|c| heap.bloblet_slot(c, CLOSURE_WORD));
     let entry = (heap.weak_add(word), code.map(|c| heap.weak_add(c)));
-    NATIVE_OF_WORD.with(|t| {
-        let mut t = t.borrow_mut();
+    // Entries whose words moved or died, let go now and then.
+    let stale = native_of_word(heap, |t| {
         t.0.insert(word.raw(), entry);
-        // Entries whose words moved or died, let go now and then.
-        if t.0.len() > t.1 {
-            let stale: Vec<u64> = t.0.iter().filter(|(k, (w, _))| heap.weak_get(*w).map(|v| v.raw()) != Some(**k)).map(|(k, _)| *k).collect();
-            for k in stale {
-                let (w, c) = t.0.remove(&k).expect("listed");
-                heap.weak_release(w);
-                if let Some(c) = c {
-                    heap.weak_release(c);
-                }
-            }
-            t.1 = 2 * t.0.len().max(32);
+        if t.0.len() <= t.1 {
+            return Vec::new();
         }
+        let stale: Vec<(usize, Option<usize>)> = t
+            .0
+            .extract_if(|k, (w, _)| heap.weak_get(*w).map(|v| v.raw()) != Some(*k))
+            .map(|(_, e)| e)
+            .collect();
+        t.1 = 2 * t.0.len().max(32);
+        stale
     });
+    for (w, c) in stale {
+        heap.weak_release(w);
+        if let Some(c) = c {
+            heap.weak_release(c);
+        }
+    }
     code
 }
 
@@ -831,9 +843,16 @@ pub fn compile_when_adapting(on: bool) {
     COMPILE_ADAPTED.set(on);
 }
 
+/// How many cellular words `adapt` compiled (or found the compiler
+/// declined) in `heap`, as this thread knows them: for a test that each
+/// heap's are its own.
+pub fn adapted_words_known(heap: &Heap) -> usize {
+    NATIVE_OF_WORD.with(|t| t.borrow().get(&heap.serial()).map_or(0, |t| t.0.len()))
+}
+
 /// The entry for the word at `raw`, let go.
 fn forget_word(heap: &mut Heap, raw: u64) {
-    if let Some((w, c)) = NATIVE_OF_WORD.with(|t| t.borrow_mut().0.remove(&raw)) {
+    if let Some((w, c)) = native_of_word(heap, |t| t.0.remove(&raw)) {
         heap.weak_release(w);
         if let Some(c) = c {
             heap.weak_release(c);
@@ -5353,6 +5372,95 @@ fn pure_fast(a: &mut Asm, name: &str, y: Reg, slow: Label) -> bool {
         a.e(add_lsl(RESULT, X14, X16, 8));
         return true;
     }
+    // UTF-8 text (`TODO.md` §306, `heap/utf8.rs`). A whole one has no
+    // fields, so its header is the word before its bytes, the suffix, its
+    // length in bytes the header's B; a slice of one (§310) has a trailer
+    // there, and its bytes are its owner's from `start` to `end`
+    // (`layout::utf8_slice`): either way, where its bytes start and how
+    // many, then the same reads. Its count of characters is its length where
+    // a whole one is marked all ASCII, a kind of its own, the kind and the
+    // tag compared at once; a slice's, once known, its field; else the
+    // primitive's walk. A character read where one starts, or the offset
+    // after it, only of one byte (ASCII); one of more, a continuation byte,
+    // an offset past the text or not a fixnum, the primitive's.
+    if name == "%fx26-utf8-length" {
+        use fixpt_heap::layout::{H_BYTES, H_KIND, utf8_slice};
+        let (whole, done) = (a.label(), a.label());
+        a.e(ldur(X13, x, field_off(1)));
+        a.e(and_low(X14, X13, H_KIND.lo + H_KIND.width));
+        a.e(cmp_imm(X14, utf8_ascii_header_low() as u32));
+        a.to(whole, Fix::If(Cond::Eq));
+        a.e(and_low(X14, X13, 3));
+        a.e(cmp_imm(X14, fixpt_heap::value::TAG_HEADER as u32));
+        a.to(slow, Fix::If(Cond::Eq));
+        a.e(ldur(X13, x, field_off(utf8_slice::COUNT)));
+        a.e(tst_low(X13, 3));
+        a.to(slow, Fix::If(Cond::Ne));
+        a.e(mov(RESULT, X13));
+        a.to(done, Fix::B);
+        a.bind(whole);
+        a.e(lsr_imm(X13, X13, H_BYTES.lo));
+        a.e(lsl_imm(RESULT, X13, 3));
+        a.bind(done);
+        return true;
+    }
+    if name == "%fx26-utf8-byte-length" {
+        utf8_span(a, x);
+        a.e(mov(RESULT, X15));
+        return true;
+    }
+    if name == "%fx26-utf8-ref" || name == "%fx26-utf8-next" {
+        fixnum(a, y);
+        utf8_span(a, x);
+        a.e(cmp(y, X15));
+        a.to(slow, Fix::If(Cond::Hs));
+        a.e(asr_imm(X14, y, 3));
+        a.e(add(X14, X16, X14));
+        a.e(ldurb(X15, X14, -4));
+        a.e(cmp_imm(X15, 0x80));
+        a.to(slow, Fix::If(Cond::Hs));
+        if name == "%fx26-utf8-ref" {
+            a.es(&mov_imm64(X14, Value::char('\0').raw()));
+            a.e(add_lsl(RESULT, X14, X15, 8));
+        } else {
+            a.e(add_imm(RESULT, y, 8));
+        }
+        return true;
+    }
+    // A view of bytes or of a string (`TODO.md` §310): a whole bytevector
+    // or string, its header the word before its suffix, or a slice of one,
+    // a trailer there, its elements its owner's from `start` to `end`
+    // (`layout::view_slice`): either way, where its elements start and how
+    // many (`view_span`), then a whole one's reads. An index past it, or
+    // not a fixnum, the primitive's.
+    if name == "%fx26-bytes-length" || name == "%fx26-str-length" {
+        view_span(a, x, if name == "%fx26-str-length" { 2 } else { 0 });
+        a.e(mov(RESULT, X15));
+        return true;
+    }
+    if name == "%fx26-bytes-u8-ref" {
+        fixnum(a, y);
+        view_span(a, x, 0);
+        a.e(cmp(y, X15));
+        a.to(slow, Fix::If(Cond::Hs));
+        a.e(asr_imm(X14, y, 3));
+        a.e(add(X14, X16, X14));
+        a.e(ldurb(X15, X14, 4));
+        a.e(lsl_imm(RESULT, X15, 3));
+        return true;
+    }
+    if name == "%fx26-str-ref" {
+        fixnum(a, y);
+        view_span(a, x, 2);
+        a.e(cmp(y, X15));
+        a.to(slow, Fix::If(Cond::Hs));
+        a.e(asr_imm(X14, y, 1));
+        a.e(add(X14, X16, X14));
+        a.e(ldur_w(X15, X14, 4));
+        a.es(&mov_imm64(X14, Value::char('\0').raw()));
+        a.e(add_lsl(RESULT, X14, X15, 8));
+        return true;
+    }
     if name == "%fx26-flatarray-length" {
         flat_count(a, x, X13);
         a.e(lsl_imm(RESULT, X13, 3));
@@ -5523,6 +5631,68 @@ fn ldr_field(a: &mut Asm, t: Reg, k: usize) {
     } else {
         a.e(ldr_lit(t, d));
     }
+}
+
+/// Where `utf8` `x`'s bytes are, into X16 (as a bloblet's value is: its
+/// suffix's start, tagged), and its length in bytes into X15, a fixnum: a
+/// whole one's, `x` and its header's B; a slice's (its trailer where a
+/// header would be), its owner plus `start`, and `end - start`
+/// (`layout::utf8_slice`). Uses X14; `x` kept.
+fn utf8_span(a: &mut Asm, x: Reg) {
+    use fixpt_heap::layout::utf8_slice;
+    let (slice, done) = (a.label(), a.label());
+    a.e(ldur(X15, x, field_off(1)));
+    a.e(and_low(X14, X15, 3));
+    a.e(cmp_imm(X14, fixpt_heap::value::TAG_HEADER as u32));
+    a.to(slice, Fix::If(Cond::Ne));
+    a.e(lsr_imm(X15, X15, fixpt_heap::layout::H_BYTES.lo));
+    a.e(lsl_imm(X15, X15, 3));
+    a.e(mov(X16, x));
+    a.to(done, Fix::B);
+    a.bind(slice);
+    a.e(ldur(X14, x, field_off(utf8_slice::START)));
+    a.e(ldur(X15, x, field_off(utf8_slice::END)));
+    a.e(sub(X15, X15, X14));
+    a.e(ldur(X16, x, field_off(utf8_slice::OWNER)));
+    a.e(asr_imm(X14, X14, 3));
+    a.e(add(X16, X16, X14));
+    a.bind(done);
+}
+
+/// Where the elements of view `x` (bytes, `log2` 0, or a string's
+/// characters, 32 bits each, `log2` 2) are, into X16 (as a whole buffer's
+/// value is: its suffix's start, tagged, its elements from its second
+/// word), and how many into X15, a fixnum: a whole one's (a header the
+/// word before its suffix), `x` and its suffix's first word; a slice's (a
+/// trailer there), its owner plus `start`'s elements, and `end - start`
+/// (`layout::view_slice`). Uses X14; `x` kept.
+fn view_span(a: &mut Asm, x: Reg, log2: u32) {
+    use fixpt_heap::layout::view_slice;
+    let (slice, done) = (a.label(), a.label());
+    a.e(ldur(X15, x, field_off(1)));
+    a.e(and_low(X14, X15, 3));
+    a.e(cmp_imm(X14, fixpt_heap::value::TAG_HEADER as u32));
+    a.to(slice, Fix::If(Cond::Ne));
+    a.e(ldur(X15, x, -4));
+    a.e(lsl_imm(X15, X15, 3));
+    a.e(mov(X16, x));
+    a.to(done, Fix::B);
+    a.bind(slice);
+    a.e(ldur(X14, x, field_off(view_slice::START)));
+    a.e(ldur(X15, x, field_off(view_slice::END)));
+    a.e(sub(X15, X15, X14));
+    a.e(ldur(X16, x, field_off(view_slice::OWNER)));
+    a.e(asr_imm(X14, X14, 3 - log2));
+    a.e(add(X16, X16, X14));
+    a.bind(done);
+}
+
+/// The low bits of a whole `utf8`'s header marked all ASCII, its kind and
+/// its tag (`TODO.md` §310): what the in-line `utf8-length` compares, in
+/// each native compiler.
+pub(crate) const fn utf8_ascii_header_low() -> u64 {
+    use fixpt_heap::layout::{kind, H_KIND};
+    ((kind("utf8-ascii") as u64) << H_KIND.lo) | fixpt_heap::value::TAG_HEADER
 }
 
 /// Field `k` of the bloblet whose `suffix + 4` is in a register, as an

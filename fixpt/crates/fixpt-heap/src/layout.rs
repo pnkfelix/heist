@@ -199,6 +199,24 @@ pub const KINDS: &[Kind] = &[
     // A keyword (FX-26's `#:name`): frozen, field 2 its name, a symbol;
     // interned (`Heap::make_keyword`), so one object for each name.
     Kind { name: "keyword", code: 48, traced: true, settable: false },
+    // UTF-8 text (FX-26's `utf8`, `TODO.md` §306): frozen, no fields; its
+    // suffix the text, valid UTF-8, its exact length the header's B
+    // (`Heap::make_utf8`). Its count of characters is not kept (§310).
+    Kind { name: "utf8", code: 49, traced: true, settable: false },
+    // The same, all ASCII, so marked where it is made (`TODO.md` §310):
+    // its count of characters its length in bytes.
+    Kind { name: "utf8-ascii", code: 50, traced: true, settable: false },
+    // A slice of a `utf8` (`TODO.md` §310): its values its owner, a whole
+    // `utf8`, its start and end in the owner's suffix, and its count of
+    // characters once known, written then (an immediate); a trailer
+    // (`heap/utf8.rs`). Settable for that write: an image's immutable half
+    // may be made read-only (`splice`), so a slice goes in the other.
+    Kind { name: "utf8-slice", code: 51, traced: true, settable: true },
+    // A slice of a bytevector and of a string (`TODO.md` §310): frozen,
+    // its values its owner, a whole one, and its start and end in the
+    // owner's elements; a trailer (`heap/views.rs`).
+    Kind { name: "bytes-slice", code: 52, traced: true, settable: false },
+    Kind { name: "str-slice", code: 53, traced: true, settable: false },
 ];
 
 /// A flat array's element layouts: what `(flatlayout T)` is at run time.
@@ -322,6 +340,29 @@ pub mod frame {
     /// Slot `i` is at `FRAME_SLOT0 + i`.
     pub const FRAME_SLOT0: usize = 3;
     pub const KIND: u8 = 35;
+}
+
+/// A slice of UTF-8 text (kind `utf8-slice`, `heap/utf8.rs`), its fields
+/// by negative offset from its (empty) suffix, 1 its trailer: what native
+/// code reads to read a slice in line (`TODO.md` §310). Its owner (a
+/// bloblet: its bytes at `start` in its suffix); `start` and `end`,
+/// fixnums, byte offsets into that suffix; its count of characters, a
+/// fixnum, or `#f` while not known.
+pub mod utf8_slice {
+    pub const OWNER: usize = 2;
+    pub const START: usize = 3;
+    pub const END: usize = 4;
+    pub const COUNT: usize = 5;
+}
+
+/// A slice of bytes or of a string (kinds `bytes-slice` and `str-slice`,
+/// `heap/views.rs`), its fields so: its owner (a whole bytevector or
+/// string); `start` and `end`, fixnums, counted in the owner's elements
+/// (bytes, or characters). Read in line by native code (`TODO.md` §310).
+pub mod view_slice {
+    pub const OWNER: usize = 2;
+    pub const START: usize = 3;
+    pub const END: usize = 4;
 }
 
 /// The fields of a code bloblet (kind `code`), named by their negative offset
@@ -739,6 +780,14 @@ fn fx26_definitions() -> String {
     out.push_str(&format!("(define closure-extra0 int {})\n", closure::CLOSURE_EXTRA0));
     out.push_str(&format!("(define frame-parent int {})\n", frame::FRAME_PARENT));
     out.push_str(&format!("(define frame-slot0 int {})\n\n", frame::FRAME_SLOT0));
+    out.push_str(";;; A `utf8` slice's fields, by negative offset. 1 is the trailer.\n");
+    out.push_str(&format!("(define utf8-slice-owner int {})\n", utf8_slice::OWNER));
+    out.push_str(&format!("(define utf8-slice-start int {})\n", utf8_slice::START));
+    out.push_str(&format!("(define utf8-slice-end int {})\n", utf8_slice::END));
+    out.push_str(&format!("(define utf8-slice-count int {})\n", utf8_slice::COUNT));
+    out.push_str(&format!("(define view-slice-owner int {})\n", view_slice::OWNER));
+    out.push_str(&format!("(define view-slice-start int {})\n", view_slice::START));
+    out.push_str(&format!("(define view-slice-end int {})\n\n", view_slice::END));
     out.push_str(";;; A code bloblet's fields, by negative offset from its code. 1 is the trailer.\n");
     for (name, k) in code::ALL {
         out.push_str(&format!("(define code-{name} int {k})\n"));

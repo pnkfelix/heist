@@ -8,7 +8,6 @@
 ;;; only what Rust calls of them is named at top level: a module bound at
 ;;; top level has its whole type shown, and the types of modules are large.
 
-
 ;; What a `.fasl` not used is answered (`TODO.md` §299): its file read from
 ;; source, or its load refused, saying why. A policy is given the `.fasl`,
 ;; its file, why it is not used, whether that says it is not as a build left
@@ -17,6 +16,10 @@
 ;; may write (the user's, 2026-11-18).
 (define-type stale-answer (sumof (source unit) (refuse unit)))
 (define-type stale-policy (subr (io stderr) (string string string bool bool) stale-answer))
+;; The files a phase-1 form's or staged code's text loads (`loads_list`): where
+;; each load is, its file's base (0 if not read), why not, its path, text and key.
+(define-type loads-given
+  (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic))
 
 (define front-end-entries
   (let* (;; Hash tables, a module file of no state.
@@ -435,6 +438,28 @@
                    (named (listof (productof (1 symbol) (2 (bytevectorof @t))) acyclic)))
             (let ((p (begin (global-shapes forms (not globals) named) (parse-program keys forms))))
               (begin ((with check-synth k-macro-uses!) (with-macro-uses)) (keys-mirrored!) p))))
+         ;; The files a phase-1 step's or staged code's text loads (`loads-given`),
+         ;; each read by this front end's reader at its base: as
+         ;; `loaded-files!` takes a program's, the last read first.
+         (step-loaded
+          (lambda ((given loads-given))
+            (letrec ((go (subr (maxeff (read @globals) spin (alloc @s) (read @s) (write @s)
+                                       (read @m) (write @m) (read @c) (alloc @c) (goto @e)
+                                       (comefrom @e))
+                               (loads-given) (select parser-types loaded-files))
+                       (lambda (gs)
+                         (if (null? gs)
+                             nil
+                             (let* ((g (car gs)) (base (extract g 2)) (path (extract g 4))
+                                    (read (if (> base 0) (read-text-at (extract g 5) base) nil))
+                                    (ok (not (null? read))) (kept (or ok (< base 0))) ; -1: made
+                                    (why (cond (kept "") ((= base 0) (extract g 3))
+                                               (else (string-append "`" path "` does not read")))))
+                               (cons (product (1 (extract g 1)) (2 (if kept base 0)) (3 why)
+                                              (4 path) (5 (if ok (car read) nil)) (6 (extract g 5))
+                                              (7 (extract g 6)) (8 #f))
+                                     (go (cdr gs))))))))
+              (go given))))
          ;; The evaluator.
          (eval-values ((load-input "fx26:eval-values.fx") check-types))
          (eval-prims ((load-input "fx26:eval-prims.fx") eval-values tables check-types))
@@ -442,7 +467,7 @@
          (eval-core
           ((load-input "fx26:eval-core.fx")
            eval-values eval-prims eval-bloblets check-env check-resolve read-text-at
-           parse-program))
+           parse-program (lambda ((given loads-given)) (loaded-files! (step-loaded given)))))
          ;; The compiler's loop over a program's forms.
          (compile-programs
           ((load-input "fx26:compile-programs.fx")
@@ -613,12 +638,14 @@
             ;; standard environment's (`begun`), with `rep` (`with-reps`),
             ;; under its convention, by `mode` (`keys-in`).
             (lambda ((standard (listof syn acyclic)) (whole string) (k int) (len int)
-                     (native bool) (registers bool) (rep (bytevectorof @t)) (mode int))
+                     (native bool) (registers bool) (rep (bytevectorof @t)) (mode int)
+                     (given loads-given))
               (let ((read (read-text-at whole 0)))
                 (if (null? read)
                     (fail (sum unread #u) "the code is not one whole expression" 0 len)
                     (begin
-                      (loaded-files! nil)
+                      ;; The files it loads (`given`), each its own (`stage.rs`).
+                      (loaded-files! (step-loaded given))
                       (includes-given! nil)
                       ((with check-print-parts check-conv-native!) native)
                       (tagcase (let ((s ((with readings with-reps) (begun standard) rep nil)))
@@ -677,14 +704,14 @@
          (session-step-of
           (lambda ((standard (listof syn acyclic)) (mode int) (s int) (whole string) (k int)
                    (len int) (how int) (name symbol) (make bool) (deferred bool) (native bool)
-                   (registers bool) (rep (bytevectorof @t)))
+                   (registers bool) (rep (bytevectorof @t)) (fs (select parser-types loaded-files)))
             (let ((read (read-text-at whole 0))
                   (refused (lambda ((m string) (a int) (b int))
                              (fail (sum refused #u) m (clamp a k len) (clamp b k len)))))
               (if (null? read)
                   (fail (sum unread #u) "the code is not one whole expression" 0 len)
                   (begin
-                    (loaded-files! nil)
+                    (loaded-files! fs)
                     (includes-given! nil)
                     ((with check-program check-lines!) #f)
                     ((with check-print-parts check-conv-native!) native)
@@ -732,15 +759,16 @@
                    (how int) (name symbol) (make bool) (deferred bool) (native bool)
                    (registers bool) (rep (bytevectorof @t))
                    (named (listof (productof (1 symbol) (2 (bytevectorof @t))) acyclic))
-                   (mode int))
-            ;; Read with the types it is checked against (`with-reps`).
+                   (mode int) (given loads-given))
+            ;; Read with the types it is checked against (`with-reps`), the
+            ;; macros the session's state has; the files its text loads, given.
             (let* ((s0 (if (= how 0) (begun standard) (get step-state)))
                    (s ((with readings with-reps) s0 rep named)))
               (begin
-               (if (= how 0) (set step-state s0) #u)
+               (if (= how 0) (set step-state s0) #u) ((with parser-top macros-inherit!) s s0)
                ((with check-program set-step-named!) named)
                (let ((out (session-step-of standard mode s whole k len how name make deferred
-                                           native registers rep)))
+                                           native registers rep (step-loaded given))))
                  (begin ((with check-program set-step-named!) nil) out))))))
          ;; The types of what the checker tells the compiler.
          (stage-env-types (load-module "fx26:check-env-types.fx"))
@@ -905,9 +933,9 @@
                ;; And what the last step runs, by name (a session on the
                ;; evaluator, which runs their texts).
                (runs (extract fe checked-run-names))
-               ;; And a name's global, in a list, if it has one: what a
-               ;; phase-1 namespace's definition made (`phase1.rs`).
-               (cell (extract fe compile-global-cell))))))
+               ;; And a name's global, in a list, if it has one: what a phase-1
+               ;; namespace's definition made (`phase1.rs`); and the names a file's macro may name.
+               (cell (extract fe compile-global-cell)) (names (extract fe standard-names!))))))
 
 (define parse-program (extract front-end-entries parse-program))
 (define read-text-at (extract front-end-entries read-text-at))

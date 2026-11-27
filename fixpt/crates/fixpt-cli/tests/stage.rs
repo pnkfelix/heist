@@ -126,6 +126,63 @@ fn a_stage_takes_the_programs_generative_types() {
     }
 }
 
+/// What staged code sees made of the modules a file is given, each
+/// `include`d (`programs/stage/included/`): their names and types, none
+/// restated, and an effect beyond the stage's refused.
+#[test]
+fn staged_code_sees_the_modules_included() {
+    let want = "new 40\nrefused: a (subr spin ((select stage-module pt)) string) is expected here, and this is a (subr (io stdout) ((select stage-module pt)) string)\n  beyond what is expected, it has (io stdout)\nnew 40\n";
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "included.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), want), "{m}: {err}");
+    }
+}
+
+/// Staged code that loads files (`programs/stage/loads.fx`): each a module
+/// made afresh from the file's text as staging reads it, from the program's
+/// directory or the one `stage-directory!` names, its own loads one module a
+/// path within it; reading one is not the code's effect; a file not there
+/// refused (`docs/research/eval.md`, "Decided (the user's, 2026-11-26)").
+#[test]
+fn staged_code_loads_files() {
+    let want = "42\n10\n7\nrefused: cannot read `loads/missing.fx`: No such file or directory (os error 2)\n3\n";
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "loads.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), want), "{m}: {err}");
+    }
+}
+
+/// A session's steps that load files (`programs/stage/session-loads.fx`):
+/// each a module of the session's own, made as the step that first loads it
+/// is checked, a later step's load of the path the same module (its types
+/// the same), a definition's type naming its types; from the session's
+/// directory, the program's until `session-directory!` says another.
+#[test]
+fn a_sessions_steps_load_files() {
+    let want = "defined lib\n42\n4\nrefused: cannot read `loads/missing.fx`: No such file or directory (os error 2)\n9\n";
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "session-loads.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), want), "{m}: {err}");
+    }
+}
+
+/// A session's macros (`programs/stage/session-macros.fx`): a
+/// `define-syntax` step, pending, then committed, which the steps after
+/// read with, a redefinition the new one after; and a file's macros,
+/// imported from a module a step loaded, only those named.
+#[test]
+fn a_sessions_steps_define_syntax() {
+    let want = "defined twice\n42\ndefined four\n6\ndefined twice\n20\ndefined kit\ndefined kit\n15\nrefused: unbound variable `unless-zero`\n";
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "session-macros.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), want), "{m}: {err}");
+    }
+}
+
 /// A process stages code while another runs, at tiny time slices: the
 /// checker is not the program, and no poll in it switches to the program's
 /// tasks (`TODO.md` §187: on native code, it ran them on a machine that

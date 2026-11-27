@@ -33,7 +33,14 @@
                             (listof (listof (select parser-types syn) acyclic) acyclic)))
            (parse (subr (select eval-types evals)
                         ((select parser-types keys) (listof (select parser-types syn) acyclic))
-                        (select parser-types keyed))))
+                        (select parser-types keyed)))
+           ;; The files the next parse's text loads, as `stage` gives them
+           ;; (`%stage-check`): where each load is, its file's base, why not
+           ;; read, its path, its text and its key.
+           (loads! (subr (select eval-types evals)
+                         ((listof (productof (1 int) (2 int) (3 string) (4 string) (5 string)
+                                             (6 string)) acyclic))
+                         unit)))
     (module
 (hide (include eval-types) (include parser-types) (include check-env-types)
       (include check-resolve-types) (include check-types-types) (include check-subst-types)
@@ -50,7 +57,7 @@
 (import values apply-val apply1 ev-poll as-bool as-fields as-other as-str as-tag efail
         efail-expected ev-eq? eval-tag show-val the-unit ev-intern)
 (import prims prim! standard)
-(import bloblets ev-bloblet ev-bref ev-blobref ev-flat-tag ev-label-is?)
+(import bloblets ev-bloblet ev-bref ev-blobref ev-flat-tag ev-label-is? ev-views!)
 ;; What it uses of the modules it is given: all of each, hidden.
 (hide (include env) (include resolve))
 
@@ -151,6 +158,22 @@
 ;; Where the code `stage` runs is read from: past any place of a program's,
 ;; so that no fact of the program's is taken for one of it.
 (define ev-stage-base int 1000000000000)
+;; The files staged code loads, as `%stage-check` gives them: where each
+;; load is, its file's base (0 if not read), why not, its path, text and key.
+(define-type ev-loads
+  (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic))
+;; Staged code's loads, each where the code is read, and each file read
+;; past it too (`ev-stage-base`): past every place of the program's own
+;; files, so that no fact of theirs is taken for one of these.
+(define ev-moved-loads (->* (ev-loads) ev-loads)
+  (lambda (ls)
+    (if (null? ls)
+        nil
+        (let* ((l (car ls)) (base (extract l 2)))
+          (cons (product (1 (+ ev-stage-base (extract l 1)))
+                         (2 (if (> base 0) (+ ev-stage-base base) base))
+                         (3 (extract l 3)) (4 (extract l 4)) (5 (extract l 5)) (6 (extract l 6)))
+                (ev-moved-loads (cdr ls)))))))
 ;; Whether `n` is bound in `e`, not the standard one.
 (define ev-bound? (->* (env symbol) bool)
   (lambda (e n) (and (not (null? e)) (or (symbol=? (car (car e)) n) (ev-bound? (cdr e) n)))))
@@ -345,7 +368,11 @@
 (define ev-atom (->* (datum) val)
   (lambda (d)
     (cond ((int? d) d) ((f64? d) d) ((char? d) d) ((bool? d) d) ((string? d) d)
-          ((symbol? d) d) ((keyword? d) d) (else nil))))
+          ((symbol? d) d) ((keyword? d) d) ((utf8? d) d)
+          ;; A bytevector, the evaluator's own: a copy, interned by its
+          ;; bytes (`ev-intern`), so one object each time, as elsewhere.
+          ((bytevector? d) (the val (o-bytes (bytevector-copy d 0 (bytevector-length d)))))
+          (else nil))))
 (define-rec
   (ev-constant (->* (syn) val)
     (lambda (x)
@@ -470,7 +497,7 @@
                           (gr (listof (bytevectorof @v) acyclic)) (rp wcell))
                    (tagcase (%stage-check text ns rp gr)
                      (failed f (ev-stage-failure f))
-                     (checked w (ev-stage-run w m)))))))
+                     (checked w (ev-stage-run (extract w 1) (extract w 2) m)))))))
   ;; A `reify-…`'s call, of the evidence it is given: what the checker
   ;; noted at it, the effect (or a region), or the type, given the evidence.
   (ev-reify (->* (bool (listof exp acyclic) env) val)
@@ -539,19 +566,31 @@
                      (failed f (ev-stage-failure f)))))))
   ;; The code as checked, `w`, read, parsed and run in no environment but
   ;; the standard one: the procedure of the module it makes, given `m`.
-  (ev-stage-run (->* (string val) val)
-    (lambda (w m)
+  ;; The files it loads, `given`, read by the parse, their places moved to
+  ;; where it is read (`ev-moved-loads`); its forms run (`ev-stage-tops`).
+  (ev-stage-run (->* (string ev-loads val) val)
+    (lambda (w given m)
       (let ((read (read-text w ev-stage-base)))
         (if (null? read)
             (ev-stage-refused "the code as checked does not read")
-            (tagcase (extract (parse ev-keys (car read)) 1)
-              (p-err (msg a b) (ev-stage-refused msg))
-              (p-ok (tops)
-                (if (null? tops)
-                    (ev-stage-refused "the code as checked is no form")
-                    (tagcase (car tops)
-                      (t-exp (x) (the val (o-sum 'ok (apply1 (eval x (the env nil)) m))))
-                      (else y (ev-stage-refused "the code as checked is not an expression"))))))))))
+            (let ((parsed (begin (loads! (ev-moved-loads given))
+                                 (let ((p (extract (parse ev-keys (car read)) 1)))
+                                   (begin (loads! nil) p)))))
+              (tagcase parsed
+                (p-err (msg a b) (ev-stage-refused msg))
+                (p-ok (tops) (ev-stage-tops (the vglobals (new nil)) (get ev-top) tops m))))))))
+  ;; Staged code's forms run: the definitions before the code, its files'
+  ;; modules' hidden globals, in globals `g` of its own, which the code, the
+  ;; last, runs in, given `m`; `top` the top level again after each.
+  (ev-stage-tops (->* (vglobals vglobals (listof top acyclic) val) val)
+    (lambda (g top ts m)
+      (cond ((null? ts) (ev-stage-refused "the code as checked is no form"))
+            ((null? (cdr ts))
+             (tagcase (car ts)
+               (t-exp (x) (the val (o-sum 'ok (apply1 (eval x (get g)) m))))
+               (else y (ev-stage-refused "the code as checked is not an expression"))))
+            (else (begin (eval-top-in g (car ts)) (set ev-top top)
+                         (ev-stage-tops g top (cdr ts) m))))))
   (eval-module (->* (mod-items env) val)
     (lambda (items e)
       (let ((inner (open-names (module-names items) e)))
@@ -791,15 +830,20 @@
 (define ev-sum2 (->* (symbol symbol val) val)
   (lambda (t1 t2 v) (the val (o-sum t1 (the val (o-sum t2 v))))))
 
-;; A session's form, as text, read and parsed.
-(define ev-session-top (->* (string) top)
-  (lambda (w)
+;; A session's form, as text, read and parsed, given the files it loads
+;; (`%session-eval-loads`): its forms, the definitions of those files'
+;; modules' hidden globals before it, if it makes them.
+(define ev-session-tops (->* (val string) (listof top acyclic))
+  (lambda (s w)
     (let ((read (read-text w ev-stage-base)))
       (if (null? read)
           (efail "a session's form does not read")
-          (tagcase (extract (parse ev-keys (car read)) 1)
-            (p-err (msg a b) (efail msg))
-            (p-ok (tops) (if (null? tops) (efail "a session's form is no form") (car tops))))))))
+          (let ((parsed (begin (loads! (ev-moved-loads (%session-eval-loads (ev-host s) w)))
+                               (let ((p (extract (parse ev-keys (car read)) 1)))
+                                 (begin (loads! nil) p)))))
+            (tagcase parsed
+              (p-err (msg a b) (efail msg))
+              (p-ok (tops) (if (null? tops) (efail "a session's form is no form") tops))))))))
 
 ;; Forms `ts` run in session `s`, each in turn: the last's value.
 (define ev-session-run (->* (val (listof string acyclic)) val)
@@ -809,9 +853,14 @@
                  (lambda (ts last)
                    (if (null? ts)
                        last
-                       (let ((t (ev-session-top (car ts))))
-                         (go (cdr ts) (ev-last t (eval-top-in g t) last)))))))
+                       (go (cdr ts) (ev-session-each g (ev-session-tops s (car ts)) last))))))
         (go ts the-unit)))))
+;; Forms `ts` run in globals `g`, each in turn: the last's value, or `last`.
+(define ev-session-each (->* (vglobals (listof top acyclic) val) val)
+  (lambda (g ts last)
+    (if (null? ts)
+        last
+        (let ((t (car ts))) (ev-session-each g (cdr ts) (ev-last t (eval-top-in g t) last))))))
 
 ;; A commit's forms run in session `s`, each in turn, those that assign
 ;; keeping their globals' cells.
@@ -824,9 +873,10 @@
                  (lambda (fs)
                    (if (null? fs)
                        the-unit
-                       (let ((t (ev-session-top (extract (car fs) text))))
+                       (let* ((ts (ev-session-tops s (extract (car fs) text)))
+                              (t (car (reverse ts))))
                          (begin (if (extract (car fs) keeps) (ev-keep-names t) #u)
-                                (eval-top-in g t)
+                                (ev-session-each g ts the-unit)
                                 (go (cdr fs))))))))
         (go fs)))))
 
@@ -839,6 +889,14 @@
 (define ev-session-prims! (->* () unit)
   (lambda ()
    (begin
+    ;; Where a staged `load-module`'s path is from.
+    (prim! 'stage-directory!
+           (lambda (xs) (begin (%stage-eval-directory! (as-str (car xs))) the-unit)))
+    ;; Where a session's loads' paths are from.
+    (prim! 'session-directory!
+           (lambda (xs)
+             (begin (%session-eval-directory! (ev-host (car xs)) (as-str (car (cdr xs))))
+                    the-unit)))
     ;; A session of module `m`.
     (prim! 'make-session
            (lambda (xs)
@@ -884,7 +942,7 @@
 (define ev-begin! (->* (k-reshape-list k-with-list k-facts) unit)
   (lambda (rs ws fs)
     (begin (set genv nil) (set ev-keep nil) (set ev-reshapes rs) (set ev-withs ws)
-           (set ev-facts fs) (set ev-sessions nil) (ev-session-prims!))))
+           (set ev-facts fs) (set ev-sessions nil) (ev-session-prims!) (ev-views! prim!))))
 
 ;; The entry point for a program the checker written in FX-26 checked: what
 ;; it runs (`checked-tops`, under redefinition), run; its value shown, or

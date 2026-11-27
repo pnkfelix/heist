@@ -8,6 +8,8 @@
 (import reader-types atom lst dotted vec (type syn))
 (import parser-module syn-symbol? syn-symbol (type syns-a names))
 (define kernel (load-module "fx26:macros-kernel.fx"))
+(define tables (load-module "fx26:table.fx"))
+(import tables make-table table-ref table-set! symbol-hash (type table))
 
 ;; Whether `s` is `()`.
 (define syn-nil? (->* (syn) bool)
@@ -76,12 +78,23 @@
     (cond ((null? xs) "")
           ((null? (cdr xs)) (show-syn (car xs)))
           (else (string-append (show-syn (car xs)) " " (show-each (cdr xs)))))))
+;; Bytevector `v`'s bytes up to `i`, space-separated, before `acc`.
+(define show-bytes (->* (bytevector int string) string)
+  (lambda (v i acc)
+    (if (< i 0)
+        acc
+        (show-bytes v (- i 1)
+                    (string-append (int->string (u8->int (bytevector-u8-ref v i)))
+                                   (if (string=? acc "") "" (string-append " " acc)))))))
 (define show-datum (->* (datum) string)
   (lambda (d)
     (cond ((null? d) "()")
           ((symbol? d) (symbol->string d))
           ((keyword? d) (string-append "#:" (symbol->string (keyword->symbol d))))
           ((string? d) (string-append "\"" d "\""))
+          ((utf8? d) (string-append "#utf8\"" (string-append (utf8->string d) "\"")))
+          ((bytevector? d)
+           (string-append "#u8(" (string-append (show-bytes d (- (bytevector-length d) 1) "") ")")))
           ((char? d) (string-append "#\\" (char->string d)))
           ((int? d) (int->string d))
           ((f64? d) (f64->string d))
@@ -90,23 +103,30 @@
 
 ;;; ------------------------------------------------------------ names
 
+;; The kernel's words, each a table of its words made once: a name found
+;; by its symbol's hash, made when it was interned (as Larceny's `case` on
+;; symbols finds one, Clinger, "Rapid Case Dispatch in Scheme", 2006), not
+;; by a walk of the list (140 symbols, most names none of them).
+(define words-into (subr (maxeff (read @globals) spin (read rs) (write rs) (alloc rs))
+                          ((table symbol bool rs) datum) (table symbol bool rs))
+  (lambda (t ws)
+    (if (pair? ws)
+        (begin (if (symbol? (car ws)) (table-set! t (car ws) #t) #u) (words-into t (cdr ws)))
+        t)))
+(define words-table (subr (maxeff (read @globals) spin (read rs) (write rs) (alloc rs))
+                          (datum) (table symbol bool rs))
+  (lambda (ws) (words-into (the (table symbol bool rs) (make-table symbol-hash symbol=?)) ws)))
+(define reserved-table (table symbol bool rs)
+  (words-into (words-table (with kernel reserved-words))
+              '(|#%fx| |#%toplevel| define-syntax define-syntax-rec)))
+(define description-words (table symbol bool rs) (words-table (with kernel description-words)))
+(define description-heads (table symbol bool rs) (words-table (with kernel description-heads)))
+(define type-forms (table symbol bool rs) (words-table (with kernel type-forms)))
 ;; Whether `name` is a form's, `#%fx`, `#%toplevel` or `define-syntax`: never
 ;; bound, so never a binder or a variable.
 (define reserved? (->* (string) bool)
   (lambda (name) (reserved-sym? (string->symbol name))))
-(define reserved-sym? (->* (symbol) bool)
-  (lambda (n)
-    (or (symbol=? n '|#%fx|) (symbol=? n '|#%toplevel|) (symbol=? n 'define-syntax)
-        (symbol=? n 'define-syntax-rec)
-        (words-have? n (with kernel reserved-words)))))
-;; Whether `name` is one of words `ws`: compared as symbols, no word's name
-;; copied to a string.
-(define word-in? (->* (string datum) bool)
-  (lambda (name ws) (words-have? (string->symbol name) ws)))
-(define words-have? (->* (symbol datum) bool)
-  (lambda (n ws)
-    (and (pair? ws)
-         (or (and (symbol? (car ws)) (symbol=? n (car ws))) (words-have? n (cdr ws))))))
+(define reserved-sym? (->* (symbol) bool) (lambda (n) (table-ref reserved-table n #f)))
 ;; Whether `name` is a word of descriptions (the kernel's): one read
 ;; anywhere (`pure`, `heap`, a region constant `@r`, or a name already
 ;; `#%`'s), or, `head`, one a list's head may be (`subr`, `listof`).
@@ -114,12 +134,12 @@
   (lambda (name head)
     (or (and (> (string-length name) 0) (char=? (string-ref name 0) #\@))
         (and (> (string-length name) 1) (string=? (substring name 0 2) "#%"))
-        (word-in? name (with kernel description-words))
-        (and head (word-in? name (with kernel description-heads))))))
+        (let ((n (string->symbol name)))
+          (or (table-ref description-words n #f) (and head (table-ref description-heads n #f)))))))
 ;; Whether `name` is a type form's head (the kernel's `type-forms`), whose
 ;; template makes a description.
 (define type-form? (->* (string) bool)
-  (lambda (name) (word-in? name (with kernel type-forms))))
+  (lambda (name) (table-ref type-forms (string->symbol name) #f)))
 ;; Whether `s` is a name, and a reserved one.
 (define reserved-syn? (->* (syn) bool)
   (lambda (s) (and (syn-symbol? s) (reserved-sym? (syn-symbol s)))))

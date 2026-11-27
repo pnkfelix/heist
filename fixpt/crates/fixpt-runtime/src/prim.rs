@@ -693,6 +693,14 @@ pub fn never_collects(name: &str) -> bool {
         )
         // A keyword's name: a field read.
         || name == "%fx26-keyword->symbol"
+        // UTF-8 text looked at, never made (`TODO.md` §306): its predicate,
+        // its lengths, a character and the offset after it, two compared.
+        || matches!(name, "%fx26-utf8?" | "%fx26-utf8-length" | "%fx26-utf8-byte-length" | "%fx26-utf8-ref" | "%fx26-utf8-next" | "%fx26-utf8=?")
+        // Views read (`TODO.md` §310).
+        || matches!(
+            name,
+            "%fx26-bytes-length" | "%fx26-bytes-u8-ref" | "%fx26-bytes=?" | "%fx26-str-length" | "%fx26-str-ref" | "%fx26-str=?" | "%fx26-str<?"
+        )
         || ["%fx26-i8", "%fx26-u8", "%fx26-i32", "%fx26-u32", "%fx26-i64", "%fx26-u64", "%fx26-f64", "%fx26-f32", "%fx26-int->"].iter().any(|p| name.starts_with(p))
 }
 
@@ -1089,7 +1097,73 @@ fn get_string(rt: &mut Runtime, v: Value) -> Outcome<String> {
     if rt.heap.is_a(v, ObjType::String) {
         return Ok(rt.heap.string_to_rust(v));
     }
+    // A slice of one (`TODO.md` §310): a `str` is read wherever a
+    // `string` is, its operation's type saying which.
+    if rt.heap.str_span(v).is_some() {
+        return Ok(rt.heap.str_chars(v).into_iter().collect());
+    }
     rt.type_error("a string", v)
+}
+
+/// A bytes view (`TODO.md` §310), a whole bytevector or a slice of one:
+/// the bytevector holding its bytes, where they start, and how many; or a
+/// type error.
+fn bytes_view(rt: &mut Runtime, v: Value) -> Outcome<(Value, usize, usize)> {
+    match rt.heap.bytes_span(v) {
+        Some(s) => Ok(s),
+        None => rt.type_error("bytes", v),
+    }
+}
+
+/// A string view, so.
+fn str_view(rt: &mut Runtime, v: Value) -> Outcome<(Value, usize, usize)> {
+    match rt.heap.str_span(v) {
+        Some(s) => Ok(s),
+        None => rt.type_error("a str", v),
+    }
+}
+
+/// Elements `start` to `end` of a view of `n`, checked as a bytevector's
+/// span is; `what` names it in a refusal.
+fn view_span(rt: &mut Runtime, n: usize, start: Value, end: Value, what: &str) -> Outcome<(usize, usize)> {
+    let e = index(rt, end, n + 1, what)?;
+    let s = index(rt, start, e + 1, what)?;
+    Ok((s, e))
+}
+
+/// A `utf8`'s text, or a type error.
+fn get_utf8(rt: &mut Runtime, v: Value) -> Outcome<String> {
+    if rt.heap.is_utf8(v) {
+        return Ok(rt.heap.utf8_string(v));
+    }
+    rt.type_error("a utf8", v)
+}
+
+/// Byte offset `v` of `utf8` `u`, where a character starts (or, if
+/// `end`, its length too), checked: else an error, saying which.
+fn utf8_offset(rt: &mut Runtime, u: Value, v: Value, end: bool) -> Outcome<usize> {
+    if !rt.heap.is_utf8(u) {
+        return rt.type_error("a utf8", u);
+    }
+    let n = rt.heap.utf8_len(u);
+    let k = index(rt, v, n + end as usize, "utf8")?;
+    if !rt.heap.utf8_boundary(u, k) {
+        return rt.fail("utf8: the offset is inside a character", &[v]);
+    }
+    Ok(k)
+}
+
+/// The character of `utf8` `u` starting at byte offset `v`, and the offset
+/// after it: read at once where it is one (its text found once), else
+/// `utf8_offset`'s error, saying which.
+fn utf8_char(rt: &mut Runtime, u: Value, v: Value) -> Outcome<(char, usize)> {
+    if rt.heap.is_utf8(u) && v.is_fixnum() && v.as_fixnum() >= 0 {
+        if let Some(read) = rt.heap.utf8_char_at(u, v.as_fixnum() as usize) {
+            return Ok(read);
+        }
+    }
+    utf8_offset(rt, u, v, false)?;
+    unreachable!("an offset where a character starts reads one")
 }
 
 fn get_char(rt: &mut Runtime, v: Value) -> Outcome<char> {
@@ -1360,14 +1434,14 @@ prims! {
     });
     // In time for the part taken, not the whole string: a reader takes
     // each atom of a file's text so.
+    // Of a string view (`TODO.md` §310): a slice's piece of its owner.
     "substring", 3, Some(3), simple!(|rt, a| {
-        if !rt.heap.is_a(a[0], ObjType::String) { return rt.type_error("a string", a[0]); }
-        let n = rt.heap.string_len(a[0]);
+        let Some((owner, at, n)) = rt.heap.str_span(a[0]) else { return rt.type_error("a string", a[0]) };
         let start = int(rt, a[1])?; let end = int(rt, a[2])?;
         if start < 0 || end < start || end as usize > n {
             return rt.fail("substring range out of bounds", &[a[1], a[2]]);
         }
-        Ok(rt.heap.substring(a[0], start as usize, end as usize))
+        Ok(rt.heap.substring(owner, at + start as usize, at + end as usize))
     });
     "string-append", 0, None, simple!(|rt, a| {
         // Straight from the heap into the one string made.
@@ -1495,17 +1569,20 @@ prims! {
         rt.heap.bytevector_set(a[0], i, b as u8);
         Ok(Value::UNIT)
     });
+    // The source a bytes view (`TODO.md` §310).
     "%fx26-bytevector-copy", 3, Some(3), simple!(|rt, a| {
-        let (start, end) = bytevector_span(rt, a[0], a[1], a[2])?;
-        let bytes: Vec<u8> = (start..end).map(|i| rt.heap.bytevector_ref(a[0], i)).collect();
+        let (owner, from, n) = bytes_view(rt, a[0])?;
+        let (start, end) = view_span(rt, n, a[1], a[2], "bytevector")?;
+        let bytes: Vec<u8> = (from + start..from + end).map(|i| rt.heap.bytevector_ref(owner, i)).collect();
         Ok(rt.heap.make_bytevector(&bytes))
     });
     "%fx26-bytevector-copy!", 5, Some(5), simple!(|rt, a| {
-        let (start, end) = bytevector_span(rt, a[2], a[3], a[4])?;
+        let (owner, from, m) = bytes_view(rt, a[2])?;
+        let (start, end) = view_span(rt, m, a[3], a[4], "bytevector")?;
         let n = bytevector_in(rt, a[0])?;
         let at = index(rt, a[1], n + 1, "bytevector")?;
         if at + (end - start) > n { return rt.fail("bytevector-copy!: the bytes do not fit", &[a[1]]); }
-        let bytes: Vec<u8> = (start..end).map(|i| rt.heap.bytevector_ref(a[2], i)).collect();
+        let bytes: Vec<u8> = (from + start..from + end).map(|i| rt.heap.bytevector_ref(owner, i)).collect();
         for (k, b) in bytes.into_iter().enumerate() { rt.heap.bytevector_set(a[0], at + k, b); }
         Ok(Value::UNIT)
     });
@@ -1550,18 +1627,17 @@ prims! {
         for (k, c) in chars.into_iter().enumerate() { rt.heap.string_set(a[0], at + k, c); }
         Ok(Value::UNIT)
     });
+    // A string's text as UTF-8 text, a `utf8`, and back (`TODO.md` §306):
+    // a copy each, every character re-encoded. Until 2026-11-23 these were
+    // the bytevector conversions, now `%fx26-utf8->bytes` and
+    // `%fx26-bytes->utf8`.
     "%fx26-string->utf8", 1, Some(1), simple!(|rt, a| {
         let s = get_string(rt, a[0])?;
-        Ok(rt.heap.make_bytevector(s.as_bytes()))
+        Ok(rt.heap.make_utf8(&s))
     });
     "%fx26-utf8->string", 1, Some(1), simple!(|rt, a| {
-        let n = bytevector_in(rt, a[0])?;
-        let bytes: Vec<u8> = (0..n).map(|i| rt.heap.bytevector_ref(a[0], i)).collect();
-        let (tag, v) = match std::str::from_utf8(&bytes) {
-            Ok(text) => ("text", rt.heap.make_string(text)),
-            Err(e) => ("bad", Value::fixnum(e.valid_up_to() as i64)),
-        };
-        Ok(fx26_sum(rt, tag, v))
+        let s = get_utf8(rt, a[0])?;
+        Ok(rt.heap.make_string(&s))
     });
 
     // FX-26's I/O (`TODO.md` §84): the world's streams, an error a value the
@@ -1598,8 +1674,8 @@ prims! {
     });
     "%fx26-write-file", 2, Some(2), simple!(|rt, a| {
         let path = get_string(rt, a[0])?;
-        let n = bytevector_in(rt, a[1])?;
-        let bytes: Vec<u8> = (0..n).map(|i| rt.heap.bytevector_ref(a[1], i)).collect();
+        bytes_view(rt, a[1])?;
+        let bytes = rt.heap.bytes_of(a[1]);
         let r = crate::world::replace_file(&path, &bytes, crate::world::Flush::Durable);
         Ok(fx26_io_result(rt, r))
     });
@@ -3240,7 +3316,14 @@ prims! {
     // expression or a definition; whether a pending one redefines, readied
     // given the decision, recorded; and, lowered (`rs-scheme-vm`), the
     // Scheme each makes, for `eval`.
-    "%fx26-make-session", 1, Some(1), simple!(|rt, a| Ok(rt.heap.vector_from(&[a[0], Value::fixnum(-1), Value::FALSE, Value::FALSE])));
+    // And its directory, none yet (the staging directory, `stage_dir`); the
+    // keys of the files whose modules it has made, none yet; and its
+    // number among the sessions made, which its files' keys are marked by
+    // (`fixpt-fx26`'s `sessions26.rs`).
+    "%fx26-make-session", 1, Some(1), simple!(|rt, a| {
+        let n = SESSIONS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(rt.heap.vector_from(&[a[0], Value::fixnum(-1), Value::FALSE, Value::FALSE, Value::FALSE, Value::NULL, Value::fixnum(n as i64), Value::NULL, Value::NULL, Value::NULL]))
+    });
     "%fx26-session-check", 3, Some(3), reenters!(|rt, a| session_op(rt, "check", a));
     "%fx26-session-redefines", 2, Some(2), reenters!(|rt, a| session_op(rt, "redefines", a));
     "%fx26-session-ready", 3, Some(3), reenters!(|rt, a| session_op(rt, "ready", a));
@@ -3417,11 +3500,192 @@ prims! {
     // moves.
     "%fx26-write-file-unflushed", 2, Some(2), simple!(|rt, a| {
         let path = get_string(rt, a[0])?;
-        let n = bytevector_in(rt, a[1])?;
-        let bytes: Vec<u8> = (0..n).map(|i| rt.heap.bytevector_ref(a[1], i)).collect();
+        bytes_view(rt, a[1])?;
+        let bytes = rt.heap.bytes_of(a[1]);
         let r = crate::world::replace_file(&path, &bytes, crate::world::Flush::Unflushed);
         Ok(fx26_io_result(rt, r))
     });
+    // UTF-8 text, `utf8` (`TODO.md` §306): indexed by byte offset, each
+    // read where a character starts, checked in O(1). Last, so that no
+    // primitive's number moves.
+    "%fx26-utf8?", 1, Some(1), simple!(|rt, a| Ok(Value::boolean(rt.heap.is_utf8(a[0]))));
+    "%fx26-utf8-length", 1, Some(1), simple!(|rt, a| {
+        if !rt.heap.is_utf8(a[0]) { return rt.type_error("a utf8", a[0]); }
+        Ok(Value::fixnum(rt.heap.utf8_chars(a[0]) as i64))
+    });
+    "%fx26-utf8-byte-length", 1, Some(1), simple!(|rt, a| {
+        if !rt.heap.is_utf8(a[0]) { return rt.type_error("a utf8", a[0]); }
+        Ok(Value::fixnum(rt.heap.utf8_len(a[0]) as i64))
+    });
+    "%fx26-utf8-ref", 2, Some(2), simple!(|rt, a| {
+        let (c, _) = utf8_char(rt, a[0], a[1])?;
+        Ok(Value::char(c))
+    });
+    "%fx26-utf8-next", 2, Some(2), simple!(|rt, a| {
+        let (_, next) = utf8_char(rt, a[0], a[1])?;
+        Ok(Value::fixnum(next as i64))
+    });
+    "%fx26-utf8-substring", 3, Some(3), simple!(|rt, a| {
+        let end = utf8_offset(rt, a[0], a[2], true)?;
+        let start = utf8_offset(rt, a[0], a[1], true)?;
+        if start > end { return rt.fail("utf8-substring: the start is after the end", &[a[1], a[2]]); }
+        Ok(rt.heap.utf8_substring(a[0], start, end).expect("between boundaries"))
+    });
+    "%fx26-utf8=?", 2, Some(2), simple!(|rt, a| {
+        for v in [a[0], a[1]] {
+            if !rt.heap.is_utf8(v) { return rt.type_error("a utf8", v); }
+        }
+        Ok(Value::boolean(rt.heap.utf8_eq(a[0], a[1])))
+    });
+    // Bytes as UTF-8 text, validated: `(sum text u)`, or `(sum bad k)`, the
+    // offset the bytes are valid up to; and a `utf8`'s bytes, a copy.
+    "%fx26-bytes->utf8", 1, Some(1), simple!(|rt, a| {
+        bytes_view(rt, a[0])?;
+        let bytes = rt.heap.bytes_of(a[0]);
+        let (tag, v) = match std::str::from_utf8(&bytes) {
+            Ok(text) => ("text", rt.heap.make_utf8(text)),
+            Err(e) => ("bad", Value::fixnum(e.valid_up_to() as i64)),
+        };
+        Ok(fx26_sum(rt, tag, v))
+    });
+    "%fx26-utf8->bytes", 1, Some(1), simple!(|rt, a| {
+        let s = get_utf8(rt, a[0])?;
+        Ok(rt.heap.make_bytevector(s.as_bytes()))
+    });
+    // A slice of a `utf8` (`TODO.md` §310): a view of the piece between two
+    // offsets, each a character's start or the end, nothing copied. Last,
+    // so that no primitive's number moves.
+    "%fx26-utf8-slice", 3, Some(3), simple!(|rt, a| {
+        let end = utf8_offset(rt, a[0], a[2], true)?;
+        let start = utf8_offset(rt, a[0], a[1], true)?;
+        if start > end { return rt.fail("utf8-slice: the start is after the end", &[a[1], a[2]]); }
+        Ok(rt.heap.utf8_slice(a[0], start, end).expect("between boundaries"))
+    });
+    // Views into bytes and into a string (`TODO.md` §310): a whole buffer
+    // or a slice of one, read only; a slice of a piece, nothing copied; a
+    // whole buffer copied of one. Last, so that no primitive's number
+    // moves.
+    "%fx26-bytes-length", 1, Some(1), simple!(|rt, a| {
+        let (_, _, n) = bytes_view(rt, a[0])?;
+        Ok(Value::fixnum(n as i64))
+    });
+    "%fx26-bytes-u8-ref", 2, Some(2), simple!(|rt, a| {
+        let (owner, from, n) = bytes_view(rt, a[0])?;
+        let i = index(rt, a[1], n, "bytes")?;
+        Ok(Value::fixnum(rt.heap.bytevector_ref(owner, from + i) as i64))
+    });
+    "%fx26-bytes-slice", 3, Some(3), simple!(|rt, a| {
+        let (_, _, n) = bytes_view(rt, a[0])?;
+        let (start, end) = view_span(rt, n, a[1], a[2], "bytes")?;
+        Ok(rt.heap.bytes_slice(a[0], start, end))
+    });
+    "%fx26-bytes=?", 2, Some(2), simple!(|rt, a| {
+        bytes_view(rt, a[0])?;
+        bytes_view(rt, a[1])?;
+        Ok(Value::boolean(rt.heap.bytes_of(a[0]) == rt.heap.bytes_of(a[1])))
+    });
+    "%fx26-bytes->bytevector", 1, Some(1), simple!(|rt, a| {
+        bytes_view(rt, a[0])?;
+        let bytes = rt.heap.bytes_of(a[0]);
+        Ok(rt.heap.make_bytevector(&bytes))
+    });
+    "%fx26-str-length", 1, Some(1), simple!(|rt, a| {
+        let (_, _, n) = str_view(rt, a[0])?;
+        Ok(Value::fixnum(n as i64))
+    });
+    "%fx26-str-ref", 2, Some(2), simple!(|rt, a| {
+        let (owner, from, n) = str_view(rt, a[0])?;
+        let i = index(rt, a[1], n, "str")?;
+        Ok(Value::char(rt.heap.string_ref(owner, from + i)))
+    });
+    "%fx26-str-slice", 3, Some(3), simple!(|rt, a| {
+        let (_, _, n) = str_view(rt, a[0])?;
+        let (start, end) = view_span(rt, n, a[1], a[2], "str")?;
+        Ok(rt.heap.str_slice(a[0], start, end))
+    });
+    "%fx26-str=?", 2, Some(2), simple!(|rt, a| {
+        str_view(rt, a[0])?;
+        str_view(rt, a[1])?;
+        Ok(Value::boolean(rt.heap.str_chars(a[0]) == rt.heap.str_chars(a[1])))
+    });
+    "%fx26-str<?", 2, Some(2), simple!(|rt, a| {
+        str_view(rt, a[0])?;
+        str_view(rt, a[1])?;
+        Ok(Value::boolean(rt.heap.str_chars(a[0]) < rt.heap.str_chars(a[1])))
+    });
+    "%fx26-str->string", 1, Some(1), simple!(|rt, a| {
+        str_view(rt, a[0])?;
+        let chars = rt.heap.str_chars(a[0]);
+        Ok(rt.heap.string_from_chars(&chars))
+    });
+    // A `utf8` viewing frozen bytes (`TODO.md` §310), validated, nothing
+    // copied: `(sum text u)`, or `(sum bad k)` as `bytes->utf8` says. Its
+    // type takes `bytes` alone, frozen into the heap. Last, so that no
+    // primitive's number moves.
+    "%fx26-bytes-as-utf8", 1, Some(1), simple!(|rt, a| {
+        bytes_view(rt, a[0])?;
+        let (tag, v) = match rt.heap.utf8_of_bytes(a[0]) {
+            Ok(u) => ("text", u),
+            Err(k) => ("bad", Value::fixnum(k as i64)),
+        };
+        Ok(fx26_sum(rt, tag, v))
+    });
+    // Last, so that no call-out's number before it moves. Where a path a staged `load-module` names is from, if relative
+    // (`stage-directory!`, `docs/fx26.md`, "Staging code"): a relative one
+    // from where it was, as `cd` takes one.
+    "%fx26-stage-directory!", 1, Some(1), simple!(|rt, a| {
+        let dir = std::path::PathBuf::from(get_string(rt, a[0])?);
+        let dir = match &rt.stage_dir {
+            Some(d) if dir.is_relative() => d.join(dir),
+            _ => dir,
+        };
+        rt.stage_dir = Some(dir);
+        Ok(Value::UNIT)
+    });
+    // A session's directory (`session-directory!`), a relative one from the
+    // one it has.
+    "%fx26-session-directory!", 2, Some(2), simple!(|rt, a| {
+        let dir = std::path::PathBuf::from(get_string(rt, a[1])?);
+        let dir = match session_dir(rt, a[0]) {
+            Some(d) if dir.is_relative() => d.join(dir),
+            _ => dir,
+        };
+        let s = rt.heap.make_string(&dir.to_string_lossy());
+        rt.heap.obj_set(a[0], SESSION_DIR, s);
+        Ok(Value::UNIT)
+    });
+    // The evaluator's (`fx-ast-eval`): the files a session's text loads, for
+    // its parser, before it runs the text.
+    "%fx26-session-eval-loads", 2, Some(2), reenters!(|rt, a| session_op(rt, "eval-loads", a));
+}
+
+/// A session's fields past those `fixpt-fx26` keeps: its directory (a
+/// string, or `#f` for the staging directory), the keys of the files whose
+/// modules it has made, and its number.
+pub const SESSION_DIR: usize = 4;
+pub const SESSION_MADE: usize = 5;
+pub const SESSION_NUMBER: usize = 6;
+/// The keys of the files whose modules the evaluator has made in it
+/// (`fx-ast-eval`, `%fx26-session-eval-loads`).
+pub const SESSION_EVAL_MADE: usize = 7;
+/// Its macros committed, each `(name . text)`, newest first: what the
+/// evaluator reads before each of its texts (`fx-ast-eval`).
+pub const SESSION_SYNTAX: usize = 8;
+/// Its definitions committed of a name by a load, `(define m (load-module
+/// "path"))`, each `(m . path)`: what an `import-with-syntax` of `m` reads.
+pub const SESSION_LOADS: usize = 9;
+
+/// How many sessions have been made, each its number.
+static SESSIONS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Where a relative path session `s`'s code loads is from: its own
+/// directory, or the staging directory.
+pub fn session_dir(rt: &Runtime, s: Value) -> Option<std::path::PathBuf> {
+    let d = rt.heap.obj_ref(s, SESSION_DIR);
+    if rt.heap.is_a(d, ObjType::String) {
+        return Some(std::path::PathBuf::from(rt.heap.string_to_rust(d)));
+    }
+    rt.stage_dir.clone()
 }
 
 /// Promise states. `[state, payload]`.

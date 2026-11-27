@@ -35,13 +35,14 @@
            ((load-input "fx26:check-types-arena.fx")
             tables)))
       (module
-(import check-types-types r-const r-fresh r-var r-frozen r-heap r-global r-globals a-read a-write
+(import check-types-types r-const r-var r-frozen r-heap r-global r-globals a-read a-write
         a-alloc a-goto a-comefrom a-await a-spin a-io a-init a-send a-receive a-nondet a-stage
         a-gensym a-var a-app tm-param tm-length tm-lit pr-shape pr-acyclic pr-nat pr-length pr-rel
         cv-cellular cv-native cv-fx cv-var sz-finite sz-lin dr de dt dz dc df ty-base ty-void ty-var
         ty-subr ty-poly ty-ref ty-pair ty-tag ty-comp ty-markkey ty-product ty-sum ty-array ty-icell
-        ty-place ty-bloblet ty-link ty-named ty-nlist ty-nat ty-module ty-select ty-param ty-lam
-        ty-app ty-nil ty-union ty-allof ty-false ds-gen ds-size ds-var ds-rec ds-abbrev ds-region
+        ty-place ty-bloblet ty-link ty-named ty-nlist ty-nat ty-module ty-select ty-param ty-member
+        ty-lam ty-app ty-nil ty-union ty-allof ty-false ds-gen ds-size ds-var ds-rec ds-abbrev
+        ds-region
         ds-eff ds-conv ds-fun x-var x-const x-lambda x-app x-plambda x-letregion x-rlambda x-proj
         x-if x-letrec x-let x-begin x-prompt x-the x-convention x-bloblet x-product x-extract x-sum
         x-tagcase x-module x-with k-ok k-err k-done st-car st-cdr st-field
@@ -176,6 +177,17 @@
           (else (k-part-position (cdr ps) l (+ i 1))))))
 (define k-has-id? (subr (maxeff (read @globals) spin (read @t)) (k-ids int) bool)
   (lambda (xs s) (cond ((null? xs) #f) ((= (car xs) s) #t) (else (k-has-id? (cdr xs) s)))))
+;; Module `m` as written, through its members `p`: `(with (with m a) b)`; `m`
+;; itself if `p` is none. As the Rust checker's `with_path`.
+(define k-with-path (subr (maxeff (read @globals) spin) (string k-names) string)
+  (lambda (m p)
+    (if (null? p) m (k-with-path (k-cat5 "(with " m " " (symbol->string (car p)) ")") (cdr p)))))
+;; Whether two paths of members' names, `(with $k m …)`'s, are one.
+(define k-path=? (subr (maxeff (read @globals) spin) (k-names k-names) bool)
+  (lambda (p q)
+    (if (null? p)
+        (null? q)
+        (and (not (null? q)) (symbol=? (car p) (car q)) (k-path=? (cdr p) (cdr q))))))
 
 ;;; ------------------------------------------------------------ the arena
 
@@ -229,22 +241,56 @@
          (tagcase (car ds)
            (dr (r) (tagcase r (r-frozen (p f) (= p -1)) (else y #f)))
            (else y #f)))))
-;; `string` where `t` is `(stringof const)`: the one type (`Arena::ty`).
+;; `bytevectorof`'s (`check::BYTEVECTOROF`), and the views' (§310).
+(define k-bytevectorof int 8)
+(define k-bytesof int 22)
+(define k-strof int 23)
+;; Whether `g` is a whole buffer's generative type and `h` its view's
+;; (`check::VIEWS`).
+(define k-view-of? (subr pure (int int) bool)
+  (lambda (g h)
+    (or (and (= g k-bytevectorof) (= h k-bytesof)) (and (= g k-stringof) (= h k-strof)))))
+;; Whether `g` and `h` are a whole buffer's and its view's, either way
+;; round (`views_related`).
+(define k-views-related? (subr pure (int int) bool)
+  (lambda (g h) (or (k-view-of? g h) (k-view-of? h g))))
+;; The base type a frozen generative type `g` is made as, if any ('||):
+;; `string` `(stringof const)`, `bytevector` `(bytevectorof const)`, and
+;; the views', `bytes` and `str` (`Arena::frozen_bases`).
+(define k-frozen-base (subr pure (int) symbol)
+  (lambda (g)
+    (cond ((= g k-stringof) 'string) ((= g k-bytevectorof) 'bytevector)
+          ((= g k-bytesof) 'bytes) ((= g k-strof) 'str) (else '||))))
+;; The generative type base type `s` is the frozen one of, or -1.
+(define k-base-frozen (subr pure (symbol) int)
+  (lambda (s)
+    (cond ((symbol=? s 'string) k-stringof) ((symbol=? s 'bytevector) k-bytevectorof)
+          ((symbol=? s 'bytes) k-bytesof) ((symbol=? s 'str) k-strof) (else -1))))
+;; `string` where `t` is `(stringof const)`, `bytevector` where it is
+;; `(bytevectorof const)`, and so the views': the one type (`Arena::ty`).
 (define k-string-norm (subr pure (k-ty) k-ty)
   (lambda (t)
     (tagcase t
-      (ty-named (g ds) (if (and (= g k-stringof) (k-heap-frozen? ds)) (ty-base 'string) t))
+      (ty-named (g ds)
+        (if (and (not (symbol=? (k-frozen-base g) '||)) (k-heap-frozen? ds))
+            (ty-base (k-frozen-base g))
+            t))
       (else y t))))
-;; `t`, `string`, as the `(stringof const)` it is where `other` is a
-;; `stringof`, to match them region by region (`string_as_named`).
+;; `t`, a frozen base type, as the generative type it is, where `other` is
+;; that type or of its family, named or a frozen base type too, to match
+;; them region by region (`string_as_named`).
 (define k-string-as-named (subr pure (k-ty k-ty) k-ty)
   (lambda (t other)
     (tagcase t
       (ty-base (s)
-        (if (and (symbol=? s 'string)
-                 (tagcase other (ty-named (g ds) (= g k-stringof)) (else y #f)))
-            (ty-named k-stringof (list (dr (r-frozen -1 #f))))
-            t))
+        (let* ((g (k-base-frozen s))
+               (h (tagcase other
+                    (ty-named (w ds) w)
+                    (ty-base (o) (let ((q (k-base-frozen o))) (if (= q g) -1 q)))
+                    (else y -1))))
+          (if (and (>= g 0) (>= h 0) (or (= h g) (k-views-related? g h)))
+              (ty-named g (list (dr (r-frozen -1 #f))))
+              t)))
       (else y t))))
 ;; Node `t0`, made: the id of one of the same parts, if interning has one;
 ;; its parts each followed through its links first.

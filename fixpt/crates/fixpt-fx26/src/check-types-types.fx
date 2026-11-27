@@ -25,7 +25,7 @@
 ;; the binding of global `g`, and `r-globals` is `@globals`, every global's:
 ;; only in effects, only read and written, never masked.
 (define-datatype k-region
-  (r-const symbol) (r-fresh int string) (r-var int) (r-frozen int bool) (r-heap)
+  (r-const symbol) (r-var int) (r-frozen int bool) (r-heap)
   (r-global symbol) (r-globals))
 (define-datatype k-atom
   (a-read k-region) (a-write k-region) (a-alloc k-region)
@@ -156,8 +156,17 @@
   (ty-select symbol symbol)
   ;; `(select $k t)`: in a procedure's type, the type `t` of its `k`th
   ;; parameter (from 0), a module: a dependent procedure, a functor
-  ;; (`first-class-modules.md`, M5). A call puts the argument's for it.
-  (ty-param int symbol)
+  ;; (`first-class-modules.md`, M5). A call puts the argument's for it. With
+  ;; a path of its members, `(select (with $k m …) t)`, the type `t` of the
+  ;; module that member is: a dependent module type's parameter's, whose
+  ;; abstract types are its members'. As `Ty::ParamSel`.
+  (ty-param int symbol k-names)
+  ;; `(select x t)` in a `moduleof`, `x` its `k`th value, an earlier one (from
+  ;; 0): the type `t` of the module that member is, a dependent module type
+  ;; (`docs/research/dependent-moduleof.md`). A binding puts its path's for
+  ;; it (`k-name-module`), a comparison the left side's member's
+  ;; (`k-members-closed`). `x` kept to be shown. As `Ty::MemberSel`.
+  (ty-member int symbol symbol)
   ;; `(dlambda ((x k) …) d)`: a description function; and `(f d …)`, one
   ;; applied that cannot be reduced, `f` a variable or a `select`
   ;; (`check-kinds.fx`).
@@ -186,7 +195,9 @@
 (define-type k-path-at (productof (1 int) (2 int) (3 string)))
 ;; The abstract types of each module a path from a binding reaches, by the
 ;; binding's anchor and the path.
-(define-type k-anchor-paths (listof (productof (1 int) (2 string) (3 k-parts)) acyclic))
+;; And each path's members' names from the binding (`(m-base)` of `env.m-base`).
+(define-type k-anchor-paths
+  (listof (productof (1 int) (2 string) (3 k-parts) (4 k-names)) acyclic))
 ;; What a description name means where it is used.
 (define-datatype k-ds
   ;; A name `define-generative` bound: the `n`th generative type.
@@ -385,6 +396,8 @@
    (val k-named-has? (subr (maxeff (read @globals) spin (read @t)) (k-named symbol int) bool))
    (val k-te (subr pure (int k-eff) k-te))
    (val k-has-id? (subr (maxeff (read @globals) spin (read @t)) (k-ids int) bool))
+   (val k-path=? (subr (maxeff (read @globals) spin) (k-names k-names) bool))
+   (val k-with-path (subr (maxeff (read @globals) spin) (string k-names) string))
    (val k-part-find (subr (maxeff (read @globals) (read @t) spin) (k-parts symbol) int))
    (val k-part-position
         (subr (maxeff (read @globals) (read @t) spin) (k-parts symbol int) int))
@@ -397,6 +410,7 @@
    (val k-ty-push
         (subr (maxeff (alloc @t) (read @globals) (read @t) (write @t) spin) (k-ty) int))
    (val k-string-as-named (subr pure (k-ty k-ty) k-ty))
+   (val k-view-of? (subr pure (int int) bool))
    (val k-certified (ref (listof (pairof symbol int @t) acyclic) @t))
    (val k-skolems (ref k-ids @t))
    (val k-to-end-sizes (ref k-ids @t))

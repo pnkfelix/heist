@@ -77,7 +77,8 @@
       (include check-modules-read) (include check-subst) (include check-synth)
       (include check-module-rules) (include check-subtype) (include parser))
 (import check-effects k-atom-region k-one k-insert k-contains?)
-(import check-resolve k-defs k-free-into k-has-region-in? k-last-uses k-reset k-runs)
+(import check-resolve k-defs k-free-into k-has-region-in? k-last-uses k-reset k-runs k-def-name?
+        k-def-names-set!)
 (import check-read k-items k-name-of k-sfail k-symbol-head)
 (define k-names-onto (with check-modorder k-names-onto))
 
@@ -289,10 +290,21 @@
         "")))
 (define k-push-lines (->* (k-out k-out) k-out)
   (lambda (lines out) (if (null? lines) out (k-push-lines (cdr lines) (cons (car lines) out)))))
+;; Type `t`, if it is a dependent module type's (its binding names its
+;; members' paths, which no export has); else none, -1: a global's type is
+;; completed as bound (`k-written-globals`).
+(define k-written-if-dependent (->* (int) int)
+  (lambda (t)
+    (tagcase (k-get (k-resolve t))
+      (ty-module (abs ds vs) (if (k-dependent-vals? vs) t -1))
+      (else y -1))))
 ;; Bind `n`, at top level, to a value of type `t`: a global, a module's
 ;; abstract types named for it.
 (define k-bind-named-global (->* (symbol int) unit)
-  (lambda (n t) (begin (k-bind-global n (k-name-module n t)) (k-link-aliases n (get k-dscope)))))
+  (lambda (n t)
+    (begin (set k-written-globals (cons (product (1 n) (2 (k-written-if-dependent t)))
+                                        (get k-written-globals)))
+           (k-bind-global n (k-name-module n t)) (k-link-aliases n (get k-dscope)))))
 (define k-rec-types (->* (k-rec-forms) k-ids)
   (lambda (bs)
     (if (null? bs)
@@ -405,19 +417,19 @@
 ;; Whether `n` is a global a definition made.
 (define k-defined? (->* (symbol) bool)
   (lambda (n)
-    (letrec ((go (subr (maxeff (read @globals) spin (read @t)) (k-def-list) bool)
-               (lambda (ds)
-                 (and (not (null? ds)) (or (k-has-name? (extract (car ds) 1) n) (go (cdr ds)))))))
-      (go (get k-defs)))))
+    (k-def-name? n)))
 (define k-old-types (->* (k-names) k-olds)
   (lambda (ns)
     (cond ((null? ns) nil)
           ((k-defined? (car ns))
            (the k-olds (cons (cons (car ns) (k-lookup-raw (car ns))) (k-old-types (cdr ns)))))
           (else (k-old-types (cdr ns))))))
-;; Whether `o`'s global now has a type its old one's uses can take.
+;; Whether `o`'s global now has a type its old one's uses can take: never
+;; one whose module has abstract types, which its binding named for its
+;; uses (`m..t`, `m.a..t`), and another module's are other types.
 (define k-fits-its-old? (->* ((pairof symbol int acyclic)) bool)
-  (lambda (o) (k-subtype (k-lookup-raw (car o)) (cdr o))))
+  (lambda (o)
+    (and (not (k-binds-abstract? (cdr o))) (k-subtype (k-lookup-raw (car o)) (cdr o)))))
 ;; Whether each of them now has a type its old one's uses can take.
 (define k-fits-old? (->* (k-olds) bool)
   (lambda (os) (or (null? os) (and (k-fits-its-old? (car os)) (k-fits-old? (cdr os))))))
@@ -437,7 +449,22 @@
     (if (null? ns)
         #u
         (let ((def (product (1 ns) (2 form) (3 (k-names-without (get k-last-uses) ns)))))
-          (set k-defs (the k-def-list (cons def (k-defs-without (get k-defs) ns))))))))
+          (begin
+            ;; An older definition of its names copied out of the list,
+            ;; alone: its names, no longer defined.
+            (if (k-any-defined? ns)
+                (begin (k-defs-undefine-meeting (get k-defs) ns)
+                       (set k-defs (the k-def-list (cons def (k-defs-without (get k-defs) ns)))))
+                (set k-defs (the k-def-list (cons def (get k-defs)))))
+            (k-def-names-set! ns #t))))))
+(define k-any-defined? (->* (k-names) bool)
+  (lambda (ns) (and (not (null? ns)) (or (k-def-name? (car ns)) (k-any-defined? (cdr ns))))))
+(define k-defs-undefine-meeting (->* (k-def-list k-names) unit)
+  (lambda (ds ns)
+    (cond ((null? ds) #u)
+          ((k-names-meet? (extract (car ds) 1) ns)
+           (begin (k-def-names-set! (extract (car ds) 1) #f) (k-defs-undefine-meeting (cdr ds) ns)))
+          (else (k-defs-undefine-meeting (cdr ds) ns)))))
 ;; The definitions that use `ns`, and those that use them, and so on,
 ;; oldest first.
 (define k-users-of (->* (k-names) k-def-list)
@@ -642,6 +669,11 @@
    (begin
     (set k-form-dscope (get k-dscope))
     (set k-toplevel-reading #f)
+    (k-fresh-begin! (tagcase form
+                      (t-define (name ty init a b) (symbol->string name))
+                      (t-define-rec (bs a b)
+                        (if (null? bs) "" (symbol->string (extract (car bs) 1))))
+                      (else y "")))
     (the k-out (tagcase form
                  (t-define (name ty init a b)
                    (if (null? ty)

@@ -398,14 +398,13 @@
     (make-table
      (lambda (r)
        (tagcase r
-         (r-const (n) (symbol-hash n)) (r-fresh (i n) (+ 7 (* 31 i))) (r-var (v) (+ 11 (* 31 v)))
+         (r-const (n) (symbol-hash n)) (r-var (v) (+ 11 (* 31 v)))
          (r-frozen (p f) (+ 13 (* 31 p))) (r-heap () 17) (r-global (g) (+ 19 (symbol-hash g)))
          (r-globals () 23)))
      ;; As `k-region=?`.
      (lambda (r s)
        (tagcase r
          (r-const (n) (tagcase s (r-const (m) (symbol=? n m)) (else y #f)))
-         (r-fresh (i n) (tagcase s (r-fresh (j m) (= i j)) (else y #f)))
          (r-var (v) (tagcase s (r-var (w) (= v w)) (else y #f)))
          (r-frozen (p f) (tagcase s (r-frozen (q g) (and (= p q) (bool=? f g))) (else y #f)))
          (r-heap () (tagcase s (r-heap () #t) (else y #f)))
@@ -450,6 +449,63 @@
 ;; The definitions checked so far, newest first, each the latest of its
 ;; names.
 (define k-defs (ref (listof k-def acyclic) @t) (new nil))
+;; Whether a definition of `k-defs` defines each name (`k-def-name?`): so
+;; that recording one looks for an older one of its names here, not along
+;; every definition (TODO §303). `k-defs` is put back by putting its list
+;; back (`check-try`, `check-staged-undo!`), so each change here is logged,
+;; with what it changed, newest first, and undone to a snapshot's length
+;; (`k-defs-restore!`). One the log cannot reach, made before a reset or
+;; past one undone, has the table made again from its definitions: the
+;; epoch says which. A name is defined by one definition at most.
+(define k-def-names (ref (table symbol bool @t) @t) (new (make-table symbol-hash symbol=?)))
+(define k-def-log (ref (listof (pairof symbol bool acyclic) acyclic) @t) (new nil))
+(define k-def-log-len (ref int @t) (new 0))
+(define k-def-epoch (ref int @t) (new 0))
+(define k-def-name? (->* (symbol) bool)
+  (lambda (n) (table-ref (get k-def-names) n #f)))
+;; Each of `ns` noted as defined, `b`, or not.
+(define k-def-names-set! (->* (k-names bool) unit)
+  (lambda (ns b)
+    (if (null? ns)
+        #u
+        (let ((n (car ns)))
+          (begin (set k-def-log (cons (cons n (k-def-name? n)) (get k-def-log)))
+                 (set k-def-log-len (+ (get k-def-log-len) 1))
+                 (table-set! (get k-def-names) n b)
+                 (k-def-names-set! (cdr ns) b))))))
+(define k-defs-snapshot (->* () k-defs-snap)
+  (lambda () (product (1 (get k-defs)) (2 (get k-def-epoch)) (3 (get k-def-log-len)))))
+(define k-defs-restore! (->* (k-defs-snap) unit)
+  (lambda (s)
+    (begin (set k-defs (extract s 1))
+           (if (and (= (extract s 2) (get k-def-epoch)) (<= (extract s 3) (get k-def-log-len)))
+               (k-def-log-undo (extract s 3))
+               (k-def-names-remade!)))))
+(define k-def-log-undo (->* (int) unit)
+  (lambda (m)
+    (if (<= (get k-def-log-len) m)
+        #u
+        (let ((e (car (get k-def-log))))
+          (begin (table-set! (get k-def-names) (car e) (cdr e))
+                 (set k-def-log (cdr (get k-def-log)))
+                 (set k-def-log-len (- (get k-def-log-len) 1))
+                 (k-def-log-undo m))))))
+;; The table made again from `k-defs`, in an epoch of its own.
+(define k-def-names-remade! (->* () unit)
+  (lambda ()
+    (begin (set k-def-names (make-table symbol-hash symbol=?))
+           (set k-def-log nil) (set k-def-log-len 0) (set k-def-epoch (+ (get k-def-epoch) 1))
+           (k-def-names-from (get k-defs)))))
+(define k-def-names-from (->* ((listof k-def acyclic)) unit)
+  (lambda (ds)
+    (if (null? ds)
+        #u
+        (begin (k-def-names-each (extract (car ds) 1)) (k-def-names-from (cdr ds))))))
+(define k-def-names-each (->* (k-names) unit)
+  (lambda (ns)
+    (if (null? ns)
+        #u
+        (begin (table-set! (get k-def-names) (car ns) #t) (k-def-names-each (cdr ns))))))
 ;; The free variables of the definition being checked, for `k-record`.
 (define k-last-uses (ref k-names @t) (new nil))
 (define k-runs (ref (listof k-run acyclic) @t) (new nil))
@@ -470,6 +526,7 @@
       (set k-known (make-table symbol-hash symbol=?))
       (set k-global (make-table symbol-hash symbol=?))
       (set k-recursive nil) (set k-std nil) (set k-env (make-table symbol-hash symbol=?))
+      (set k-written-globals nil)
       (set k-depths (make-table symbol-hash symbol=?))
       (set k-std-table (make-table symbol-hash symbol=?))
       (set k-trail nil) (set k-depth 0))))
@@ -497,12 +554,14 @@
       (k-forget-closed-named)
       (set k-gens nil) (set k-ngens 0) (set k-transparent nil) (set k-inside nil)
       (set k-conversions nil) (k-reset-facts)
-      (set k-broken nil) (set k-defs nil) (set k-runs nil) (set k-last-uses nil)
+      (set k-broken nil) (set k-defs nil) (k-def-names-remade!) (set k-runs nil)
+      (set k-last-uses nil)
       (k-forget-withs) (k-forget-records) (set k-module-vars nil) (set k-select-map nil)
       (set k-module-anchors nil) (set k-module-paths nil)
       (set k-reshapes nil)
       (set k-reshape-bases nil) (set k-dead-arms nil)
-      (set k-hide-mark -1) (set k-param-map nil) (set k-effect-selects nil)
+      (set k-hide-mark -1) (set k-param-map nil) (set k-member-map nil)
+      (set k-effect-selects nil)
       (set k-with-effect-falls nil)
       (set k-operator k-no-operator)
       (k-basic "int") (k-basic "bool") (k-basic "string") (k-basic "unit") (k-basic "char")
@@ -517,6 +576,10 @@
       (k-basic "i8") (k-basic "u8")
       ;; 21, a keyword (`#:name`), after them, as `check.rs` makes it.
       (k-basic "keyword")
+      ;; 22, UTF-8 text (`TODO.md` §306), as `check.rs` makes it.
+      (k-basic "utf8")
+      ;; 23 and 24, the views `bytes` and `str` (`TODO.md` §310), last.
+      (k-basic "bytes") (k-basic "str")
       #u)))
 (define n-copy-memo (->* (k-region-lists k-region-lists int) unit)
   (lambda (from to i)
@@ -857,7 +920,8 @@
       (ty-markkey (x r) 9) (ty-product (ps) 10) (ty-sum (ps) 11) (ty-array (x nz r) 12)
       (ty-bloblet (fs z r) 13) (ty-link (x) 14) (ty-icell (x r) 15) (ty-place (r) 16)
       (ty-named (g ds) 17) (ty-nlist (e z r) 18) (ty-nat (z) 19)
-      (ty-module (abs ds vs) 20) (ty-select (m n) 21) (ty-param (k n) 22)
+      (ty-module (abs ds vs) 20) (ty-select (m n) 21) (ty-param (k n p) 22)
+      (ty-member (k x n) 27)
       (ty-lam (bs x) 23) (ty-app (f ds) 24) (ty-nil () 25) (ty-union (ms) 26)
       (ty-allof (ms) 29)
       (ty-false () 28))))

@@ -853,8 +853,8 @@
              (r (if (null? ts)
                     (k-synth init)
                     (let ((t (k-resolve-selects (car ts) a b))) (k-te t (k-check init t)))))
-             (bound (k-bind n (k-name-nat n (extract r 1)))))
-        (k-made-of (extract made 1) (extract made 2) (k-part-onto n (extract r 1) (extract made 3))
+             (kt (k-item-bound n init (extract r 1) (null? ts))) (bound (k-bind n (extract kt 2))))
+        (k-made-of (extract made 1) (extract made 2) (k-part-onto n (extract kt 1) (extract made 3))
                    (k-union (extract made 4) (k-run-does n (extract r 2) init))))))
   ;; Lambda `init`, `n`'s, checked against `t`; a `define-rec` member's
   ;; error said as of its declared type.
@@ -956,15 +956,15 @@
              (g (k-mod-star-groups es bs k-synth-lambda-as))
              (checked (k-mod-check-lambdas (extract g 1) ls (extract g 2) nil (extract bound-ds 2)))
              (le (k-valued-stars items ls checked (extract bound-ds 2)))
+             (ow (k-items-own-types items (extract made 3) (extract checked 2) saved))
              (unbound (k-unbind-to saved))
              (vs (k-parts-reversed (k-mod-vals items (extract made 3) (extract checked 2) nil) nil))
-             ;; A component's module, bound inside, has abstract types no one
-             ;; outside can name.
-             (known (k-vals-known vs (k-named-since named (get k-skolems) nil) a b))
+             ;; A component's module, bound inside, has abstract types no one outside can name.
+             (known (k-vals-known vs (k-unowned (k-named-since named (get k-skolems) nil) ow) a b))
              (popped (set k-skolems named))
              (abs (k-parts-reversed (extract made 1) nil))
              (t (k-module-type items abs (k-parts-reversed (extract made 2) nil) vs (k-at-of x))))
-        (k-te-masked x t (k-union (extract made 4) le)))))
+        (k-te-masked x (k-members-named t ow a b) (k-union (extract made 4) le)))))
   ;; The same; a module read from a file (`load-module`, M7) seeing only the
   ;; standard environment, what is wrong in it said where it is read.
   (k-synth-module (->* (kx k-items int int) k-te)
@@ -995,8 +995,8 @@
                        (noted (k-note-with
                                 (product (1 (k-at-of x)) (2 (k-comp-names (extract used 1)))
                                          (3 (extract used 2))))) (naming (k-naming-effect m mt))
-                       (r (k-in-scope-parts (extract used 1) body expected k-synth-as
-                                            a b (k-start body) (k-end body))))
+                       (r (k-in-scope-parts nil body expected (k-with-knot m (extract used 1)
+                                            k-synth-as a b) a b (k-start body) (k-end body))))
                   (k-te-masked x (extract r 1) (k-union naming (extract r 2)))))
               (else y (k-fail (k-with-not-module shown (k-show-ty mt)) a b)))))))))
   (k-module-rule (->* (kx) k-te)

@@ -2347,10 +2347,9 @@ the standard input. Left:
   (no builder); and the lines cut off in their message, which were
   filled in as R7RS has them (`bytevector-copy`'s start and end,
   `bytevector-copy!`'s `to at from start end`).
-- **Bytevectors**: one in a place (`rmake-bytevector`); a quoted
-  bytevector, still refused (a reader's is the opaque `bytevector`, not a
-  `bytevectorof`). (Reads, writes and the length are in line natively
-  since 2026-10-12.)
+- **Bytevectors**: one in a place (`rmake-bytevector`). (A quoted
+  bytevector, and `#u8"…"`, since 2026-11-24, §306; reads, writes and the
+  length in line natively since 2026-10-12.)
 - **Later members of the family**, as kayak listed them: subprocesses,
   sockets, signals (terminal modes and bytes from the standard input are
   built, `DONE.md` §95); each a new kind of `(io k)` under
@@ -2946,11 +2945,39 @@ verified; 1,704 mutants, all refused. `every_directory_surveyed`
 phase takes: the whole corpus checks in about 1.7 s, compiles in 0.1 s
 and verifies in 0.3 s, no program above 0.04 s to verify. The four words
 left (`KNOWN_GAPS`) each want more of the certificate:
-- A prompt's own `goto` and `comefrom` on its tag's region, which the
+Since 2026-11-23 none is left (`KNOWN_GAPS` empty): every word of every
+test program verifies.
+- ~~A prompt's own `goto` and `comefrom` on its tag's region, which the
   checker drops where nothing but the tag's variable reaches the tag
-  (`reaches_only`), the verifier keeps (`native/raw-args.fx`'s `given`).
-  The certificate could say the prompt delimits them, with what the
-  verifier can check of it (the body's closure's free values' types).
+  (`reaches_only`), the verifier keeps (`native/raw-args.fx`'s
+  `given`).~~ Done (2026-11-23): the verifier checks the condition
+  itself (`Verifier::prompt_delimits`), of a thunk that is a closure made
+  in the word: nothing it can reach names the region but the tag, by
+  type, of the values it is made over, the globals its word and those it
+  makes closures of read (the tag's own global apart, if written once)
+  and their literals. New test program `run/prompt-delimits.fx` and
+  `a_prompt_delimits_only_where_nothing_else_reaches_its_region`: `own`'s
+  prompt delimits, `other`'s, whose body reaches `v`, another tag in
+  @p, must not, a latent effect without its `goto` refused (verified,
+  delimiting always, at `other` and the program).
+- ~~A variable of a `poly` type given where one is wanted~~ (done
+  2026-11-23; `higher-kinds/poly-global-read.fx`'s `go`): `(the code
+  base)`, checked against `code` by instantiating `base` at `code`'s
+  binders (`value_insts`), is generalized over them, which the checker
+  said only of a `plambda` or a `lambda`; so the verifier had `base`'s
+  instance at binders free. Now the checker notes any other expression
+  so generalized (`NodeFacts::gen_values`), the compiler marks it as a
+  `plambda`'s body (`Cert::gens`), each generalization with how many
+  operations come before its end, so that a cell's instantiations inside
+  it come before and a `proj` of it after (`Verifier::generalize`), and
+  the verifier holds its value to the value restriction as a
+  `plambda`'s. And what the body did, its globals read, is kept as done
+  where the value is made, where `generalize` had put back the effect
+  from before it, a `plambda`'s too (found by
+  `a_latent_effect_weakened_is_not_masked_away`: `base`'s read left out
+  of `go`'s latent effect verified).
+- ~~A module taken as a dependent module type and given where a member is
+  left out~~: done (§307).
 - ~~Effects the checker masks at an expression inside a word, the
   verifier masks only at the word's boundary.~~ Done (the same day): the
   certificate marks each masked expression's cells (`Cert::masks`), and
@@ -5270,7 +5297,7 @@ types, and whether each fix is right, not only whether the suite passes.
    `poly`s should take instantiation into account is a question of its own.
 4. **What was left**: the verifier's gap for a `poly` variable
    generalized (`KNOWN_GAPS`, `poly-global-read.fx` `go`; a local's
-   before); a renaming of the value's binders that broke a verified word;
+   before; done 2026-11-23, §117); a renaming of the value's binders that broke a verified word;
    and a procedure returning a `poly`, `(subr … () code)`, refused with "a
    (subr …) is expected here, and this is a code".
 
@@ -5972,6 +5999,12 @@ caller, or let gdb attach again until `spin` is on the stack.
 Seen again 2026-11-12, in a debug suite run (1188 of 1189 passed): gdb's
 interrupt landed in Rust (a hash table's lookup), before `spin` ran; the
 test alone passed three times of three.
+
+Seen again 2026-11-19, in a release suite (1319 of 1320): `no line for
+\`keep\``, gdb stopped in `fixpt_native::direct::callout` called from `spin`
+and could not unwind past it ("previous frame inner to this frame
+(corrupt stack?)"); a callout's frame, not the race above. Alone, five
+of five passed.
 
 ## 244. Sets keyed by small ints: what the checker's walks need, and bit vectors in the runtime (the user's, 2026-11-11)
 
@@ -8088,3 +8121,916 @@ found names a pair to grow.
 To start: a few seeds, expressions' width and depth, both checkers and
 the run; then the hand-written file axes; then products. What it finds
 says where §176's cost effects would pay.
+
+## 302. What a program leaves live: a full collection at its end (the user's, 2026-11-18)
+
+Measured 2026-11-18 (`fixpt eval` of 1600 top-level definitions each
+using a macro, `syntax-rules`): the session heap at most 4.5 M words in
+use at the end against 1.3 M at 100 uses, about 2,000 words a use, and no
+major collection in the run, so promoted garbage counts as in use. The
+symbol table is not it: 10,553 symbols for an empty program (the front
+end's names and the standard environment), about 3 more a use (the
+definition's name and two fresh names; ER's more, some freed by the weak
+table), about 2 MB at 1600.
+
+Wanted: `FIXPT_GC_SUMMARY=exit`, at the program's end one full collection
+(`Heap::collect`: the nursery, the old space, the code area, the symbols
+nothing holds and their names), then what is live: words, by kind
+(`sro.rs`'s kinds), globals, symbols, names, the code area's bytes. A leak
+is what grows with a program that keeps nothing: forms that are
+expressions, not definitions (each `define` keeps its value, type and
+code for the session, rightly). What grows, `sro_referrers` of its kind
+says who holds. A metric for §301's scaling tests too. Not covered: the
+Rust side's (the checker's interner, Rust's allocations,
+`FIXPT_ALLOC_PROFILE`'s), the JIT's pages.
+
+## 303. Churn: about 144 KB allocated a macro use and dropped (the user's, 2026-11-18; looked at first)
+
+Measured 2026-11-18, the same programs as §302: 28.9 M words allocated
+over 1600 uses, about 18,000 words a use, in 27 minor collections (19 ms
+of the run's 1.0 s: collecting is cheap; the work that makes the garbage
+is not). The profile of `fixpt check` of 1600 ER uses had
+`Heap::make_string` 5.4% and `interned_name_string` 3.2% self (a
+symbol's name made a string at each `syn-name`, `head-name`), and
+`Heap::alloc` 2.6%. To find: allocation counted by what makes it, an FX-26
+function or a Rust one, as `FIXPT_ALLOC_PROFILE` samples Rust's; then the
+largest makers made not to.
+
+Counted 2026-11-19 by the cell profile (`probe_phases_as_register_code`
+with `FIXPT_PROBE_FILE`, `docs/performance.md`'s table of tools; the
+probes, broken since 2026-11-07, fixed), at 100 and 400 forms, words a
+form: parse 1,600 a plain `define`, 5,900 a `syntax-rules` use; check
+8,500 and 9,200.
+
+- **Done:** check's 7,650 of them were the modules' descriptions in scope
+  (TODO §138) gathered for every type printed, `bool` too, each gather a
+  1021-bucket array, every binding in scope consed to a list and its name
+  made a string: N globals, N lines printed, N² (`k-selects-gather!`; the
+  Rust checker's `module_selects`, outside the heap). Now gathered at the
+  first part of a type a `select` could name (`k-select-by`,
+  `select_named`), printing changing no binding nor link; and the walk
+  makes nothing of a name not a module's. Check 857 and 1,507 words a
+  form; its cells at 400, 112 M to 19.6 M. Native `fixpt eval` of 1600:
+  0.76 s to 0.65 s plain, 1.03 s to 0.94 s `syntax-rules`, 1.07 s ER.
+  Left: a type that does have such a part still walks every binding in
+  scope. Walking module bindings alone needs a binding's type known never
+  to become a module, which links (`set_link` of an `App` or a `select`
+  node) do not promise; not done.
+- **Done (2026-11-19), a table with undo (the user's choice):** `k-record`
+  copied `k-defs`, every definition, at each definition, to drop a
+  redefined name's (`k-defs-without`: 9,900 words at 100, 159,600 at
+  400), and `k-defined?` walked it for each name defined. `k-defs` stays a
+  list, put back by putting it back (`check-try`, `check-staged-undo!`);
+  beside it a table of the names it defines (`k-def-name?`), each change
+  logged with what it changed, a snapshot the list and the log's epoch and
+  length (`k-defs-snapshot`), put back by undoing the log to it
+  (`k-defs-restore!`), or, one the log cannot reach (a reset since, or an
+  undo past it), by the table made again from the list. The list is
+  copied only when a name is defined again. The Rust checker's `defs`, a
+  `Vec` each record `retain`ed, is `Defs`, the list and the set of its
+  names. Check 366 and 1,016 words a form; its cells at 400, 19.6 M to
+  11.4 M. `fixpt eval` of 1600: 0.65 s to 0.59 s plain, 0.94 s to 0.86 s
+  `syntax-rules`, 1.07 s to 1.00 s ER.
+- **Open, parse:** a macro use's 4,300 words more than a plain `define`
+  are spread out: shaping (`fill-shape`, `shaper-begin!`), the nodes made
+  (`lst`, `atom`), names made strings (`syn-name`), transcribing, source
+  keys. No one maker.
+- **Looked at (2026-11-19), parse by cells:** linear. A form of 100 and of
+  400, `(define vN bool (my-or #f #t))` against one alike in size,
+  `(define vN bool (if #f #t #t))`: 114,600 cells and 5,900 words a form
+  against 43,800 and 2,200. The 71,000 more by file: `macros-nodes.fx`
+  12,200 (`node-new`, `sig-of`, `fits-within?`), `parser.fx`'s accessors
+  9,100 (`syn-symbol?`, `syn-head`, `nth`), `macros-types.fx` 9,000
+  (`vars-map`, `addr=?`, `kind-of`), `macros-syntax.fx` 7,200,
+  `macros-align.fx` 6,300, `macros-scopes.fx` 5,500, transcribing,
+  numbering and source keys 11,000, `regcode.fx`'s keys 3,300 (an array
+  doubled). **Done:** `macros-syntax.fx`'s 4,900 were `words-have?`, a
+  walk of the kernel's 140 `reserved-words` for each name, about ten a
+  use, most names none of them. Now tables made once from the kernel's
+  lists (`reserved-table`, `description-words`, `description-heads`,
+  `type-forms`), a name found by its symbol's hash (as Clinger's `case`,
+  §46): 114,600 cells to 109,600, the lookups 275 a form. The Rust
+  expander's `reserved` a set made once, as its description words were
+  already. The rest is the expander's work on each node, no one place.
+
+## 304. Heist's should-work note: macros and modules (Heist's, 2026-11-19)
+
+`heist/docs/requests/should-work.md`, 24 entries, each with a repro under
+`heist/docs/requests/bench/should-work/` (a draft of Heist's, not yet a
+request). Every repro run again on 15385cf5 (2026-11-20): each as quoted;
+12, 13 and 21 fixed already. Grouped:
+- **Bugs.** 15, 16, 14 and 24 **done (2026-11-20)**, below. 24, `fixpt check` of
+  a module file: a file of definitions alone is a program too, whose
+  globals a later definition may change, so `b` reading `a` has an effect
+  that in a module it has not; wanted (the user's, 2026-11-20), `fixpt
+  check` taking a file headed `module-parameters` as a module (it is
+  refused now, "not an expression in the FX-26 kernel", entries 18 and 19
+  too), and `--module` for a file of none; no header of intent (not yet).
+  17 (a module from a record field typed again) and 22 (`include` of a
+  shared load copies its code into the `.fasl`, 909,039 bytes against
+  65,109) are to look at.
+- **Signatures that cannot say a binding structure** (1, one rib of
+  several binders; 4, 5, 6, 7, 8, 9; 10 is §289): to discuss.
+- **What a refusal and the docs say:** 2, facts' order is rings' order,
+  and the refusal "placed in the scope of other bindings" names nothing (9
+  of the entries); 3 is §273.
+- **Modules:** 11 (parameter chains), 18, 19, 20. **Cost:** 23 (phase 1
+  made for any procedural macro, about 15 ms).
+
+**15, done (2026-11-20).** A hidden `define-type` naming a later one was
+refused by the Rust checker alone ("`nodes` is not a type"; the checkers
+disagreed): `parse_module_in_scope` declared ahead the `define-type`s of
+the module's own items, not a `hide`'s, as the FX-26 checker does from its
+items, hidden ones among them (`k-module-type-names`). Now a `hide`'s too.
+A hidden type is still seen by the module's items, outside the `hide` too,
+and by nothing outside the module. Test `modules/hide-type-ahead.fx`.
+
+**16, done (2026-11-20).** A definition's signature's `poly` binders were in
+scope in what it is defined as at a program's top level alone; in a module
+(a file or `module`), neither checker put them there, so `p` was "not a
+region". Now `define`, `define*` and `define-rec` in a module as at the
+top level: `parse_signed` (`Checker::bind_signature`); `k-resolve-signed`,
+`k-bind-signature` moved to `check-modules-read.fx` from
+`check-proofs.fx`. Test `modules/poly-scope-module.fx`.
+
+**14, done (2026-11-20; the user's choice, C).** A `load-module` in a
+`begin-for-syntax` was "not read": phase 1's forms are run by their
+namespace's front end through `session-step`, which began
+`(loaded-files! nil)`, and they were held as text alone, so a relative
+path in one said nothing of where it was written, two forms of one text in
+two directories were one namespace's, and a refusal in one was said at the
+`begin-for-syntax`. Now a phase-1 form is its text and its file's
+directory (`phase1::Form`; the FX-26 expander's a string of both,
+`macros-written.fx`'s `phase1-form`), `""` the program's: `top.rs`'s
+`own_dir`, a file's key's (`dir_of_key`, `key-dir`), so both expanders
+make the one namespace. Its namespace is named by the directories resolved
+too (`forms_digest`). Each form run is given the files it loads, found and
+read from its directory, and those they load from theirs, depth first, as
+a program's (`syn::loads_given`), and read by the namespace's own reader
+(`session-step`'s `given`, `step-loaded`); a session's step none. A
+refusal says where in the form it is (`Refused`, `@I S E` in the answer
+to the FX-26 expander), said at the part whose written text holds it
+(`written_part`, `syn-at`): a load's, an operand's. No `.fasl` holds phase
+1's forms (a file's macros are made again from its source), so none
+changed. Found on the way: making the transformers' session told the
+pieces written in FX-26 its own directory, none, so the first `%forms`
+lost the program's (`with_session_refused` keeps it). The `syn-text`
+family moved to `macros-written.fx`, `macros-procedural.fx` at its 1000
+lines. Tests `procedural/for-syntax-load.fx` (a load from `../`, and its
+file's own load from its directory) and `for-syntax-load-missing.fx`; the
+procedural programs run from their directory now, as `fixpt eval` runs
+one. Heist's repro gives 3, run from anywhere.
+
+**24, done (2026-11-20).** `fixpt check` of a file headed
+`module-parameters` checks it as `load-module` reads it (it was "not an
+expression in the FX-26 kernel"), as `--module` does any file; what is
+said is the type its load has, after `; FILE, checked as a module file`.
+A file of definitions alone refused as a program says `fixpt check
+--module FILE` (`definitions_alone`). No header of intent (the user's, not
+yet). Entries 18 and 19's files now give their own refusals. Tests
+`fixpt-cli/tests/check_module.rs`.
+
+**1 and 2, done (2026-11-20; the user's: one `bind` of explicit levels,
+the old form warned of, then refused).** A part's scope levels are one
+fact, `(bind L … in name)`, outermost first, each a label, `(x ...)`, or a
+list of them, one rib (`contract.rs`'s `level`, `macros-facts.fx`'s
+`level`); several, one import of a ribcage, innermost first, as inference
+gives (`cage_of`, `cage-of`), so the printers show inferred nested levels
+in facts (`levels`, both), `infer-shown-herman.fx`'s two rings among them
+(now `infer-shown-levels.fx`; Herman's form kept for an import into a
+list's tail). The order was the one of separate facts, innermost first,
+written nowhere; it says which binder a name a use gives twice means.
+Two `bind`s into one part are read as before and warned of once, with the
+fact that says it (`contract::notes_taken`, `say_signature_notes`). Heist
+has five (kit's `loop` and one more, `editor/buffer.fx` two,
+`editor/frame.fx`); **left:** refuse them once Heist has moved. `(bind g
+... in b)` is refused for good (the user's): `(g ...)` is every
+repetition's together, and each inside the one before is a
+`letrec-shape`'s `export*`, as `my-let*`; a signature a template writes
+gets its levels from the template's own ellipsis. The refusal "placed in the scope of
+other bindings than its signature says it is" now says both scopes,
+outermost first, by the pattern's binders (**done 2026-11-20**,
+`scope_said`, `scope-said`): "`body` is placed in the scope of `go`, and
+inside that of `(x ...)`, but its signature says it is in the scope of
+`(x ...)`, and inside that of `go`"; a rib's binders by name, `a` and `b`;
+a binder gathered by lists, `(x ...)`; a description's, so said; none,
+"no scope of the pattern's binders". Tests `macros/bind-*.fx`, `infer-shown-levels.fx`,
+`fixpt-cli/tests/signature_levels.rs`.
+
+**20, done (2026-11-20).** `restrict` keeps a type spelt as `import`
+spells one, `(type t)`, as well as by its plain name, both checkers
+(`restricted`, `k-kept-names`), refusing `(type x)` of no type; anything
+else is "`restrict` keeps names: `x`, or a type's `(type t)`". Tests
+`modules/restrict-type-*.fx`. And entry 24's `--module` hint is said only
+where the refusal is of a global read, not of any definitions-only file.
+**19, asked (2026-11-20):** a string among `module-parameters` binders is
+read by some ten places, both front ends (`module_parameters_of` twice,
+`module_parameters`, `parameters_sig`, `macros-shaper.fx`'s
+`module-from`, `macros-nodes.fx`'s binding structure, `macros-imports.fx`,
+`macros-shapes.fx`, `macros-align.fx`, `parser.fx`).
+**19, done (2026-11-20):** the strings are dropped once, as a file is read,
+both front ends (`heap_syn.rs`'s `unnoted` in `read_at` and
+`read_syn_first`, `eager-reader.fx`'s `parameters-unnoted` in
+`read-text-at`), so none of those ten meets one; the text keeps them, for
+any other reader (the user's: a datum preserved by reading and writing,
+which a transpiler such as Kayak may make comments of; FX-26 has no `read`
+of a program's text, so the d7dc11c8 message's "the datum `read` makes"
+is the Rust datum reader's, or Kayak's) Test
+`modules/module-parameters-noted.fx`. Heist's repro now stops at its own
+`first-name`, given by both parameters.
+
+**5, done (2026-11-20).** `(tagcase e (t x body) (else y 0))` of a `label`
+`t` was "could be of more than one of this part's shapes": a template's
+pattern variable fits any shape, so `t` fit `(else y body)` too, and a
+use's label might be `else` indeed (any symbol). Now a use's label is no
+reserved word, as a binder (`` `else` is a reserved word, not a tag or
+label ``), and a template's `label` never fits a reserved word a signature
+writes (`fits_shaped`, `fits-within?`, `pvar-shape`'s 3), both expanders.
+Not a `bvar`'s: a use's binder may be any name the checkers let it bind.
+Tests `macros/tagcase-label-tag.fx` (Heist's `want`, 3),
+`tagcase-label-else.fx`. s7st's `want` may be `syntax-rules` now. Asked, a label never a
+trailmark, by binding; the user's (2026-11-20): new reserved words may
+break downstream code, as with any language. For trailmarks' step 2 (the
+kernel's `else` by binding), the modular way: a use's label put into a
+template as its keyword (`go` as `#:go`), which is never a reserved word
+nor a trailmark, so no use refused and no name rule needed (to check: no
+signature places a `label` where a keyword would show, in a datum).
+
+**17, done (2026-11-20).** `(let ((th (get (extract h th)))) (with th …))`,
+the field a `(ref sig @heap)`, was "the names `th` gives are not known
+before it is checked": the expander's shapes were modules' and functions'
+alone. Now a cell's and a product's too (`Shape::Cell`, `Shape::Product`;
+`sh-cell`, `sh-product`): from `(ref T r)`, `(productof (f T) …)` and the
+checkers' types of them (`type_shape`, `k-type-shape`), and `(new e)`,
+`(product (f e) …)`, to `(get c)` and `(extract p f)`, a label a name or a
+keyword; `new` and `get` only where they are the primitives, free and no
+definition's (`primitive`, `primitive?`). Sound as any shape is: the
+checker holds the module's type to it (`shape_held`). Test
+`modules/module-from-field.fx`.
+
+**22, done (2026-11-20).** `(hide (include (load-module "sat.fx")))`, a
+two-line client, compiled to 909,039 bytes, 65,109 with an `import` of one
+name: a `.fasl`'s image linked a load's cell and its value, and copied the
+rest it reached, so each of `sat.fx`'s procedures the client's module kept
+was copied with all its code reaches (185 of them; 14 for the `import`).
+Now a load's value's parts are linked too (`fasl::dep_parts`,
+`Link::DepPart`, `part_at`): its module's fields, and nested modules', by
+route. 11,366 and 8,038 bytes; the procedures are the load's own. Test
+`fixpt-cli/tests/fasl.rs`'s `a_clients_fasl_links_what_it_includes`.
+
+**18, left (2026-11-20; the user's).** A parameter's type naming an earlier
+included parameter's type plainly, `names` for `(select m-base names)`:
+`select` says it already, and nothing is blocked (Heist's parameters are
+`load-moduleof`s). Weighed: a type-level `(with m T)`, or `module-parameters`
+read as `let*`, each parameter's type seeing the plain names of the
+included ones before it, as the file's items do.
+
+**11, to decide (2026-11-20).** The chains (`frame.fx`'s seven
+parameters, each restating those before it) are FX-91's way of sharing:
+its `moduleof` (§2.2.6, now in `~/Dev/LangPlay/papers/`) scopes no `val`
+name over another's type, so a bundle of modules cannot say its `buffer`
+is over its own `base`. Proposed, the user's direction: a `moduleof`
+whose members' types name earlier members, as SML's signatures do;
+written up in `docs/research/dependent-moduleof.md`, its questions
+answered and set against flatten-and-accumulate, which works today but
+merges namespaces. **Step 1 built (2026-11-20):** a written dependent
+`moduleof`, a module given at one, its members by path, a procedure's or a
+file's parameter of one, both checkers (`Ty::MemberSel`, `ty-member`); the
+complete type walker `check-read-helpers.fx` had moved to `check-subst.fx`
+(`k-type-kids`), which finds the members. **Step 2 built (2026-11-21):** a
+member left out by inclusion gives a kept one's types of it by name, which
+the type wanted may say abstractly (`left_members_types`,
+`k-reshaped-type`); `restrict` keeps such a member unnamed, `%hidden:x`, a
+client's value `x` fitting it but no client naming it (`vals_kept`,
+`k-vals-kept`; `val_fits_name`, `k-val-fits-name?`). A client may still
+write a hidden type's own name, `(select c %hidden:ticket)`, abstract as it
+is (found 2026-11-21; a `with` of a hidden value the expander's shapes
+refuse already). **Step 3 built (2026-11-21):** an item's type naming an
+earlier item's own types, `base..t`, names them as that member's, so a
+file's own module has the dependent type (`items_own_types`, `members_named`,
+`k-items-own-types`, `k-members-named`). **Step 4 (2026-11-21):** an
+`include` of a path worked already, `(include (with env base))` aliasing
+by the path; `env::base` did not in a module file without macros of its
+own, which skipped expansion, so no path there was written as its `with`s
+(any `a::b` in such a file, §296's gap): now one writing a path is
+expanded (`file_own_expanded_syn`, `paths-in?`). The expanders'
+comparison (`tests/scopes.rs`, FX-26's `program-shaped`) shapes a module
+file from its forms as read, not so expanded, so a file's `(include
+env::base)` has no shape there though both checkers read it alike: the
+test file writes `(include (with env base))`. **Step 5 (2026-11-21):**
+Heist's editor over an `env.fx` of `base` … `view`, on a copy: its
+parameter lists from 132 parameters, 758 module names and 12,831
+characters to 72, 242 and 7,210, `frame.fx` so checking
+(`dependent-moduleof.md`, §7). `calls.fx`, `files.fx`, `process.fx` and
+`scheme.fx` import `m-buffer`'s macros as a parameter's instance, which
+`import-with-syntax` took no path to, `env::m-buffer`. **Built
+(2026-11-21):** `import-with-syntax` of a path, in a module file from a
+module parameter (in a `hide`) and at the top level, the file found
+through the files' `define`s as written (`path_file`, `path-file`), the
+instance written as its `with`s, its first name kept from capture
+(`module_named`; `module-named`); `((load-module "path") arg …)` read as an
+instance, as `((proj …))` was; a file's frame holding what a hidden
+`include` of a parameter or a path from one brings; the driver handing
+the forms of the files below a file that imports macros (`syn.rs`'s
+`wanted`). The whole editor so written checks, both checkers agreeing.
+Tests `import-with-syntax/path/`. **A second bundle (2026-11-22,
+`dependent-moduleof.md` §8):** `env2.fx` over `env`, `frame.fx` …
+`help.fx`, the editor's parameter lists 53, 129 and 6,066; and what that
+found with an abstract type: a file over a bundle could give out no value
+of a member's type. Built: `(select (with $k m …) t)` (`Ty::ParamSel`'s
+path, `ty-param`'s), a parameter's paths' abstract types in the
+procedure's type, filled at a call by the path from the argument; a
+module item of a path keeping its types. Both checkers; the cell
+verifier's known gaps gain those programs' words (§291's path types).
+
+## 305. A top-level definition's made-up region is exported unlike by the two checkers (2026-11-20; done 2026-11-23)
+
+`(define h2 (product (#:th (new m))))`, no type written, has its cell in a
+region the checker makes up, `@r.1`. The FX-26 checker keeps it as its own
+kind (`r-fresh`, `check-env.fx`) and exports it `(rfresh 1 @r.1)`; the
+Rust checker has it as a constant named `r.1` and exports `(rconst @r.1)`,
+and its reps (`reps.rs`) read no `rfresh`. Found by `tests/reps.rs`'s
+`both_checkers_export_each_type_as_one_rep` on entry 17's test (which now
+makes it in a `let`); no other of the 1,068 types it compares has one. To
+decide: which is right, a fresh region as a constant or as a kind of its own
+on import (FX-26's effects order and compare the two apart), and make both
+checkers export it alike.
+
+Done (2026-11-23), decided with the user: a constant, `(rconst …)`, as
+the Rust checker had it (the user's: a region's role is to keep threads
+from interfering, not to abstract). `modules/module-from-field.fx`'s `h2`
+top-level again.
+
+Then, probed with two files (the user's, "for science"): a made-up
+region reaches a module file's type (`(define g (lambda () (product (#:c
+(new 5)))))`, `(subr (alloc @r.2) …)`), and its name was a session's
+count, uninterned in a check from source, interned read from a `.fasl`.
+So `user.fx` read from its `.fasl`, `dep.fx` from source, `peek`'s effect
+named one interned `@r.2` and `g`'s the uninterned: one region two,
+which `regions_distinct` takes not to overlap (two constants), each atom
+of the program's effect said twice, no `.fasl` stale (the two print
+alike) and `FIXPT_FASL_VERIFY` none the wiser. Now a made-up region is
+named by the top-level definition it is made in, counted from one in each
+(`@r.h2.1`, a module file's `@r.%shared:dep.fx.2`), interned, both
+checkers (`fresh_region_named`, `fresh_scope`, set by `top_here`;
+`k-fresh-region`, `k-fresh-begin!`, by `k-top-lines`): one name from
+source or a `.fasl`, whatever was checked before. Two definitions of one
+name share theirs, which is only less precise. The FX-26 checker's
+`r-fresh` kind is gone, and with it two places it took a made-up region
+where the Rust checker does not: as a `reify-region`'s "fresh" evidence
+and as a variable given evidence. Test
+`a_region_made_up_is_one_from_source_or_a_fasl` (`fixpt-cli/tests/fasl.rs`).
+
+## 306. Frozen strings in UTF-8 (kayak's request, 2026-11-22; deferred: for later)
+
+kayak's `docs/requests/fixpt-utf8-strings.md` (drafted 2026-11-22, not
+yet committed in kayak's tree when noted; kayak's `TODO.md` §54, step 2)
+asks that a frozen string, `string`, hold UTF-8 in the heap in place of
+UTF-32, still indexed by character, so that `utf8->string` and
+`string->utf8` are copies of bytes and a runtime can lend a string's text
+as a `&str`. Its proposal: the one field the length in characters (ASCII
+exactly when it equals the length in bytes); a non-ASCII string past a
+threshold (64 characters) carrying the byte offset of every 64th
+character, made with the string and never written, so `string-ref` stays
+O(1) and the character loop O(n) (`heap.rs`'s quadratic concern); a
+mutable `(stringof r)` kept UTF-32 under a kind of its own, frozen either
+by re-encoding in `letfreeze` (a copy, which `run/stringof.fx` says is
+not made) or by a frozen string being of either layout, told apart by
+kind (kayak leans to the second). What it touches here: `fixpt-heap`'s
+`make_string`, `string_with` and readers, the native layouts
+(`native-direct-x64-layout.fx`, `native-direct-arm64-layout.fx`),
+`eval-prims.fx`'s string primitives, the printer and the reader;
+`object-model.md`'s table and `PLAN.md`'s decision 5, "Strings stay
+UTF-32", which this would reverse. kayak-rt has run UTF-8 strings since
+its C482 (with a per-thread cursor in place of breadcrumbs). Its
+questions: breadcrumbs in the suffix or a second field, the stride and
+threshold; (a) or (b) for freezing; which layout keeps kind 1. To decide
+when taken up, with the user: a change of the language's settled layout.
+
+Decided with the user (2026-11-22), as the answer to take to kayak:
+neither (a) nor (b). `string` and `(stringof r)` stay UTF-32 (in the
+strict sense: a `char` is a Unicode scalar value, a Rust `char`), and
+everything said of them now stays true: `string` is `(stringof const)`,
+`letfreeze` of one copies nothing, `string-set!` is O(1). UTF-8 text is
+a type of its own, `utf8`: frozen only, its one field the length in
+characters (set by the validating pass that makes it; ASCII exactly when
+it equals the header's length in bytes), its suffix the text, lendable as
+a `&str`. A layout is so known from the type, never by a kind tested at
+run time (against (b)), and no `letfreeze` walks its value to re-encode
+the strings in it (against (a), whose copy would be of every string the
+frozen value holds, found by its type).
+- `string` to `utf8` and back are explicit conversions, a copy each.
+- `utf8->string` and `string->utf8` change meaning to those
+  conversions; `utf8->bytes` and `bytes->utf8` (validating) take over
+  the bytevector ones they were.
+- No breadcrumbs (the user's, 2026-11-22): a `utf8` is indexed by byte
+  offset, as Rust's and Go's strings are (Swift's `String.Index` is one
+  underneath), not by character, so kayak's reason for them, an O(1)
+  `string-ref` by character, does not arise. `utf8-ref s k` reads the
+  character starting at byte `k`, checked in O(1): `k` in bounds and the
+  byte there no continuation byte (`10xxxxxx`), which, the text valid,
+  makes it a character's start; `utf8-next s k` gives the next one's
+  offset, so a loop over the text is O(n); `utf8-substring` checks both
+  ends so. The `i`th character, if wanted, is a procedure saying its O(n)
+  by its name. Should breadcrumbs ever be wanted, they are fixnum fields
+  after the length (the user's: in the bloblet's fields): their count
+  from the header's *F*, skipped by the collector as any fixnum, written
+  once as the `utf8` is made (no barrier, no race), the suffix left pure
+  text; 8 bytes per 64 characters where kayak's suffix had 4.
+- Reading a `utf8` has operations of its own, not the `string` ones made
+  generic over both: code that only reads text takes `utf8`, code that
+  builds by writing takes `(stringof r)`, and the conversion between is
+  where they meet, its cost in the program text.
+- Opt-in: literals, the reader, symbols' names and ports stay `string`;
+  kayak's gains (memory, lending a `&str` without a copy) come where a
+  program uses `utf8`. A `utf8` literal, and readers giving one, are
+  for later, with kayak.
+- Later: a validating freeze, bytes built at a region and frozen into a
+  `utf8` with nothing copied, sound as `letfreeze` is (the value is the
+  only way into the region's data when the body ends), the check able to
+  fail.
+Open: `utf8`'s kind; the operations' names.
+
+Taken up 2026-11-23, settled with the user:
+- **Kind 49**, a bloblet proper after `keyword`: one field, the length in
+  characters (a fixnum); the suffix the text, its exact length the
+  header's *B*; fields and suffix frozen. The collector, images and
+  `.fasl`s read only *F* and *B*, so need nothing of it.
+- **Operations**: `utf8?`; `utf8-length` (characters, O(1));
+  `utf8-byte-length`; `(utf8-ref s k)`, the character starting at byte
+  `k`, an error if `k` is out of range or inside a character;
+  `(utf8-next s k)`, the offset after it; `(utf8-substring s a b)`, both
+  ends checked; `utf8=?`; `(string->utf8 s)` and `(utf8->string u)`, the
+  conversions; `(bytes->utf8 bv)`, validating, `(sumof (text utf8) (bad
+  int))` (`bad` the offset valid up to); `(utf8->bytes u)`. Printed
+  `#utf8"…"`, no reader for it yet.
+- **Renamed now**, as decided: `string->utf8` and `utf8->string` are the
+  conversions at once; Heist (about 20 files) and kayak's tests move to
+  `utf8->bytes` and `bytes->utf8` on their side.
+- Native code calls each through the generic primitive call; fast paths
+  later.
+
+Done (2026-11-23): the heap's kind and its readers (`heap/utf8.rs`), the
+runtime's primitives (`%fx26-utf8?` and kin, appended; the two
+conversions' primitives in place, their meaning changed), the printer and
+`equal?`, a base type and a shape of their own in both checkers (last, so
+no type or shape before them moved; `typecase`'s `utf8`), the standard
+environment and the lowering, the evaluator written in FX-26 (`utf8` a
+`val` of its own), `docs/fx26.md`, "UTF-8 text". Fixed on the way: the
+FX-26 checker named shapes 13 to 16 "product" (`k-shape-name`). Tests:
+`fixpt-heap/tests/utf8.rs`, `run/utf8.fx` on every machine
+(`fixpt-cli/tests/stringof.rs`), the programs of the old meanings moved.
+For Heist and kayak, the rename, mechanical: a string's bytes,
+`(string->utf8 s)` before, are `(utf8->bytes (string->utf8 s))`; bytes as
+text, `(utf8->string bv)` before, giving `(sum text s)`, are `(bytes->utf8
+bv)`, giving `(sum text u)`, `u` a `utf8` (`(utf8->string u)` the
+`string`). Left: more operations as wanted (`utf8<?`, `utf8-append`, a
+search, a hash).
+
+Done (2026-11-24, the user's word: `#utf8"…"`, and views into statics
+perhaps later): literals. Both readers read `#utf8"…"` (FX-26's profile, a
+string's escapes; `Datum::Utf8`, `eager-reader.fx`'s `read-bytes`), a
+`datum` of its own, `utf8` appended to the union (`check::DATUM`). Both
+parsers make it a quote's constant of type `utf8` (`Exp::Quote`,
+`e-quote`), so no compiler needed a new expression: made once, interned by
+its bytes (`Heap::intern_datum`), a whole `utf8`, marked ASCII as made; in
+a `.fasl` and an image the frozen object it is. Whether two literals of
+one text are one object unspecified, so a literal may later be a view of
+text the binary holds (§242) without a program's types or answers
+changing. Tests: `run/utf8-literals.fx` on every machine, the readers'
+(`fixpt-read`'s, `eager.rs`'s), a `.fasl`'s (`fasl.rs`).
+
+Done (2026-11-24, the user's word: "a byte string analogous to `b"abc"` in
+Rust"): `#u8"…"`, a bytevector written as text (SRFI 207's spelling), in
+FX-26's profile: each character ASCII, its byte; a string's escapes;
+`\xHH;` any byte (`read_quoted` in the Rust reader, `read-string`'s
+`bytes` in `eager-reader.fx`, their errors alike). With it a bytevector
+constant, `#u8(…)` too, quoted or not, which both parsers refused: a
+quote's constant of type `bytevector`, interned by its bytes
+(`Heap::intern_datum`), the lowering's `Sx::Bytes` (tag 12), the
+evaluator written in FX-26 copying it to its own and interning that by
+its bytes, so one object each time as elsewhere. Written back as
+`#u8(…)`: a bytevector keeps nothing of how it was spelled (the user's
+choice; printing `#u8"…"` would be a choice of its own, every bytevector
+having such a spelling). Tests: `run/byte-strings.fx` on every machine,
+the readers', a `.fasl`'s.
+
+Done (2026-11-24, the user's word): native fast paths. `utf8-length` (its
+field), `utf8-byte-length` (its header's B), and `utf8-ref` and
+`utf8-next` of a character of one byte (ASCII), an offset a fixnum in
+range; a character of more, a continuation byte, an offset not one, the
+primitive's, which refuses as before. In every native compiler, both
+languages, both targets: the native convention's (`direct.rs`'s and
+`direct/x64.rs`'s `pure_fast`, `native-direct-*`'s), register code's,
+`prim` (compiled cellular words) and the `prim1` and `prim2` of a
+primitive that never collects, one helper for both (`utf8_fast`,
+`ar-utf8-fast`, `rg-utf8-fast`). A walk of 200 000 ASCII characters,
+fifty times: 0.07 s natively, 0.14 s in register code, 0.40 s in compiled
+cellular words, against 1.6 to 2.5 s for as many bytes of `é`. Tests:
+`native_direct_arm64_prims.rs`'s names, `utf8_offsets_refused_on_every_machine`
+(`stringof.rs`). Left: a character of two to four bytes in line too (the
+primitive's call, some 200 ns, is most of such a walk); `string-length`
+and `string-ref` are no more in line in register code's `prim1` and
+`prim2` than `utf8`'s were.
+
+## 307. The cell verifier's rule for a path's types (the user's, 2026-11-22; beside §291)
+
+`fixpt verify` takes a value a path to a module reaches at the module's
+own abstract types, where the checkers take it at the path's (`mid.a..t`),
+so it refuses those words (`typed_cells.rs`'s `KNOWN_GAPS`). The plan,
+with the user: the certificate says, of each path type, the root (a global
+cell, or a word's parameter) and the members from it; the verifier gives
+a value read by that very path, as its terms show, those types, and so
+checks the claim rather than trusting it. A global so named must not be
+assigned for this to hold, nor for the checkers: found first, a module of
+abstract types defined again at a type written alike was assigned, so a
+use kept from before gave the new module's procedures the old one's
+values (a crash, both checkers agreeing). Now such a global is never
+assigned, a new global made and its users checked again (`docs/fx26.md`,
+"Redefinition"; `programs/redefine/module-abstract*.fx`).
+
+Done 2026-11-22 (`docs/research/typed-cellular-code.md`, §10, "A path's
+types"): roots, reads, writes and dependent module types, each checked;
+the known gaps lose 17 words. Left:
+- ~~A module taken as a dependent module type and given where a member is
+  left out~~ (done 2026-11-23), `(the shown (the env-t …))`: the type made
+  packs that member's abstract type, which the checker names through
+  `env-t`'s own binder (`left_members_types`), and no value the verifier
+  has carries it (`dependent-moduleof-drop.fx`, `-restrict.fx`
+  `program`). Now the verifier finds the witness itself: where a module
+  made, or a value given a module type, is not within it as it is, each
+  abstract type of the type no witness is given of (nor a name of the
+  value's own type) is given what the value's type has at its places
+  (`Checker::witnesses_matched`; `Verifier::packs_matched`,
+  `packed_at_witnesses`), members matched by name as `module_sub` matches
+  them, and the values then checked at the fields so: an existential's
+  value is one at any witness its value is of the body at, so nothing
+  found is trusted. And a global's path types are found at the member
+  `restrict` keeps unnamed (`%hidden:base` for `base`, `witnessed`).
+- ~~A module of abstract types defined twice~~ (done, §308, step 3): each global's cell is
+  certified at the name's last type (`Compiler::push_global`'s
+  `global_type`), so neither is a root (`redefine/module-abstract-path.fx`);
+  as for `knot-spin.fx`'s redefinitions, the certificate wants each
+  cell's own type.
+- ~~The other side~~ (done 2026-11-22): an abstract type of a module
+  read where no path names it was the variable of the type the module was
+  made at (`make`'s `t`), which two such modules share, so a compiler that
+  read one for the other there was not caught. Now each such read is
+  opened fresh, one variable for its term where the term is one value
+  wherever read, unless the value is certified to be the module the
+  variable names: a global's cell alone binding it, written once; a
+  parameter or free value alone binding it; a module opened as a `let`
+  opens one; a module made here (`Verifier::unpack`, `owns`;
+  `docs/research/typed-cellular-code.md`, §10). Test
+  `a_module_read_for_another_of_its_type_is_refused`, on
+  `modules/include-two-of-one-type.fx`: each of the four reads made the
+  other module's, verified before, refused now. New known gaps:
+  `redefine/module-abstract.fx`'s words, whose two globals the
+  certificate gives one type (as `module-abstract-path.fx`'s), and that
+  program's `make2`, a module made of two items of one type, refused
+  before as well (each item's type its own, `p..t`, the made module's
+  layout the maker's).
+
+## 308. ~~Two modules of one type, included as members, taken for one~~ (found 2026-11-22, by §307; done the same day)
+
+Both checkers accept
+```
+(define m (module (include (module (define m1 (make #t)) (define m2 (make #f))))
+                  (define x ((with m1 value) (with m2 zero)))))
+```
+where `make` gives a `sig`, `(moduleof (abs t type) (val zero t) (val value
+(subr pure (t) int)))`, one of `int`'s and the other of `string`'s: run, it
+is "expected an exact integer" (`m1`'s `value` given `m2`'s string). An
+`include`'s hidden binding keeps the names its module has (§69), and its
+members `m1` and `m2`, each a `sig`, bind one `t`. The cell verifier now
+refuses such a program (§307).
+
+Not the `include`'s alone: any `with`'s body. `(define both (module (define
+m1 (make #t)) (define m2 (make #f))))`, `(with both ((with m1 value) (with
+m2 zero)))` is accepted by both, the same failure run; where
+`((with (with both m1) value) (with (with both m2) zero))`, and a `let` of
+each, are refused, `both.m2..t` not `both.m1..t`. A `with` binds its
+module's values in its body at their types as the module's type has them
+(`in_scope(&vals)`), and a module value's type binds its abstract types,
+which two of one type share; a path, `(with both m1)`, is at the path's
+(`component`). To decide, with the user, then both checkers: each module
+value with abstract types a `with` binds taken as `(with m x)` would be, a
+path from `m`'s binding where it has one, else opened fresh as a `let`'s
+is (`include` is a `with` of its hidden binding).
+
+Done so (decided with the user, from the literature: F-ing modules' unpack, each a
+fresh variable, and Harper and Lillibridge's strengthening, `S/p`, for a
+path): `with` binds each member module that has abstract types at what
+`(with m x)` gives it, the path's types from `m`'s binding if it has one
+(`component`, `k-component`), else opened there as a `let`'s is
+(`name_nat`, `k-name-nat`), and forgets what it opened as a `let` does
+(`forget_nats`); the Rust checker's `with_as`, the FX-26 checker's
+`k-with-knot` (`check-binders.fx`). New test programs
+`modules/with-two-of-one-type.fx`, `-each.fx`,
+`include-two-of-one-type-mixed.fx`, `include-two-made-mixed.fx`;
+`path-not-binding.fx` refused now where the two paths' types meet,
+`outer.m.a..t` not `mid0.a..t`, rather than where `(with m a)`'s leaves.
+Next (the user's): every type path the checkers form held to the stable
+path rule (DOT's; 1ML's valuable paths), and the verifier's rule (§307)
+as explicit unpack points in the certificate, TAL's, not inferred.
+
+With it, the cell verifier: a `with`'s member opened so is said in the
+certificate as a `let`'s is (`Facts::with_opened`, an `Item::Open` at its
+slot); and a module made of two members of one module type, each binding
+that type's own variable, is no longer taken as one member's types tying
+the other's (`members_given`, `ties_members`: `mentions_free_var`, not
+`mentions_var`, which a binder's own variable fooled, the two members'
+variables crossed). `make2` (§307's known gap) verifies now.
+
+The stable path rule, audited (2026-11-22, the user's step 2): every
+type path both checkers form is a variable, then selections of a
+module's members. A variable is one value for as long as its binding:
+FX-26 has no assignment to one, and a global whose module has abstract
+types, defined again, is a new global, what used it run again
+(`fits_old`); a module's members never change. Paths are formed only
+from a binding's anchor while that binding is in scope (`path_base`:
+its slot, its anchor among the skolems), so a `let` of anything not a
+path (an `if`, a call, a field of data) opens its abstract types fresh
+(`name_nat`), and `with` takes only a variable or a path. A procedure's
+types that depend on a parameter's paths are given an argument's only
+where the argument is a variable (`dependent_args`: 1ML's valuable
+paths). No path's type leaves its base's scope (`forget_nats`,
+`anchored`). The hidden `%include` and `%extend-0` bindings keep their
+module's own names (§69), unopened; no program can name them, and their
+members are opened by the `with`s that read them (above). Probed, both
+checkers agreeing; kept as tests: `modules/stable-path-alias.fx`,
+`-alias-other.fx`, `-param.fx`, `-result.fx`, `-result-unnamed.fx`,
+`redefine/stable-path.fx` (whose `program` the cell verifier does not
+verify yet, a module defined again, as `module-abstract.fx`'s: a known
+gap). No hole found.
+
+Step 3, the cell verifier's rule as unpack points (2026-11-22, the
+user's go-ahead): each place a value is taken for the module its type's
+variables name is a point the certificate says and the verifier checks
+(`docs/research/typed-cellular-code.md`, §10, "Unpack points"): a
+binding opened (`Cert::opens`), a parameter opened (`Cert::inside`), a
+dependent parameter (its callers giving its types as their argument has
+them), a free value claimed only where another type of the signature
+names its variable and shown so where the closure is made
+(`free_claims`, `shown_free`), a global's one write, its cell at its own
+binding's type (`Facts::defined`). New test program
+`modules/closure-two-of-one-type.fx` and test
+`a_closure_over_another_module_of_its_type_is_refused`: a closure made
+over `q` for `p`, verified before, refused now. Known gaps closed: the
+redefinition ones, ten words.
+
+## 309. ~~`define*` of no type, taken for `define`~~ (found 2026-11-23, writing `run/prompt-delimits.fx`; done the same day)
+
+`(define* name e)`, no type written, is no form of the language
+(`docs/fx26.md`: `(define* name type lambda)`; the expanders' kernel
+table, `macros-kernel.fx`, its one shape), but both checkers took it for
+`(define name e)`, even `(define* g (+ 1 2))`; and the expanders, by the
+table, read `e` as a type, so a macro's use in it was refused as "`m`
+makes an expression, not a description". Decided with the user: refused.
+Both checkers now say "`(define* name type lambda)`: `define*` finds what
+a procedure reads, for a type written; with none written, `define` finds
+the whole type" (`Checker::define`, `parse-define`); the table gives
+`define*` `define`'s shape of no type too, so that a macro's use in `e`
+is expanded and the refusal is that one. Nothing in fixpt, Heist or
+kayak wrote it. Test program `arrows/define-star-untyped.fx`
+(`an_arrow_star_finds_its_effect`).
+
+## 310. Views into text and bytes: `bytes`, `str`, `utf8` (the user's, 2026-11-24; designing)
+
+A piece of a string, a bytevector or a `utf8` is a copy today
+(`substring`, `bytevector-copy`, `utf8-substring`); the nearest thing to
+a view, a suffix ref (`blobref`), has no length. The design so far, with
+the user:
+
+- **Views are the supertypes, whole buffers the subtypes**, as `i8 <:
+  int`: a whole buffer is a view of itself, nothing converted. Code typed
+  at the whole type keeps today's fast paths (no check); code typed at a
+  view pays one test of which it is (the header's kind) per operation.
+  Not a uniform type behind which every buffer may be a view (every hot
+  path would pay), nor overloading (FX-26 has none; the user chose named
+  operations over overloading `+`, 2026-09-29).
+- **The rule for an API is variance**: parameters wide (an operation that
+  only reads takes the view: search, compare, parse, hash, print),
+  results narrow (a maker returns the whole buffer), the whole type only
+  where it is needed (writing, a buffer given to a syscall).
+- **Names** (the user's): `bytes` and `str` the views, `bytevector` and
+  `string` the whole buffers; a view of a mutable buffer has its region,
+  as `string` is `(stringof const)`:
+  ```
+  (bytevectorof r) <: (bytesof r)     bytevector = (bytevectorof const) <: bytes = (bytesof const)
+  (stringof r)     <: (strof r)       string     = (stringof const)     <: str   = (strof const)
+  ```
+  Regions keep a view honest: a view of `(bytevectorof r)` reads `(read
+  r)` and dies with `r`; one of frozen data is frozen, `letfreeze` as
+  ever.
+- **`utf8` is one type, its own view** (the user's, 2026-11-24): frozen
+  only, so a whole `utf8` is a view whose owner is itself. **Its count of
+  characters goes** (as Rust's and Go's strings have none): only a view's
+  ends say what it is, so `utf8-byte-length` is O(1) and a count of
+  characters a walk.
+- **Slicing is new operations; the copies stay copies** (the user's,
+  2026-11-24): `str-slice`, `bytes-slice` and `utf8-slice` give views
+  (a view's start and end, a slice of a view a view of the first owner,
+  no chain); `substring`, `bytevector-copy` and `utf8-substring` copy as
+  now, giving whole buffers, so no program's types change, and they are
+  the plainly named way out of a view keeping its owner alive (open
+  item 2).
+- **Views only read, for now** (the user's, 2026-11-24): `(strof r)` and
+  `(bytesof r)` are read through, `(read r)`, and see the buffer's own
+  writes; writing takes the whole buffer. A writable view (a read into
+  part of a buffer, no copy) can come later as a type between the two,
+  `(bytevectorof r) <: (mbytesof r) <: (bytesof r)`, breaking nothing.
+- **An all-ASCII `utf8` is marked so** (the user's, 2026-11-24): noted
+  where it is made, in the pass that validates it, and true for ever,
+  since it is frozen; it changes no answer, only speed (Swift's strings
+  have such a flag, Python's compact ASCII strings, PEP 393). Used only
+  where it changes complexity: `utf8-length` O(1) again for ASCII text
+  (its byte length), and any operation by character index, if one comes.
+  Not a second set of fast paths: `utf8-ref` and `utf8-next` in line
+  already take an ASCII byte for one compare. A view of a marked owner is
+  marked, nothing scanned; a view of an unmarked one is not, even if its
+  piece is ASCII. Where the mark is kept (a kind of its own, which
+  `utf8?`, `typecase`, the printer and `equal?` take too, as
+  `procedure?` takes six; or a field) is decided with the view's
+  representation, open item 1.
+- **First, apart from views**: plain `bytevector`, the reader's opaque
+  one (`datum`'s), becomes `(bytevectorof const)`, as `string` became
+  `(stringof const)` (2026-10-28): the same heap object already, never
+  written.
+
+**A `utf8` of a frozen bytevector's bytes, viewing them** (the user's,
+2026-11-24): validated once, nothing copied, sound since the bytes are
+frozen. Only of `bytes`, `(bytesof const)`: one frozen into a place
+`(const p)` dies with `p`, and a `utf8` has no region to say so.
+
+**`utf8` has no region, for now** (the user's, 2026-11-24): made whole
+and frozen into the heap, it is what `(stringof const)` is, so a region
+would only ever be `const`. What having none costs: a `utf8` cannot die
+with a region or a place, only by the collector; `bytes-as-utf8` is of
+bytes frozen into the heap only; a `utf8-slice`'s owner is never in a
+place. When kayak or Heist want text that dies with a place, the way is
+`string`'s (2026-10-28), breaking nothing: `(utf8of q)`, `utf8` short for
+`(utf8of const)`, reading pure at `const` and `(read (const p))` at a
+place; covariant in the order of lifetimes, as frozen data is, since
+nothing writes one.
+
+Settled along the way: a slice is always a view, whatever its length
+(no short piece copied instead: a rule that it was would complicate
+reasoning more than it would save, the user's); the copies stay the way out of a view keeping its
+owner alive; `utf8-length` stays, an O(n) walk, `docs/fx26.md` says so,
+its fast path in line going with the field; `str` stays the name though
+Rust's is UTF-8, `docs/fx26.md` says so where it introduces it.
+
+### The proposal (2026-11-24; to review)
+
+**Representation.** A view is either the whole buffer, as it is now, or a
+*slice*: a frozen bloblet of a kind of its own, fields its owner (a whole
+buffer, never a slice: a slice of a slice takes its owner) and its start
+and end, fixnums, as offsets into the owner's *suffix* in bytes. So a
+reader of a slice reads `owner's suffix + offset` whatever the owner's
+kind: a `bytevector`'s bytes after its length word, a `string`'s
+characters likewise, a `utf8`'s from the suffix's first byte. Kinds,
+appended (none before them moves): `str-slice`, `bytes-slice`,
+`utf8-slice`, and `utf8-ascii`, a whole `utf8` all ASCII. A `utf8-slice`
+has a fourth field, whether it is ASCII: its owner's mark (a `utf8-ascii`,
+or a bytevector found so by `bytes->utf8`'s validation), never found by
+scanning the piece. The whole `utf8` loses its field, its character
+count: a header and its bytes.
+
+**Types and subtyping.**
+```
+(bytevectorof r) <: (bytesof r)     bytes = (bytesof const)
+(stringof r)     <: (strof r)       str   = (strof const)
+utf8                                one type, its own view
+```
+New generative types `bytesof` and `strof`, each of a region, read only:
+reading one is `(read r)`, so pure at `const`. The rule, in both checkers
+(`Checker::sub`, the FX-26 checker's): `(bytevectorof r) <: (bytesof
+r')` and `(stringof r) <: (strof r')` where `r = r'`, the region
+invariant as a buffer's is. (A view only reads, so it could be covariant
+in its region as frozen data is; not now: a rule to add when wanted, not
+one to take back.) Shapes: `bytes?` and `str?`, true of a whole buffer
+too; `typecase` has them, a whole buffer's arm before a view's catching
+the whole ones. `bytevector` becomes `(bytevectorof const)` first, as
+`string` is `(stringof const)` (the reader's bytevectors, the same
+objects, never written).
+
+**Operations.** Each family the reading ones, by its own name, so that
+each name means one representation's cost:
+
+| `str` | `bytes` | `utf8` |
+| --- | --- | --- |
+| `str-length`, `str-ref` | `bytes-length`, `bytes-u8-ref` | as now: `utf8-length` (O(n); O(1) when ASCII), `utf8-byte-length`, `utf8-ref`, `utf8-next` |
+| `str-slice` | `bytes-slice` | `utf8-slice`; `bytes-as-utf8`, of `bytes`, viewing |
+| `str=?`, `str<?` | `bytes=?` | `utf8=?` |
+| `str->string`, a copy | `bytes->bytevector`, a copy | `utf8-substring`, a copy, as now |
+
+The copies and conversions that only read take views, widened from the
+whole types (none of a program's types change: a whole buffer is still
+one): `substring`, `bytevector-copy`, `bytevector-copy!`'s source,
+`string->utf8`, `bytes->utf8` (which still copies, of any region), `io`'s
+writes. `string-ref`, `bytevector-u8-ref` and kin stay of the whole type:
+their fast paths, unchanged. `str-ref` and kin dispatch on the kind; the
+lowering, which knows an argument's type, may give `str-ref` of a
+`string` the whole one's code (an optimization, no meaning).
+`bytes-as-utf8`: `(subr pure (bytes) (sumof (text utf8) (bad int)))`,
+its `text` a `utf8-slice` of the bytevector.
+
+**Printing, equality.** A view prints as its contents, as the whole does
+(`"…"`, `#u8(…)`, `#utf8"…"`); `equal?` by contents, a view equal to a
+whole buffer of its contents; `eq?` as ever, a view never its owner.
+Views are not literals; a `.fasl` holds none.
+
+**Cost.** Code at a whole type: nothing. At a view: one test of the kind
+per operation, and a slice made per `-slice`. `utf8` is the one family
+with no whole type, so its operations, this morning's fast paths among
+them, test the kind first: a whole `utf8` or `utf8-ascii` in line, a
+slice in line too (its owner's suffix plus its start), the rest the
+primitive's.
+
+**Order.** (1) `bytevector` = `(bytevectorof const)` (done 2026-11-24:
+`Arena::frozen_bases`, `k-frozen-base`; `run/bytevector-frozen.fx`,
+`regions/write-a-bytevector.fx`, `regions/narrow-to-bytevector.fx`). (2) `utf8`'s count
+dropped, `utf8-ascii` and the mark (done 2026-11-24: `heap/utf8.rs`,
+kind 50; `utf8-length` in line only of a marked one, in each native
+compiler; `run/utf8.fx`'s counts, marked and not, on every machine). (3) The view types, the subtyping
+rule, the slices and their operations, both checkers, the runtime, the
+evaluator in FX-26, native fast paths: first (3a) `utf8-slice`, a type
+already its own view (done 2026-11-24: kind 51, `Heap::utf8_slice`, every
+reader through `utf8_span`; native code tests the word before the bytes
+is a header, a whole one's, so a slice is the primitive's, its fast path
+in line left to a measurement; `run/utf8.fx`'s slices and the refusal
+test's, on every machine); then (3b) `bytes` and `str` (done
+2026-11-24: generative types 22 and 23, `bytes` and `str` their frozen
+names; the rule `VIEWS`, `views_related`, `k-view-of?`, in subtyping and
+inference, both checkers; kinds 52 and 53, `heap/views.rs`, a slice's
+offsets in its owner's elements; eleven primitives appended, the reading
+ones widened; the evaluator's `o-bytesv` and `o-strv`, its `string`
+copied to `@v` where read as a view; `run/views.fx` on every machine,
+`regions/view-is-not-whole.fx`, `regions/view-escapes.fx`). Left from
+3b: shapes of the views' own (`bytes?`, `str?`, in a union and
+`typecase`), as no generative type has one; `str-ref` and kin in line;
+the lowering giving `str-ref` of a whole `string` `string-ref`'s code. (4) `bytes-as-utf8`. Each its own
+commit, both suites between. (Done 2026-11-24: `Heap::utf8_of_bytes`, a
+`utf8-slice` whose owner is the bytevector, its offsets past the length
+word; `%fx26-bytes-as-utf8`; the evaluator copies, its bytes at `@v`;
+`run/views.fx`, `regions/bytes-as-utf8-written.fx`.)
+
+Left to say: whether `utf8-slice` is worth a fast path in line at once,
+or after a measurement.
+
+Done (the user's, 2026-11-24, at once after deferring it): a slice's ASCII mark found lazily, as its count kept, below. A
+slice takes its owner's mark, so a piece all ASCII of text that is not is
+walked by `utf8-length` each time. A third state, not yet known, settled
+by the first walk (which reads every byte anyway), perhaps the count
+itself kept, making `utf8-length` O(1) after the first for any slice. What
+is written is the slice's own field, never the bytes it views, and an
+immediate, so no barrier. The slice made not frozen (the user's
+picture: a thing not frozen holding a cell written once and its frozen
+owner), not by `make_frozen`: the heap's flags then say the truth, and an
+image puts it in its mutable half, as it does any object whose fields are
+not frozen, never in the immutable half a write would fault in. The types
+are untouched (`const` is a region's, not the flag), the write no effect a
+program sees, its value the bytes'. Done so: the field the count, `#f`
+until known (`Heap::utf8_known_chars`), known where it is made if free
+(its owner all ASCII; `bytes-as-utf8` counting as it validates; the whole
+of a slice whose count is), else kept by `utf8_chars`'s walk; all ASCII
+exactly when the count is the length. `utf8-slice` settable (an image's
+immutable half may be mapped read-only: a test faults without it).
+Native code unchanged, a slice the primitive's already.
+
+Speed (2026-11-24, measured): the primitives read a `utf8`'s text in
+place, where it is found once (`Heap::utf8_text`, by
+`Heap::bloblet_suffix`, by `Words::bytes`, little-endian only), not a
+byte at a time each finding it again (since slices, `utf8_span` per
+byte); `utf8-ref` and `utf8-next` read first and check only to say an
+error. 200,000 `é`, walked 50 times, native convention: 2.96 s, now
+0.79 s (2.02 s before slices); `utf8-length` of it ×1000: 1.56 s, now
+0.14 s. A slice walked, ASCII: 1.04 s, the whole 0.07 s (in line): a
+slice in line next. The views' `bytes_of` and `str_chars` still copy an
+element at a time.
+
+A slice in line (2026-11-24, the user's, after the measurement above):
+every native compiler, both languages, both targets, finds where a
+`utf8`'s bytes are and how many first (a header the word before them, a
+whole one, else a slice's owner plus `start`, and `end - start`;
+`layout::utf8_slice`, `utf8-slice-*`, `d-utf8-slice-*`), then reads as
+before; a slice's `utf8-length` its count once known. A slice of 200,000
+ASCII walked 50 times, native convention: 1.01 s, now 0.08 s, the whole
+one's. Found by the way: the native convention's non-ASCII walk, all
+call-outs, 0.78 s to 0.93 s with no more instructions but 65 times the
+instruction cache's misses, the Rust code each call-out runs laid out
+anew; the heap's small readers of a `utf8` marked `#[inline]` (across
+crates they were calls), it is 0.74 s, and a slice of it 1.05 s to 0.66 s.
+
+The views in line likewise (2026-11-24, the user's): `bytes-length`,
+`bytes-u8-ref`, `str-length` and `str-ref`, every native compiler, both
+languages, both targets, a whole buffer (a header before its suffix: its
+first word the length, its elements after) or a slice (its owner plus
+`start`'s elements, `end - start`; `layout::view_slice`, `view-slice-*`,
+`d-view-slice-*`), where they were all call-outs. 200,000 characters
+walked 50 times, whole or a slice, native convention: 0.61 s, now 0.07 s;
+register code 0.47 s, now 0.15 s; cellular words 1.28 s, now 0.40 s.
+Bytes alike, but register code's walk is 0.29 s: its `u8->int` a call-out
+still, which the native convention does in line (fixed-width integers in
+register code, another matter).

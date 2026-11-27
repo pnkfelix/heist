@@ -43,6 +43,12 @@
 
 (define k-env (ref (table symbol k-stack @t) @t) (new (make-table symbol-hash symbol=?)))
 (define k-trail (ref k-names @t) (new nil))
+;; Each global's type as it was defined, before its binding named its
+;; module's types for itself (`k-bind-named-global`), newest first, a
+;; dependent module type's alone (else -1): what it exports (`checked-reps`),
+;; as the Rust checker exports a definition's type, which a binding's path
+;; variables (`k-path-opened`) are not in.
+(define k-written-globals (ref k-parts @t) (new nil))
 (define k-depth (ref int @t) (new 0))
 ;; Each name's bindings, innermost first: the depth each was made at, so
 ;; that whether one is newer than a mark is one look (`k-lookup`), not a
@@ -59,6 +65,10 @@
 ;; of it is linked as a global's is (`k-link-global-select`).
 (define k-fixed k-flags (new (make-table symbol-hash symbol=?)))
 (define k-globals-effects (ref bool @t) (new #t))
+;; Whether the code checked is staged (`check-staged`), the modules of the
+;; files it loads made as it is staged: naming one's hidden global, a value
+;; made before the code and never changed, is not the code's effect.
+(define k-checking-staged (ref bool @t) (new #f))
 ;; The latent effect of the lambda checked last: for `define*`, what the
 ;; globals its lambda reads are.
 (define k-last-latent (ref k-eff @t) (new nil))
@@ -211,6 +221,51 @@
                  (k-shared-name? s))
              (k-narrowed-of (get k-narrowed) s (k-length st) (car st)))
             (else (k-std-type s))))))
+;; A loaded file's abstract type written as it is shown, `x.fx..t`
+;; (`k-binding-shown`), which nothing else binds: as a session's step writes
+;; a definition's type found by a trial (`sessions26.rs`). The variable the
+;; module type of a load bound now, of file `x.fx`, gives for `t`; -1 if none.
+(define k-shared-abs-named (->* (symbol) int)
+  (lambda (sym)
+    (let* ((n (symbol->string sym)) (i (k-last-dots n 0 -1)))
+      (if (< i 0)
+          -1
+          (k-shared-abs-in (get k-trail) (substring n 0 i)
+                           (string->symbol (substring n (+ i 2) (string-length n))))))))
+(define k-last-dots (->* (string int int) int)
+  (lambda (n from last)
+    (let ((i (string-search n ".." from))) (if (< i 0) last (k-last-dots n (+ i 1) i)))))
+(define k-shared-abs-in (->* (k-names string symbol) int)
+  (lambda (ss file t)
+    (cond ((null? ss) -1)
+          ((and (k-shared-name? (car ss)) (string=? (k-file-shown (symbol->string (car ss))) file))
+           (let ((v (k-abs-var-of (k-lookup-raw (car ss)) t)))
+             (if (< v 0) (k-shared-abs-in (cdr ss) file t) v)))
+          (else (k-shared-abs-in (cdr ss) file t)))))
+;; A hidden global's name, `%shared:key`, as its file is shown: after the
+;; key's last `/`.
+(define k-file-shown (->* (string) string)
+  (lambda (n)
+    (let ((i (string-search n "/" 0)))
+      (if (< i 0)
+          (if (string=? (substring n 0 8) "%shared:") (substring n 8 (string-length n)) n)
+          (k-file-shown (substring n (+ i 1) (string-length n)))))))
+;; Abstract type `t` of module type `ty`, its variable; -1 if none.
+(define k-abs-var-of (->* (int symbol) int)
+  (lambda (ty t)
+    (if (< ty 0)
+        -1
+        (tagcase (k-get (k-resolve ty))
+          (ty-module (abs ds vs)
+            (letrec ((go (subr (maxeff (read @globals) (read @t) (alloc @t) (write @t) spin)
+                               (k-parts) int)
+                       (lambda (as)
+                         (cond ((null? as) -1)
+                               ((symbol=? (extract (car as) 1) t)
+                                (k-ty-new (ty-var (extract (car as) 2))))
+                               (else (go (cdr as)))))))
+              (go abs)))
+          (else y -1)))))
 ;; The same, broken or not.
 (define k-lookup-raw (->* (symbol) int)
   (lambda (s) (let ((st (table-ref (get k-env) s nil))) (if (null? st) -1 (car st)))))
@@ -737,12 +792,20 @@
                  (set k-with-apps (cons (product (1 fun) (2 app)) (get k-with-apps)))
                  app)))))
 
-;; How many fresh regions have been made, for naming the next.
+;; A region made up: a constant, named by the definition it is made in
+;; and how many that definition has made (TODO §305), so that a check from
+;; source and one from a `.fasl` give it one name, as the Rust checker's
+;; `fresh_region_named`. Each top-level form begins a count
+;; (`k-fresh-begin!`).
 (define k-fresh (ref int @t) (new 0))
+(define k-fresh-scope (ref string @t) (new ""))
+(define k-fresh-begin! (->* (string) unit)
+  (lambda (scope) (begin (set k-fresh 0) (set k-fresh-scope scope))))
 (define k-fresh-region (->* (string) k-region)
   (lambda (base)
-    (let ((n (+ (get k-fresh) 1)))
-      (begin (set k-fresh n) (r-fresh n (k-cat3 base "." (int->string n)))))))
+    (let* ((n (+ (get k-fresh) 1)) (scope (get k-fresh-scope))
+           (at (if (string=? scope "") base (k-cat3 base "." scope))))
+      (begin (set k-fresh n) (r-const (string->symbol (k-cat3 at "." (int->string n))))))))
 
 ;; How deep in abbreviations' expansions reading is.
 (define k-expanding (ref int @t) (new 0))
@@ -859,15 +922,28 @@
 ;; What `(select m n)`, node `t`, is while selects are resolved; else `t`.
 (define k-select-of (->* (symbol symbol int) int)
   (lambda (m n t) (k-select-in (get k-select-map) m n t)))
-(define k-param-map (ref k-params-given @t) (new nil))
+(define k-param-map (ref k-paths-given @t) (new nil))
 (define k-param-in (->* (k-params-given int symbol int) int)
   (lambda (ps k n t)
     (cond ((null? ps) t)
           ((and (= (extract (car ps) 1) k) (symbol=? (extract (car ps) 2) n)) (extract (car ps) 3))
           (else (k-param-in (cdr ps) k n t)))))
-;; What `(select $k n)`, node `t`, is while parameters are given; else `t`.
-(define k-param-sel-of (->* (int symbol int) int)
-  (lambda (k n t) (k-param-in (get k-param-map) k n t)))
+;; What `(select (with $k p …) n)`, node `t`, is while parameters are given
+;; (none of `p` for `(select $k n)`); else `t`.
+(define k-param-sel-of (->* (int symbol k-names int) int)
+  (lambda (k n p t) (k-path-in (get k-param-map) k n p t)))
+(define k-path-in (->* (k-paths-given int symbol k-names int) int)
+  (lambda (ps k n p t)
+    (cond ((null? ps) t)
+          ((and (= (extract (car ps) 1) k) (symbol=? (extract (car ps) 2) n)
+                (k-path=? (extract (car ps) 3) p))
+           (extract (car ps) 4))
+          (else (k-path-in (cdr ps) k n p t)))))
+;; What a `moduleof`'s earlier member's `(select x n)`, the `k`th, node `t`,
+;; is while members are given (`k-instantiate-members`); else `t`.
+(define k-member-map (ref k-params-given @t) (new nil))
+(define k-member-sel-of (->* (int symbol int) int)
+  (lambda (k n t) (k-param-in (get k-member-map) k n t)))
 ;; `ts` but its last; and its last (-1 if none).
 (define k-ids-but-last (->* (k-ids) k-ids)
   (lambda (ts) (if (or (null? ts) (null? (cdr ts))) nil (cons (car ts) (k-ids-but-last (cdr ts))))))
