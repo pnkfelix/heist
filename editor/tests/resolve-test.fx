@@ -31,6 +31,6 @@
    "s@332->332 string@334->-1 f@344->344 k@348->249 f@350->344 s@352->332 "))
 (define* resolve-test (subr (maxeff reader-eff spin (io stdout) (read @globals)) () unit)
   (lambda ()
-    (let ((got (show-refs sample (resolve-text (syntax-of sample)))))
+    (let ((got (show-refs sample (resolve-text (syntax-of sample) nil))))
       (if (string=? got want) #u (begin (write-out (string-append "FAIL got " got "\n")) #u)))))
 (resolve-test)

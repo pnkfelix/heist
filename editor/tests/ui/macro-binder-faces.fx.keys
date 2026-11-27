@@ -1,0 +1,3 @@
+(define-syntax with-it\n  (macro (_ x @ bvar e @ expr body @ expr) expr (bind x in body))\n  (syntax-rules ((_ x e body) (let ((x e)) body))))\n(define-syntax lp\n  (macro (_ go @ bvar cs @ ((x @ bvar e @ expr) ...) body @ expr) expr\n    (bind go (x ...) in body))\n  (syntax-rules ((_ go ((x e) ...) body) 0)))\n(define n 1)\n(define y (with-it a n (+ a a)))\n(define z (lp go ((i n) (j 0)) (go i j)))\n
+#cols 60
+\x06

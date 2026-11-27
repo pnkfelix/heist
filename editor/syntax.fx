@@ -347,7 +347,7 @@ end."
                  (else -1)))
            (tree (reverse (extract found #:faces)))
            (links (m-resolve::import-links (eager-state-syntax st)))
-           (refs (m-resolve::resolve-text (eager-state-syntax st)))
+           (refs (m-resolve::resolve-text (eager-state-syntax st) nil))
            ;; A binding site, a name a scope binds (resolve.fx's references to
            ;; themselves), coloured apart from the uses of it.
            (bound (loop go spin ((rs references refs)) text-faces
