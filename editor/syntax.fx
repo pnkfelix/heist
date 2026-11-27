@@ -287,9 +287,10 @@ unless it is of the revision read last."
                                       (tell! b (annotate (extract r annotation)))))))))))))))
 
 "Whether a file is FX-26: its name ends in `.fx`."
-(define* fx26-file? (subr pure (string) bool)
-  (lambda (name)
-    (let ((n (string-length name)))
+(define* fx26-file? (subr spin (string) bool)
+  (lambda (name0)
+    (let* ((name (kind-name name0))
+           (n (string-length name)))
       (and (> n 3) (string=? (substring name (- n 3) n) ".fx")))))
 
 "What attaches its analysis to a Scheme buffer (scheme.fx sets it), as

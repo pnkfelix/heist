@@ -1,0 +1,4 @@
+(define x 1)
+\x18\x06
+sub/a.fx\r
+(define y "two") ; a comment

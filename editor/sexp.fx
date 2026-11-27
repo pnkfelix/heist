@@ -478,8 +478,7 @@ text, or at the indentation if it was in the old."
                 (with-text b (rope-insert (rope-delete t ls first) ls (make-spaces want)) p2))))))))
 
 (hide (define* fx26-buffer? (subr spin (buffer) bool)
-  (lambda (b) (let ((n (string-length (extract b name))))
-                (and (> n 3) (string=? (substring (extract b name) (- n 3) n) ".fx"))))))
+  (lambda (b) (fx26-file? (extract b name)))))
 "Whether `b` holds Lisp, indented as Lisp is: FX-26, or Scheme (a file's,
 or *s7st*)."
 (hide (define* lisp-buffer? (subr spin (buffer) bool)

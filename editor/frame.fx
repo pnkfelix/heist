@@ -498,8 +498,9 @@ fx26-for-yank.md, R7.)"
 listing (its name ends in `/`), Scheme (.scm, .sld, .ss, .sps: scheme.fx),
 FX-26 (.fx), or none."
 (define* buffer-kind (subr spin (string) string)
-  (lambda (name)
-    (let* ((n (string-length name))
+  (lambda (name0)
+    (let* ((name (kind-name name0))
+           (n (string-length name))
            (ends (lambda ((x string))
                    (let ((k (string-length x))) (and (> n k) (string=? (substring name (- n k) n) x))))))
       (cond ((and (> n 0) (char=? (string-ref name (- n 1)) #\/)) "<listing>")

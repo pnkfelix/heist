@@ -49,10 +49,26 @@
        (if (< i 0) acc
            (go (- i 1) (cons (let ((c (string-ref s i))) (if (char=? c from) to c)) acc))))))))
 
-"Whether a file is Scheme: its name ends in .scm, .sld, .ss or .sps."
-(define* scheme-name? (subr spin (string) bool)
+"Buffer name `name` without the `<N>` frame.fx's `unique-name` puts after
+a name another buffer has (a second core.fx is core.fx<2>): the name its
+kind is told by."
+(define* kind-name (subr spin (string) string)
   (lambda (name)
-    (let ((ends (lambda ((x string))
+    (let ((n (string-length name)))
+      (if (and (> n 3) (char=? (string-ref name (- n 1)) #\>))
+          (loop go spin ((i int (- n 2))) string
+            (cond ((< i 1) name)
+                  ((char-numeric? (string-ref name i)) (go (- i 1)))
+                  ((and (char=? (string-ref name i) #\<) (< i (- n 2))) (substring name 0 i))
+                  (else name)))
+          name))))
+
+"Whether a file is Scheme: its name ends in .scm, .sld, .ss or .sps (a
+buffer's, its `<N>` aside)."
+(define* scheme-name? (subr spin (string) bool)
+  (lambda (name0)
+    (let* ((name (kind-name name0))
+           (ends (lambda ((x string))
                   (let ((n (string-length name)) (k (string-length x)))
                     (and (> n k) (string=? (substring name (- n k) n) x))))))
       (or (ends ".scm") (ends ".sld") (ends ".ss") (ends ".sps")))))
