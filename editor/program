@@ -7,6 +7,7 @@ index.fx
 view.fx
 frame.fx
 xref.fx
+paredit.fx
 calls.fx
 process.fx
 files.fx

@@ -10,7 +10,7 @@
 (hide (import m-base same reply-with rope->string rope-length rope-insert rope-delete rope-ref
               rope-substring rope-line-start rope-line-end rope-line-of rope-line-count
               make-regexp regexp-search regexp-fold-case? file-kind base-name
-              (type actor msg cmd cmds rope face strings) (effect turn-eff reader-eff)))
+              (type actor msg cmd cmds rope face strings rows) (effect turn-eff reader-eff)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -64,6 +64,52 @@ syntax of its own. The empty annotation until then."
              (marks text-faces)))
 (define-type subscriber (subr turn-eff (snapshot) cmd))
 (define-type subscription (productof (id int) (send subscriber)))
+
+"Whether a buffer's lines too long for its window go on in the rows below
+(Emacs's `truncate-lines` off), by the buffer's name: as set for it
+(M-x toggle-truncate-lines, frame.fx; claude.fx for *claude*; read by view.fx as it lays out), else not:
+cut at the window's edge, the window scrolled sideways to show point."
+(hide (define wrapping (ref (listof (productof (name string) (wrap bool)) acyclic) @ed) (new nil)))
+(define* set-wrap! (subr (maxeff (read @ed) (write @ed) spin) (string bool) unit)
+  (lambda (name wrap)
+    (set wrapping (cons (product (name name) (wrap wrap))
+                        (loop go spin ((l (listof (productof (name string) (wrap bool)) acyclic) (get wrapping)))
+                              (listof (productof (name string) (wrap bool)) acyclic)
+                          (cond ((null? l) nil)
+                                ((string=? (extract (car l) name) name) (go (cdr l)))
+                                (else (cons (car l) (go (cdr l))))))))))
+(define* wraps? (subr (maxeff (read @ed) spin) (string) bool)
+  (lambda (name)
+    (loop go spin ((l (listof (productof (name string) (wrap bool)) acyclic) (get wrapping))) bool
+      (cond ((null? l) #f)
+            ((string=? (extract (car l) name) name) (extract (car l) wrap))
+            (else (go (cdr l)))))))
+
+"What a view of window `id` reports to: the frame (frame.fx's
+`reporter-for`), told what the view shows -- its rows, its mode line's
+text, and the cursor's row and column."
+(define-type reporter (subr turn-eff (int rows string int int) cmd))
+"A window's view as the frame holds it: what gives it its window's new
+size, `resize` rows by columns; what the buffer sends it, `watch`, as a
+subscriber; and what makes it ready, `start`. view.fx makes them
+(`set-view-maker!`), so that the frame needs no view.fx of its own."
+(define-type view-handle (productof (resize (subr pure (int int) cmd)) (watch subscriber) (start cmds)))
+(define view-maker (ref (listof (subr (maxeff (alloc @ed) (read @globals) spin) (int reporter int int) view-handle) acyclic) @ed) (new nil))
+(define* set-view-maker! (subr (maxeff (read @ed) (write @ed)) ((subr (maxeff (alloc @ed) (read @globals) spin) (int reporter int int) view-handle)) unit)
+  (lambda (mk) (set view-maker (list mk))))
+"Where the delimiter matching the one next to point is, for a view to
+show: before point a close, its open; at point an open, its close; -1
+if neither. A language's: sexp.fx's (`set-paren-matcher!`), so that the
+view needs no reader of a language of its own. -1 until one is set."
+(define paren-matcher (ref (listof (subr spin (rope int) int) acyclic) @ed) (new nil))
+(define* set-paren-matcher! (subr (maxeff (read @ed) (write @ed)) ((subr spin (rope int) int)) unit)
+  (lambda (m) (set paren-matcher (list m))))
+(define* matching-paren (subr (maxeff (read @ed) spin) (rope int) int)
+  (lambda (t p) (if (null? (get paren-matcher)) -1 ((car (get paren-matcher)) t p))))
+"A view of window `id`, reporting to `report`, `h` rows by `w`: view.fx's."
+(define* make-window-view (subr (maxeff (alloc @ed) (read @ed) (read @globals) spin) (int reporter int int) view-handle)
+  (lambda (id report h w) ((car (get view-maker)) id report h w)))
+
 "A text the buffer had, its point then, and whether it was modified then
 (undoing back to the text saved is not modified, as in Emacs). For a run
 of characters typed (undone as one, as Emacs does, up to `run-limit` of

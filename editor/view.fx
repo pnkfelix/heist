@@ -8,13 +8,11 @@
 ;;; a mode line, and where the cursor is -- it reports through a closure
 ;;; the frame gave it, so it need not know the frame.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)))
-(hide (import m-base spawn-actor same reply-with rope-length rope-substring rope-line-start
-              rope-line-end rope-line-of rope-line-count make-row blank-row
-              (type actor msg reply cmd cmds rope row rows spans) (effect turn-eff)))
-(hide (import m-buffer (type text-face text-faces snapshot)))
-(hide (import m-sexp paren-match))
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+(hide (import m-base tell tell-latest set-class! display spawn-actor same reply-with rope-length rope-substring rope-line-start
+ rope-line-end rope-line-of rope-line-count make-row blank-row
+ (type actor msg reply cmds rope row rows spans) (effect turn-eff)))
+(hide (import m-buffer matching-paren wraps? set-view-maker! (type reporter text-face text-faces snapshot)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -40,29 +38,8 @@ one (claude.fx: Claude's model, and what it has cost)."
             ((string=? (extract (car l) name) name) (extract (car l) note))
             (else (go (cdr l))))))))
 
-"Whether a buffer's lines too long for its window go on in the rows below
-(Emacs's `truncate-lines` off), by the buffer's name: as set for it
-(M-x toggle-truncate-lines, frame.fx; claude.fx for *claude*), else not:
-cut at the window's edge, the window scrolled sideways to show point."
-(hide (define wrapping (ref (listof (productof (name string) (wrap bool)) acyclic) @ed) (new nil)))
-(define* set-wrap! (subr (maxeff (read @ed) (write @ed) spin) (string bool) unit)
-  (lambda (name wrap)
-    (set wrapping (cons (product (name name) (wrap wrap))
-                        (loop go spin ((l (listof (productof (name string) (wrap bool)) acyclic) (get wrapping)))
-                              (listof (productof (name string) (wrap bool)) acyclic)
-                          (cond ((null? l) nil)
-                                ((string=? (extract (car l) name) name) (go (cdr l)))
-                                (else (cons (car l) (go (cdr l))))))))))
-(define* wraps? (subr (maxeff (read @ed) spin) (string) bool)
-  (lambda (name)
-    (loop go spin ((l (listof (productof (name string) (wrap bool)) acyclic) (get wrapping))) bool
-      (cond ((null? l) #f)
-            ((string=? (extract (car l) name) name) (extract (car l) wrap))
-            (else (go (cdr l)))))))
-
 "A view's report: its window, its rows, its mode line's text, and the
 cursor's row and column in it."
-(define-type reporter (subr turn-eff (int rows string int int) cmd))
 (define-type view
   (productof (window int) (report reporter) (top int) (height int) (width int)
              (hscroll int)                        ; the first column shown
@@ -238,7 +215,7 @@ and the command that reports it."
            (crow (min (- h 1) (+ (rows-from top pline) prow)))
            ;; Over the syntax's faces: the uses marked, and the paren next to
            ;; point with its match.
-           (pm (paren-match t (extract snap point)))
+           (pm (matching-paren t (extract snap point)))
            (here (cond ((< pm 0) -1)
                        ((< pm (extract snap point)) (- (extract snap point) 1))
                        (else (extract snap point))))
@@ -301,7 +278,7 @@ against this type and `view-api`'s names alone."
   (define live-rope-line-end (subr spin (rope int) int) rope-line-end)
   (define live-rope-line-count (subr pure (rope) int) rope-line-count)
   (define live-rope-substring (subr spin (rope int int) string) rope-substring)
-  (define live-paren-match (subr spin (rope int) int) paren-match)
+  (define live-paren-match (subr (maxeff (read @ed) spin) (rope int) int) matching-paren)
   (define live-make-row (subr spin (int string spans) row) make-row)
   (define live-blank-row (subr spin (int) row) blank-row)
   (define live-reply-with (subr pure (view cmds) (reply view)) (proj reply-with view))
@@ -323,7 +300,7 @@ against this type and `view-api`'s names alone."
             (val rope-line-end (subr spin (rope int) int))
             (val rope-line-count (subr pure (rope) int))
             (val rope-substring (subr spin (rope int int) string))
-            (val paren-match (subr spin (rope int) int))
+            (val paren-match (subr (maxeff (read @ed) spin) (rope int) int))
             (val make-row (subr spin (int string spans) row))
             (val blank-row (subr spin (int) row))
             (val reply-with (subr pure (view cmds) (reply view)))
@@ -347,7 +324,7 @@ against this type and `view-api`'s names alone."
     (define rope-line-end (subr spin (rope int) int) live-rope-line-end)
     (define rope-line-count (subr pure (rope) int) live-rope-line-count)
     (define rope-substring (subr spin (rope int int) string) live-rope-substring)
-    (define paren-match (subr spin (rope int) int) live-paren-match)
+    (define paren-match (subr (maxeff (read @ed) spin) (rope int) int) live-paren-match)
     (define make-row (subr spin (int string spans) row) live-make-row)
     (define blank-row (subr spin (int) row) live-blank-row)
     (define reply-with (subr pure (view cmds) (reply view)) live-reply-with)
@@ -381,3 +358,11 @@ against this type and `view-api`'s names alone."
     (spawn-actor (string-append "view " (int->string id))
                  (product (window id) (report report) (top 0) (height h) (width w) (hscroll 0)
                           (last (the (sumof (none unit) (some snapshot)) (sum none #u)))))))
+
+;; The frame's views (buffer.fx's `make-window-view`): this file's, made
+;; and told by message.
+(set-view-maker! (lambda ((id int) (r reporter) (h int) (w int))
+                   (let ((v (make-view id r h w)))
+                     (product (resize (lambda ((h2 int) (w2 int)) (tell v (view-resize h2 w2))))
+                              (watch (lambda ((s snapshot)) (tell-latest v "snapshot" (view-snapshot s))))
+                              (start (list (lambda () (set-class! v display))))))))

@@ -30,10 +30,10 @@
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
                     (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help) #:qualified)))
 (hide (import m-base spawn-actor tell tell! actor-state reply-with string->rope rope->string
               rope-length rope-insert rope-delete rope-substring rope-line-start rope-line-end
@@ -42,7 +42,7 @@
               json-array json-object json-field base-name
               (type actor msg reply cmds rope regexp json jsons strings ints)
               (effect turn-eff cmd-eff)))
-(hide (import m-buffer attach-to-buffer new-buffer buffer-of with-text with-point say fold-case? notify
+(hide (import m-buffer set-wrap! attach-to-buffer new-buffer buffer-of with-text with-point say fold-case? notify
               (type buffer)))
 (hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
               show-other-window read-completing read-string find-buffer find-file-buffer
@@ -882,7 +882,7 @@ it can read it."
                                                       (tell! fr (echo (string-append "Claude's model: " (model-words! s)))))))))))
 
 ;; Its long lines wrapped: an answer's paragraph is one line.
-(m-view::set-wrap! "*claude*" #t)
+(set-wrap! "*claude*" #t)
 (define-command! "claude" (sum on-frame (claude)))
 (define-command! "claude-ask" (sum on-frame (claude-ask)))
 (define-command! "claude-send" (sum on-buffer (claude-send)))

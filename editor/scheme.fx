@@ -31,11 +31,10 @@
                     (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-view m-frame m-process m-help) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame m-process m-help) #:qualified)))
 (hide (import m-base words spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with string->rope rope->string rope-length rope-insert rope-delete rope-ref
               rope-substring rope-line-start rope-line-of directory-of

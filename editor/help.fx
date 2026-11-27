@@ -17,9 +17,8 @@
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)))
 (hide (import m-base words spawn-actor tell tell! actor-state reply-with string->rope
               (type actor reply strings) (effect turn-eff)))
 

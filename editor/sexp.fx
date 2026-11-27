@@ -13,7 +13,7 @@
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
 (hide (import m-base rope-length rope-insert rope-delete rope-ref rope-substring rope-line-start
               rope-line-end rope-line-of (type rope strings ints)))
-(hide (import m-buffer with-text with-point done say kill-push (type buffer outcome)))
+(hide (import m-buffer set-paren-matcher! with-text with-point done say kill-push (type buffer outcome)))
 
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 
@@ -205,7 +205,7 @@ list open there, or the top-level form's start."
 
 "The match of the paren next to point, for showing: before point a close,
 its open; at point an open, its close. -1 if neither."
-(define paren-match (->* (rope int) int)
+(define paren-match (subr spin (rope int) int)
   (lambda (t p)
     (let ((n (rope-length t)))
       (cond ((and (> p 0) (char-in? (rope-ref t (- p 1)) ")]") (not (in-text? t (- p 1))))
@@ -217,8 +217,6 @@ its open; at point an open, its close. -1 if neither."
 
 ;;; ------------------------------------------------------------ paredit
 
-"Paredit's keys are on, in FX-26 buffers (M-x paredit-mode)."
-(define paredit-on (ref bool @ed) (new #f))
 
 (hide (define* edit-text (subr spin (buffer int int string int) outcome)
   ;; `b` with `from`..`to` replaced by `s`, point at `p`.
@@ -497,3 +495,6 @@ or *s7st*)."
   (let* ((p (extract b point))
          (b2 (with-text b (rope-insert (extract b text) p "\n") (+ p 1))))
     (done (if (lisp-buffer? b2) (indent-line-of b2 (rope-line-of (extract b2 text) (+ p 1))) b2))))
+
+;; The view's paren matching (buffer.fx's `matching-paren`): this file's.
+(set-paren-matcher! paren-match)

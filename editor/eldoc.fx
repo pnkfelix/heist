@@ -21,10 +21,9 @@
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)))
 (hide (import m-base tell! actor-state same reply-with rope->string rope-length rope-ref
               rope-substring (type actor msg cmd rope) (effect turn-eff)))
 (hide (import m-buffer (type references buffer)))

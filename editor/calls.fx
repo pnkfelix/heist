@@ -5,9 +5,7 @@
 ;;; CFA's (cfa.fx), which lists them here.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
 (hide (import m-base text-of-file spawn-actor tell tell! actor-state reply-with string->rope rope->string
               rope-length rope-ref rope-substring rope-line-start rope-line-end rope-line-of
               fx26-file? base-name directory-of (type actor msg face strings) (effect turn-eff)))

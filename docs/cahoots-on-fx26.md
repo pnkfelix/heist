@@ -558,7 +558,30 @@ only for M-. and for attaching analyses to a buffer; index.fx took
 | claude.fx | 12 | 8 |
 | scheme.fx, cfa.fx, main.fx | 12, 13, 16 | 11, 13, 16 |
 
-All the lists: 132 parameters, now 110 (xref.fx's 8 among them). Not
-done: `paren-match` moved below sexp.fx, which would take `sexp` off
-view.fx and so off every file after it; it needs sexp.fx's scanner
-moved with it.
+All the lists: 132 parameters, then 110 (xref.fx's 8 among them).
+
+**The frame free of the view and of any language** (2026-11-27, later):
+
+- A window holds a `view-handle` (buffer.fx): what resizes its view,
+  what the buffer sends it (a subscriber), and what starts it. view.fx
+  makes them, registered by `set-view-maker!`; frame.fx calls
+  `make-window-view`. Its type says `spin`: a procedure kept that
+  reads globals could reach itself through one.
+- The wrap settings (`set-wrap!`, `wraps?`) are buffer.fx's: a buffer's,
+  by name, as before; view.fx reads them, frame.fx's
+  `toggle-truncate-lines` and claude.fx set them.
+- Paren matching is a language's: buffer.fx's `matching-paren`, which
+  sexp.fx sets to its `paren-match` (whose effect is now written,
+  `spin`). view.fx calls it, and the live-layout API gives it as
+  `paren-match`.
+- The commands on s-expressions -- motion, paredit, and RET's and TAB's
+  indentation (`newline`, `indent-for-tab-command`) -- and their keys
+  are paredit.fx's, after frame.fx; frame.fx keeps the keymap that names
+  them, `paredit-on` (moved from sexp.fx) and `paredit-mode`.
+- xref.fx analyses a file it visits by `analyze-text`, not syntax.fx's
+  `analyze`.
+
+view.fx and frame.fx now take only `base` and `buffer`; xref.fx 4 (was
+8), calls.fx 3. All the lists: 99, paredit.fx's 4 among them. What keeps
+`sexp` in the lists after frame.fx is process.fx's own use of
+`backward-sexp`.

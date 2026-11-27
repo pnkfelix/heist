@@ -21,8 +21,7 @@
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
 (hide (import m-base spawn-actor tell tell! actor-state same reply-with string->rope rope-length
               rope-insert rope-substring rope-line-start rope-line-end rope-line-of
               rope-line-count base-name directory-of

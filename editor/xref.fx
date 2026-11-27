@@ -5,16 +5,11 @@
 ;;; (`find-definition`, `symbol-at`, the places visited) stay in frame.fx.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
 (hide (import m-base spawn-actor tell! actor-state reply-with rope->string base-name
  (type actor reply) (effect turn-eff)))
-(hide (import m-buffer new-buffer reference-at (type links buffer)))
-(hide (import m-syntax analyze))
+(hide (import m-buffer analyze-text new-buffer reference-at (type links buffer)))
 (hide (import m-frame say-standard symbol-start string-at file-name? linked-file definition-in with-echo selected-window draw echo in-buffer find-file-buffer unique-name
               buffer-made file-text places symbol-at goto-position find-definition go-to-place
               scheme-no-definition define-command! (type buffer-infos frame place)))
@@ -40,7 +35,7 @@ in a new one."
                       (list (lambda ()
                               (let* ((got (file-text file))
                                      (at (if (extract got found)
-                                             (definition-in (extract (analyze (rope->string (extract got text)) 0) definitions) name)
+                                             (definition-in (extract (analyze-text (rope->string (extract got text))) definitions) name)
                                              -1))
                                      (b (spawn-actor bname (new-buffer bname file (extract got text)))))
                                 (begin

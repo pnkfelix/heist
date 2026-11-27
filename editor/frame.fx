@@ -9,28 +9,21 @@
 ;;; frame puts the windows and the echo area together into a screen, which
 ;;; the painter, an actor of the display class, writes once per burst.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)))
-(hide (import m-base spawn-actor set-class! display tell tell-latest tell! actor-state same
-              reply-with empty-rope string->rope rope->string rope-length rope-insert
-              rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
-              rope-line-count key->string keys->string key=? meta-key make-row face-row
-              blank-row make-screen screen-update file-kind base-name directory-of
-              (type actor msg reply cmd cmds rope key keys rows screen strings)
-              (effect turn-eff)))
-(hide (import m-buffer attach-to-buffer new-buffer buffer-of with-point done self-insert delete-backward
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+(hide (import m-base spawn-actor tell tell-latest tell! actor-state same
+ reply-with empty-rope string->rope rope->string rope-length rope-insert
+ rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
+ rope-line-count key->string keys->string key=? meta-key make-row face-row
+ blank-row make-screen screen-update file-kind base-name directory-of
+ (type actor msg reply cmd cmds rope key keys rows screen strings)
+ (effect turn-eff)))
+(hide (import m-buffer make-window-view set-wrap! wraps? attach-to-buffer new-buffer buffer-of with-point done self-insert delete-backward
  delete-forward move-by line-start line-end buffer-start buffer-end move-lines
  move-word kill-word open-line goto-line set-visited-file set-mark
  exchange-point-and-mark kill-region copy-region kill-line yank yank-pop undo
  keyboard-quit fail-on-purpose isearch-begin isearch-key-in isearch-exit
  show-uses next-mark subscribe unsubscribe notify marked-saved
- (type definitions snapshot buffer command search-key search-report)))
-(hide (import m-sexp sexp-motion forward-sexp backward-sexp up-list down-list kill-sexp
-              paredit-on paredit-open paredit-close paredit-doublequote paredit-backward-delete
-              paredit-forward-delete paredit-kill slurp-forward barf-forward splice-sexp
-              raise-sexp wrap-round indent-for-tab newline-and-indent))
-(hide (import m-view set-wrap! wraps? view-snapshot view-resize make-view (type reporter view)))
+ (type view-handle reporter definitions buffer command search-key search-report)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -47,7 +40,7 @@
       (import kit-strings string-prefix?))
 
 (define-type window
-  (productof (id int) (buffer (actor buffer)) (view (actor view)) (height int)
+  (productof (id int) (buffer (actor buffer)) (view view-handle) (height int)
              (rows rows) (mode string) (cursor-row int) (cursor-column int)))
 (define-type windows (listof window acyclic))
 (define-type buffer-info (productof (name string) (file string) (actor (actor buffer))))
@@ -130,7 +123,7 @@ buffer, or one on the frame."
 
 (define no-mini mini-state (sum none #u))
 
-(hide (define* window-of (subr pure (window (actor buffer) (actor view) int int) window)
+(hide (define* window-of (subr pure (window (actor buffer) view-handle int int) window)
   (lambda (w b v id h)
     (window-but w (id id) (buffer b) (view v) (height h)))))
 
@@ -288,7 +281,7 @@ height counting its mode line; and each view told its new size."
                    (rest (go (cdr ws) (+ i 1))))
               (product (windows (cons (window-of win (extract win buffer) (extract win view) (extract win id) h)
                                       (extract rest windows)))
-                       (cmds (cons (tell (extract win view) (view-resize (- h 1) (extract f width)))
+                       (cmds (cons ((extract (extract win view) resize) (- h 1) (extract f width))
                                    (extract rest cmds)))))))))))
 
 "Message for the frame: window `id`'s view shows `rs`."
@@ -321,11 +314,10 @@ height counting its mode line; and each view told its new size."
 that make its view display-class, and subscribe it to the buffer."
 (define* new-window (subr turn-eff ((actor frame) frame (actor buffer) int int) (productof (window window) (cmds cmds)))
   (lambda (fr f b id h)
-    (let ((v (make-view id (reporter-for fr) (- h 1) (extract f width))))
+    (let ((v (make-window-view id (reporter-for fr) (- h 1) (extract f width))))
       (product (window (product (id id) (buffer b) (view v) (height h) (rows nil) (mode "")
                                 (cursor-row 0) (cursor-column 0)))
-               (cmds (list (lambda () (set-class! v display))
-                           (tell b (subscribe id (lambda ((s snapshot)) (tell-latest v "snapshot" (view-snapshot s)))))))))))
+               (cmds (append (extract v start) (list (tell b (subscribe id (extract v watch))))))))))
 
 "The selected window made to show buffer `b`: a new view, and the old one
 unsubscribed."
@@ -1063,8 +1055,6 @@ description; until then, the echo area says the name."
             (frame-command "scroll-down-command" (with-window-lines (lambda ((n int)) (move-lines (- 0 n)))))
             (buffer-command "delete-backward-char" (delete-backward))
             (buffer-command "delete-char" (delete-forward))
-            (buffer-command "newline" (newline-and-indent))
-            (buffer-command "indent-for-tab-command" (indent-for-tab))
             (buffer-command "set-mark-command" (set-mark))
             (buffer-command "exchange-point-and-mark" (exchange-point-and-mark))
             (buffer-command "kill-region" (kill-region))
@@ -1151,6 +1141,9 @@ names of their commands."
         (product (keys "C-c !") (command "fail-on-purpose"))))
 
 "Paredit's keys, while M-x paredit-mode has it on."
+"Paredit's keys are on, in FX-26 and Scheme buffers (M-x paredit-mode;
+its commands are paredit.fx's)."
+(define paredit-on (ref bool @ed) (new #f))
 (hide (define paredit-keys (listof (productof (keys string) (command string)) acyclic)
   (list (product (keys "(") (command "paredit-open-round"))
         (product (keys ")") (command "paredit-close-round"))
@@ -1409,7 +1402,7 @@ what it does."
   (lambda (buffer ks name)
     (set buffer-keys (cons (product (buffer buffer) (keys ks) (command name)) (get buffer-keys)))))
 
-;;; ------------------------------------------------------------ sexps and paredit (sexp.fx)
+;;; ------------------------------------------------------------ paredit mode, and wrapping (paredit.fx has the commands)
 
 (define-frame-command (paredit-mode) (fr f)
   (let ((on (not (get paredit-on))))
@@ -1431,32 +1424,6 @@ wrapped onto the rows below, or cut at the window's edge again."
                       (extract r cmds)))))
 (define-command! "paredit-mode" (sum on-frame (paredit-mode)))
 (define-command! "toggle-truncate-lines" (sum on-frame (toggle-truncate-lines)))
-(define-command! "forward-sexp" (sum on-buffer (sexp-motion forward-sexp "No sexp after point")))
-(define-command! "backward-sexp" (sum on-buffer (sexp-motion backward-sexp "No sexp before point")))
-(define-command! "backward-up-list" (sum on-buffer (sexp-motion up-list "Not in a list")))
-(define-command! "down-list" (sum on-buffer (sexp-motion down-list "No list after point")))
-(define-command! "kill-sexp" (sum on-buffer (kill-sexp)))
-(define-command! "paredit-open-round" (sum on-buffer (paredit-open)))
-(define-command! "paredit-close-round" (sum on-buffer (paredit-close)))
-(define-command! "paredit-doublequote" (sum on-buffer (paredit-doublequote)))
-(define-command! "paredit-backward-delete" (sum on-buffer (paredit-backward-delete)))
-(define-command! "paredit-forward-delete" (sum on-buffer (paredit-forward-delete)))
-(define-command! "paredit-kill" (sum on-buffer (paredit-kill)))
-(define-command! "paredit-forward-slurp-sexp" (sum on-buffer (slurp-forward)))
-(define-command! "paredit-forward-barf-sexp" (sum on-buffer (barf-forward)))
-(define-command! "paredit-splice-sexp" (sum on-buffer (splice-sexp)))
-(define-command! "paredit-raise-sexp" (sum on-buffer (raise-sexp)))
-(define-command! "paredit-wrap-round" (sum on-buffer (wrap-round)))
-(define-key! "C-M-f" "forward-sexp")
-(define-key! "C-M-b" "backward-sexp")
-(define-key! "C-M-u" "backward-up-list")
-(define-key! "C-M-d" "down-list")
-(define-key! "C-M-k" "kill-sexp")
-(define-key! "C-<right>" "paredit-forward-slurp-sexp")
-(define-key! "C-<left>" "paredit-forward-barf-sexp")
-(define-key! "M-s" "paredit-splice-sexp")
-(define-key! "M-r" "paredit-raise-sexp")
-(define-key! "M-(" "paredit-wrap-round")
 
 ;;; ------------------------------------------------------------ lines, files, buffers
 
