@@ -37,7 +37,8 @@
         "tagcase" "typecase" "else" "the" "proj" "with" "module" "import" "hide" "include"
         "extend" "load-module" "load-input" "module-parameters" "set" "get" "new" "spawn"
         "spawn-monitored" "send" "receive" "pselect" "race" "par" "attempt" "attempt-within" "prompt" "product"
-        "tuple" "sum" "extract" "quote" "quasiquote" "acyclic" "icell-get" "icell-put!" "self"))
+        "tuple" "sum" "extract" "quote" "quasiquote" "acyclic" "icell-get" "icell-put!" "self"
+        "define-syntax" "import-with-syntax" "syntax-rules"))
 (hide (define type-words strings
   (list "subr" "poly" "productof" "sumof" "listof" "pairof" "arrayof" "ref" "union" "oneof" "anyof" "allof" "tupleof" "maxeff"
         "moduleof" "->" "->*" "vsubr" "icell" "addr" "inbox" "bytevectorof" "flatarrayof" "mu"
@@ -169,15 +170,42 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
 ;; Keywords, type words and defined names, from the syntax read; and the
 ;; definitions, at the top level or one in (a module's, a `hide`'s). Faces
 ;; last first.
+"The macros a text's forms make or import, by name: each `define-syntax`'s,
+and each named in an `import-with-syntax`'s `(only …)`, at the top level or
+in a `hide` or `module`; their uses' heads are coloured as a keyword's."
+(hide (define* macro-names (subr spin ((listof syn acyclic)) strings)
+  (lambda (forms)
+    (let ((sym (lambda ((x syn)) (tagcase x (#:atom (d a b xpn) (typecase d (symbol s (symbol->string s)) (else y ""))) (else y "")))))
+      (loop go spin ((fs (listof syn acyclic) forms) (acc strings nil)) strings
+        (if (null? fs) acc
+            (tagcase (car fs)
+              (#:lst (items d a b xpn)
+                (let ((h (if (pair? items) (sym (car items)) "")))
+                  (go (if (and (pair? items) (or (string=? h "hide") (string=? h "module"))) (append (cdr items) (cdr fs)) (cdr fs))
+                      (cond ((and (string=? h "define-syntax") (pair? (cdr items)) (not (string=? (sym (car (cdr items))) "")))
+                             (cons (sym (car (cdr items))) acc))
+                            ((string=? h "import-with-syntax")
+                             (loop only spin ((is (listof syn acyclic) (cdr items)) (acc strings acc)) strings
+                               (if (null? is) acc
+                                   (tagcase (car is)
+                                     (#:lst (os d a b xpn)
+                                       (if (and (pair? os) (string=? (sym (car os)) "only"))
+                                           (only (cdr is) (loop names spin ((ns (listof syn acyclic) (cdr os)) (acc strings acc)) strings
+                                                            (if (null? ns) acc (names (cdr ns) (if (string=? (sym (car ns)) "") acc (cons (sym (car ns)) acc))))))
+                                           (only (cdr is) acc)))
+                                     (else y (only (cdr is) acc))))))
+                            (else acc)))))
+              (else y (go (cdr fs) acc)))))))))
+
 (hide (define-rec
-  (tree-faces (->* ((listof syn acyclic) int found) found)
-    (lambda (forms depth acc)
+  (tree-faces (->* ((listof syn acyclic) int found strings) found)
+    (lambda (forms depth acc ms)
       (if (null? forms)
           acc
-          (tree-faces (cdr forms) depth (syn-faces (car forms) depth acc)))))
+          (tree-faces (cdr forms) depth (syn-faces (car forms) depth acc ms) ms))))
 
-  (syn-faces (->* (syn int found) found)
-    (lambda (x depth acc)
+  (syn-faces (->* (syn int found strings) found)
+    (lambda (x depth acc ms)
       (tagcase x
         (#:lst (items d a b xpn)
           (let ((head (if (pair? items)
@@ -188,7 +216,7 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
                             (else y (product (#:name "") (#:start 0) (#:end 0))))
                           (product (#:name "") (#:start 0) (#:end 0)))))
             (let-fields head ((head-name #:name) (start #:start) (end #:end)) (let* ((name head-name)
-                   (acc (cond ((member? name keywords string=?)
+                   (acc (cond ((or (member? name keywords string=?) (member? name ms string=?))
                                (add-face acc start end 'keyword))
                               ((member? name type-words string=?)
                                (add-face acc start end 'type))
@@ -213,9 +241,9 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
                                                   (if (<= depth 1) (add-definition acc defined) acc))))))
                                         (else y acc)))))
                             acc)))
-              (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc)))))
-        (#:dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc)))
-        (#:vec (items d a b xpn) (tree-faces items (+ depth 1) acc))
+              (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc ms)))))
+        (#:dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc ms) ms))
+        (#:vec (items d a b xpn) (tree-faces items (+ depth 1) acc ms))
         (#:atom (d a b xpn) acc))))))
 
 "Two sorted lists of faces as one, a face of `a` before one of `b` that
@@ -306,7 +334,7 @@ end."
 (hide (define* annotation-of (subr (maxeff reader-eff spin) (string int state) annotation)
   (lambda (s rev st)
     (let* ((status (eager-status st))
-           (found (tree-faces (eager-state-syntax st) 0 (product (#:faces nil) (#:definitions nil))))
+           (found (tree-faces (eager-state-syntax st) 0 (product (#:faces nil) (#:definitions nil)) (macro-names (eager-state-syntax st))))
            (problem (case status
                       ((error) (eager-state-message st))
                       ((incomplete) "a form is not closed")

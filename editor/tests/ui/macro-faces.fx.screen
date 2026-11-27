@@ -1,0 +1,25 @@
+(hide (define km (load-module "m.fx"))  |
+      (import-with-syntax km (only let-f|
+(define-syntax twice (macro (_ e @ expr)|
+(define y (let-fields p ((a #:a)) (twice|
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L1                          |
+                                        |
+cursor 0,1
+ kkkk  kkkkkk ff  kkkkkkkkkkk ssssss    |
+       kkkkkkkkkkkkkkkkkk               |
+ kkkkkkkkkkkkk fffff                    |
+ kkkkkk f  kkkkkkkkkk       sss    kkkkk|
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |

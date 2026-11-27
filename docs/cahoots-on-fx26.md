@@ -662,3 +662,12 @@ symbol), so the text alone says what is data; R5RS's rebinding of
 are left plain, as Emacs leaves them. Tests: `ui::keyword-face.fx`,
 `ui::literal-faces.fx`.
 
+**A file's macros coloured as keywords** (2026-11-27): a head that names
+a macro the file defines (`define-syntax`) or imports (an
+`import-with-syntax`'s `(only …)`), at the top level or in a `hide` or
+`module`, has a keyword's face, as `let` has: `let-fields`, `loop`,
+`define-frame-command` (syntax.fx's `macro-names`). `define-syntax`,
+`import-with-syntax` and `syntax-rules` are keywords too. Not yet: an
+`import-with-syntax` of a whole module (no `(only …)`), whose macros are
+another file's to say. Test: `ui::macro-faces.fx`.
+

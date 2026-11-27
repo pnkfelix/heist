@@ -1,0 +1,2 @@
+(hide (define km (load-module "m.fx"))\n      (import-with-syntax km (only let-fields)))\n(define-syntax twice (macro (_ e @ expr) expr) (syntax-rules ((_ e) (+ e e))))\n(define y (let-fields p ((a #:a)) (twice a)))\n
+\x06
