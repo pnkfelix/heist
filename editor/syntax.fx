@@ -49,8 +49,11 @@
 
 
 
-"Comments, strings and keywords (`#:name`, shown as the literal it is,
-with a string's face), found by scanning: sorted, not overlapping."
+"Comments, strings, and the other literals, with a string's face:
+keywords (`#:name`), `#` constants (`#u`, `#t`, `#\\a`), and quoted data,
+`'x` and `'(a b)` whole, a quasiquote's but for what it unquotes (`,e`,
+`,@e`, code). FX-26's `'` is always `quote`, a kernel form no program
+rebinds. Found by scanning: sorted, not overlapping."
 (hide (define* lexical-faces (subr spin (string) text-faces)
   (lambda (s)
     (let ((n (string-length s)))
@@ -65,6 +68,44 @@ with a string's face), found by scanning: sorted, not overlapping."
                (delimiter? (subr pure (char) bool) (lambda (c) (or (char-whitespace? c) (char=? c #\() (char=? c #\)) (char=? c #\") (char=? c #\;))))
                (atom-end (subr spin (int) int)          ; just after a token
                  (lambda (i) (if (or (>= i n) (delimiter? (string-ref s i))) i (atom-end (+ i 1)))))
+               ;; Just after the datum from `i`: a list to its close (strings,
+               ;; characters and comments in it skipped), else a token.
+               (datum-end (subr spin (int) int)
+                 (lambda (i)
+                   (cond ((>= i n) n)
+                         ((or (char=? (string-ref s i) #\') (char=? (string-ref s i) #\`)) (datum-end (+ i 1)))
+                         ((char=? (string-ref s i) #\,)
+                          (datum-end (if (and (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\@)) (+ i 2) (+ i 1))))
+                         ((char=? (string-ref s i) #\") (string-end (+ i 1)))
+                         ((char=? (string-ref s i) #\() (list-end (+ i 1) 1))
+                         ((and (char=? (string-ref s i) #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\())
+                          (list-end (+ i 2) 1))
+                         ((and (char=? (string-ref s i) #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))
+                          (atom-end (+ i 3)))
+                         (else (atom-end i)))))
+               (list-end (subr spin (int int) int)      ; just after the close at depth 0
+                 (lambda (i d)
+                   (cond ((>= i n) n)
+                         ((char=? (string-ref s i) #\") (list-end (string-end (+ i 1)) d))
+                         ((char=? (string-ref s i) #\;) (list-end (line-end i) d))
+                         ((and (char=? (string-ref s i) #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))
+                          (list-end (+ i 3) d))
+                         ((char=? (string-ref s i) #\() (list-end (+ i 1) (+ d 1)))
+                         ((char=? (string-ref s i) #\)) (if (= d 1) (+ i 1) (list-end (+ i 1) (- d 1))))
+                         (else (list-end (+ i 1) d)))))
+               ;; A quasiquote's template from `i` to `e`: literal but for each
+               ;; `,e` and `,@e` in it.
+               (qq-faces (subr spin (int int int text-faces) text-faces)
+                 (lambda (i e from acc)
+                   (let ((seg (lambda ((to int) (acc text-faces))
+                                (if (< from to) (cons (product (#:start from) (#:end to) (#:face 'string)) acc) acc))))
+                     (cond ((>= i e) (seg e acc))
+                           ((char=? (string-ref s i) #\") (qq-faces (string-end (+ i 1)) e from acc))
+                           ((and (char=? (string-ref s i) #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))
+                            (qq-faces (+ i 3) e from acc))
+                           ((char=? (string-ref s i) #\,)
+                            (let ((j (datum-end i))) (qq-faces j e j (seg i acc))))
+                           (else (qq-faces (+ i 1) e from acc))))))
                (go (subr spin (int text-faces) text-faces)
                  (lambda (i acc)
                    (if (>= i n)
@@ -82,9 +123,26 @@ with a string's face), found by scanning: sorted, not overlapping."
                                      (or (= i 0) (delimiter? (string-ref s (- i 1)))))
                                 (let ((j (atom-end (+ i 2))))
                                   (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
-                               ;; A character literal: #\; and #\" are not a comment or a string.
+                               ;; A character literal, `#\\a`, `#\\space` (`#\\;` and `#\\"` no
+                               ;; comment or string).
                                ((and (char=? c #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))
-                                (go (+ i 3) acc))
+                                (let ((j (atom-end (+ i 3))))
+                                  (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
+                               ;; Another `#` constant, where a token starts: `#u`, `#t`, `#f`,
+                               ;; the `#u8` of `#u8"…"`; not `#(`, `#|`, `#;`.
+                               ((and (char=? c #\#) (< (+ i 1) n) (not (delimiter? (string-ref s (+ i 1))))
+                                     (not (char=? (string-ref s (+ i 1)) #\|))
+                                     (or (= i 0) (delimiter? (string-ref s (- i 1)))))
+                                (let ((j (atom-end i)))
+                                  (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
+                               ;; Quoted data, whole.
+                               ((and (char=? c #\') (or (= i 0) (delimiter? (string-ref s (- i 1)))))
+                                (let ((j (datum-end (+ i 1))))
+                                  (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
+                               ;; A quasiquote: its template but for what it unquotes.
+                               ((and (char=? c #\`) (or (= i 0) (delimiter? (string-ref s (- i 1)))))
+                                (let ((j (datum-end (+ i 1))))
+                                  (go j (qq-faces i j i acc))))
                                (else (go (+ i 1) acc))))))))
         (go 0 nil))))))
 

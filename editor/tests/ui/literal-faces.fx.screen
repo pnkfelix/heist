@@ -1,0 +1,25 @@
+(f #u #t #f #\a #\( 3)                  |
+(g 'x '(a (b "s")))                     |
+(h `(p ,q r ,@(m s)))                   |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L1                          |
+                                        |
+cursor 0,1
+   ss ss ss sss sss                     |
+   ss ssssssssssss                      |
+   ssss  sss       s                    |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |

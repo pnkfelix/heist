@@ -650,8 +650,15 @@ lines make (ui.sh). The lists are made by `bin/editor-module-lists`
 from each file's uses, layers and all (`--check` to see whether they
 are as it would make them).
 
-**Keywords coloured as literals** (2026-11-27): a keyword, `#:name`
-where a token starts, has a string's face, as the literal it is
-(syntax.fx's `lexical-faces`, beside strings and comments). Test:
-`ui::keyword-face.fx`.
+**Literals coloured as literals** (2026-11-27): with a string's face, by
+syntax.fx's `lexical-faces`, beside strings and comments: a keyword,
+`#:name`; a `#` constant, `#u`, `#t`, `#f`, a character `#\a`, the
+`#u8` of `#u8"…"`; quoted data, `'x` and `'(a (b "s"))` whole; a
+quasiquote's template but for what it unquotes, `,q` and `,@(m s)` being
+code. FX-26's `'` is always `quote`, a kernel form no program rebinds
+(`define-syntax quote` is refused, and a local `quote` leaves `'b` a
+symbol), so the text alone says what is data; R5RS's rebinding of
+`quote` is a Scheme buffer's question, whose faces are s7st's. Numbers
+are left plain, as Emacs leaves them. Tests: `ui::keyword-face.fx`,
+`ui::literal-faces.fx`.
 
