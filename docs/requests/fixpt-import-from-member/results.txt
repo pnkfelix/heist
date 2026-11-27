@@ -1,0 +1,10 @@
+== fixpt run prog-include.fx
+41
+== fixpt run prog-import-core.fx
+fixpt: prog-import-core.fx:2:14: in `c-import-core.fx`, 4:20: `wrap` uses `wrap`, before it is made
+== fixpt run prog-import-member.fx
+fixpt: prog-import-member.fx:2:14: in `c-import-member.fx`, 4:19: `wrap` uses `wrap`, before it is made
+== fixpt run prog-define-alias.fx
+fixpt: prog-define-alias.fx:2:14: in `c-define-alias.fx`, 4:20: `wrap` uses `wrap`, before it is made
+== fixpt run prog-path.fx
+41
