@@ -87,10 +87,23 @@ option setters; 1,991). On Fixpt e5a55c09, with `define-updater`:
 suggestion). `(let-fields e ((x #:k) ...) body)` is `(let ((p e)) (let
 ((x (extract p #:k)) ...) body))`: `e` once, each field a name. Its
 contract binds the `x`s in `body` only, each `k` a label. Tested by
-kit/tests/macros-test.fx (once, in order, its own `p` hygienic). Not
-used yet: 36 `let`s in 19 files read two or more fields of one variable
-by `extract` (editor/sexp.fx 9, buffer.fx 4, casing/model.fx 3,
-ratfink/eval.fx 3, ...), each a place it would save text.
+kit/tests/macros-test.fx (once, in order, its own `p` hygienic).
+
+Used wherever a variable is read by `extract` twice or more in the scope
+that binds it: 971 `let-fields`, `extract`s from 5,331 to 2,080, by
+`bin/fx26-let-fields` (each around the binding form's body; a chain's
+first step a read; never `(car l)` or a call, whose reads may sit behind
+a guard). What it learnt: the rewriter must know which macros bind
+names (`loop`, `define-frame-command`, …) and leave a group in an
+unknown one alone; nested groups must not bind one name, or the inner
+captures the outer's reads (the first run broke s7st's `syntax-rules`
+and the editor so); and Fixpt's expander refuses some names as a
+macro's binder that `let` takes (`fields`, `prompt`, `pure`, …,
+`RESERVED`), and a variable of an effect's name (`read`) as an `expr`.
+Left alone: one group in ratfink/eval.fx (a field's narrower array type
+lost through the binding), and combo/rat.fx (ratfink reads it, and its
+reader takes no typed `macro`). Not yet: paths for chains, which wait
+on `fixpt-nested-repetition.md`.
 
 ## The editor's commands
 

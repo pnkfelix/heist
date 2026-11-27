@@ -39,7 +39,7 @@
 ;; Macros: kit's, and `if-so`, kit's `when` by another name, as `havoc!`
 ;; has a parameter `when` (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate unless)))
+      (import-with-syntax kit-macros (only iterate unless let-fields)))
 (define-syntax if-so
   (macro (_ c @ expr e @ expr ...) expr)
   (syntax-rules ((_ c e ...) (if c (begin e ...) #u))))
@@ -79,23 +79,23 @@ unbound, if there is none."
   (lambda (name genv)
     (letrec ((find (subr rf-st (rf-genv) (sumof (#:none unit) (#:some rf-slots)))
                (lambda (g)
-                 (if (table-has? (extract g #:cells) name)
-                     (sum #:some (table-ref (extract g #:cells) name no-slots))
-                     (tagcase (extract g #:parent) (#:some p (find p)) (#:none u (sum #:none #u)))))))
+                 (let-fields g ((cells #:cells) (parent #:parent)) (if (table-has? cells name)
+                     (sum #:some (table-ref cells name no-slots))
+                     (tagcase parent (#:some p (find p)) (#:none u (sum #:none #u))))))))
       (tagcase (find genv)
         (#:some c c)
         (#:none u (let ((cell (new-cell rf-unbound))) (begin (table-set! (extract genv #:cells) name cell) cell))))))))
 (hide (define global-cell (subr rf-st (symbol) rf-slots) (lambda (name) (global-cell-in name (get globals)))))
 (hide (define global-macro (subr rf-st (symbol rf-genv) (sumof (#:none unit) (#:some rf-macro)))
   (lambda (name genv)
-    (tagcase (table-ref (extract genv #:macros) name (sum #:none #u))
+    (let-fields genv ((parent #:parent) (macros #:macros)) (tagcase (table-ref macros name (sum #:none #u))
       (#:some m (sum #:some m))
-      (#:none u (tagcase (extract genv #:parent) (#:some p (global-macro name p)) (#:none u (sum #:none #u))))))))
+      (#:none u (tagcase parent (#:some p (global-macro name p)) (#:none u (sum #:none #u)))))))))
 "A cell of genv's own for name (not inherited), new if need be."
 (hide (define own-cell! (subr rf-st (symbol rf-genv) rf-slots)
   (lambda (name genv)
-    (if (table-has? (extract genv #:cells) name) (table-ref (extract genv #:cells) name no-slots)
-        (let ((cell (new-cell rf-unbound))) (begin (table-set! (extract genv #:cells) name cell) cell))))))
+    (let-fields genv ((cells #:cells)) (if (table-has? cells name) (table-ref cells name no-slots)
+        (let ((cell (new-cell rf-unbound))) (begin (table-set! cells name cell) cell)))))))
 (hide (define define-global! (subr rf-st (symbol rf-value) unit)
   (lambda (name v)
     (begin (table-set! (extract (get globals) #:macros) name (sum #:none #u))
@@ -128,7 +128,7 @@ unbound, if there is none."
               (let ((r (resolve-in (alias-cenv x) (alias-symbol x) (alias-genv x))))
                 (tagcase r
                   ;; The macro's environment is inside this one.
-                  (#:var v (sum #:var (product (#:depth (+ (extract v #:depth) (- (var-depth cenv) (var-depth (alias-cenv x))))) (#:index (extract v #:index)))))
+                  (#:var v (let-fields v ((depth #:depth) (index #:index)) (sum #:var (product (#:depth (+ depth (- (var-depth cenv) (var-depth (alias-cenv x))))) (#:index index)))))
                   (else y r)))
               (tagcase (global-macro x (get globals))
                 (#:some m (sum #:macro m))
@@ -232,7 +232,7 @@ tail is the loop with an invariant whose body x is in tail position of."
   (lambda (cenv r)
     (tagcase r
       (#:var v
-        (iterate find rf-st ((frames rf-cenv cenv) (depth int (extract v #:depth))) tail-loop
+        (let-fields v ((index #:index) (v-depth #:depth)) (iterate find rf-st ((frames rf-cenv cenv) (depth int v-depth)) tail-loop
           (cond ((null? frames) no-tail)
                 (else (tagcase (car frames)
                         (#:sframe s (find (cdr frames) depth))
@@ -240,8 +240,8 @@ tail is the loop with an invariant whose body x is in tail position of."
                           (if (> depth 0) (find (cdr frames) (- depth 1))
                               (iterate at rf-st ((l (listof rf-loop-at acyclic) (get (extract vf #:loops)))) tail-loop
                                 (cond ((null? l) no-tail)
-                                      ((= (extract (car l) #:index) (extract v #:index)) (sum #:some (extract (car l) #:loop)))
-                                      (else (at (cdr l))))))))))))
+                                      ((= (extract (car l) #:index) index) (sum #:some (extract (car l) #:loop)))
+                                      (else (at (cdr l)))))))))))))
       (else y no-tail)))))
 (hide (define some-loop? (subr rf-st (tail-loop) bool) (lambda (t) (tagcase t (#:some l #t) (#:none u #f)))))
 
@@ -255,18 +255,18 @@ tail is the loop with an invariant whose body x is in tail position of."
           (syntax-error "a loop with an invariant can only be called, in tail position" (strip x)))
         (tagcase r
           (#:var v
-            (let ((depth (extract v #:depth)) (i (extract v #:index)))
+            (let-fields v ((v-depth #:depth) (index #:index)) (let ((depth v-depth) (i index))
               (lambda ((env rf-slots) (ctx rf-ctx))
                 (let ((val (array-ref (frame-up env depth) i)))
                   (if (rf-unassigned? val)
                       (begin (fail! ctx 'error (string-append (datum->string x) ": used before it was assigned")) val)
-                      val)))))
+                      val))))))
           (#:macro m (begin (syntax-error "a macro used as a variable" (strip x)) (constant x)))
           (#:global g
-            (begin
+            (let-fields g ((name #:name) (genv #:genv)) (begin
               ;; A program that can mutate pairs has them merged as unions.
-              (if-so (or (eq? (extract g #:name) 'set-car!) (eq? (extract g #:name) 'set-cdr!)) (set-pairs-mutable! #t))
-              (let ((cell (global-cell-in (extract g #:name) (extract g #:genv))))
+              (if-so (or (eq? name 'set-car!) (eq? name 'set-cdr!)) (set-pairs-mutable! #t))
+              (let ((cell (global-cell-in name genv)))
                 (lambda ((env rf-slots) (ctx rf-ctx))
                   (let ((val (array-ref cell 0)))
                     (if (rf-unbound? val)
@@ -276,7 +276,7 @@ tail is the loop with an invariant whose body x is in tail position of."
                             (set abstraction "the program refers to a variable it does not define"))
                           (fail! ctx 'error (string-append "undefined variable: " (datum->string x)))
                           val)
-                        val))))))))))))
+                        val)))))))))))))
 
 (hide (define compile-application (subr rf-eff (rf-value rf-cenv tail-loop) rf-proc)
   (lambda (x cenv tail)
@@ -324,7 +324,7 @@ tail is the loop with an invariant whose body x is in tail position of."
 macros it defines go in sf, variables in vf, as they are found."
 (hide (define scan-body (subr rf-eff (rf-vals rf-cenv rf-sframe rf-vframe) scanned)
   (lambda (forms cenv sf vf)
-    (iterate loop rf-eff ((forms rf-vals forms) (defs defs nil)) scanned
+    (let-fields vf ((vars #:vars)) (iterate loop rf-eff ((forms rf-vals forms) (defs defs nil)) scanned
       (if (null? forms) (product (#:defs (the defs (reverse defs))) (#:exprs nil))
           (let* ((form (car forms))
                  (r (if (rf-pair? form) (resolve-value cenv (rf-car form)) (sum #:none #u)))
@@ -340,7 +340,7 @@ macros it defines go in sf, variables in vf, as they are found."
                        (loop (vals-append (define-values->defines form) (cdr forms)) defs))
                       ((eq? keyword 'define)
                        (let ((d (normalize-define form)))
-                         (begin (set (extract vf #:vars) (append (get (extract vf #:vars)) (list (extract d #:name))))
+                         (begin (set vars (append (get vars) (list (extract d #:name))))
                                 (loop (cdr forms) (cons d defs)))))
                       ((eq? keyword 'define-syntax)
                        (begin
@@ -349,7 +349,7 @@ macros it defines go in sf, variables in vf, as they are found."
                          (set sf (cons (product (#:name (rf-sym-of (rf-cadr form))) (#:macro (make-macro (rf-caddr form) cenv)))
                                        (get sf)))
                          (loop (cdr forms) defs)))
-                      (else (product (#:defs (the defs (reverse defs))) (#:exprs forms))))))))))))
+                      (else (product (#:defs (the defs (reverse defs))) (#:exprs forms)))))))))))))
 
 (hide (define make-macro (subr rf-eff (rf-value rf-cenv) rf-macro)
   (lambda (spec cenv) (make-syntax-rules spec cenv (get globals) rf-false syntax-error))))
@@ -376,9 +376,9 @@ definitions, assigned in order, as letrec* does."
            (s (scan-body forms cenv sf vf))
            (vars (get (extract vf #:vars)))
            (inits (map (lambda ((d def))
-                         (let* ((i (tagcase (lookup cenv (extract d #:name)) (#:some v (extract v #:index)) (#:none u 0)))
-                                (code (compile (extract d #:expr) cenv (rf-sym (extract d #:name)) no-tail)))
-                           (product (#:index i) (#:code code))))
+                         (let-fields d ((name #:name) (expr #:expr)) (let* ((i (tagcase (lookup cenv name) (#:some v (extract v #:index)) (#:none u 0)))
+                                (code (compile expr cenv (rf-sym name) no-tail)))
+                           (product (#:index i) (#:code code)))))
                        (extract s #:defs)))
            (body (compile-sequence (extract s #:exprs) cenv tail)))
       (product (#:size (list-length vars))
@@ -386,7 +386,7 @@ definitions, assigned in order, as letrec* does."
                          (lambda ((env rf-slots) (ctx rf-ctx))
                            (begin
                              (for-each (lambda ((init (productof (#:index int) (#:code rf-proc))))
-                                         (let ((v ((extract init #:code) env ctx))) (write! ctx env (extract init #:index) v)))
+                                         (let-fields init ((index #:index) (code #:code)) (let ((v (code env ctx))) (write! ctx env index v))))
                                        inits)
                              (body env ctx))))))))))
 
@@ -403,7 +403,7 @@ definitions, assigned in order, as letrec* does."
         (else x (begin (syntax-error "bad formals" fs) (product (#:req nil) (#:rest '||)))))))))
 (hide (define has-rest? (subr rf-st (formals) bool) (lambda (f) (not (eq? (extract f #:rest) '||)))))
 (hide (define formals-names (subr rf-st (formals) symbols)
-  (lambda (f) (if (has-rest? f) (append (extract f #:req) (list (extract f #:rest))) (extract f #:req)))))
+  (lambda (f) (let-fields f ((req #:req) (rest #:rest)) (if (has-rest? f) (append req (list rest)) req)))))
 
 (hide (define compile-lambda (subr rf-eff (rf-value rf-cenv rf-value) rf-proc)
   (lambda (x cenv hint)
@@ -500,13 +500,13 @@ definitions, assigned in order, as letrec* does."
             (let* ((value (compile (rf-caddr x) cenv (rf-cadr x) no-tail))
                    (r (resolve cenv (rf-sym-of (rf-cadr x)))))
               (tagcase r
-                (#:var v (let ((depth (extract v #:depth)) (i (extract v #:index)))
+                (#:var v (let-fields v ((v-depth #:depth) (index #:index)) (let ((depth v-depth) (i index))
                          (lambda ((env rf-slots) (ctx rf-ctx))
-                           (let ((val (value env ctx))) (begin (write! ctx (frame-up env depth) i val) rf-unspecified)))))
+                           (let ((val (value env ctx))) (begin (write! ctx (frame-up env depth) i val) rf-unspecified))))))
                 (#:macro m (begin (syntax-error "set! of a macro" (strip x)) (constant rf-unspecified)))
-                (#:global g (let ((cell (global-cell-in (extract g #:name) (extract g #:genv))))
+                (#:global g (let-fields g ((name #:name) (genv #:genv)) (let ((cell (global-cell-in name genv)))
                             (lambda ((env rf-slots) (ctx rf-ctx))
-                              (let ((val (value env ctx))) (begin (write! ctx cell 0 val) rf-unspecified))))))))))
+                              (let ((val (value env ctx))) (begin (write! ctx cell 0 val) rf-unspecified)))))))))))
       (define-special! 'define
         (lambda ((x rf-value) (cenv rf-cenv) (hint rf-value)) (begin (syntax-error "define is not allowed here" (strip x)) (constant x))))
       (define-special! 'define-values
@@ -787,7 +787,7 @@ puts the old value back after the body, or when its path ends."
                                          (#:none u (begin (fail! ctx 'error (describe-call x "not a parameter")) (product (#:prim rf-false) (#:cell no-slots) (#:converter rf-false))))))
                                      pvs))
                        (news (map2 (lambda ((pv rf-value) (e parameter))
-                                     (if (rf-false? (extract e #:converter)) (rf-cadr pv) (apply-value ctx (extract e #:converter) (list (rf-cadr pv)) x)))
+                                     (let-fields e ((converter #:converter)) (if (rf-false? converter) (rf-cadr pv) (apply-value ctx converter (list (rf-cadr pv)) x))))
                                    pvs entries))
                        (olds (map (lambda ((e parameter)) (array-ref (extract e #:cell) 0)) entries))
                        (restore! (lambda () (for-each2 (lambda ((e parameter) (old rf-value)) (store! (extract e #:cell) 0 old)) entries olds))))
@@ -880,18 +880,18 @@ the part of the target it names."
            (cenv-vars (the rf-cenv (cons (sum #:vframe (product (#:vars (new vars)) (#:loops (new nil)))) cenv-loop)))
            (expr (lambda ((e rf-value)) (compile0 e cenv-vars)))
            (inits (map (lambda ((b rf-value)) (compile (rf-cadr b) cenv (rf-car b) no-tail)) bindings)))
-      (begin
+      (let-fields lp ((invariants #:invariants) (lp-decreases #:decreases)) (begin
         (if-so (null? (of 'invariant))
           (syntax-error "a loop with (decreases ...), (modifies ...) or (shape ...) needs (invariant ...)" (strip x)))
         (set (extract outer #:loops) (list (product (#:index 1) (#:loop lp))))
-        (set (extract lp #:invariants)
+        (set invariants
              (map (lambda ((e rf-value)) (product (#:expr e) (#:code (expr e))))
                   (the rf-vals (apply append (map (lambda ((c rf-value)) (rf-elements (rf-cdr c))) (of 'invariant))))))
         (let ((d (of 'decreases)))
           (if-so (pair? d)
             (unless (and (null? (cdr d)) (= (rf-length (car d)) 2))
               (syntax-error "bad decreases (expected one (decreases e))" (strip (car d))))
-            (set (extract lp #:decreases) (sum #:some (product (#:expr (rf-cadr (car d))) (#:code (expr (rf-cadr (car d)))))))))
+            (set lp-decreases (sum #:some (product (#:expr (rf-cadr (car d))) (#:code (expr (rf-cadr (car d)))))))))
         ;; shakedown's (let ((shapes …) (modifies …)) …): modifies first.
         (let* ((modifies (map (lambda ((c rf-value))
                                 (begin
@@ -914,24 +914,24 @@ the part of the target it names."
                                 (product (#:var (rf-sym-of (rf-cadr c))) (#:shape (strip (rf-caddr c))))))
                             (of 'shape)))
                (sb (compile-body (extract split #:body) cenv-loop vars (sum #:some lp))))
-          (lambda ((env rf-slots) (ctx rf-ctx))
+          (let-fields sb ((size #:size) (proc #:proc)) (lambda ((env rf-slots) (ctx rf-ctx))
             (let* ((frame (note-allocation! (let ((f (the rf-slots (make-array 2 rf-unassigned)))) (begin (array-set! f 0 (sum #:frame env)) f))))
                    (vals (map (lambda ((i rf-proc)) (i env ctx)) inits)))
-              (run-loop ctx lp frame vars vals shapes modifies (extract sb #:size) (extract sb #:proc))))))))))
+              (run-loop ctx lp frame vars vals shapes modifies size proc)))))))))))
 
 (hide (define shape-assq (subr rf-st (symbol (listof shape-of acyclic)) rf-value)
   (lambda (v l) (tagcase (find (lambda ((s shape-of)) (eq? (extract s #:var) v)) l) (#:some s (extract s #:shape)) (#:none u rf-false)))))
 
 (define run-loop (subr rf-eff (rf-ctx rf-loop rf-slots symbols rf-vals (listof shape-of acyclic) (listof modifies-clause acyclic) int rf-proc) rf-value)
   (lambda (ctx lp frame vars vals shapes modifies size body)
-    (let* ((name (extract lp #:name))
+    (let-fields lp ((invariants #:invariants) (state #:state) (decreases #:decreases) (lp-name #:name)) (let* ((name lp-name)
            (vars-frame (lambda ((vs rf-vals)) (the rf-slots (list->array (the rf-vals (cons (the rf-value (sum #:frame frame)) vs)))))))
       (begin
         (set abstraction "the proof uses a loop invariant")
         (for-each (lambda ((inv rf-expr-code))
-                    (check! ctx 'loop (string-append "invariant of " name " on entry: " (datum->string (extract inv #:expr)))
-                            (truth ((extract inv #:code) (vars-frame vals) ctx))))
-                  (get (extract lp #:invariants)))
+                    (let-fields inv ((expr #:expr) (code #:code)) (check! ctx 'loop (string-append "invariant of " name " on entry: " (datum->string expr))
+                            (truth (code (vars-frame vals) ctx)))))
+                  (get invariants))
         (let* ((targets (footprints ctx modifies (lambda ((t mod-target)) (tagcase t (#:code c (c (vars-frame vals) ctx)) (#:cell c rf-false) (#:closure c rf-false)))))
                (head (map2 (lambda ((var symbol) (v rf-value))
                              (let ((shape (let ((s (shape-assq var shapes)))
@@ -945,16 +945,16 @@ the part of the target it names."
           (begin
             (havoc! ctx targets (string-append " in " name) " has no shape, so the loop cannot be checked")
             (for-each (lambda ((inv rf-expr-code)) (assume! ctx (truth ((extract inv #:code) (vars-frame head) ctx))))
-                      (get (extract lp #:invariants)))
-            (let* ((m (tagcase (get (extract lp #:decreases))
+                      (get invariants))
+            (let* ((m (tagcase (get decreases)
                         (#:none u rf-false)
-                        (#:some d (let* ((label (string-append "(decreases " (datum->string (extract d #:expr)) ") of " name))
-                                       (m (measure ctx label ((extract d #:code) (vars-frame head) ctx))))
+                        (#:some d (let-fields d ((expr #:expr) (code #:code)) (let* ((label (string-append "(decreases " (datum->string expr) ") of " name))
+                                       (m (measure ctx label (code (vars-frame head) ctx))))
                                   (begin (check! ctx 'loop (string-append label " is not negative") (t-<= (rf-int 0) m))
-                                         m)))))
-                   (outer (get (extract lp #:state))))
+                                         m))))))
+                   (outer (get state)))
               (begin
-                (set (extract lp #:state) (sum #:some (product (#:measure m) (#:frame frame))))
+                (set state (sum #:some (product (#:measure m) (#:frame frame))))
                 (let ((r (rf-protect
                           (lambda ()
                             (watching-writes 'loop
@@ -968,32 +968,32 @@ the part of the target it names."
                                                    (iterate fill rf-st ((i int 1) (vs rf-vals head)) unit
                                                      (unless (null? vs) (array-set! f i (car vs)) (fill (+ i 1) (cdr vs))))
                                                    (body f ctx))))))
-                          (lambda () (set (extract lp #:state) outer)))))
-                  (begin (set (extract lp #:state) outer) r))))))))))
+                          (lambda () (set state outer)))))
+                  (begin (set state outer) r)))))))))))
 
 "(loop e …) in tail position of the loop's body: check the invariant and the
 measure, and end the path, which the head covers."
 (hide (define compile-back-edge (subr rf-eff (rf-value rf-cenv rf-loop) rf-proc)
   (lambda (x cenv lp)
-    (let ((args (map (lambda ((a rf-value)) (compile0 a cenv)) (rf-elements (rf-cdr x)))))
+    (let-fields lp ((arity #:arity) (invariants #:invariants) (decreases #:decreases) (lp-state #:state) (lp-name #:name)) (let ((args (map (lambda ((a rf-value)) (compile0 a cenv)) (rf-elements (rf-cdr x)))))
       (lambda ((env rf-slots) (ctx rf-ctx))
         (let* ((vals (map (lambda ((a rf-proc)) (a env ctx)) args))
-               (state (tagcase (get (extract lp #:state)) (#:some s s) (#:none u (product (#:measure rf-false) (#:frame no-slots)))))
+               (state (tagcase (get lp-state) (#:some s s) (#:none u (product (#:measure rf-false) (#:frame no-slots)))))
                (frame (the rf-slots (list->array (the rf-vals (cons (the rf-value (sum #:frame (extract state #:frame))) vals)))))
-               (name (extract lp #:name)))
+               (name lp-name))
           (begin
-            (unless (= (list-length vals) (extract lp #:arity)) (fail! ctx 'error (describe-call x "wrong number of arguments")))
+            (unless (= (list-length vals) arity) (fail! ctx 'error (describe-call x "wrong number of arguments")))
             (for-each (lambda ((inv rf-expr-code))
-                        (check! ctx 'loop (string-append "invariant of " name " at " (datum->string x) ": " (datum->string (extract inv #:expr)))
-                                (truth ((extract inv #:code) frame ctx))))
-                      (get (extract lp #:invariants)))
-            (tagcase (get (extract lp #:decreases))
-              (#:some d (let ((label (string-append "(decreases " (datum->string (extract d #:expr)) ") of " name)))
+                        (let-fields inv ((expr #:expr) (code #:code)) (check! ctx 'loop (string-append "invariant of " name " at " (datum->string x) ": " (datum->string expr))
+                                (truth (code frame ctx)))))
+                      (get invariants))
+            (tagcase (get decreases)
+              (#:some d (let-fields d ((code #:code) (expr #:expr)) (let ((label (string-append "(decreases " (datum->string expr) ") of " name)))
                         (check! ctx 'loop (string-append label " at " (datum->string x))
-                                (t-< (measure ctx label ((extract d #:code) frame ctx)) (extract state #:measure)))))
+                                (t-< (measure ctx label (code frame ctx)) (extract state #:measure))))))
               (#:none u #u))
             (assume! ctx rf-false)
-            rf-unspecified)))))))
+            rf-unspecified))))))))
 
 ;;; ------------------------------------------------------------ checks and symbolic values
 
@@ -1069,7 +1069,7 @@ makes them."
 
 (define fits (subr rf-eff (rf-value rf-value) rf-value)
   (lambda (shape v)
-    (cond ((rf-union? v) (t-or* (map (lambda ((m rf-member)) (let ((x (fits shape (extract m #:v)))) (t-and (extract m #:g) x))) (union-members v))))
+    (cond ((rf-union? v) (t-or* (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (let ((x (fits shape v))) (t-and g x)))) (union-members v))))
           ((rf-eqv? shape (q 'integer)) (rf-bool (int-like? v)))
           ((rf-eqv? shape (q 'boolean)) (rf-bool (bool-like? v)))
           ((rf-eqv? shape (q 'error)) (rf-bool (error-value? v)))
@@ -1078,7 +1078,7 @@ makes them."
              (cond ((rf-eqv? h (q 'one-of)) (t-or* (map (lambda ((d rf-value)) (equal-value v d)) (rf-elements (rf-cdr shape)))))
                    ((rf-eqv? h (q 'list-of))
                     (iterate loop rf-eff ((v rf-value v) (k int 0)) rf-value
-                      (cond ((rf-union? v) (t-or* (map (lambda ((m rf-member)) (let ((x (loop (extract m #:v) k))) (t-and (extract m #:g) x))) (union-members v))))
+                      (cond ((rf-union? v) (t-or* (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (let ((x (loop v k))) (t-and g x)))) (union-members v))))
                             ((rf-null? v) rf-true)
                             ((rf-pair? v) (if (< k (rf-int-of (rf-cadr shape)))
                                               (let* ((a (fits (rf-caddr shape) (rf-car v))) (d (loop (rf-cdr v) (+ k 1)))) (t-and a d))
@@ -1186,20 +1186,20 @@ makes them."
 
 (hide (define apply-closure (subr rf-eff (rf-ctx rf-closure rf-vals rf-value) rf-value)
   (lambda (ctx f args src)
-    (let* ((code (extract f #:code))
+    (let-fields f ((env #:env) (f-code #:code)) (let* ((code f-code)
            (required (extract code #:required))
            (n (list-length args)))
-      (begin
-        (unless (if (extract code #:rest) (>= n required) (= n required))
+      (let-fields code ((rest #:rest) (body #:body) (size #:size)) (begin
+        (unless (if rest (>= n required) (= n required))
           (fail! ctx 'error (describe-call src "wrong number of arguments")))
-        (let ((frame (new-frame (extract code #:size) (extract f #:env))))
+        (let ((frame (new-frame size env)))
           (begin
             (iterate loop rf-st ((i int 1) (args rf-vals args)) unit
               (cond ((<= i required) (begin (array-set! frame i (car args)) (loop (+ i 1) (cdr args))))
-                    ((extract code #:rest) (array-set! frame i (rf-list args)))
+                    (rest (array-set! frame i (rf-list args)))
                     (else #u)))
             (count-call! ctx)
-            ((extract code #:body) frame (unwind ctx f src)))))))))
+            (body frame (unwind ctx f src)))))))))))
 
 "The context for an activation of closure f: the unwinding alist maps
 closures to (depth . count)."
@@ -1212,15 +1212,15 @@ closures to (depth . count)."
       (tagcase entry
         (#:none u (make-ctx (ctx-pc ctx) depth (cons (product (#:f f) (#:depth depth) (#:count 0)) alist)))
         (#:some e
-          (if (> depth (extract e #:depth))
-              (let ((count (+ (extract e #:count) 1))
+          (let-fields e ((e-depth #:depth) (e-count #:count)) (if (> depth e-depth)
+              (let ((count (+ e-count 1))
                     (bound (session-unwind-bound)))
                 (begin
                   (if-so (> count bound)
                     (fail! ctx 'unwind (string-append "unwinding " (symbol->string (extract (extract f #:code) #:name))
                                                       " more than " (int->string bound) " times")))
                   (make-ctx (ctx-pc ctx) depth (cons (product (#:f f) (#:depth depth) (#:count count)) alist))))
-              ctx))))))
+              ctx)))))))
 
 (define reraise rf-value
   (make-primitive 'raise (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value)) (raise! ctx (car args) #f rf-true))))
@@ -1252,7 +1252,7 @@ closures to (depth . count)."
 "For playback: the libraries loaded, in order: name, form, defined."
 (define-type loaded-library (productof (#:name rf-value) (#:form rf-value) (#:defined symbols)))
 (define loaded-libraries (subr rf-st () (listof loaded-library acyclic))
-  (lambda () (map (lambda ((l library)) (product (#:name (extract l #:name)) (#:form (extract l #:form)) (#:defined (extract l #:defined))))
+  (lambda () (map (lambda ((l library)) (let-fields l ((name #:name) (form #:form) (defined #:defined)) (product (#:name name) (#:form form) (#:defined defined))))
                   (the (listof library acyclic) (reverse (get libraries))))))
 
 (hide (define find-library (subr rf-st (rf-value) (sumof (#:none unit) (#:some library)))
@@ -1288,12 +1288,12 @@ closures to (depth . count)."
         (let* ((lib (get-library name ctx))
                (exports (extract lib #:exports)))
           (for-each (lambda ((b binding-name))
-                      (let ((binding (iterate find rf-st ((l (listof export-binding acyclic) exports)) export-binding
-                                       (if (eq? (extract (car l) #:name) (extract b #:name)) (car l) (find (cdr l))))))
-                        (tagcase (extract binding #:cell)
-                          (#:some c (begin (table-set! (extract (get globals) #:macros) (extract b #:local) (sum #:none #u))
-                                         (table-set! (extract (get globals) #:cells) (extract b #:local) c)))
-                          (#:none u (table-set! (extract (get globals) #:macros) (extract b #:local) (extract binding #:macro))))))
+                      (let-fields b ((local #:local) (name #:name)) (let ((binding (iterate find rf-st ((l (listof export-binding acyclic) exports)) export-binding
+                                       (if (eq? (extract (car l) #:name) name) (car l) (find (cdr l))))))
+                        (let-fields binding ((macro #:macro) (cell #:cell)) (tagcase cell
+                          (#:some c (begin (table-set! (extract (get globals) #:macros) local (sum #:none #u))
+                                         (table-set! (extract (get globals) #:cells) local c)))
+                          (#:none u (table-set! (extract (get globals) #:macros) local macro)))))))
                     (import-set-names set (map (lambda ((e export-binding)) (extract e #:name)) exports) syntax-error))))))))
 
 "(define-library name declaration …), with includes relative to dir."
@@ -1308,12 +1308,12 @@ closures to (depth . count)."
              (genv (new-genv (sum #:some (get builtin-genv))))
              (outer-genv (get globals))
              (outer-library (get current-library)))
-        (begin
+        (let-fields defined ((vars #:vars)) (begin
           (tagcase (find-library name) (#:some l (syntax-error "library defined twice" name)) (#:none u #u))
           (set globals genv)
           (set current-library name)
           ;; Its own definitions shadow what it inherits, from the start.
-          (for-each (lambda ((v symbol)) (begin (own-cell! v genv) #u)) (extract defined #:vars))
+          (for-each (lambda ((v symbol)) (begin (own-cell! v genv) #u)) vars)
           (let ((exports (the (ref (listof export-binding acyclic) @rf) (new nil))))
             (begin
               (rf-protect
@@ -1327,9 +1327,9 @@ closures to (depth . count)."
                              decls)
                    (set exports
                         (map (lambda ((e binding-name))
-                               (tagcase (global-macro (extract e #:name) genv)
-                                 (#:some m (the export-binding (product (#:name (extract e #:local)) (#:cell (sum #:none #u)) (#:macro (sum #:some m)))))
-                                 (#:none u (the export-binding (product (#:name (extract e #:local)) (#:cell (sum #:some (global-cell-in (extract e #:name) genv))) (#:macro (sum #:none #u)))))))
+                               (let-fields e ((local #:local) (name #:name)) (tagcase (global-macro name genv)
+                                 (#:some m (the export-binding (product (#:name local) (#:cell (sum #:none #u)) (#:macro (sum #:some m)))))
+                                 (#:none u (the export-binding (product (#:name local) (#:cell (sum #:some (global-cell-in name genv))) (#:macro (sum #:none #u))))))))
                              (parse-exports (apply append (map (lambda ((d rf-value)) (if (keyword? (rf-car d) 'export) (rf-elements (rf-cdr d)) nil)) decls))
                                             syntax-error)))
                    rf-unspecified))
@@ -1338,8 +1338,8 @@ closures to (depth . count)."
               (set current-library outer-library)
               (set libraries (cons (product (#:name name) (#:genv genv) (#:exports (get exports))
                                             (#:form (rf-cons (q 'define-library) (rf-cons name (rf-list decls))))
-                                            (#:defined (extract defined #:vars)))
-                                   (get libraries)))))))))))
+                                            (#:defined vars))
+                                   (get libraries))))))))))))
 
 ;;; ------------------------------------------------------------ proofs
 
@@ -1551,9 +1551,9 @@ place (vector-ref v i) or (accessor x)."
                                      ;; shakedown's (let ((a …) (b …)) …): b first.
                                      (let* ((b (place p (rf-caddr e))) (a (place p (rf-cadr e))))
                                        (tagcase a
-                                         (#:some pa (the (sumof (#:none unit) (#:some pin)) (sum #:some (product (#:kind (extract pa #:kind)) (#:object (extract pa #:object)) (#:index (extract pa #:index)) (#:value (closure p (rf-caddr e)))))))
+                                         (#:some pa (let-fields pa ((kind #:kind) (object #:object) (index #:index)) (the (sumof (#:none unit) (#:some pin)) (sum #:some (product (#:kind kind) (#:object object) (#:index index) (#:value (closure p (rf-caddr e))))))))
                                          (#:none u (tagcase b
-                                                   (#:some pb (the (sumof (#:none unit) (#:some pin)) (sum #:some (product (#:kind (extract pb #:kind)) (#:object (extract pb #:object)) (#:index (extract pb #:index)) (#:value (closure p (rf-cadr e)))))))
+                                                   (#:some pb (let-fields pb ((kind #:kind) (object #:object) (index #:index)) (the (sumof (#:none unit) (#:some pin)) (sum #:some (product (#:kind kind) (#:object object) (#:index index) (#:value (closure p (rf-cadr e))))))))
                                                    (#:none u (sum #:none #u))))))
                                      (sum #:none #u)))))
                        (loop (cdr ps) (cdr es) (tagcase pin (#:some x (cons x acc)) (#:none u acc))))))))
@@ -1566,30 +1566,30 @@ postconditions."
   (lambda (ctx c targets env src)
     (let ((places (map (lambda ((pin pin))
                          ;; shakedown's (let ((object …) (index …) (value …)) …): value first.
-                         (let* ((value (apply-value ctx (extract pin #:value) env src))
-                                (index (apply-value ctx (extract pin #:index) env src))
-                                (object (apply-value ctx (extract pin #:object) env src)))
-                           (if (eq? (extract pin #:kind) 'vector)
+                         (let-fields pin ((kind #:kind) (pin-value #:value) (pin-index #:index) (pin-object #:object)) (let* ((value (apply-value ctx pin-value env src))
+                                (index (apply-value ctx pin-index env src))
+                                (object (apply-value ctx pin-object env src)))
+                           (if (eq? kind 'vector)
                                (if (and (rf-vector? object) (rf-exact-integer? index) (< -1 (rf-int-of index)) (< (rf-int-of index) (array-length (rf-slots-of object))))
                                    (the (sumof (#:none unit) (#:some place-write)) (sum #:some (product (#:vec (rf-slots-of object)) (#:i (rf-int-of index)) (#:value value))))
                                    (sum #:none #u))
                                (tagcase (accessor-field-of index)
-                                 (#:some f (if (and (rf-inst? object) (same-rtd? (instance-rtd object) (extract f #:rtd)))
-                                             (the (sumof (#:none unit) (#:some place-write)) (sum #:some (product (#:vec (instance-fields object)) (#:i (extract f #:index)) (#:value value))))
-                                             (sum #:none #u)))
-                                 (#:none u (sum #:none #u))))))
+                                 (#:some f (let-fields f ((rtd #:rtd) (index #:index)) (if (and (rf-inst? object) (same-rtd? (instance-rtd object) rtd))
+                                             (the (sumof (#:none unit) (#:some place-write)) (sum #:some (product (#:vec (instance-fields object)) (#:i index) (#:value value))))
+                                             (sum #:none #u))))
+                                 (#:none u (sum #:none #u)))))))
                        (extract c #:pins))))
       (for-each (lambda ((p (sumof (#:none unit) (#:some place-write))))
                   (tagcase p
-                    (#:some w (let* ((vec (extract w #:vec)) (i (extract w #:i))
+                    (#:some w (let-fields w ((value #:value) (w-vec #:vec) (w-i #:i)) (let* ((vec w-vec) (i w-i)
                                    (g (t-or* (map (lambda ((gx allowed-target))
-                                                    (if (tagcase (extract gx #:t)
+                                                    (let-fields gx ((t #:t) (g #:g)) (if (tagcase t
                                                           (#:field f (and (eq? (extract f #:object) vec) (= (extract f #:index) i)))
                                                           (#:whole v (eq? v vec)))
-                                                        (extract gx #:g) rf-false))
+                                                        g rf-false)))
                                                   (targets-allowed targets)))))
                               (unless (rf-false? g)
-                                (write! ctx vec i (merge g (extract w #:value) (array-ref vec i))))))
+                                (write! ctx vec i (merge g value (array-ref vec i)))))))
                     (#:none u #u)))
                 places)))))
 (hide (define accessor-field-of (subr rf-st (rf-value) (sumof (#:none unit) (#:some accessor-field)))
@@ -1607,9 +1607,9 @@ defines, given outside it, in its namespace."
              (outer-genv (get globals))
              (outer-library (get current-library))
              (restore! (lambda () (begin (set globals outer-genv) (set current-library outer-library)))))
-        (begin
-          (set globals (extract lib #:genv))
-          (set current-library (extract lib #:name))
+        (let-fields lib ((genv #:genv) (lib-name #:name)) (begin
+          (set globals genv)
+          (set current-library lib-name)
           (rf-protect
            (lambda ()
              (begin
@@ -1629,7 +1629,7 @@ defines, given outside it, in its namespace."
                 (rf-elements (rf-cddr x)))
                rf-unspecified))
            restore!)
-          (restore!)))))))
+          (restore!))))))))
 
 "(modifies e [shape]): e is (global name), or an expression of the formals
 giving a vector, a record or a list of them; m is (e . shape-list)."
@@ -1679,31 +1679,31 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
 (define footprints (subr rf-eff (rf-ctx (listof modifies-clause acyclic) (subr rf-eff (mod-target) rf-value)) (listof footprint-of acyclic))
   (lambda (ctx ms value-of)
     (map (lambda ((m modifies-clause))
-           (let* ((target (extract m #:target))
-                  (part (extract m #:part))
+           (let-fields m ((label #:label) (m-target #:target) (m-part #:part) (description #:description)) (let* ((target m-target)
+                  (part m-part)
                   (fp (tagcase target
                         (#:cell c (the (listof maybe-target acyclic) (list (product (#:g rf-true) (#:t (some-whole c))))))
                         (else y
                           (tagcase part
                             (#:field f (field-footprint rf-true (value-of target) f))
-                            (#:slot s (slot-footprint ctx rf-true (value-of target) (value-of s) (extract m #:description)))
+                            (#:slot s (slot-footprint ctx rf-true (value-of target) (value-of s) description))
                             (#:none u (map (lambda ((e footprint-entry))
-                                             (product (#:g (extract e #:g)) (#:t (tagcase (extract e #:obj) (#:some o (some-whole o)) (#:none u no-target)))))
+                                             (let-fields e ((g #:g) (obj #:obj)) (product (#:g g) (#:t (tagcase obj (#:some o (some-whole o)) (#:none u no-target))))))
                                            (footprint rf-true (value-of target)))))))))
              (begin
                (for-each (lambda ((g+vec maybe-target))
-                           (tagcase (extract g+vec #:t)
+                           (let-fields g+vec ((g #:g) (t #:t)) (tagcase t
                              (#:some x #u)
                              (#:none u (check! ctx 'contract-frame
-                                             (string-append (extract m #:label)
+                                             (string-append label
                                                             (tagcase part
                                                               (#:field f (string-append " is a record with a field " (symbol->string f) ", or a list of them"))
                                                               (#:slot s " is a vector with the slot, or a list of them")
                                                               (#:none u " is a vector, a record or a list of them")))
-                                             (t-not (extract g+vec #:g))))))
+                                             (t-not g))))))
                          fp)
                (product (#:clause m)
-                        (#:targets (the (listof allowed-target acyclic) (apply append (map (lambda ((x maybe-target)) (tagcase (extract x #:t) (#:some t (the (listof allowed-target acyclic) (list (product (#:g (extract x #:g)) (#:t t))))) (#:none u (the (listof allowed-target acyclic) nil)))) fp))))))))
+                        (#:targets (the (listof allowed-target acyclic) (apply append (map (lambda ((x maybe-target)) (let-fields x ((g #:g) (x-t #:t)) (tagcase x-t (#:some t (the (listof allowed-target acyclic) (list (product (#:g g) (#:t t))))) (#:none u (the (listof allowed-target acyclic) nil))))) fp)))))))))
          ms)))
 
 "As field-footprint, for slot i of vectors (i a concrete integer)."
@@ -1742,8 +1742,8 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
 
 (hide (define call-contracted (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-value)
   (lambda (ctx c args src)
-    (let* ((name (extract c #:name))
-           (body (extract c #:body))
+    (let-fields c ((requires #:requires) (shape #:shape) (decreases #:decreases) (c-name #:name) (c-body #:body)) (let* ((name c-name)
+           (body c-body)
            (inside? (tagcase body
                       (#:closure b (letrec ((f (subr rf-st (rf-unwinds) bool) (lambda (l) (and (pair? l) (or (eq? (extract (car l) #:f) b) (f (cdr l)))))))
                                    (f (ctx-unwind ctx))))
@@ -1753,13 +1753,13 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
             ((for-contract-is? name)
              (begin
                (set contract-calls (+ 1 (get contract-calls)))
-               (for-each (lambda ((p labelled)) (assume! ctx (truth (apply-value ctx (extract p #:closure) args src)))) (extract c #:requires))
+               (for-each (lambda ((p labelled)) (assume! ctx (truth (apply-value ctx (extract p #:closure) args src)))) requires)
                (let* ((outer-measure (get contract-measure))
-                      (m (tagcase (extract c #:decreases)
-                           (#:some d (measure ctx (extract d #:label) (apply-value ctx (extract d #:closure) args src)))
+                      (m (tagcase decreases
+                           (#:some d (let-fields d ((label #:label) (closure #:closure)) (measure ctx label (apply-value ctx closure args src))))
                            (#:none u rf-false)))
                       (checked (unless (rf-false? m)
-                                 (check! ctx 'contract (string-append (tagcase (extract c #:decreases) (#:some d (extract d #:label)) (#:none u "")) " is not negative")
+                                 (check! ctx 'contract (string-append (tagcase decreases (#:some d (extract d #:label)) (#:none u "")) " is not negative")
                                          (t-<= (rf-int 0) m))
                                  (set contract-measure m)))
                       (olds (old-values ctx c args src))
@@ -1772,10 +1772,10 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                  (begin
                    (set contract-measure outer-measure)
                    (check-postconditions ctx c olds args r src)
-                   (unless (or (rf-false? (extract c #:shape)) (symbols-member? name (get typed-returns)))
+                   (unless (or (rf-false? shape) (symbols-member? name (get typed-returns)))
                      (check! ctx 'contract-frame
-                             (string-append "the result of " (symbol->string name) " fits " (datum->string (L2 (q 'returns) (extract c #:shape))))
-                             (fits (extract c #:shape) r)))
+                             (string-append "the result of " (symbol->string name) " fits " (datum->string (L2 (q 'returns) shape)))
+                             (fits shape r)))
                    (check-leaves ctx c targets)
                    r))))
             (else
@@ -1783,33 +1783,33 @@ giving a vector, a record or a list of them; m is (e . shape-list)."
                (check-preconditions ctx c args src)
                (let* ((olds (old-values ctx c args src))
                       (r (call-body ctx c args src olds (sum #:none #u))))
-                 (begin (check-postconditions ctx c olds args r src) r)))))))))
+                 (begin (check-postconditions ctx c olds args r src) r))))))))))
 
 "What the stub would havoc, the body must leave in the shape."
 (hide (define check-leaves (subr rf-eff (rf-ctx contract (listof footprint-of acyclic)) unit)
   (lambda (ctx c targets)
     (for-each
      (lambda ((t footprint-of))
-       (let ((shape (extract (extract t #:clause) #:shape)))
+       (let-fields t ((clause #:clause) (targets #:targets)) (let ((shape (extract clause #:shape)))
          (unless (rf-false? shape)
            (check! ctx 'contract-frame
-                   (string-append "what " (symbol->string (extract c #:name)) " leaves in " (extract (extract t #:clause) #:description) " fits " (datum->string shape))
+                   (string-append "what " (symbol->string (extract c #:name)) " leaves in " (extract clause #:description) " fits " (datum->string shape))
                    (t-and* (map (lambda ((g+vec allowed-target))
-                                  (t-implies (extract g+vec #:g) (t-and* (map (lambda ((v rf-value)) (fits shape v)) (target-values (extract g+vec #:t))))))
-                                (extract t #:targets)))))))
+                                  (let-fields g+vec ((g #:g) (g+vec-t #:t)) (t-implies g (t-and* (map (lambda ((v rf-value)) (fits shape v)) (target-values g+vec-t))))))
+                                targets)))))))
      targets))))
 (hide (define target-values (subr rf-st (target) rf-vals)
-  (lambda (x) (tagcase x (#:field f (list (array-ref (extract f #:object) (extract f #:index)))) (#:whole v (slots-list v))))))
+  (lambda (x) (tagcase x (#:field f (let-fields f ((object #:object) (index #:index)) (list (array-ref object index)))) (#:whole v (slots-list v))))))
 
 "A contract's procedure may raise to its caller only what its raises clause
 allows, meeting its signals conditions."
 (hide (define call-body (subr rf-eff (rf-ctx contract rf-vals rf-value rf-vals (sumof (#:none unit) (#:some (subr rf-eff (rf-ctx) unit)))) rf-value)
   (lambda (ctx c args src olds on-raise)
-    (let ((name (extract c #:name)) (shape (extract c #:raises)))
+    (let-fields c ((body #:body) (signals #:signals) (c-name #:name) (raises #:raises)) (let ((name c-name) (shape raises))
       (if (rf-false? shape)
-          (barrier (raise-label name shape) (lambda () (apply-value ctx (extract c #:body) args src)))
+          (barrier (raise-label name shape) (lambda () (apply-value ctx body args src)))
           (catching ctx
-                    (lambda ((ctx rf-ctx)) (apply-value ctx (extract c #:body) args src))
+                    (lambda ((ctx rf-ctx)) (apply-value ctx body args src))
                     (lambda ((ctx rf-ctx) (v rf-value))
                       (begin
                         ;; What does not fit fails, as at a barrier.
@@ -1817,16 +1817,16 @@ allows, meeting its signals conditions."
                                  (lambda ()
                                    (begin
                                      (for-each (lambda ((m rf-member))
-                                                 (begin (raise! ctx (extract m #:v) #f (let ((nf (t-not (fits shape (extract m #:v))))) (t-and (extract m #:g) nf))) #u))
+                                                 (let-fields m ((v #:v) (g #:g)) (begin (raise! ctx v #f (let ((nf (t-not (fits shape v)))) (t-and g nf))) #u)))
                                                (guarded-members rf-true v))
                                      rf-unspecified)))
                         (for-each (lambda ((p labelled))
-                                    (let ((ok (truth (apply-value ctx (extract p #:closure) (cons v (vals-append olds args)) src))))
-                                      (begin (at-source! src) (check! ctx 'contract (extract p #:label) ok))))
-                                  (extract c #:signals))
+                                    (let-fields p ((label #:label) (closure #:closure)) (let ((ok (truth (apply-value ctx closure (cons v (vals-append olds args)) src))))
+                                      (begin (at-source! src) (check! ctx 'contract label ok)))))
+                                  signals)
                         (tagcase on-raise (#:some f (f ctx)) (#:none u #u))
                         (raise! ctx v #f rf-true)))
-                    (sum #:none #u)))))))
+                    (sum #:none #u))))))))
 
 (hide (define raise-label (subr rf-eff (symbol rf-value) string)
   (lambda (name shape)
@@ -1836,41 +1836,41 @@ allows, meeting its signals conditions."
 
 (hide (define call-stub (subr rf-eff (rf-ctx contract rf-vals rf-value) rf-value)
   (lambda (ctx c args src)
-    (begin
+    (let-fields c ((name #:name) (decreases #:decreases) (shape #:shape) (raises #:raises) (signals #:signals) (ensures #:ensures)) (begin
       (set abstraction "the proof uses a contract as a stub")
       (check-preconditions ctx c args src)
-      (tagcase (extract c #:decreases)
-        (#:some d (if-so (and (not (rf-false? (get contract-measure))) (for-contract-is? (extract c #:name)))
-                  (check! ctx 'contract (string-append (extract d #:label) " at " (datum->string src))
-                          (t-< (measure ctx (extract d #:label) (apply-value ctx (extract d #:closure) args src)) (get contract-measure)))))
+      (tagcase decreases
+        (#:some d (let-fields d ((label #:label) (closure #:closure)) (if-so (and (not (rf-false? (get contract-measure))) (for-contract-is? name))
+                  (check! ctx 'contract (string-append label " at " (datum->string src))
+                          (t-< (measure ctx label (apply-value ctx closure args src)) (get contract-measure))))))
         (#:none u #u))
-      (if-so (rf-false? (extract c #:shape))
-        (fail! ctx 'contract-frame (string-append (symbol->string (extract c #:name)) " has no (returns shape), so it cannot be used as a stub")))
+      (if-so (rf-false? shape)
+        (fail! ctx 'contract-frame (string-append (symbol->string name) " has no (returns shape), so it cannot be used as a stub")))
       (let* ((olds (old-values ctx c args src))
              (targets (modifies-footprints ctx c args src))
-             (r (generate ctx (extract c #:shape) (string-append "result of " (datum->string src)))))
+             (r (generate ctx shape (string-append "result of " (datum->string src)))))
         (begin
           (havoc! ctx targets (string-append " after " (datum->string src)) " has no shape, so it cannot be used as a stub")
           (let ((returns (lambda ((ctx rf-ctx))
                            (begin
                              (for-each (lambda ((p labelled)) (assume! ctx (truth (apply-value ctx (extract p #:closure) (cons r (vals-append olds args)) src))))
-                                       (extract c #:ensures))
+                                       ensures)
                              (write-pins! ctx c targets (cons r (vals-append olds args)) src)
                              r))))
-            (if (rf-false? (extract c #:raises))
+            (if (rf-false? raises)
                 (returns ctx)
                 ;; It raises, or not, by a fresh boolean.
                 (let ((raises? (fresh-constant! ctx sort-bool (string-append "whether " (datum->string src) " raises"))))
                   (join ctx
                         (list (make-arm raises?
                                         (lambda ((ctx rf-ctx))
-                                          (let ((e (generate ctx (extract c #:raises) (string-append "what " (datum->string src) " raises"))))
+                                          (let ((e (generate ctx raises (string-append "what " (datum->string src) " raises"))))
                                             (begin
                                               (for-each (lambda ((p labelled)) (assume! ctx (truth (apply-value ctx (extract p #:closure) (cons e (vals-append olds args)) src))))
-                                                        (extract c #:signals))
+                                                        signals)
                                               (raise! ctx e #f rf-true)))))
                               (make-arm (t-not raises?) returns))
-                        #f))))))))))
+                        #f)))))))))))
 
 "Havoc what modifies clauses name: each slot gets a new value of the shape
 (under the target's guard)."
@@ -1878,37 +1878,37 @@ allows, meeting its signals conditions."
   (lambda (ctx targets when no-shape)
     (for-each
      (lambda ((t footprint-of))
-       (let ((shape (extract (extract t #:clause) #:shape)))
+       (let-fields t ((clause #:clause) (targets #:targets)) (let ((shape (extract clause #:shape)))
          (begin
-           (if-so (rf-false? shape) (fail! ctx 'contract-frame (string-append (extract (extract t #:clause) #:label) no-shape)))
+           (if-so (rf-false? shape) (fail! ctx 'contract-frame (string-append (extract clause #:label) no-shape)))
            (for-each
             (lambda ((g+vec allowed-target))
-              (let* ((x (extract g+vec #:t))
+              (let-fields g+vec ((g+vec-t #:t) (g #:g)) (let* ((x g+vec-t)
                      (vec (tagcase x (#:field f (extract f #:object)) (#:whole v v)))
                      (havoc-slot! (lambda ((i int) (description string))
                                     (let ((v (generate ctx shape (string-append description when))))
-                                      (write! ctx vec i (merge (extract g+vec #:g) v (array-ref vec i)))))))
+                                      (write! ctx vec i (merge g v (array-ref vec i)))))))
                 (tagcase x
-                  (#:field f (havoc-slot! (extract f #:index) (extract (extract t #:clause) #:description)))
+                  (#:field f (havoc-slot! (extract f #:index) (extract clause #:description)))
                   (#:whole v (iterate loop rf-eff ((i int 0)) unit
                              (unless (>= i (array-length vec))
-                               (havoc-slot! i (string-append "slot " (int->string i) " of " (extract (extract t #:clause) #:description)))
-                               (loop (+ i 1))))))))
-            (extract t #:targets)))))
+                               (havoc-slot! i (string-append "slot " (int->string i) " of " (extract clause #:description)))
+                               (loop (+ i 1)))))))))
+            targets)))))
      targets))))
 
 "A contract's checks are placed at the call."
 (hide (define check-preconditions (subr rf-eff (rf-ctx contract rf-vals rf-value) unit)
   (lambda (ctx c args src)
     (for-each (lambda ((p labelled))
-                (let ((ok (truth (apply-value ctx (extract p #:closure) args src))))
-                  (begin (at-source! src) (check! ctx 'contract (extract p #:label) ok))))
+                (let-fields p ((label #:label) (closure #:closure)) (let ((ok (truth (apply-value ctx closure args src))))
+                  (begin (at-source! src) (check! ctx 'contract label ok)))))
               (extract c #:requires)))))
 (hide (define check-postconditions (subr rf-eff (rf-ctx contract rf-vals rf-vals rf-value rf-value) unit)
   (lambda (ctx c olds args r src)
     (for-each (lambda ((p labelled))
-                (let ((ok (truth (apply-value ctx (extract p #:closure) (cons r (vals-append olds args)) src))))
-                  (begin (at-source! src) (check! ctx 'contract (extract p #:label) ok))))
+                (let-fields p ((label #:label) (closure #:closure)) (let ((ok (truth (apply-value ctx closure (cons r (vals-append olds args)) src))))
+                  (begin (at-source! src) (check! ctx 'contract label ok)))))
               (extract c #:ensures)))))
 
 ;;; ------------------------------------------------------------ records
@@ -1950,7 +1950,7 @@ allows, meeting its signals conditions."
                             (lambda ((ctx rf-ctx) (args rf-vals) (src rf-value))
                               (begin
                                 (unless (= (list-length args) 1) (fail! ctx 'error (describe-call src "wrong number of arguments")))
-                                (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-bool (and (rf-inst? (extract m #:v)) (same-rtd? (instance-rtd (extract m #:v)) rt)))))
+                                (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (rf-bool (and (rf-inst? v) (same-rtd? (instance-rtd v) rt))))))
                                                     (guarded-members rf-true (car args))))))))
           (for-each
            (lambda ((spec rf-value))
@@ -2022,7 +2022,7 @@ inputs, in their language (input-renderer), for those constants."
     (tagcase v
       (#:pair s (rf-cons (snapshot (rf-car v)) (snapshot (rf-cdr v))))
       (#:vec s (sum #:vec (list->array (map snapshot (slots-list s)))))
-      (#:union ms (sum #:union (map (lambda ((m rf-member)) (member (extract m #:g) (snapshot (extract m #:v)))) ms)))
+      (#:union ms (sum #:union (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (snapshot v)))) ms)))
       (else x v))))
 
 (hide (define install-fx26-forms! (subr rf-st () unit)
@@ -2116,8 +2116,8 @@ inputs, in their language (input-renderer), for those constants."
                                 ctx))
                 ((eq? keyword 'define)
                  (let ((d (normalize-define x)))
-                   (define-global! (strip-name (extract d #:name))
-                                   ((compile (extract d #:expr) nil (rf-sym (extract d #:name)) no-tail) no-slots ctx))))
+                   (let-fields d ((name #:name) (expr #:expr)) (define-global! (strip-name name)
+                                   ((compile expr nil (rf-sym name) no-tail) no-slots ctx)))))
                 ((eq? keyword 'define-values) (load-program! (define-values->defines x) ctx))
                 ((eq? keyword 'define-syntax)
                  (begin
@@ -2159,7 +2159,7 @@ inputs, in their language (input-renderer), for those constants."
       (set the-proofs nil)
       (set contracts nil)
       (begin-proof-mode! (sum #:none #u))
-      (for-each (lambda ((e prim-entry)) (define-global! (extract e #:name) (extract e #:value)))
+      (for-each (lambda ((e prim-entry)) (let-fields e ((name #:name) (value #:value)) (define-global! name value)))
                 (append (primitives) (get extras) (hashtable-primitives apply-value) (port-primitives apply-value)))
       (begin-session! 0 #f)
       (set tracing? #f)

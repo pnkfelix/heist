@@ -21,6 +21,8 @@
 ;;; State: everything at region @rf; control at @rk.
 
 (module-parameters ())
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each))
@@ -310,7 +312,7 @@ hash-consed: one id, one term.)"
       (#:deleted u (rf-deleted? b))
       (#:bool x (tagcase b (#:bool y (eq? x y)) (else z #f)))
       (#:int x (tagcase b (#:int y (= x y)) (else z #f)))
-      (#:ratio x (tagcase b (#:ratio y (and (= (extract x #:num) (extract y #:num)) (= (extract x #:den) (extract y #:den)))) (else z #f)))
+      (#:ratio x (let-fields x ((num #:num) (den #:den)) (tagcase b (#:ratio y (let-fields y ((y-num #:num) (y-den #:den)) (and (= num y-num) (= den y-den)))) (else z #f))))
       (#:real x (tagcase b (#:real y (= (f64->bits x) (f64->bits y))) (else z #f)))
       (#:char x (tagcase b (#:char y (char=? x y)) (else z #f)))
       (#:str x (tagcase b (#:str y (eq? x y)) (else z #f)))
@@ -350,16 +352,16 @@ hash-consed: one id, one term.)"
 (hide (define* ht-index
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k) int))
   (plambda ((k type) (v type))
-    (lambda (t key) (modulo ((extract t #:hash) key) (array-length (get (extract t #:buckets))))))))
+    (lambda (t key) (let-fields t ((hash #:hash) (buckets #:buckets)) (modulo (hash key) (array-length (get buckets))))))))
 (hide (define* ht-find
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k) (sumof (#:none unit) (#:some (htentry k v)))))
   (plambda ((k type) (v type))
     (lambda (t key)
-      (letrec ((go (subr rf-st ((listof (htentry k v) acyclic)) (sumof (#:none unit) (#:some (htentry k v))))
+      (let-fields t ((buckets #:buckets) (same #:same)) (letrec ((go (subr rf-st ((listof (htentry k v) acyclic)) (sumof (#:none unit) (#:some (htentry k v))))
                  (lambda (l) (cond ((null? l) (sum #:none #u))
-                                   (((extract t #:same) (extract (car l) #:key) key) (sum #:some (car l)))
+                                   ((same (extract (car l) #:key) key) (sum #:some (car l)))
                                    (else (go (cdr l)))))))
-        (go (array-ref (get (extract t #:buckets)) ((proj ht-index k v) t key))))))))
+        (go (array-ref (get buckets) ((proj ht-index k v) t key)))))))))
 (define* ht-ref
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k v) v))
   (plambda ((k type) (v type))
@@ -372,22 +374,22 @@ hash-consed: one id, one term.)"
   (poly ((k type) (v type)) (subr rf-st ((htable k v) k v) unit))
   (plambda ((k type) (v type))
     (lambda (t key val)
-      (let* ((bs (get (extract t #:buckets)))
+      (let-fields t ((same #:same) (count #:count) (buckets #:buckets)) (let* ((bs (get buckets))
              (i ((proj ht-index k v) t key))
              (l (array-ref bs i)))
         (if (tagcase ((proj ht-find k v) t key) (#:some e #t) (#:none u #f))
             (array-set! bs i (map
-                              (lambda ((e (htentry k v))) (if ((extract t #:same) (extract e #:key) key) (product (#:key key) (#:val val)) e))
+                              (lambda ((e (htentry k v))) (if (same (extract e #:key) key) (product (#:key key) (#:val val)) e))
                               l))
             (begin
               (array-set! bs i (cons (product (#:key key) (#:val val)) l))
-              (set (extract t #:count) (+ 1 (get (extract t #:count))))
-              (if (> (get (extract t #:count)) (* 2 (array-length bs))) ((proj ht-grow! k v) t) #u)))))))
+              (set count (+ 1 (get count)))
+              (if (> (get count) (* 2 (array-length bs))) ((proj ht-grow! k v) t) #u))))))))
 (hide (define* ht-grow!
   (poly ((k type) (v type)) (subr rf-st ((htable k v)) unit))
   (plambda ((k type) (v type))
     (lambda (t)
-      (let* ((old (get (extract t #:buckets)))
+      (let-fields t ((buckets #:buckets) (hash #:hash)) (let* ((old (get buckets))
              (n (* 2 (array-length old)))
              (new-bs (the (arrayof (listof (htentry k v) acyclic) @rf) (make-array n (the (listof (htentry k v) acyclic) nil)))))
         (letrec ((each (subr rf-st (int) unit)
@@ -396,11 +398,11 @@ hash-consed: one id, one term.)"
                          (begin
                            (for-each
                             (lambda ((e (htentry k v)))
-                              (let ((j (modulo ((extract t #:hash) (extract e #:key)) n)))
+                              (let ((j (modulo (hash (extract e #:key)) n)))
                                 (array-set! new-bs j (cons e (array-ref new-bs j)))))
                             (array-ref old i))
                            (each (+ i 1)))))))
-          (begin (each 0) (set (extract t #:buckets) new-bs))))))))
+          (begin (each 0) (set buckets new-bs)))))))))
 
 "An array's elements as a list."
 (define slots-list (subr rf-st (rf-slots) rf-vals) (lambda (a) (the rf-vals (array->list a))))

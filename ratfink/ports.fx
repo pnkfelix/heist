@@ -20,6 +20,8 @@
                     (m-machine (load-moduleof "machine.fx" m-core m-term m-value) #:unqualified)
                     (m-prims (load-moduleof "prims.fx" m-core m-term m-value m-print m-syntax m-numbers m-reader m-machine) #:unqualified)
                     (m-hashtables (load-moduleof "hashtables.fx" m-core m-term m-value m-print m-syntax m-numbers m-reader m-machine m-prims) #:unqualified)))
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))
@@ -162,7 +164,7 @@
                  (lambda (name p)
                    (define! name (exactly 1)
                      (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
-                       (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-bool (p (extract m #:v)))))
+                       (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (rf-bool (p v)))))
                                            (guarded-members rf-true (car args)))))))))
         (begin
           ;;; Input

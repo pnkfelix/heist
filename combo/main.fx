@@ -28,7 +28,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate))
 
@@ -76,10 +76,10 @@
                                  (loop go main-eff ((l ints (eliminated-vars (extract el #:stack)))) unit
                                    (if (null? l) #u (begin (sat-remove-var! s (car l)) (go (cdr l)))))
                                  (sat-solve s nil))))
-                  (begin
-                    (if (= answer sat-sat) (extend-model! (extract el #:stack) (sat-model s)) #u)
+                  (let-fields el ((stack #:stack) (proof #:proof)) (begin
+                    (if (= answer sat-sat) (extend-model! stack (sat-model s)) #u)
                     (if proof?
-                        (tagcase (write-file proof-file (the (bytevectorof @cb) (utf8->bytes (string->utf8 (string-concatenate (append (reverse (extract el #:proof)) (reverse (sat-proof-lines s))))))))
+                        (tagcase (write-file proof-file (the (bytevectorof @cb) (utf8->bytes (string->utf8 (string-concatenate (append (reverse proof) (reverse (sat-proof-lines s))))))))
                           (#:done u #u)
                           (#:failed e (say-err (string-append "combo: cannot write " (string-append proof-file "\n")))))
                         #u)
@@ -90,7 +90,7 @@
                                      (go (cdr l)))))
                         #u)
                     (say (dimacs-result s answer))
-                    answer)))))))))))
+                    answer))))))))))))
 
 (hide (define* run-icnf (subr main-eff (string) int)
   (lambda (file)

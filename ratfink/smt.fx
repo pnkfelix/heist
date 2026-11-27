@@ -28,7 +28,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map map2 for-each filter))
@@ -70,17 +70,17 @@
 
 (hide (define smt-send (subr rf-eff (z3-state string) unit)
   (lambda (s text)
-    (begin
-      (tagcase (process-write (get (extract s #:pid)) (string-append text "\n")) (#:done u #u) (#:failed e #u))
-      (if (string=? (extract s #:log-file) "") #u
-          (set (extract s #:log) (cons (string-append text "\n") (get (extract s #:log)))))))))
+    (let-fields s ((pid #:pid) (log-file #:log-file) (log #:log)) (begin
+      (tagcase (process-write (get pid) (string-append text "\n")) (#:done u #u) (#:failed e #u))
+      (if (string=? log-file "") #u
+          (set log (cons (string-append text "\n") (get log)))))))))
 
 "Write the log so far (the file is written whole)."
 (hide (define flush-log (subr rf-eff (z3-state) unit)
   (lambda (s)
-    (if (string=? (extract s #:log-file) "") #u
-        (tagcase (write-file (extract s #:log-file) (the (bytevectorof @rf) (utf8->bytes (string->utf8 (string-concatenate (the strings (reverse (get (extract s #:log)))))))))
-          (#:done u #u) (#:failed e #u))))))
+    (let-fields s ((log-file #:log-file) (log #:log)) (if (string=? log-file "") #u
+        (tagcase (write-file log-file (the (bytevectorof @rf) (utf8->bytes (string->utf8 (string-concatenate (the strings (reverse (get log))))))))
+          (#:done u #u) (#:failed e #u)))))))
 
 (hide (define now-ms (subr rf-eff () int) (lambda () (quotient (i64->int (clock)) 1000000))))
 (define pause (subr rf-eff (int) unit) (lambda (us) (sleep-until (i64+ (clock) (int->i64 (* us 1000))))))
@@ -120,24 +120,24 @@
 symbol) if the deadline (ms, or -1) passed first."
 (hide (define read-response (subr rf-eff (z3-state int) rf-value)
   (lambda (s deadline)
-    (letrec ((loop (subr rf-eff (int) rf-value)
+    (let-fields s ((buffer #:buffer) (pid #:pid)) (letrec ((loop (subr rf-eff (int) rf-value)
                (lambda (wait)
                  ;; Whether it ended, asked before its output is taken: output
                  ;; written in between is in `more`.
-                 (let* ((ended (exited? (get (extract s #:pid))))
-                        (more (process-output (get (extract s #:pid))))
-                        (text (string-append (get (extract s #:buffer)) more))
+                 (let* ((ended (exited? (get pid)))
+                        (more (process-output (get pid)))
+                        (text (string-append (get buffer) more))
                         (end (datum-end text)))
                    (begin
-                     (set (extract s #:buffer) text)
+                     (set buffer text)
                      (if (>= end 0)
                          (let ((forms (read-text* (substring text 0 end) "z3" #f #f)))
-                           (begin (set (extract s #:buffer) (substring text end (string-length text)))
+                           (begin (set buffer (substring text end (string-length text)))
                                   (if (null? forms) rf-eof (car forms))))
                          (cond ((and (string=? more "") ended) rf-eof)
                                ((and (>= deadline 0) (> (now-ms) deadline)) (rf-sym 'stopped))
                                (else (begin (pause wait) (loop (if (< wait 2000) (* wait 2) wait)))))))))))
-      (loop 20)))))
+      (loop 20))))))
 
 "The next response; an error from the solver is signalled."
 (hide (define smt-receive (subr rf-eff (z3-state) rf-value)
@@ -150,16 +150,16 @@ symbol) if the deadline (ms, or -1) passed first."
 
 (define start-process! (subr rf-eff (z3-state) unit)
   (lambda (s)
-    (begin
-      (tagcase (process-start (extract s #:command) "")
-        (#:started id (set (extract s #:pid) id))
+    (let-fields s ((pid #:pid) (command #:command) (buffer #:buffer) (defined #:defined) (scopes #:scopes) (history #:history) (lost-scopes #:lost-scopes) (options #:options)) (begin
+      (tagcase (process-start command "")
+        (#:started id (set pid id))
         (#:failed e (smt-fail stopped-message)))
-      (set (extract s #:buffer) "")
-      (set (extract s #:defined) (the (table int bool @rf) (make-table id-hash id-same?)))
-      (set (extract s #:scopes) nil)
-      (set (extract s #:history) nil)
-      (set (extract s #:lost-scopes) 0)
-      (for-each (lambda ((o string)) (smt-send s o)) (extract s #:options)))))
+      (set buffer "")
+      (set defined (the (table int bool @rf) (make-table id-hash id-same?)))
+      (set scopes nil)
+      (set history nil)
+      (set lost-scopes 0)
+      (for-each (lambda ((o string)) (smt-send s o)) options)))))
 
 (hide (define stop-process! (subr rf-eff (z3-state) unit)
   (lambda (s) (process-signal (get (extract s #:pid)) 9))))
@@ -168,27 +168,27 @@ symbol) if the deadline (ms, or -1) passed first."
 was told outside any push."
 (hide (define replace-process! (subr rf-eff (z3-state) unit)
   (lambda (s)
-    (let ((history (the (listof history-entry acyclic) (reverse (get (extract s #:history)))))
-          (open (list-length (get (extract s #:scopes)))))
+    (let-fields s ((pid #:pid) (lost-scopes #:lost-scopes) (s-history #:history) (scopes #:scopes)) (let ((history (the (listof history-entry acyclic) (reverse (get s-history))))
+          (open (list-length (get scopes))))
       (begin
-        (process-close-input (get (extract s #:pid)))
+        (process-close-input (get pid))
         (start-process! s)
-        (for-each (lambda ((h history-entry)) (if (extract h #:assert?) (z3-assert! s (extract h #:term)) (z3-declare! s (extract h #:term))))
+        (for-each (lambda ((h history-entry)) (let-fields h ((assert? #:assert?) (term #:term)) (if assert? (z3-assert! s term) (z3-declare! s term))))
                   history)
-        (set (extract s #:lost-scopes) open))))))
+        (set lost-scopes open)))))))
 
 (hide (define remember! (subr rf-st (z3-state history-entry) unit)
   (lambda (s entry)
-    (if (and (null? (get (extract s #:scopes))) (= 0 (get (extract s #:lost-scopes))))
-        (set (extract s #:history) (cons entry (get (extract s #:history))))
-        #u))))
+    (let-fields s ((scopes #:scopes) (lost-scopes #:lost-scopes) (history #:history)) (if (and (null? (get scopes)) (= 0 (get lost-scopes)))
+        (set history (cons entry (get history)))
+        #u)))))
 
 (hide (define note-defined! (subr rf-st (z3-state rf-value) unit)
   (lambda (s t)
-    (begin
-      (table-set! (get (extract s #:defined)) (tid t) #t)
-      (let ((scopes (get (extract s #:scopes))))
-        (if (pair? scopes) (set (extract s #:scopes) (cons (cons (tid t) (car scopes)) (cdr scopes))) #u))))))
+    (let-fields s ((defined #:defined) (s-scopes #:scopes)) (begin
+      (table-set! (get defined) (tid t) #t)
+      (let ((scopes (get s-scopes)))
+        (if (pair? scopes) (set s-scopes (cons (cons (tid t) (car scopes)) (cdr scopes))) #u)))))))
 (hide (define defined? (subr rf-st (z3-state rf-value) bool) (lambda (s t) (table-ref (get (extract s #:defined)) (tid t) #f))))
 
 ;;; ------------------------------------------------------------ terms in SMT-LIB
@@ -279,24 +279,24 @@ declare-index! declared it; else \"\"."
   (lambda (s f) (begin (remember! s (product (#:assert? #t) (#:term f)))
                        (let ((ref (reference! s f))) (smt-send s (string-append "(assert " ref ")")))))))
 (hide (define z3-push! (subr rf-eff (z3-state) unit)
-  (lambda (s) (begin (smt-send s "(push 1)") (set (extract s #:scopes) (cons nil (get (extract s #:scopes))))))))
+  (lambda (s) (let-fields s ((scopes #:scopes)) (begin (smt-send s "(push 1)") (set scopes (cons nil (get scopes))))))))
 (hide (define z3-pop! (subr rf-eff (z3-state) unit)
   (lambda (s)
-    (if (> (get (extract s #:lost-scopes)) 0)
-        (set (extract s #:lost-scopes) (- (get (extract s #:lost-scopes)) 1))
+    (let-fields s ((lost-scopes #:lost-scopes) (defined #:defined) (scopes #:scopes)) (if (> (get lost-scopes) 0)
+        (set lost-scopes (- (get lost-scopes) 1))
         (begin
           (smt-send s "(pop 1)")
-          (for-each (lambda ((i int)) (table-set! (get (extract s #:defined)) i #f)) (car (get (extract s #:scopes))))
-          (set (extract s #:scopes) (cdr (get (extract s #:scopes)))))))))
+          (for-each (lambda ((i int)) (table-set! (get defined) i #f)) (car (get scopes)))
+          (set scopes (cdr (get scopes)))))))))
 (hide (define z3-reset! (subr rf-eff (z3-state) unit)
   (lambda (s)
-    (begin
+    (let-fields s ((options #:options) (defined #:defined) (scopes #:scopes) (history #:history) (lost-scopes #:lost-scopes)) (begin
       (smt-send s "(reset)")
-      (for-each (lambda ((o string)) (smt-send s o)) (extract s #:options))
-      (set (extract s #:defined) (the (table int bool @rf) (make-table id-hash id-same?)))
-      (set (extract s #:scopes) nil)
-      (set (extract s #:history) nil)
-      (set (extract s #:lost-scopes) 0)))))
+      (for-each (lambda ((o string)) (smt-send s o)) options)
+      (set defined (the (table int bool @rf) (make-table id-hash id-same?)))
+      (set scopes nil)
+      (set history nil)
+      (set lost-scopes 0))))))
 
 (hide (define string-search? (subr rf-st (string string) bool)
   (lambda (part s)
@@ -315,10 +315,10 @@ declare-index! declared it; else \"\"."
 
 (hide (define z3-check (subr rf-eff (z3-state) symbol)
   (lambda (s)
-    (begin
-      (set (extract s #:checks) (+ 1 (get (extract s #:checks))))
+    (let-fields s ((checks #:checks) (timeout #:timeout)) (begin
+      (set checks (+ 1 (get checks)))
       (smt-send s "(check-sat)")
-      (let ((r (read-response s (if (>= (extract s #:timeout) 0) (+ (now-ms) (* 1000 (+ (extract s #:timeout) 5))) -1))))
+      (let ((r (read-response s (if (>= timeout 0) (+ (now-ms) (* 1000 (+ timeout 5))) -1))))
         (cond ((rf-eqv? r (rf-sym 'stopped))
                ;; As shakedown's watchdog: the process stopped, and replaced.
                (begin (stop-process! s) (replace-process! s) 'unknown))
@@ -332,7 +332,7 @@ declare-index! declared it; else \"\"."
               ((rf-eof? r) (begin (smt-fail stopped-message) 'unknown))
               ((and (rf-pair? r) (rf-eqv? (rf-car r) (rf-sym 'error)))
                (begin (rf-error "The SMT solver reported an error:" (list (rf-cadr r))) 'unknown))
-              (else (begin (rf-error "Unexpected answer to check-sat:" (list r)) 'unknown))))))))
+              (else (begin (rf-error "Unexpected answer to check-sat:" (list r)) 'unknown)))))))))
 
 (hide (define parse-value (subr rf-st (rf-value) rf-value)
   (lambda (v)

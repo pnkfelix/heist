@@ -37,7 +37,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member?)
       (define kit-strings (load-module "../kit/strings.fx"))
@@ -59,7 +59,7 @@ revision and a position, a note, or \"\"."
 (hide (define* flow-note (subr (maxeff spin (read @ed)) ((actor buffer) int int) string)
   (lambda (b rev p) (if (pair? (get flow-eldoc)) ((car (get flow-eldoc)) b rev p) ""))))
 (hide (define* scheme-buffer? (subr spin (buffer) bool)
-  (lambda (st) (or (string=? (extract st #:kind) "<scheme>") (string=? (extract st #:name) "*s7st*")))))
+  (lambda (st) (let-fields st ((kind #:kind) (name #:name)) (or (string=? kind "<scheme>") (string=? name "*s7st*"))))))
 
 "`s` on one line: each run of white space one space."
 (define* one-line (subr spin (string) string)
@@ -129,13 +129,13 @@ declares no type); else its definition's, in a buffer or the index; else
 a standard name's type."
 (hide (define* eldoc-answer-at (subr turn-eff (frame (actor buffer) buffer int) eldoc-answer)
   (lambda (f current st at)
-    (let* ((t (extract st #:text))
+    (let-fields st ((annotation #:annotation) (text #:text)) (let* ((t text)
            (name (symbol-at t at)))
       (if (or (string=? name "") (member? name special-forms string=?) (member? name type-syntax string=?)
               (char-numeric? (string-ref name 0)))
           (sum #:none #u)
           (let* ((here (declared-type t at))
-                 (bound (loop go spin ((rs references (extract (extract st #:annotation) #:references))) int
+                 (bound (loop go spin ((rs references (extract annotation #:references))) int
                           (cond ((null? rs) -1)
                                 ((and (<= (extract (car rs) #:start) at) (< at (extract (car rs) #:end)))
                                  (extract (car rs) #:binder-start))
@@ -146,14 +146,14 @@ a standard name's type."
                      (if (string=? d "") (sum #:none #u) (sum #:said (string-append name d)))))
                   (else
                    (tagcase (find-definition f current name)
-                     (#:found pl (let ((d (declared-type (extract (actor-state (extract pl #:buffer)) #:text) (extract pl #:point))))
-                                 (if (string=? d "") (sum #:none #u) (sum #:said (string-append name d)))))
+                     (#:found pl (let-fields pl ((buffer #:buffer) (point #:point)) (let ((d (declared-type (extract (actor-state buffer) #:text) point)))
+                                 (if (string=? d "") (sum #:none #u) (sum #:said (string-append name d))))))
                      (#:none u
                        (tagcase (m-index::index-lookup name)
-                         (#:found hit (if (string=? (extract hit #:link) "")
-                                        (sum #:in-file (product (#:file (extract hit #:file)) (#:at (extract hit #:at)) (#:name name)))
-                                        (sum #:none #u)))
-                         (#:none u2 (sum #:standard name)))))))))))))
+                         (#:found hit (let-fields hit ((link #:link) (file #:file) (at #:at)) (if (string=? link "")
+                                        (sum #:in-file (product (#:file file) (#:at at) (#:name name)))
+                                        (sum #:none #u))))
+                         (#:none u2 (sum #:standard name))))))))))))))
 
 "Message for the frame: eldoc says `s` (\"\": nothing), if the echo area
 holds nothing, or only what eldoc said before."
@@ -164,7 +164,7 @@ holds nothing, or only what eldoc said before."
         (if (or (string=? echo s) (not (or (string=? echo "") (string=? echo (get eldoc-said)))))
             (same f)
             (let ((r (draw (with-echo f s))))
-              (reply-with (extract r #:state) (cons (lambda () (set eldoc-said s)) (extract r #:cmds)))))))))
+              (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (cons (lambda () (set eldoc-said s)) cmds)))))))))
 
 "A command: name `name`'s type, as Fixpt's standard.rs gives it, said."
 (hide (define* say-standard-type (subr pure ((actor frame) string) cmd)
@@ -196,21 +196,21 @@ the name at point, or else of the operator of the call around it."
     (lambda ((f frame))
       (let* ((current (extract (selected-window f) #:buffer))
              (st (actor-state current)))
-        (cond
+        (let-fields st ((revision #:revision) (text #:text) (point #:point) (kind #:kind)) (cond
           ((or (not (get eldoc-on)) (tagcase (extract f #:mini) (#:none u #f) (else y #t))) (same f))
           ((and (scheme-buffer? st) (pair? (get scheme-eldoc)))
-           (let* ((t (extract st #:text))
-                  (p (extract st #:point))
+           (let* ((t text)
+                  (p point)
                   (sc (scan-at t p)))
-             (if (or (>= (extract sc #:string-at) 0) (extract sc #:comment))
+             (let-fields sc ((string-at #:string-at) (comment #:comment) (opens #:opens)) (if (or (>= string-at 0) comment)
                  ((eldoc-show "") f)
-                 (reply-with f (list ((car (get scheme-eldoc)) fr current (extract st #:revision) p (symbol-at t (name-start t p))
-                                                               (if (null? (extract sc #:opens)) ""
-                                                                   (symbol-at t (skip-space t (+ 1 (car (extract sc #:opens))))))))))))
-          ((not (string=? (extract st #:kind) "<fx26>")) (same f))
+                 (reply-with f (list ((car (get scheme-eldoc)) fr current revision p (symbol-at t (name-start t p))
+                                                               (if (null? opens) ""
+                                                                   (symbol-at t (skip-space t (+ 1 (car opens))))))))))))
+          ((not (string=? kind "<fx26>")) (same f))
           (else
-            (let* ((t (extract st #:text))
-                   (p (extract st #:point))
+            (let* ((t text)
+                   (p point)
                    (sc (scan-at t p))
                    (here (if (or (>= (extract sc #:string-at) 0) (extract sc #:comment))
                              (sum #:none #u)
@@ -221,19 +221,19 @@ the name at point, or else of the operator of the call around it."
                                          here
                                          (eldoc-answer-at f current st (skip-space t (+ 1 (car (extract sc #:opens)))))))
                              (else y here))))
-              (tagcase answer
-                (#:none u ((eldoc-show (if (or (>= (extract sc #:string-at) 0) (extract sc #:comment)) ""
-                                         (flow-note current (extract st #:revision) p)))
+              (let-fields sc ((string-at #:string-at) (comment #:comment)) (tagcase answer
+                (#:none u ((eldoc-show (if (or (>= string-at 0) comment) ""
+                                         (flow-note current revision p)))
                          f))
                 (#:said s ((eldoc-show s) f))
-                (#:in-file h (reply-with f (list (say-file-type fr (extract h #:file) (extract h #:at) (extract h #:name)))))
-                (#:standard name (reply-with f (list (say-standard-type fr name))))))))))))
+                (#:in-file h (let-fields h ((file #:file) (at #:at) (name #:name)) (reply-with f (list (say-file-type fr file at name)))))
+                (#:standard name (reply-with f (list (say-standard-type fr name))))))))))))))
 
 "M-x eldoc-mode: eldoc off, or on."
 (hide (define-frame-command (eldoc-mode) (fr f)
   (let ((on (not (get eldoc-on))))
     (let ((r (draw (with-echo f (if on "Eldoc mode enabled" "Eldoc mode disabled")))))
-      (reply-with (extract r #:state) (cons (lambda () (set eldoc-on on)) (extract r #:cmds)))))))
+      (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (cons (lambda () (set eldoc-on on)) cmds)))))))
 
 (define-command! "eldoc-mode" (sum #:on-frame (eldoc-mode)))
 (define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")

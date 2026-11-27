@@ -14,7 +14,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-numbers (load-module "../kit/numbers.fx"))
       (import kit-numbers expt))
@@ -142,7 +142,7 @@ all), then an exponent."
                                            (sum #:none #u)))))))))))))
       (prefixes 0 10 0))))
 (define negate (subr rf-st (rf-value) rf-value)
-  (lambda (v) (tagcase v (#:int i (rf-int (- 0 i))) (#:ratio q (make-ratio (- 0 (extract q #:num)) (extract q #:den))) (else x v))))
+  (lambda (v) (tagcase v (#:int i (rf-int (- 0 i))) (#:ratio q (let-fields q ((num #:num) (den #:den)) (make-ratio (- 0 num) den))) (else x v))))
 (hide (define exactness-of (subr rf-st (rf-value int) (sumof (#:none unit) (#:some rf-value)))
   (lambda (v exactness) (sum #:some (if (= exactness 2) (sum #:real (exact->flonum v)) v)))))
 
@@ -239,22 +239,22 @@ not yet read, the file (for places and messages), and fold-case."
              (#:file string) (#:fold (ref bool @rf)) (#:note? bool)))
 
 (hide (define rd-peek (subr rf-st (reader) int)
-  (lambda (r) (let ((i (get (extract r #:pos)))) (if (< i (string-length (extract r #:text))) (char->integer (string-ref (extract r #:text) i)) -1)))))
+  (lambda (r) (let-fields r ((text #:text) (pos #:pos)) (let ((i (get pos))) (if (< i (string-length text)) (char->integer (string-ref text i)) -1))))))
 (hide (define rd-next! (subr rf-st (reader) int)
   (lambda (r)
-    (let ((c (rd-peek r)))
+    (let-fields r ((pos #:pos) (line #:line)) (let ((c (rd-peek r)))
       (begin
-        (if (>= c 0) (set (extract r #:pos) (+ 1 (get (extract r #:pos)))) #u)
-        (if (= c 10) (set (extract r #:line) (+ 1 (get (extract r #:line)))) #u)
-        c)))))
+        (if (>= c 0) (set pos (+ 1 (get pos))) #u)
+        (if (= c 10) (set line (+ 1 (get line))) #u)
+        c))))))
 (hide (define rd-fail (subr rf-eff (reader string) void)
   (lambda (r message)
-    (rf-error (string-append "ratfink: " (extract r #:file) ":" (int->string (get (extract r #:line))) ": " message) nil))))
+    (let-fields r ((file #:file) (line #:line)) (rf-error (string-append "ratfink: " file ":" (int->string (get line)) ": " message) nil)))))
 (hide (define note! (subr rf-st (rf-value int reader) rf-value)
   (lambda (x at r)
-    (tagcase x
-      (#:pair p (begin (if (extract r #:note?) (eqtable-set! (get locations) p (string-append (extract r #:file) ":" (int->string at))) #u) x))
-      (else y x)))))
+    (let-fields r ((note? #:note?) (file #:file)) (tagcase x
+      (#:pair p (begin (if note? (eqtable-set! (get locations) p (string-append file ":" (int->string at))) #u) x))
+      (else y x))))))
 (define is? (subr rf-st (int char) bool) (lambda (c ch) (= c (char->integer ch))))
 (hide (define whitespace? (subr rf-st (int) bool) (lambda (c) (and (>= c 0) (char-whitespace? (integer->char c))))))
 (define delimiter? (subr rf-st (int) bool)
@@ -293,21 +293,21 @@ not yet read, the file (for places and messages), and fold-case."
       (string-append prefix (reverse-list->string (loop nil))))))
 (define atom (subr rf-eff (reader string) rf-value)
   (lambda (r text)
-    (tagcase (parse-atom text (get (extract r #:fold)))
+    (let-fields r ((fold #:fold)) (tagcase (parse-atom text (get fold))
       (#:some v v)
       (#:none u
-        (cond ((string=? text "#!fold-case") (begin (set (extract r #:fold) #t) (datum r)))
-              ((string=? text "#!no-fold-case") (begin (set (extract r #:fold) #f) (datum r)))
-              (else (rd-fail r (string-append "bad datum: " text))))))))
+        (cond ((string=? text "#!fold-case") (begin (set fold #t) (datum r)))
+              ((string=? text "#!no-fold-case") (begin (set fold #f) (datum r)))
+              (else (rd-fail r (string-append "bad datum: " text)))))))))
 
 "The next datum; eof at the end."
 (define datum (subr rf-eff (reader) rf-value)
   (lambda (r)
-    (let ((c (skip! r)))
+    (let-fields r ((pending-hash #:pending-hash) (line #:line)) (let ((c (skip! r)))
       (cond ((< c 0) rf-eof)
-            ((get (extract r #:pending-hash)) (begin (set (extract r #:pending-hash) #f) (hash-datum r)))
+            ((get pending-hash) (begin (set pending-hash #f) (hash-datum r)))
             (else
-             (let ((at (get (extract r #:line))))
+             (let ((at (get line)))
                (cond ((or (is? c #\() (is? c #\[)) (begin (rd-next! r) (note! (read-list r) at r)))
                      ((or (is? c #\)) (is? c #\])) (begin (rd-next! r) (rd-fail r "unexpected close parenthesis")))
                      ((is? c #\') (begin (rd-next! r) (read-abbreviation r 'quote at)))
@@ -318,7 +318,7 @@ not yet read, the file (for places and messages), and fold-case."
                                              (read-abbreviation r 'unquote at))))
                      ((is? c #\") (atom r (read-string-text r)))
                      ((is? c #\|) (begin (rd-next! r) (atom r (string-append "|" (read-bar-text r)))))
-                     (else (atom r (token r ""))))))))))
+                     (else (atom r (token r "")))))))))))
 (hide (define read-abbreviation (subr rf-eff (reader symbol int) rf-value)
   (lambda (r name at)
     (let ((x (datum r)))

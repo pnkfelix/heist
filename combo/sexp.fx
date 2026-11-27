@@ -14,7 +14,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings reverse-list->string))
 
@@ -47,9 +47,9 @@ whether all of the text has been fed."
 "More text for the reader."
 (define* sexp-feed! (subr cb-eff (sexp-reader string) unit)
   (lambda (r text)
-    (let ((buf (get (extract r #:buf))) (pos (get (extract r #:pos))))
-      (begin (set (extract r #:buf) (string-append (substring buf pos (string-length buf)) text))
-             (set (extract r #:pos) 0)))))
+    (let-fields r ((r-buf #:buf) (r-pos #:pos)) (let ((buf (get r-buf)) (pos (get r-pos)))
+      (begin (set r-buf (string-append (substring buf pos (string-length buf)) text))
+             (set r-pos 0))))))
 "No more text will come."
 (define* sexp-close! (subr (write @cb) (sexp-reader) unit) (lambda (r) (set (extract r #:closed) #t)))
 (define* sexp-reader-line (subr (read @cb) (sexp-reader) int) (lambda (r) (get (extract r #:line))))
@@ -85,7 +85,7 @@ whether all of the text has been fed."
 
 (define* sexp-read (subr cb-eff (sexp-reader) sexp-result)
   (lambda (r)
-    (let* ((buf (get (extract r #:buf))) (n (string-length buf)) (closed (get (extract r #:closed))))
+    (let-fields r ((pos #:pos) (r-line #:line) (column #:column) (r-buf #:buf) (r-closed #:closed)) (let* ((buf (get r-buf)) (n (string-length buf)) (closed (get r-closed)))
       (letrec ((at (subr cb-eff (int) char) (lambda (i) (string-ref buf i)))
                ;; Skip white space and comments: the position, line and column after.
                (skip (subr cb-eff (int int int) (productof (#:i int) (#:line int) (#:col int)))
@@ -165,20 +165,20 @@ whether all of the text has been fed."
                        (let ((j (span i symbol-char?)))
                          (if (and (>= j n) (not closed)) (s-short) (s-ok (sx-sym (substring buf i j)) j line (+ col (- j i))))))
                       (else (s-bad (string-append "unexpected character " (list->string (list c))) line (+ col 1))))))))
-        (let ((p (skip (get (extract r #:pos)) (get (extract r #:line)) (get (extract r #:column)))))
-          (if (>= (extract p #:i) n)
-              (begin (set (extract r #:pos) (extract p #:i)) (set (extract r #:line) (extract p #:line)) (set (extract r #:column) (extract p #:col))
+        (let ((p (skip (get pos) (get r-line) (get column))))
+          (let-fields p ((p-i #:i) (p-line #:line) (p-col #:col)) (if (>= p-i n)
+              (begin (set pos p-i) (set r-line p-line) (set column p-col)
                      (if closed (r-eof) (r-more)))
-              (tagcase (datum (get (extract r #:pos)) (get (extract r #:line)) (get (extract r #:column)))
-                (#:s-ok (x i line col) (begin (set (extract r #:pos) i) (set (extract r #:line) line) (set (extract r #:column) col) (r-datum x)))
+              (tagcase (datum (get pos) (get r-line) (get column))
+                (#:s-ok (x i line col) (begin (set pos i) (set r-line line) (set column col) (r-datum x)))
                 (#:s-short () (if closed
                                 ;; Where the text ends.
-                                (loop go cb-eff ((i int (get (extract r #:pos))) (line int (get (extract r #:line))) (col int (get (extract r #:column)))) sexp-result
-                                  (cond ((>= i n) (begin (set (extract r #:pos) n) (r-error "unexpected end of file" line col)))
+                                (loop go cb-eff ((i int (get pos)) (line int (get r-line)) (col int (get column))) sexp-result
+                                  (cond ((>= i n) (begin (set pos n) (r-error "unexpected end of file" line col)))
                                         ((char=? (at i) #\newline) (go (+ i 1) (+ line 1) 0))
                                         (else (go (+ i 1) line (+ col 1)))))
                                 (r-more)))
-                (#:s-bad (m line col) (begin (set (extract r #:pos) n) (set (extract r #:line) line) (set (extract r #:column) col) (r-error m line col))))))))))
+                (#:s-bad (m line col) (begin (set pos n) (set r-line line) (set column col) (r-error m line col))))))))))))
 
 "The number the digits of `s` write in base `b`."
 (define* radix (subr spin (string int) int)

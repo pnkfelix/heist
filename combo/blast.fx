@@ -29,7 +29,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop unless)))
+      (import-with-syntax kit-macros (only loop unless let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map member?))
@@ -81,25 +81,25 @@
   (lambda (b t) (let ((v (get (extract b #:lits)))) (if (< t (array-length v)) (array-ref v t) 0)))))
 (hide (define* set-lit! (subr cb-eff (blaster int int) int)
   (lambda (b t l)
-    (begin (set (extract b #:lits) (grow-ivec (get (extract b #:lits)) t 0))
-           (array-set! (get (extract b #:lits)) t l)
-           l))))
+    (let-fields b ((lits #:lits)) (begin (set lits (grow-ivec (get lits) t 0))
+           (array-set! (get lits) t l)
+           l)))))
 (hide (define* bits-of (subr cb-eff (blaster int) ivec)
   (lambda (b t) (array-ref (get (extract b #:bits)) t))))
 (hide (define* has-bits? (subr cb-eff (blaster int) bool)
   (lambda (b t) (let ((v (get (extract b #:has-bits)))) (and (< t (array-length v)) (array-ref v t))))))
 (hide (define* set-bits! (subr cb-eff (blaster int ivec) ivec)
   (lambda (b t bits)
-    (begin (set (extract b #:bits) (grow-ivecs (get (extract b #:bits)) t))
-           (set (extract b #:has-bits) (grow-bools (get (extract b #:has-bits)) t #f))
-           (array-set! (get (extract b #:bits)) t bits)
-           (array-set! (get (extract b #:has-bits)) t #t)
-           bits))))
+    (let-fields b ((b-bits #:bits) (has-bits #:has-bits)) (begin (set b-bits (grow-ivecs (get b-bits) t))
+           (set has-bits (grow-bools (get has-bits) t #f))
+           (array-set! (get b-bits) t bits)
+           (array-set! (get has-bits) t #t)
+           bits)))))
 "The simplex variable of term t, or -1."
 (hide (define* tvar-of (subr cb-eff (blaster int) int)
   (lambda (b t) (let ((v (get (extract b #:tvars)))) (if (< t (array-length v)) (array-ref v t) -1)))))
 (hide (define* set-tvar! (subr cb-eff (blaster int int) unit)
-  (lambda (b t x) (begin (set (extract b #:tvars) (grow-ivec (get (extract b #:tvars)) t -1)) (array-set! (get (extract b #:tvars)) t x)))))
+  (lambda (b t x) (let-fields b ((tvars #:tvars)) (begin (set tvars (grow-ivec (get tvars) t -1)) (array-set! (get tvars) t x))))))
 
 (hide (define* new-lit! (subr cb-eff (blaster) int) (lambda (b) (make-lit (sat-new-var! (extract b #:solver)) #f))))
 (hide (define* clause! (subr cb-eff (blaster ints) unit) (lambda (b lits) (begin (sat-add-clause! (extract b #:solver) lits) #u))))
@@ -113,7 +113,7 @@
 
 (hide (define* and2 (subr cb-eff (blaster int int) int)
   (lambda (b x y)
-    (cond ((or (= x (ff b)) (= y (ff b))) (ff b))
+    (let-fields b ((gates #:gates)) (cond ((or (= x (ff b)) (= y (ff b))) (ff b))
           ((= x (tt b)) y)
           ((= y (tt b)) x)
           ((= x y) x)
@@ -121,17 +121,17 @@
           ((> x y) (and2 b y x))
           (else
            (let ((key (+ (* (+ (* x 536870912) y) 4) 0)))
-             (if (table-has? (extract b #:gates) key) (table-ref (extract b #:gates) key 0)
+             (if (table-has? gates key) (table-ref gates key 0)
                  (let ((z (new-lit! b)))
                    (begin (clause! b (list (neg z) x))
                           (clause! b (list (neg z) y))
                           (clause! b (list z (neg x) (neg y)))
-                          (table-set! (extract b #:gates) key z)
-                          z)))))))))
+                          (table-set! gates key z)
+                          z))))))))))
 (hide (define* or2 (subr cb-eff (blaster int int) int) (lambda (b x y) (neg (and2 b (neg x) (neg y))))))
 (hide (define* xor2 (subr cb-eff (blaster int int) int)
   (lambda (b x y)
-    (cond ((= x (ff b)) y)
+    (let-fields b ((gates #:gates)) (cond ((= x (ff b)) y)
           ((= y (ff b)) x)
           ((= x (tt b)) (neg y))
           ((= y (tt b)) (neg x))
@@ -143,20 +143,20 @@
           ((> x y) (xor2 b y x))
           (else
            (let ((key (+ (* (+ (* x 536870912) y) 4) 1)))
-             (if (table-has? (extract b #:gates) key) (table-ref (extract b #:gates) key 0)
+             (if (table-has? gates key) (table-ref gates key 0)
                  (let ((z (new-lit! b)))
                    (begin (clause! b (list (neg z) x y))
                           (clause! b (list (neg z) (neg x) (neg y)))
                           (clause! b (list z (neg x) y))
                           (clause! b (list z x (neg y)))
-                          (table-set! (extract b #:gates) key z)
-                          z)))))))))
+                          (table-set! gates key z)
+                          z))))))))))
 (hide (define* xnor2 (subr cb-eff (blaster int int) int) (lambda (b x y) (neg (xor2 b x y)))))
 
 "if c then x else y"
 (hide (define* ite-gate (subr cb-eff (blaster int int int) int)
   (lambda (b c x y)
-    (cond ((= c (tt b)) x)
+    (let-fields b ((ites #:ites)) (cond ((= c (tt b)) x)
           ((= c (ff b)) y)
           ((= x y) x)
           ((lit-negative? c) (ite-gate b (neg c) y x))
@@ -169,7 +169,7 @@
           ((= c y) (and2 b c x))
           (else
            (let ((key (string-append (int->string c) (string-append " " (string-append (int->string x) (string-append " " (int->string y)))))))
-             (if (table-has? (extract b #:ites) key) (table-ref (extract b #:ites) key 0)
+             (if (table-has? ites key) (table-ref ites key 0)
                  (let ((z (new-lit! b)))
                    (begin (clause! b (list (neg z) (neg c) x))
                           (clause! b (list (neg z) c y))
@@ -177,8 +177,8 @@
                           (clause! b (list z c (neg y)))
                           (clause! b (list (neg z) x y))
                           (clause! b (list z (neg x) (neg y)))
-                          (table-set! (extract b #:ites) key z)
-                          z)))))))))
+                          (table-set! ites key z)
+                          z))))))))))
 
 (hide (define* map-neg (subr spin (ints) ints) (lambda (l) (if (null? l) nil (cons (lit-neg (car l)) (map-neg (cdr l)))))))
 
@@ -264,7 +264,7 @@
       (loop go cb-eff ((i int 0) (c int cin)) sum-bits
         (if (= i n) (product (#:s out) (#:c c))
             (let ((sc (full-adder b (array-ref xs i) (array-ref ys i) c)))
-              (begin (array-set! out i (extract sc #:s)) (go (+ i 1) (extract sc #:c))))))))))
+              (let-fields sc ((s #:s) (c #:c)) (begin (array-set! out i s) (go (+ i 1) c))))))))))
 (define* add-bits (subr cb-eff (blaster ivec ivec) ivec) (lambda (b xs ys) (extract (adder b xs ys (ff b)) #:s)))
 (hide (define* sub-bits (subr cb-eff (blaster ivec ivec) ivec) (lambda (b xs ys) (extract (adder b xs (bits-neg ys) (tt b)) #:s))))
 (hide (define* neg-bits (subr cb-eff (blaster ivec) ivec)
@@ -305,7 +305,7 @@ truncated to width first)."
                   (loop go cb-eff ((j int i) (c int (ff b))) unit
                     (unless (>= j width)
                       (let ((sc (full-adder b (array-ref acc j) (and2 b (array-ref xs* (- j i)) y) c)))
-                        (begin (array-set! acc j (extract sc #:s)) (go (+ j 1) (extract sc #:c)))))))
+                        (let-fields sc ((s #:s) (c #:c)) (begin (array-set! acc j s) (go (+ j 1) c)))))))
                 (row (+ i 1))))))))))
 
 "Quotient and remainder of unsigned division, as fresh bits q and r with
@@ -324,13 +324,13 @@ constraints are unguarded: they define q and r."
                (prod (mul-bits b ys q (* 2 n)))
                (total (adder b prod (ext r) (ff b)))
                (ax (ext xs)))
-          (begin
+          (let-fields total ((total-s #:s) (c #:c)) (begin
             ;; not zero -> sum = xs (no carry out either), r < ys
             (loop go cb-eff ((i int 0)) unit
               (unless (= i (* 2 n))
-                (let ((s (array-ref (extract total #:s) i)) (a (array-ref ax i)))
+                (let ((s (array-ref total-s i)) (a (array-ref ax i)))
                   (begin (clause! b (list zero (neg s) a)) (clause! b (list zero s (neg a))) (go (+ i 1))))))
-            (clause! b (list zero (neg (extract total #:c))))
+            (clause! b (list zero (neg c)))
             (clause! b (list zero (ult-bits b r ys)))
             ;; zero -> q = ones, r = xs
             (loop go cb-eff ((i int 0)) unit
@@ -339,7 +339,7 @@ constraints are unguarded: they define q and r."
                 (clause! b (list (neg zero) (neg (array-ref r i)) (array-ref xs i)))
                 (clause! b (list (neg zero) (array-ref r i) (neg (array-ref xs i))))
                 (go (+ i 1))))
-            (product (#:q q) (#:r r))))))))
+            (product (#:q q) (#:r r)))))))))
 
 "Barrel shifter: (shift-once v k) shifts by the constant k, and `f` is the
 bit shifted in."
@@ -509,22 +509,22 @@ least c)."
 "One divider for bvudiv and bvurem of the same arguments."
 (define division (subr cb-eff (blaster int int) divided)
   (lambda (b x y)
-    (let ((key (string-append (int->string x) (string-append " " (int->string y)))))
-      (if (table-has? (extract b #:divs) key)
-          (table-ref (extract b #:divs) key (product (#:q (the ivec (make-array 0 0))) (#:r (the ivec (make-array 0 0)))))
+    (let-fields b ((divs #:divs)) (let ((key (string-append (int->string x) (string-append " " (int->string y)))))
+      (if (table-has? divs key)
+          (table-ref divs key (product (#:q (the ivec (make-array 0 0))) (#:r (the ivec (make-array 0 0)))))
           (let ((qr (divide b (blast-bits! b x) (blast-bits! b y))))
-            (begin (table-set! (extract b #:divs) key qr) qr))))))
+            (begin (table-set! divs key qr) qr)))))))
 
 ;;; ------------------------------------------------------------ arithmetic
 ;;; Atoms are literals of the simplex theory.
 
 (hide (define* simplex-of (subr cb-eff (blaster) simplex)
   (lambda (b)
-    (begin
-      (unless (get (extract b #:has-simplex))
-        (set (extract b #:has-simplex) #t)
-        (sat-set-theory! (extract b #:solver) (simplex-theory (extract b #:simplex))))
-      (extract b #:simplex)))))
+    (let-fields b ((has-simplex #:has-simplex) (solver #:solver) (simplex #:simplex)) (begin
+      (unless (get has-simplex)
+        (set has-simplex #t)
+        (sat-set-theory! solver (simplex-theory simplex)))
+      simplex)))))
 
 "The literal of the atom t, (<= form k) or (>= form k)."
 (hide (define atom-lit! (subr cb-eff (blaster int) int)
@@ -553,20 +553,20 @@ variable for a sum."
 (with the clauses that define it) if need be."
 (hide (define term-var! (subr cb-eff (blaster int) int)
   (lambda (b t)
-    (let ((x (tvar-of b t)))
+    (let-fields b ((int-terms #:int-terms)) (let ((x (tvar-of b t)))
       (if (>= x 0) x
           (let ((x (simplex-new-var! (simplex-of b) (int-term? t))))
             (begin
               (set-tvar! b t x)
-              (if (int-term? t) (set (extract b #:int-terms) (cons t (get (extract b #:int-terms)))) #u)
+              (if (int-term? t) (set int-terms (cons t (get int-terms))) #u)
               (define-arith-term! b t)
-              x)))))))
+              x))))))))
 
 (define define! (subr cb-eff (blaster int) unit) (lambda (b t) (blast-assert! b t 0)))
 
 (hide (define define-arith-term! (subr cb-eff (blaster int) unit)
   (lambda (b t)
-    (let ((args (term-args t)) (op (term-op t)))
+    (let-fields b ((defined #:defined)) (let ((args (term-args t)) (op (term-op t)))
       (cond
        ((string=? op "var") #u)
        ;; An ite of ites, t = (ite c1 x (ite c2 y z)), as t = each leaf under
@@ -584,8 +584,8 @@ variable for a sum."
        ((or (string=? op "div") (string=? op "mod"))
         (let* ((a (car args)) (k (car (cdr args)))
                (key (string-append (int->string a) (string-append " " (rat->string (num-value k))))))
-          (unless (table-has? (extract b #:defined) key)
-            (table-set! (extract b #:defined) key #t)
+          (unless (table-has? defined key)
+            (table-set! defined key #t)
             (let* ((r (mk-imod a k)) (q (mk-idiv a k)))
               (begin
                 (define! b (mk-arith-eq a (mk-add (list (mk-mul (list k q)) r))))
@@ -595,7 +595,7 @@ variable for a sum."
         (let ((x (car args)) (i (mk-to-real t)))
           (begin (define! b (mk-le i x))
                  (define! b (mk-lt x (mk-add (list i (num rat-1 real-sort))))))))
-       (else (error (string-append "combo: nonlinear arithmetic is not supported: " op))))))))
+       (else (error (string-append "combo: nonlinear arithmetic is not supported: " op)))))))))
 
 "The leaves of the tree of ites t, each with its path: a list (leaf
 condition ...), the conditions (or their negations) all true where t is
@@ -619,16 +619,16 @@ it has a variable (it is in another term, perhaps a condition here, as in
 is unconstrained, and takes its sort's default value."
 (define* blaster-var-value (subr cb-eff (blaster int) rat)
   (lambda (b v)
-    (let ((s (extract b #:solver)))
+    (let-fields b ((simplex #:simplex) (solver #:solver)) (let ((s solver))
       (cond
        ((term-bool? v) (let ((l (blaster-lit b v))) (if (> l 0) (rat-bool (sat-lit-value s l)) (default-value (term-sort v)))))
-       ((arith-sort? (term-sort v)) (let ((x (tvar-of b v))) (if (>= x 0) (simplex-value (extract b #:simplex) x) rat-0)))
+       ((arith-sort? (term-sort v)) (let ((x (tvar-of b v))) (if (>= x 0) (simplex-value simplex x) rat-0)))
        ((has-bits? b v)
         (let ((bits (bits-of b v)))
           (letrec ((go (subr cb-eff (int int) int)
                      (lambda (i acc) (if (< i 0) acc (go (- i 1) (+ (* 2 acc) (if (sat-lit-value s (array-ref bits i)) 1 0)))))))
             (int->rat (go (- (array-length bits) 1) 0)))))
-       (else (default-value (term-sort v)))))))
+       (else (default-value (term-sort v))))))))
 
 "Assert t, under guard (a literal, or 0): the clauses added say guard ->
 t. Conjunctions are split, and disjunctions become one clause, so they

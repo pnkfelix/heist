@@ -112,9 +112,9 @@ at once, so a cyclic datum (a quoted `#0=(a . #0#)`) is no trouble."
       (iterate go (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((v s7-value v)) bool
         (tagcase v
           (#:sym s (s7-renamed? s))
-          (#:pair p (if (eqtable-has? pairs (extract p #:car)) #f
-                      (begin (eqtable-set! pairs (extract p #:car) #t)
-                        (or (go (get (extract p #:car))) (go (get (extract p #:cdr)))))))
+          (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (eqtable-has? pairs car) #f
+                      (begin (eqtable-set! pairs car #t)
+                        (or (go (get car)) (go (get cdr)))))))
           (#:vec a (if (eqtable-has? vecs a) #f
                      (begin (eqtable-set! vecs a #t)
                        (iterate each (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((l s7-values (array->list a))) bool
@@ -130,15 +130,15 @@ means. Copied only if it holds one; a cycle copied as a cycle."
           (iterate go (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((v s7-value v)) s7-value
             (tagcase v
               (#:sym s (sum #:sym (string->symbol (s7-symbol-name s))))
-              (#:pair p (if (eqtable-has? pairs (extract p #:car)) (eqtable-ref pairs (extract p #:car) v)
+              (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (eqtable-has? pairs car) (eqtable-ref pairs car v)
                           ;; The copy made first, and noted, so that a way back to it finds it.
                           (let ((c (s7-cons s7-nil s7-nil)))
-                            (begin (eqtable-set! pairs (extract p #:car) c)
+                            (begin (eqtable-set! pairs car c)
                               (tagcase c
-                                (#:pair q (begin (set (extract q #:car) (go (get (extract p #:car))))
-                                          (set (extract q #:cdr) (go (get (extract p #:cdr))))))
+                                (#:pair q (let-fields q ((q-car #:car) (q-cdr #:cdr)) (begin (set q-car (go (get car)))
+                                          (set q-cdr (go (get cdr))))))
                                 (else y #u))
-                              c))))
+                              c)))))
               (#:vec a (if (eqtable-has? vecs a) (eqtable-ref vecs a v)
                          (let* ((b (the (arrayof s7-value @sc) (make-array (array-length a) s7-nil)))
                                 (c (sum #:vec b)))
@@ -158,15 +158,15 @@ means. Copied only if it holds one; a cycle copied as a cycle."
 "Name `name` added to scope `sc`: its index."
 (define* s7-scope-add! (subr (maxeff (read @sc) (write @sc)) (s7-scope symbol) int)
   (lambda (sc name)
-    (let ((n (get (extract sc #:count))))
-      (begin (set (extract sc #:names) (cons name (get (extract sc #:names))))
-        (set (extract sc #:count) (+ n 1))
-        n))))
+    (let-fields sc ((names #:names) (count #:count)) (let ((n (get count)))
+      (begin (set names (cons name (get names)))
+        (set count (+ n 1))
+        n)))))
 "The index of `name` in scope `sc`, or -1: the last added, if twice."
 (define* s7-scope-index (subr (maxeff spin (read @sc)) (s7-scope symbol) int)
   (lambda (sc name)
-    (iterate go spin ((l s7-symbols (get (extract sc #:names))) (i int (- (get (extract sc #:count)) 1))) int
-      (cond ((null? l) -1) ((eq? (car l) name) i) (else (go (cdr l) (- i 1)))))))
+    (let-fields sc ((names #:names) (count #:count)) (iterate go spin ((l s7-symbols (get names)) (i int (- (get count) 1))) int
+      (cond ((null? l) -1) ((eq? (car l) name) i) (else (go (cdr l) (- i 1))))))))
 (define* s7-scope-names (subr (read @sc) (s7-scope) s7-symbols)
   (lambda (sc) (reverse (get (extract sc #:names)))))
 (define* s7-scope-macro (subr (maxeff spin (read @sc)) (s7-scope symbol) (sumof (#:none unit) (#:some s7-macro)))
@@ -247,8 +247,8 @@ may make `...` with `(... ...)`, for a macro it defines)."
   (lambda (x)
     (iterate go (maxeff spin (read @sc)) ((x s7-value x) (acc s7-values nil) (n int 0)) (productof (#:items s7-values) (#:tail s7-value))
       (tagcase x
-        (#:pair p (if (> n 100000) (product (#:items (reverse acc)) (#:tail x))
-                    (go (get (extract p #:cdr)) (cons (get (extract p #:car)) acc) (+ n 1))))
+        (#:pair p (let-fields p ((cdr #:cdr) (car #:car)) (if (> n 100000) (product (#:items (reverse acc)) (#:tail x))
+                    (go (get cdr) (cons (get car) acc) (+ n 1)))))
         (else y (product (#:items (reverse acc)) (#:tail y)))))))
 
 "Whether atoms `a` and `b` are equal, as a pattern's datum matches."
@@ -257,7 +257,7 @@ may make `...` with `(... ...)`, for a macro it defines)."
     (tagcase a
       (#:int i (tagcase b (#:int j (= i j)) (else y #f)))
       (#:real r (tagcase b (#:real s (f64= r s)) (else y #f)))
-      (#:ratio q (tagcase b (#:ratio p (and (= (extract q #:num) (extract p #:num)) (= (extract q #:den) (extract p #:den)))) (else y #f)))
+      (#:ratio q (let-fields q ((num #:num) (den #:den)) (tagcase b (#:ratio p (let-fields p ((p-num #:num) (p-den #:den)) (and (= num p-num) (= den p-den)))) (else y #f))))
       (#:char c (tagcase b (#:char d (char=? c d)) (else y #f)))
       (#:bool c (tagcase b (#:bool d (bool=? c d)) (else y #f)))
       (#:str s (tagcase b (#:str t (string=? (get s) (get t))) (else y #f)))
@@ -270,15 +270,15 @@ may make `...` with `(... ...)`, for a macro it defines)."
 "The pattern variables of pattern `p` (not literals, `_` or the ellipsis)."
 (define* s7-pattern-vars (subr (maxeff spin (read @sc)) (s7-value s7-macro) s7-symbols)
   (lambda (p m)
-    (tagcase p
-      (#:sym s (if (or (member? s (extract m #:literals) eq?) (s7-ellipsis? s (extract m #:ellipsis))
+    (let-fields m ((literals #:literals) (ellipsis #:ellipsis)) (tagcase p
+      (#:sym s (if (or (member? s literals eq?) (s7-ellipsis? s ellipsis)
                      (string=? (s7-symbol-name s) "_"))
                  nil
                  (list s)))
-      (#:pair q (append (s7-pattern-vars (get (extract q #:car)) m) (s7-pattern-vars (get (extract q #:cdr)) m)))
+      (#:pair q (let-fields q ((car #:car) (cdr #:cdr)) (append (s7-pattern-vars (get car) m) (s7-pattern-vars (get cdr) m))))
       (#:vec a (iterate go (maxeff spin (read @sc)) ((l s7-values (array->list a))) s7-symbols
                (if (null? l) nil (append (s7-pattern-vars (car l) m) (go (cdr l))))))
-      (else y nil))))
+      (else y nil)))))
 
 (define* s7-lookup-match (subr spin (symbol s7-matches) s7-match)
   (lambda (name b)
@@ -313,7 +313,7 @@ of `all`."
   (lambda (t b)
     (tagcase t
       (#:sym s (if (s7-bound-match? s b) (list s) nil))
-      (#:pair p (append (s7-template-vars (get (extract p #:car)) b) (s7-template-vars (get (extract p #:cdr)) b)))
+      (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (append (s7-template-vars (get car) b) (s7-template-vars (get cdr) b))))
       (#:vec a (iterate go (maxeff spin (read @sc)) ((l s7-values (array->list a))) s7-symbols
                (if (null? l) nil (append (s7-template-vars (car l) b) (go (cdr l))))))
       (else y nil))))
@@ -351,11 +351,11 @@ or (no)."
                      ((string=? (s7-symbol-name s) "_") (sum #:yes nil))
                      (else (sum #:yes (list (product (#:name s) (#:value (sum #:one x))))))))
         (#:pair q (let ((pp (s7-items-and-tail p)))
-                  (tagcase x
+                  (let-fields pp ((items #:items) (tail #:tail)) (tagcase x
                     (#:pair r (let ((xx (s7-items-and-tail x)))
-                              (s7-match-items (extract pp #:items) (extract pp #:tail) (extract xx #:items) (extract xx #:tail) m)))
-                    (#:null u (s7-match-items (extract pp #:items) (extract pp #:tail) nil s7-nil m))
-                    (else y (sum #:no #u)))))
+                              (let-fields xx ((xx-items #:items) (xx-tail #:tail)) (s7-match-items items tail xx-items xx-tail m))))
+                    (#:null u (s7-match-items items tail nil s7-nil m))
+                    (else y (sum #:no #u))))))
         (#:null u (tagcase x (#:null v (sum #:yes nil)) (else y (sum #:no #u))))
         (#:vec a (tagcase x
                  (#:vec b (s7-match-items (array->list a) s7-nil (array->list b) s7-nil m))
@@ -419,11 +419,11 @@ or (no)."
                 ;; (... template): the template, its ellipses plain symbols.
                 (s7-fill (s7-cadr t) b m suffix #t)
                 (let ((tt (s7-items-and-tail t)))
-                  (tagcase (s7-fill-items (extract tt #:items) b m suffix escaped)
-                    (#:ok items (tagcase (s7-fill (extract tt #:tail) b m suffix escaped)
+                  (let-fields tt ((tt-tail #:tail) (tt-items #:items)) (tagcase (s7-fill-items tt-items b m suffix escaped)
+                    (#:ok items (tagcase (s7-fill tt-tail b m suffix escaped)
                                 (#:ok tail (sum #:ok (s7-list* (s7-value->values items) tail)))
                                 (#:bad e (sum #:bad e))))
-                    (#:bad e (sum #:bad e)))))))
+                    (#:bad e (sum #:bad e))))))))
         (#:vec a (tagcase (s7-fill-items (array->list a) b m suffix escaped)
                  (#:ok items (sum #:ok (sum #:vec (list->array (s7-value->values items)))))
                  (#:bad e (sum #:bad e))))
@@ -462,11 +462,11 @@ or (no)."
 "Use `x` of macro `m` rewritten by its first rule that matches."
 (define* s7-transcribe (subr s7-eff (s7-macro s7-value) s7-filled)
   (lambda (m x)
-    (let* ((n (get s7-rename-count))
+    (let-fields m ((ns #:ns) (scopes #:scopes) (m-rules #:rules)) (let* ((n (get s7-rename-count))
            (suffix (string-append " " (int->string n))))
       (begin
         (set s7-rename-count (+ n 1))
-        (s7-note-rename-home! n (product (#:ns (extract m #:ns)) (#:scopes (extract m #:scopes))))
+        (s7-note-rename-home! n (product (#:ns ns) (#:scopes scopes)))
         (letrec ((go (->* ((listof s7-rule acyclic)) s7-filled)
                    (lambda (rules)
                      (if (null? rules) (sum #:bad (string-append "no rule of " (s7-symbol-name (s7-sym (s7-car x))) " matches this use"))
@@ -474,7 +474,7 @@ or (no)."
                          (tagcase (s7-match-pattern (s7-cdr (extract (car rules) #:pattern)) (s7-cdr x) m)
                            (#:yes b (s7-fill (extract (car rules) #:template) b m suffix #f))
                            (#:no u (go (cdr rules))))))))
-          (go (extract m #:rules)))))))
+          (go m-rules)))))))
 
 (define* s7-symbols-of (subr spin (s7-values) s7-symbols)
   (lambda (l) (cond ((null? l) nil) ((s7-symbol? (car l)) (cons (s7-sym (car l)) (s7-symbols-of (cdr l)))) (else (s7-symbols-of (cdr l))))))
@@ -721,12 +721,12 @@ none)."
          (let* ((formals (s7-car args))
                 (t (s7-fresh-symbol "values"))
                 (ft (s7-items-and-tail formals)))
-           (ok (s7-cons (s7-kw "begin")
+           (let-fields ft ((items #:items) (tail #:tail)) (ok (s7-cons (s7-kw "begin")
                         (s7-cons (s7-l (list (s7-kw "define") t
                                              (s7-l (list (s7-kw "call-with-values")
                                                          (s7-l (list (s7-kw "lambda") s7-nil (s7-cadr args)))
                                                          (s7-kw "list")))))
-                                 (s7-list (s7-values-defines (extract ft #:items) (extract ft #:tail) t 0)))))))
+                                 (s7-list (s7-values-defines items tail t 0))))))))
         ((eq? name 'cond-expand)
          (tagcase (s7-items args)
            (#:none u (sum #:bad "cond-expand: its clauses are no list"))
@@ -789,18 +789,18 @@ else the span its pair keeps; `span` if neither is known."
 (define* s7-span-at (subr (maxeff spin (read @sc)) (s7-value int s7-span) s7-span)
   (lambda (x i span)
     (tagcase x
-      (#:pair p (if (= i 0)
-                  (let ((own (s7-span-of (get (extract p #:car)))))
+      (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (= i 0)
+                  (let ((own (s7-span-of (get car))))
                     (if (>= (extract own #:start) 0) own (s7-item-span p span)))
-                  (s7-span-at (get (extract p #:cdr)) (- i 1) span)))
+                  (s7-span-at (get cdr) (- i 1) span))))
       (else y span))))
 "The spans of list `x`'s items, as `s7-span-at` finds them."
 (define* s7-spans-of (subr (maxeff spin (read @sc)) (s7-value s7-span) (listof s7-span acyclic))
   (lambda (x span)
     (tagcase x
-      (#:pair p (cons (let ((own (s7-span-of (get (extract p #:car)))))
+      (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (cons (let ((own (s7-span-of (get car))))
                       (if (>= (extract own #:start) 0) own (s7-item-span p span)))
-                    (s7-spans-of (get (extract p #:cdr)) span)))
+                    (s7-spans-of (get cdr) span))))
       (else y nil))))
 "The first of spans `l`, or `span`."
 (define* s7-first-span (subr pure ((listof s7-span acyclic) s7-span) s7-span)
@@ -809,13 +809,13 @@ else the span its pair keeps; `span` if neither is known."
 (define* s7-formals (subr (maxeff spin (read @sc) (alloc @sc)) (s7-value) (sumof (#:ok (productof (#:names s7-symbols) (#:rest bool))) (#:bad string)))
   (lambda (formals)
     (let ((ft (s7-items-and-tail formals)))
-      (letrec ((all-symbols (subr spin (s7-values) bool)
+      (let-fields ft ((items #:items) (tail #:tail)) (letrec ((all-symbols (subr spin (s7-values) bool)
                  (lambda (l) (or (null? l) (and (s7-symbol? (car l)) (all-symbols (cdr l)))))))
-        (cond ((not (all-symbols (extract ft #:items))) (sum #:bad "a parameter is no symbol"))
-              ((s7-null? (extract ft #:tail)) (sum #:ok (product (#:names (s7-symbols-of (extract ft #:items))) (#:rest #f))))
-              ((s7-symbol? (extract ft #:tail))
-               (sum #:ok (product (#:names (append (s7-symbols-of (extract ft #:items)) (list (s7-sym (extract ft #:tail))))) (#:rest #t))))
-              (else (sum #:bad "a lambda's parameters are a list of symbols")))))))
+        (cond ((not (all-symbols items)) (sum #:bad "a parameter is no symbol"))
+              ((s7-null? tail) (sum #:ok (product (#:names (s7-symbols-of items)) (#:rest #f))))
+              ((s7-symbol? tail)
+               (sum #:ok (product (#:names (append (s7-symbols-of items) (list (s7-sym tail)))) (#:rest #t))))
+              (else (sum #:bad "a lambda's parameters are a list of symbols"))))))))
 
 "`(define …)`'s name and value: `(define x e)`, `(define x)`, `(define (f
 . formals) body …)`, or curried, `(define ((f a) b) …)`."
@@ -857,13 +857,13 @@ else the span its pair keeps; `span` if neither is known."
 defined in `scopes`: \"\", or an error."
 (define* s7-add-macros! (subr s7-eff (s7-scope s7-values s7-scopes) string)
   (lambda (sc bs scopes)
-    (if (null? bs) ""
+    (let-fields sc ((macros #:macros)) (if (null? bs) ""
         (let ((b (car bs)))
           (if (not (s7-symbol? (s7-car b))) "a macro's name is a symbol"
               (tagcase (s7-parse-rules (s7-cadr b) scopes)
-                (#:ok m (begin (set (extract sc #:macros) (cons (product (#:name (s7-sym (s7-car b))) (#:macro m)) (get (extract sc #:macros))))
+                (#:ok m (begin (set macros (cons (product (#:name (s7-sym (s7-car b))) (#:macro m)) (get macros)))
                         (s7-add-macros! sc (cdr bs) scopes)))
-                (#:bad e e)))))))
+                (#:bad e e))))))))
 
 "A call of procedure ` name` (one no program binds)."
 (define* s7-call-kw (subr s7-eff (string s7-nodes s7-span) s7-node)
@@ -921,8 +921,8 @@ defined in `scopes`: \"\", or an error."
   (s7-expand-list (->* (s7-value s7-scopes s7-span) s7-nodes)
     (lambda (x scopes span)
       (tagcase x
-        (#:pair p (cons (s7-expand (get (extract p #:car)) scopes (s7-span-at x 0 span))
-                      (s7-expand-list (get (extract p #:cdr)) scopes span)))
+        (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (cons (s7-expand (get car) scopes (s7-span-at x 0 span))
+                      (s7-expand-list (get cdr) scopes span))))
         (else y nil))))
   (s7-expand-all (->* (s7-values s7-scopes s7-span) s7-nodes)
     (lambda (l scopes span)
@@ -938,12 +938,12 @@ defined in `scopes`: \"\", or an error."
       (tagcase (s7-formals formals)
         (#:bad e (product (#:id (s7-fresh-id)) (#:name name) (#:required 0) (#:rest #t) (#:size 1)
                         (#:body (s7-fail-node e span)) (#:span span) (#:names (list (string->symbol " args")))))
-        (#:ok f (let* ((sc (s7-new-scope (extract f #:names)))
+        (#:ok f (let-fields f ((rest #:rest) (names #:names)) (let* ((sc (s7-new-scope names))
                      (b (s7-expand-body body (the s7-scopes (cons sc scopes)) span nil))
-                     (n (list-length (extract f #:names))))
+                     (n (list-length names)))
                 (product (#:id (s7-fresh-id)) (#:name name)
-                         (#:required (if (extract f #:rest) (- n 1) n)) (#:rest (extract f #:rest))
-                         (#:size (get (extract sc #:count))) (#:body b) (#:span span) (#:names (s7-scope-names sc))))))))
+                         (#:required (if rest (- n 1) n)) (#:rest rest)
+                         (#:size (get (extract sc #:count))) (#:body b) (#:span span) (#:names (s7-scope-names sc)))))))))
   (s7-expand-clauses (->* (s7-values s7-scopes s7-span string) (listof s7-lambda acyclic))
     (lambda (cs scopes span name)
       (if (null? cs) nil
@@ -973,10 +973,10 @@ defined in `scopes`: \"\", or an error."
                          (cond ((eq? k 'begin) (s7-scan (s7-value->values (s7-cdr f)) (s7-spans-of (s7-cdr f) fspan) scopes fspan acc))
                                ((eq? k 'define)
                                 (tagcase (s7-define-target f)
-                                  (#:ok t (the s7-item-list
-                                             (cons (sum #:i-def (product (#:index (s7-scope-add! (car scopes) (extract t #:name)))
-                                                                       (#:name (extract t #:name)) (#:value (extract t #:value)) (#:span fspan)))
-                                                   acc)))
+                                  (#:ok t (let-fields t ((name #:name) (value #:value)) (the s7-item-list
+                                             (cons (sum #:i-def (product (#:index (s7-scope-add! (car scopes) name))
+                                                                       (#:name name) (#:value value) (#:span fspan)))
+                                                   acc))))
                                   (#:bad e (bad e))))
                                ((eq? k 'define-syntax)
                                 (if (not (s7-symbol? (s7-cadr f))) (bad "define-syntax: its name is a symbol")
@@ -999,12 +999,12 @@ defined in `scopes`: \"\", or an error."
     (lambda (items scopes span)
       (if (null? items) nil
           (cons (tagcase (car items)
-                  (#:i-def d (s7-node-at (extract d #:span)
-                                       (sum #:n-set-local (product (#:depth 0) (#:index (extract d #:index))
-                                                                 (#:value (s7-expand-named (extract d #:value) scopes (extract d #:span)
-                                                                                         (s7-symbol-name (extract d #:name))))))))
-                  (#:i-expr e (s7-expand (extract e #:form) scopes (extract e #:span)))
-                  (#:i-bad b (s7-fail-node (extract b #:message) (extract b #:span))))
+                  (#:i-def d (let-fields d ((span #:span) (index #:index) (value #:value) (name #:name)) (s7-node-at span
+                                       (sum #:n-set-local (product (#:depth 0) (#:index index)
+                                                                 (#:value (s7-expand-named value scopes span
+                                                                                         (s7-symbol-name name))))))))
+                  (#:i-expr e (let-fields e ((form #:form) (span #:span)) (s7-expand form scopes span)))
+                  (#:i-bad b (let-fields b ((message #:message) (span #:span)) (s7-fail-node message span))))
                 (s7-expand-items (cdr items) scopes span)))))
   ;; Quasiquoted template `t`, `depth` quasiquotes deep.
   (s7-quasi (->* (s7-value int s7-scopes s7-span) s7-node)
@@ -1014,21 +1014,21 @@ defined in `scopes`: \"\", or an error."
                     (s7-qq-cons (s7-const-node (s7-symbol name) span) (s7-qq-cons inner (s7-const-node s7-nil span) span) span))))
         (tagcase t
           (#:pair p
-            (let ((head (get (extract p #:car))))
+            (let-fields p ((p-cdr #:cdr) (p-car #:car)) (let ((head (get p-car)))
               (cond ((s7-sym-named? head "unquote")
                      (if (= depth 1) (s7-expand (s7-cadr t) scopes span)
                          ;; Its operands as a list's items, one quasiquote less deep.
-                         (s7-qq-cons (s7-const-node (s7-symbol "unquote") span) (s7-quasi (get (extract p #:cdr)) (- depth 1) scopes span) span)))
+                         (s7-qq-cons (s7-const-node (s7-symbol "unquote") span) (s7-quasi (get p-cdr) (- depth 1) scopes span) span)))
                     ((s7-sym-named? head "quasiquote")
-                     (s7-qq-cons (s7-const-node (s7-symbol "quasiquote") span) (s7-quasi (get (extract p #:cdr)) (+ depth 1) scopes span) span))
+                     (s7-qq-cons (s7-const-node (s7-symbol "quasiquote") span) (s7-quasi (get p-cdr) (+ depth 1) scopes span) span))
                     ;; An item `(unquote e …)`: each value an item (R7RS 4.2.8).
                     ((and (s7-pair? head) (s7-sym-named? (s7-car head) "unquote") (= depth 1))
                      (letrec ((each (->* (s7-values) s7-node)
-                                (lambda (es) (if (null? es) (s7-quasi (get (extract p #:cdr)) depth scopes span)
+                                (lambda (es) (if (null? es) (s7-quasi (get p-cdr) depth scopes span)
                                                  (s7-qq-cons (s7-expand (car es) scopes span) (each (cdr es)) span)))))
                        (each (s7-value->values (s7-cdr head)))))
                     ((and (s7-pair? head) (s7-sym-named? (s7-car head) "unquote-splicing"))
-                     (let ((rest (s7-quasi (get (extract p #:cdr)) depth scopes span)))
+                     (let ((rest (s7-quasi (get p-cdr) depth scopes span)))
                        (if (= depth 1)
                            ;; Each operand's list spliced in.
                            (s7-call-kw "append" (append (s7-expand-all (s7-value->values (s7-cdr head)) scopes span) (list rest)) span)
@@ -1036,7 +1036,7 @@ defined in `scopes`: \"\", or an error."
                                                    (s7-quasi (s7-cdr head) (- depth 1) scopes span) span)
                                        rest span))))
                     (else (s7-qq-cons (s7-quasi head depth scopes span)
-                                      (s7-quasi (get (extract p #:cdr)) depth scopes span) span)))))
+                                      (s7-quasi (get p-cdr) depth scopes span) span))))))
           (#:vec a (let ((l (s7-quasi (s7-list (array->list a)) depth scopes span)))
                    (tagcase (extract l #:form)
                      (#:n-const v (s7-const-node t span))
@@ -1065,12 +1065,12 @@ defined in `scopes`: \"\", or an error."
            (if (pair? scopes) (fail "a definition is not allowed here")
                (tagcase (s7-define-target x)
                  (#:bad e (fail e))
-                 (#:ok t (let ((cell (s7-ns-own-cell! (get s7-current-ns) (extract t #:name))))
+                 (#:ok t (let-fields t ((value #:value) (name #:name)) (let ((cell (s7-ns-own-cell! (get s7-current-ns) name)))
                          (begin
                            (set (extract cell #:syntax) (sum #:none #u))
                            (s7-node-at span (sum #:n-define (product (#:cell cell)
-                                                                  (#:value (s7-expand-named (extract t #:value) scopes span
-                                                                                          (s7-symbol-name (extract t #:name)))))))))))))
+                                                                  (#:value (s7-expand-named value scopes span
+                                                                                          (s7-symbol-name name)))))))))))))
           ((eq? k 'define-syntax)
            (cond ((pair? scopes) (fail "not allowed here"))
                  ((not (s7-symbol? (s7-car args))) (fail "its name is a symbol"))
@@ -1093,7 +1093,7 @@ defined in `scopes`: \"\", or an error."
            (if (not (and (s7-symbol? (s7-car args)) (s7-pair? (s7-cdr args)))) (fail "takes a variable and a value")
                (let ((v (s7-expand (s7-cadr args) scopes (s7-span-at args 1 span))))
                  (tagcase (s7-resolve (s7-sym (s7-car args)) scopes)
-                   (#:b-local l (s7-node-at span (sum #:n-set-local (product (#:depth (extract l #:depth)) (#:index (extract l #:index)) (#:value v)))))
+                   (#:b-local l (let-fields l ((depth #:depth) (index #:index)) (s7-node-at span (sum #:n-set-local (product (#:depth depth) (#:index index) (#:value v))))))
                    (#:b-global c (s7-node-at span (sum #:n-set-global (product (#:cell c) (#:value v)))))
                    (else y (fail "what is set is no variable"))))))
           ((eq? k 'if)
@@ -1121,11 +1121,11 @@ defined in `scopes`: \"\", or an error."
                (let ((loop (s7-sym (s7-car args))))
                  (tagcase (s7-let-bindings (s7-cadr args))
                    (#:bad e (fail e))
-                   (#:ok bs (let* ((sc (s7-new-scope (list loop)))
-                                 (lam (s7-expand-lambda (s7-list (map (lambda ((s symbol)) (the s7-value (sum #:sym s))) (extract bs #:names)))
+                   (#:ok bs (let-fields bs ((names #:names) (bs-inits #:inits) (spans #:spans)) (let* ((sc (s7-new-scope (list loop)))
+                                 (lam (s7-expand-lambda (s7-list (map (lambda ((s symbol)) (the s7-value (sum #:sym s))) names))
                                                         (s7-cddr args) (the s7-scopes (cons sc scopes)) span
                                                         (s7-symbol-name loop)))
-                                 (inits (s7-expand-inits (extract bs #:inits) (extract bs #:names) (extract bs #:spans) scopes span))
+                                 (inits (s7-expand-inits bs-inits names spans scopes span))
                                  (here (lambda ((f s7-form)) (s7-node-at span f))))
                             (here (sum #:n-call
                                        (product (#:op (here (sum #:n-scope
@@ -1136,20 +1136,20 @@ defined in `scopes`: \"\", or an error."
                                                                                                                    (#:value (here (sum #:n-lambda (list lam)))))))
                                                                                                (here (sum #:n-local (product (#:depth 0) (#:index 0) (#:name loop))))))))
                                                                         (#:names (list loop))))))
-                                                (#:args inits))))))))
+                                                (#:args inits)))))))))
                (tagcase (s7-let-bindings (s7-car args))
                  (#:bad e (fail e))
-                 (#:ok bs (let ((lam (s7-expand-lambda (s7-list (map (lambda ((s symbol)) (the s7-value (sum #:sym s))) (extract bs #:names)))
+                 (#:ok bs (let-fields bs ((names #:names) (bs-inits #:inits) (spans #:spans)) (let ((lam (s7-expand-lambda (s7-list (map (lambda ((s symbol)) (the s7-value (sum #:sym s))) names))
                                                      (s7-cdr args) scopes span ""))
-                              (inits (s7-expand-inits (extract bs #:inits) (extract bs #:names) (extract bs #:spans) scopes span)))
-                          (s7-node-at span (sum #:n-call (product (#:op (s7-node-at span (sum #:n-lambda (list lam)))) (#:args inits)))))))))
+                              (inits (s7-expand-inits bs-inits names spans scopes span)))
+                          (s7-node-at span (sum #:n-call (product (#:op (s7-node-at span (sum #:n-lambda (list lam)))) (#:args inits))))))))))
           ((or (eq? k 'letrec) (eq? k 'letrec*))
            (tagcase (s7-let-bindings (s7-car args))
              (#:bad e (fail e))
-             (#:ok bs (let* ((sc (s7-new-scope nil))
-                           (pre (s7-letrec-items sc (extract bs #:names) (extract bs #:inits) span))
+             (#:ok bs (let-fields bs ((names #:names) (inits #:inits)) (let* ((sc (s7-new-scope nil))
+                           (pre (s7-letrec-items sc names inits span))
                            (b (s7-expand-body (s7-cdr args) (the s7-scopes (cons sc scopes)) span pre)))
-                      (s7-node-at span (sum #:n-scope (product (#:size (get (extract sc #:count))) (#:body b) (#:names (s7-scope-names sc)))))))))
+                      (s7-node-at span (sum #:n-scope (product (#:size (get (extract sc #:count))) (#:body b) (#:names (s7-scope-names sc))))))))))
           (else
            (tagcase (s7-derive k x scopes)
              (#:datum d (s7-expand-named d scopes span name))

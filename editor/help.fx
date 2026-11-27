@@ -35,7 +35,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists every list-sort))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
@@ -76,8 +76,8 @@ made, or its text replaced."
   (lambda (fr f name text)
     (let ((t (string->rope text)))
       (tagcase (find-buffer (extract f #:buffers) name)
-        (#:found info (let ((r (m-process::display-buffer fr f (extract info #:actor))))
-                      (reply-with (extract r #:state) (cons (tell (extract info #:actor) (replace-text t)) (extract r #:cmds)))))
+        (#:found info (let-fields info ((actor #:actor)) (let ((r (m-process::display-buffer fr f actor)))
+                      (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (cons (tell actor (replace-text t)) cmds))))))
         (#:none u (let ((b (spawn-actor name (m-buffer::new-buffer name "" t))))
                   (reply-with f (list (lambda () (tell! fr (m-process::buffer-made-elsewhere fr name b))))))))))))
 

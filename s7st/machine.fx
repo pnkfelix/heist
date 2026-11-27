@@ -85,10 +85,10 @@ raised there. With no handler, the run aborted."
 "Built-in `p` applied to `args`, `n` of them."
 (define* s7-prim-apply (subr s7-eff (s7-prim s7-values int) s7-value)
   (lambda (p args n)
-    (if (or (< n (extract p #:min)) (and (>= (extract p #:max) 0) (> n (extract p #:max))))
-        (s7-wrong-args (extract p #:name) n)
-        (tagcase (extract p #:op)
-          (#:fn code (tagcase (code args) (#:ok v v) (#:raise e (s7-raise e #f))))))))
+    (let-fields p ((min #:min) (max #:max) (name #:name) (op #:op)) (if (or (< n min) (and (>= max 0) (> n max)))
+        (s7-wrong-args name n)
+        (tagcase op
+          (#:fn code (tagcase (code args) (#:ok v v) (#:raise e (s7-raise e #f)))))))))
 "What `values` gives of `l`: the one value, or several."
 (define* s7-values-of (subr pure (s7-values) s7-value)
   (lambda (l) (if (and (pair? l) (null? (cdr l))) (car l) (sum #:multi l))))
@@ -107,8 +107,8 @@ raised there. With no handler, the run aborted."
 `before`, outermost first; each with the state to run it in."
 (define* s7-wind-steps (subr s7-eff (s7-dyn s7-dyn) (listof s7-step acyclic))
   (lambda (dyn to-dyn)
-    (let* ((from (extract dyn #:winds))
-           (to (extract to-dyn #:winds))
+    (let-fields to-dyn ((to-dyn-handlers #:handlers) (to-dyn-winds #:winds)) (let-fields dyn ((handlers #:handlers) (winds #:winds)) (let* ((from winds)
+           (to to-dyn-winds)
            (nf (list-length from))
            (nt (list-length to)))
       (letrec ((common (subr s7-eff (s7-winds s7-winds) int)
@@ -121,17 +121,17 @@ raised there. With no handler, the run aborted."
                  (lambda (ws keep)
                    (if (<= (list-length ws) keep) nil
                        (cons (product (#:thunk (extract (car ws) #:after))
-                                      (#:dyn (product (#:winds (cdr ws)) (#:handlers (extract dyn #:handlers)))))
+                                      (#:dyn (product (#:winds (cdr ws)) (#:handlers handlers))))
                              (afters (cdr ws) keep)))))
                (befores (subr s7-eff (s7-winds int (listof s7-step acyclic)) (listof s7-step acyclic))
                  (lambda (ws keep acc)
                    (if (<= (list-length ws) keep) acc
                        (befores (cdr ws) keep
                                 (cons (product (#:thunk (extract (car ws) #:before))
-                                               (#:dyn (product (#:winds (cdr ws)) (#:handlers (extract to-dyn #:handlers)))))
+                                               (#:dyn (product (#:winds (cdr ws)) (#:handlers to-dyn-handlers))))
                                       acc))))))
         (let ((shared (common (s7-drop-winds from (- nf nt)) (s7-drop-winds to (- nt nf)))))
-          (append (afters from shared) (befores to shared nil)))))))
+          (append (afters from shared) (befores to shared nil)))))))))
 (define* s7-run-steps! (subr s7-eff ((listof s7-step acyclic)) unit)
   (lambda (steps)
     (unless (null? steps)
@@ -142,9 +142,9 @@ raised there. With no handler, the run aborted."
 the `dynamic-wind` thunks on the way, then the continuation."
 (define* s7-throw (subr s7-eff (s7-cont s7-value) s7-value)
   (lambda (c v)
-    (let ((steps (s7-wind-steps (get s7-dyn-now) (extract c #:dyn))))
+    (let-fields c ((dyn #:dyn) (k #:k)) (let ((steps (s7-wind-steps (get s7-dyn-now) dyn)))
       (abort-current-continuation s7-tag
-        (sum #:go (lambda () (begin (s7-run-steps! steps) (set s7-dyn-now (extract c #:dyn)) ((extract c #:k) v))))))))
+        (sum #:go (lambda () (begin (s7-run-steps! steps) (set s7-dyn-now dyn) (k v)))))))))
 "`f` applied to `args`: any procedure, any number."
 (define* s7-calln (subr s7-eff (s7-value s7-values) s7-value)
   (lambda (f args)
@@ -243,17 +243,17 @@ one clears it, and the fused calls below then call as any call does."
 "Global `c`'s value; an error if it has none."
 (define* s7-global-ref (subr s7-eff (s7-global) s7-value)
   (lambda (c)
-    (let ((v (get (extract c #:value))))
+    (let-fields c ((name #:name) (value #:value)) (let ((v (get value)))
       (tagcase v
-        (#:undef u (s7-error (string-append "unbound variable: " (s7-symbol-name (extract c #:name))) nil))
-        (else y v)))))
+        (#:undef u (s7-error (string-append "unbound variable: " (s7-symbol-name name)) nil))
+        (else y v))))))
 (define* s7-global-set! (subr s7-eff (s7-global s7-value) s7-value)
   (lambda (c v)
-    (tagcase (get (extract c #:value))
-      (#:undef u (s7-error "set!: unbound variable" (list (sum #:sym (extract c #:name)))))
-      (else y (begin (s7-builtin-changed! c) (set (extract c #:value) v) s7-unspecified)))))
+    (let-fields c ((name #:name) (value #:value)) (tagcase (get value)
+      (#:undef u (s7-error "set!: unbound variable" (list (sum #:sym name))))
+      (else y (begin (s7-builtin-changed! c) (set value v) s7-unspecified))))))
 (define* s7-global-define! (subr s7-eff (s7-global s7-value) s7-value)
-  (lambda (c v) (begin (s7-builtin-changed! c) (set (extract c #:value) v) (sum #:sym (extract c #:name)))))
+  (lambda (c v) (let-fields c ((value #:value) (name #:name)) (begin (s7-builtin-changed! c) (set value v) (sum #:sym name)))))
 "A local's value, from its box; an error if it has none yet (`name`, a\nsymbol, says which)."
 (define* s7-local-ref (subr s7-eff ((ref s7-value @sc) s7-value) s7-value)
   (lambda (box name)
@@ -280,19 +280,19 @@ wind, which a continuation's resumption passes through."
     (begin
       (s7-call0 before)
       (let ((dyn (get s7-dyn-now)))
-        (begin
+        (let-fields dyn ((winds #:winds) (handlers #:handlers)) (begin
           (set s7-dyn-now (product (#:winds (cons (product (#:before before) (#:after after) (#:id (the (ref unit @sc) (new #u))))
-                                                (extract dyn #:winds)))
-                                   (#:handlers (extract dyn #:handlers))))
+                                                winds))
+                                   (#:handlers handlers)))
           (let ((v (s7-call0 thunk)))
-            (begin (set s7-dyn-now dyn) (s7-call0 after) v)))))))
+            (begin (set s7-dyn-now dyn) (s7-call0 after) v))))))))
 "`with-exception-handler`: `thunk` called with `handler` the innermost."
 (define* s7-with-handler (subr s7-eff (s7-value s7-value) s7-value)
   (lambda (handler thunk)
     (let ((dyn (get s7-dyn-now)))
-      (begin
-        (set s7-dyn-now (product (#:winds (extract dyn #:winds)) (#:handlers (cons handler (extract dyn #:handlers)))))
-        (let ((v (s7-call0 thunk))) (begin (set s7-dyn-now dyn) v))))))
+      (let-fields dyn ((winds #:winds) (handlers #:handlers)) (begin
+        (set s7-dyn-now (product (#:winds winds) (#:handlers (cons handler handlers))))
+        (let ((v (s7-call0 thunk))) (begin (set s7-dyn-now dyn) v)))))))
 
 ;;; ------------------------------------------------------------ fused calls
 
@@ -446,10 +446,10 @@ says it (`%promise-type!`)."
 (define* s7-promise-fields (subr (read @sc) (s7-value) (sumof (#:none unit) (#:some (arrayof s7-value @sc))))
   (lambda (v)
     (tagcase v
-      (#:record r (let ((t (get s7-promise-rtd)))
-                  (if (and (pair? t) (eq? (extract (extract r #:rtd) #:id) (extract (car t) #:id)))
-                      (sum #:some (extract r #:fields))
-                      (sum #:none #u))))
+      (#:record r (let-fields r ((rtd #:rtd) (r-fields #:fields)) (let ((t (get s7-promise-rtd)))
+                  (if (and (pair? t) (eq? (extract rtd #:id) (extract (car t) #:id)))
+                      (sum #:some r-fields)
+                      (sum #:none #u)))))
       (else y (sum #:none #u)))))
 "`force`, as R7RS 7.3's reference does it, written here, not in the
 prelude: a promise's box, `(done? . value-or-thunk)`, shared by the
@@ -463,23 +463,23 @@ space."
         (iterate loop s7-eff () s7-value
           (tagcase (array-ref fs 0)
             (#:pair b
-              (if (s7-true? (get (extract b #:car)))
-                  (get (extract b #:cdr))
-                  (let* ((v (s7-call0 (get (extract b #:cdr))))
+              (let-fields b ((car #:car) (cdr #:cdr)) (if (s7-true? (get car))
+                  (get cdr)
+                  (let* ((v (s7-call0 (get cdr)))
                          (fs2 (tagcase (s7-promise-fields v)
                                 (#:some f f)
                                 (#:none u (the (arrayof s7-value @sc) (make-array 1 (s7-cons s7-true v)))))))
                     ;; Read again: forcing the thunk may have forced this.
                     (begin
                       (tagcase (array-ref fs 0)
-                        (#:pair b1 (unless (s7-true? (get (extract b1 #:car)))
+                        (#:pair b1 (let-fields b1 ((b1-car #:car) (b1-cdr #:cdr)) (unless (s7-true? (get b1-car))
                                    (tagcase (array-ref fs2 0)
-                                     (#:pair b2 (begin (set (extract b1 #:car) (get (extract b2 #:car)))
-                                                (set (extract b1 #:cdr) (get (extract b2 #:cdr)))
-                                                (array-set! fs2 0 (array-ref fs 0))))
-                                     (else y #u))))
+                                     (#:pair b2 (let-fields b2 ((b2-car #:car) (b2-cdr #:cdr)) (begin (set b1-car (get b2-car))
+                                                (set b1-cdr (get b2-cdr))
+                                                (array-set! fs2 0 (array-ref fs 0)))))
+                                     (else y #u)))))
                         (else y #u))
-                      (loop)))))
+                      (loop))))))
             (else y (s7-error "force: not a promise's box" (list p)))))))))
 
 "Whether the REPL shows value `v`: not if it is unspecified, or no values,
@@ -489,17 +489,17 @@ or a definition's name."
 "Where an error is, from a span and the text it is in: `file:line:col: `."
 (define* s7-where (subr spin (s7-span string) string)
   (lambda (span text)
-    (let ((at (extract span #:start)))
+    (let-fields span ((file #:file) (span-start #:start)) (let ((at span-start))
       (if (or (< at 0) (> at (string-length text))) ""
           (letrec ((go (subr spin (int int int) string)
                      ;; From `i`, at line `line`, the line starting at `start`.
                      (lambda (i line start)
                        (cond ((>= i at)
-                              (string-append (if (string=? (extract span #:file) "") "" (string-append (extract span #:file) ":"))
+                              (string-append (if (string=? file "") "" (string-append file ":"))
                                              (int->string line) ":" (int->string (+ 1 (- at start))) ": "))
                              ((char=? (string-ref text i) #\newline) (go (+ i 1) (+ line 1) (+ i 1)))
                              (else (go (+ i 1) line start))))))
-            (go 0 1 0))))))
+            (go 0 1 0)))))))
 
 "The operations that move control, as built-ins (prims.fx has the rest):
 `apply`, `call/cc`, `values`, `dynamic-wind`, the handlers, `force`;

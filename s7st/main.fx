@@ -162,9 +162,9 @@ first, if output did not end its line, so that what comes after starts one."
                         (letrec ((go (subr spin ((listof int acyclic)) (listof string acyclic))
                                    (lambda (l) (if (null? l) nil (cons (int->string (car l)) (if (null? (cdr l)) nil (cons " " (go (cdr l)))))))))
                           (string-concatenate (go l))))))
-           (s7-answer-fields "analysis"
+           (let-fields a ((faces #:faces) (defs #:defs) (refs #:refs) (problem #:problem) (problem-at #:problem-at)) (s7-answer-fields "analysis"
                              (list (s7-field f 0)
-                                   (ints (iterate go spin ((l s7-face-spans (extract a #:faces))) (listof int acyclic)
+                                   (ints (iterate go spin ((l s7-face-spans faces)) (listof int acyclic)
                                            (if (null? l) nil
                                                (cons (extract (car l) #:start)
                                                      (cons (extract (car l) #:end)
@@ -172,17 +172,17 @@ first, if output did not end its line, so that what comes after starts one."
                                                                    (cond ((eq? fc 'keyword) 0) ((eq? fc 'function-name) 1)
                                                                          ((eq? fc 'string) 2) ((eq? fc 'comment) 3) (else 4)))
                                                                  (go (cdr l))))))))
-                                   (string-concatenate (iterate go spin ((l (listof s7-def acyclic) (extract a #:defs))) (listof string acyclic)
+                                   (string-concatenate (iterate go spin ((l (listof s7-def acyclic) defs)) (listof string acyclic)
                                                          (if (null? l) nil
                                                              (cons (string-append (extract (car l) #:name) " " (int->string (extract (car l) #:start))
                                                                                   " " (int->string (extract (car l) #:end)) (if (null? (cdr l)) "" " "))
                                                                    (go (cdr l))))))
-                                   (ints (iterate go spin ((l (listof s7-aref acyclic) (extract a #:refs))) (listof int acyclic)
+                                   (ints (iterate go spin ((l (listof s7-aref acyclic) refs)) (listof int acyclic)
                                            (if (null? l) nil
                                                (cons (extract (car l) #:start) (cons (extract (car l) #:end)
                                                      (cons (extract (car l) #:binder-start) (cons (extract (car l) #:binder-end) (go (cdr l)))))))))
-                                   (extract a #:problem)
-                                   (int->string (extract a #:problem-at))))))
+                                   problem
+                                   (int->string problem-at))))))
         ((string=? w "complete")
          (let* ((prefix (s7-field f 0))
                 (k (string-length prefix))

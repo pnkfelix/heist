@@ -231,11 +231,11 @@ last holds the rest."
         (begin (go 1) first)))))
 (define* cf-add-lambda (subr cf-eff (lambda-info) int)
   (lambda (info)
-    (let ((n (begin (set cf-lambdas (cons info (get cf-lambdas))) (cf-next-number 0))))
+    (let-fields info ((rest #:rest) (span #:span)) (let ((n (begin (set cf-lambdas (cons info (get cf-lambdas))) (cf-next-number 0))))
       (begin
-        (when (>= (extract info #:rest) 0)
-          (set cf-rest-sites (cons (product (#:lambda n) (#:site (cf-spine-sites! (extract info #:span)))) (get cf-rest-sites))))
-        n))))
+        (when (>= rest 0)
+          (set cf-rest-sites (cons (product (#:lambda n) (#:site (cf-spine-sites! span))) (get cf-rest-sites))))
+        n)))))
 "A list of elements `es`, at `span`: a pair site an element, up to
 `cf-max-spine`, the last the rest (its `cdr` itself too); the end of a
 list the kind `null`."

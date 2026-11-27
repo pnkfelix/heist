@@ -10,7 +10,7 @@
 ;;; combo).
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 (define m-sat (load-module "../combo/sat.fx"))
 (define m-circuit ((load-module "circuit.fx") m-sat))
@@ -82,13 +82,13 @@ leaves a form it cannot read by an escape."
 (define* main (subr main-eff () int)
   (lambda ()
     (let ((inv (invoked (the (listof string @a) (args)))))
-      (if (not (string=? (extract inv #:bad) ""))
-          (begin (say-err (string-append "casing: " (string-append (extract inv #:bad)
+      (let-fields inv ((bad #:bad) (settings #:settings) (file #:file)) (if (not (string=? bad ""))
+          (begin (say-err (string-append "casing: " (string-append bad
                             "\nusage: casing [--instances N] [--count] [--limit N] [--symmetry N] FILE\n"))) 2)
-          (tagcase (read-forms (extract inv #:file))
+          (tagcase (read-forms file)
             (#:failed why (begin (say-err (string-append why "\n")) 1))
             (#:forms ds
               (begin
-                (loop go main-eff ((l strings (run-model-with (read-model ds) (extract inv #:settings)))) unit
+                (loop go main-eff ((l strings (run-model-with (read-model ds) settings))) unit
                   (if (null? l) #u (begin (say (string-append (car l) "\n")) (go (cdr l)))))
-                0)))))))
+                0))))))))

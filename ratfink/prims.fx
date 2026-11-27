@@ -24,7 +24,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map map2 for-each filter))
@@ -55,7 +55,7 @@ the arguments."
 (define at-least (subr rf-st (int) arity) (lambda (n) (product (#:min n) (#:max -1))))
 (define between (subr rf-st (int int) arity) (lambda (n m) (product (#:min n) (#:max m))))
 (hide (define arity-ok? (subr rf-st (arity int) bool)
-  (lambda (a n) (and (>= n (extract a #:min)) (or (< (extract a #:max) 0) (<= n (extract a #:max)))))))
+  (lambda (a n) (let-fields a ((min #:min) (max #:max)) (and (>= n min) (or (< max 0) (<= n max)))))))
 
 "A primitive value: with its arity checked."
 (define make-checked-prim (subr rf-st (symbol arity prim-body) rf-value)
@@ -334,7 +334,7 @@ false if some are integer terms. Terms with other numbers are unsupported."
   (lambda (name p)
     (define-primitive! name (exactly 1)
       (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
-        (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-bool (p (extract m #:v)))))
+        (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (rf-bool (p v)))))
                             (guarded-members rf-true (car args)))))))))
 
 "eqv?, on values that may be unions or terms."
@@ -361,7 +361,7 @@ false if some are integer terms. Terms with other numbers are unsupported."
           ((and (rf-string? a) (rf-string? b)) (rf-bool (string=? (rf-str-of a) (rf-str-of b))))
           (else (eqv-value a b)))))
 (hide (define over-members (subr rf-eff (rf-value (subr rf-eff (rf-value) rf-value)) rf-value)
-  (lambda (u f) (t-or* (map (lambda ((m rf-member)) (let ((x (f (extract m #:v)))) (t-and (extract m #:g) x))) (union-members u))))))
+  (lambda (u f) (t-or* (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (let ((x (f v))) (t-and g x)))) (union-members u))))))
 
 ;;; ------------------------------------------------------------ pairs and lists
 
@@ -397,7 +397,7 @@ spine can be. Fails if it is not a proper list."
   (lambda (i n)
     (tagcase (integer-cases i)
       (#:none u (sum #:none #u))
-      (#:some cs (sum #:some (filter (lambda ((c a-case)) (and (< -1 (extract c #:value)) (< (extract c #:value) n))) cs)))))))
+      (#:some cs (sum #:some (filter (lambda ((c a-case)) (let-fields c ((value #:value)) (and (< -1 value) (< value n)))) cs)))))))
 
 "The element of xs at index i, which may be symbolic."
 (define select (subr rf-eff (rf-ctx rf-value rf-vals rf-value) rf-value)
@@ -416,7 +416,7 @@ spine can be. Fails if it is not a proper list."
                 (else
                  (tagcase (index-cases i n)
                    (#:some cs (if (null? cs) (array-ref v 0)
-                                (merge-members (map (lambda ((c a-case)) (member (extract c #:cond) (array-ref v (extract c #:value)))) cs))))
+                                (merge-members (map (lambda ((c a-case)) (let-fields c ((c-cond #:cond) (value #:value)) (member c-cond (array-ref v value)))) cs))))
                    (#:none u
                      (iterate loop rf-eff ((j int (- n 2)) (acc rf-value (array-ref v (- n 1)))) rf-value
                        (if (< j 0) acc (loop (- j 1) (let ((c (t-= i (rf-int j)))) (merge c (array-ref v j) acc)))))))))))))))
@@ -467,9 +467,9 @@ integers is taken one value at a time, in a join."
              (tagcase (integer-cases (car after))
                (#:some cs
                  (join ctx (map (lambda ((c a-case))
-                                  (make-arm (extract c #:cond)
+                                  (let-fields c ((c-cond #:cond) (value #:value)) (make-arm c-cond
                                             (lambda ((ctx rf-ctx))
-                                              (apply-concrete ctx src host (vals-append (reverse before) (cons (rf-int (extract c #:value)) (cdr after)))))))
+                                              (apply-concrete ctx src host (vals-append (reverse before) (cons (rf-int value) (cdr after))))))))
                                 cs)
                        #f))
                (#:none u rf-unspecified)))
@@ -711,13 +711,13 @@ and symbol choices as #<union a | b>, and the rest as write writes it."
           (let* ((bs (footprint rf-true (arg2 args))) (as (footprint rf-true (car args))))
             (t-and* (apply append
                      (map (lambda ((x footprint-entry))
-                            (map (lambda ((y footprint-entry))
-                                   (tagcase (extract x #:obj)
-                                     (#:some o (if (tagcase (extract y #:obj) (#:some p (eq? o p)) (#:none u #f))
-                                                 (t-not (t-and (extract x #:g) (extract y #:g)))
+                            (let-fields x ((x-g #:g) (x-obj #:obj)) (map (lambda ((y footprint-entry))
+                                   (let-fields y ((obj #:obj) (g #:g)) (tagcase x-obj
+                                     (#:some o (if (tagcase obj (#:some p (eq? o p)) (#:none u #f))
+                                                 (t-not (t-and x-g g))
                                                  rf-true))
-                                     (#:none u rf-true)))
-                                 bs))
+                                     (#:none u rf-true))))
+                                 bs)))
                           as))))))))))
 (hide (define error-field (subr rf-st (symbol int) unit)
   (lambda (name i)
@@ -846,7 +846,7 @@ first)."
                                    (sum #:vec (note-allocation! (the rf-slots (make-array n fill))))))))
                 (cond ((rf-exact-integer? n) (make ctx (rf-int-of n)))
                       (else (tagcase (integer-cases n)
-                              (#:some cs (join ctx (map (lambda ((c a-case)) (make-arm (extract c #:cond) (lambda ((ctx rf-ctx)) (make ctx (extract c #:value))))) cs) #f))
+                              (#:some cs (join ctx (map (lambda ((c a-case)) (let-fields c ((c-cond #:cond) (value #:value)) (make-arm c-cond (lambda ((ctx rf-ctx)) (make ctx value))))) cs) #f))
                               (#:none u (begin (fail! ctx 'unsupported (describe-call src "vector of symbolic length")) rf-unspecified))))))))))
       (define-lifted! 'vector-length (exactly 1)
         (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) (rf-int (array-length (vector-arg ctx src (car args))))))
@@ -861,7 +861,7 @@ first)."
               (cond ((rf-exact-integer? i) (write! ctx v (rf-int-of i) x))
                     (else
                      (tagcase (index-cases i n)
-                       (#:some cs (for-each (lambda ((c a-case)) (write! ctx v (extract c #:value) (merge (extract c #:cond) x (array-ref v (extract c #:value))))) cs))
+                       (#:some cs (for-each (lambda ((c a-case)) (let-fields c ((value #:value) (c-cond #:cond)) (write! ctx v value (merge c-cond x (array-ref v value))))) cs))
                        (#:none u (iterate loop rf-eff ((j int 0)) unit
                                  (if (= j n) #u
                                      (begin (write! ctx v j (let ((c (t-= i (rf-int j)))) (merge c x (array-ref v j)))) (loop (+ j 1)))))))))
@@ -874,18 +874,18 @@ first)."
       (define-lifted! 'vector-copy (between 1 3)
         (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
           (let ((r (vector-range ctx src (car args) (cdr args))))
-            (new-vector (slots->vals (rf-slots-of (car args)) (extract r #:start) (extract r #:end))))))
+            (let-fields r ((start #:start) (end #:end)) (new-vector (slots->vals (rf-slots-of (car args)) start end))))))
       (define-lifted! 'vector-copy! (between 3 5)
         (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
           (let* ((to (car args)) (at (arg2 args)) (from (arg3 args))
                  (r (vector-range ctx src from (cdr (cdr (cdr args))))))
-            (begin
+            (let-fields r ((end #:end) (start #:start)) (begin
               (if (rf-exact-integer? at) #u (fail! ctx 'unsupported (describe-call src "symbolic index")))
               (check! ctx 'error (describe-call src "index out of range")
-                      (rf-bool (and (<= 0 (rf-int-of at)) (<= (rf-int-of at) (- (array-length (vector-arg ctx src to)) (- (extract r #:end) (extract r #:start)))))))
-              (iterate loop rf-eff ((i int (rf-int-of at)) (xs rf-vals (slots->vals (rf-slots-of from) (extract r #:start) (extract r #:end)))) unit
+                      (rf-bool (and (<= 0 (rf-int-of at)) (<= (rf-int-of at) (- (array-length (vector-arg ctx src to)) (- end start))))))
+              (iterate loop rf-eff ((i int (rf-int-of at)) (xs rf-vals (slots->vals (rf-slots-of from) start end))) unit
                 (if (null? xs) #u (begin (write! ctx (rf-slots-of to) i (car xs)) (loop (+ i 1) (cdr xs)))))
-              rf-unspecified))))
+              rf-unspecified)))))
       (define-lifted! 'vector-append (at-least 0)
         (lambda ((ctx rf-ctx) (src rf-value) (vs rf-vals))
           (begin (for-each (lambda ((v rf-value)) (begin (vector-arg ctx src v) #u)) vs)

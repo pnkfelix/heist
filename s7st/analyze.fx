@@ -37,21 +37,21 @@
 
 (define* s7-an-face! (subr s7-eff (s7-span symbol) unit)
   (lambda (sp f)
-    (unless (< (extract sp #:start) 0)
-      (set s7-an-faces (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end)) (#:face f)) (get s7-an-faces))))))
+    (let-fields sp ((start #:start) (end #:end)) (unless (< start 0)
+      (set s7-an-faces (cons (product (#:start start) (#:end end) (#:face f)) (get s7-an-faces)))))))
 (define* s7-an-def! (subr s7-eff (symbol s7-span) unit)
   (lambda (name sp)
-    (unless (< (extract sp #:start) 0)
-      (set s7-an-defs (cons (product (#:name (s7-symbol-name name)) (#:start (extract sp #:start)) (#:end (extract sp #:end))) (get s7-an-defs)))
- (s7-an-face! sp 'function-name))))
+    (let-fields sp ((start #:start) (end #:end)) (unless (< start 0)
+      (set s7-an-defs (cons (product (#:name (s7-symbol-name name)) (#:start start) (#:end end)) (get s7-an-defs)))
+ (s7-an-face! sp 'function-name)))))
 
 "List `x`'s items, each with where it was read (`span`, if not known)."
 (define* s7-an-items (subr s7-eff (s7-value s7-span) s7-itemized)
   (lambda (x span)
     (tagcase x
-      (#:pair p (let ((v (get (extract p #:car))))
+      (#:pair p (let-fields p ((cdr #:cdr) (car #:car)) (let ((v (get car)))
                 (cons (product (#:value v) (#:span (let ((s (s7-span-of v))) (if (>= (extract s #:start) 0) s (s7-item-span p span)))))
-                      (s7-an-items (get (extract p #:cdr)) span))))
+                      (s7-an-items (get cdr) span)))))
       (else y nil))))
 "What ends list `x`: () if it is proper, else its dotted tail."
 (define* s7-an-tail (subr (maxeff spin (read @sc)) (s7-value) s7-value)
@@ -87,12 +87,12 @@ a macro the top level knows (the prelude's, a program's)."
   ;; Form `x`, read at `span`, with binders `env` in scope; `top`: at top level.
   (s7-an-form (->* (s7-value s7-span s7-binders bool) unit)
     (lambda (x span env top)
-      (tagcase x
+      (let-fields span ((start #:start) (end #:end)) (tagcase x
         (#:sym s (tagcase (s7-an-lookup s env)
-                 (#:found b (unless (or (< (extract span #:start) 0) (< (extract b #:start) 0))
-                            (set s7-an-refs (cons (product (#:start (extract span #:start)) (#:end (extract span #:end))
-                                                           (#:binder-start (extract b #:start)) (#:binder-end (extract b #:end)))
-                                                  (get s7-an-refs)))))
+                 (#:found b (let-fields b ((b-start #:start) (b-end #:end)) (unless (or (< start 0) (< b-start 0))
+                            (set s7-an-refs (cons (product (#:start start) (#:end end)
+                                                           (#:binder-start b-start) (#:binder-end b-end))
+                                                  (get s7-an-refs))))))
                  (#:none u #u)))
         (#:pair p
           (let* ((items (s7-an-items x span))
@@ -107,7 +107,7 @@ a macro the top level knows (the prelude's, a program's)."
                 (begin
                   (s7-an-face! hspan 'keyword)
                   (s7-an-special name args span env top)))))
-        (else y #u))))
+        (else y #u)))))
   (s7-an-all (->* (s7-itemized s7-binders) unit)
     (lambda (items env)
       (unless (null? items)
@@ -131,7 +131,7 @@ a macro the top level knows (the prelude's, a program's)."
                   ((string=? head "begin") (s7-an-append (s7-an-defined (cdr items)) rest))
                   ((and (string=? head "define") (pair? (cdr items)))
                    (let ((target (car (cdr items))))
-                     (s7-an-append (s7-an-target-binder (extract target #:value) (extract target #:span)) rest)))
+                     (let-fields target ((value #:value) (span #:span)) (s7-an-append (s7-an-target-binder value span) rest))))
                   ((and (string=? head "define-values") (pair? (cdr items)))
                    (s7-an-append (s7-an-formals (extract (car (cdr items)) #:value) (extract (car (cdr items)) #:span)) rest))
                   ((string=? head "define-record-type")
@@ -189,23 +189,23 @@ a macro the top level knows (the prelude's, a program's)."
              (go args)))
           ((string=? name "define")
            (let* ((t (first)) (tv (extract t #:value)))
-             (if (s7-pair? tv)
+             (let-fields t ((span #:span)) (if (s7-pair? tv)
                  ;; (define (name . formals) body …), curried perhaps.
-                 (let* ((titems (s7-an-items tv (extract t #:span)))
-                        (formals (s7-an-formals (s7-cdr tv) (extract t #:span))))
+                 (let* ((titems (s7-an-items tv span))
+                        (formals (s7-an-formals (s7-cdr tv) span)))
                    (begin
                      (s7-an-name-def (extract (car titems) #:value) (extract (car titems) #:span) env top)
                      (s7-an-body rest (s7-an-append formals env) #f)))
-                 (begin (s7-an-name-def tv (extract t #:span) env top) (s7-an-all rest env)))))
+                 (begin (s7-an-name-def tv span env top) (s7-an-all rest env))))))
           ((or (string=? name "define-syntax") (string=? name "define-values"))
            (let ((t (first)))
-             (begin
+             (let-fields t ((value #:value) (span #:span)) (begin
                (if (string=? name "define-syntax")
-                   (s7-an-name-def (extract t #:value) (extract t #:span) env top)
+                   (s7-an-name-def value span env top)
                    (letrec ((each (->* (s7-binders) unit)
                               (lambda (bs) (unless (null? bs) (when top (s7-an-def! (extract (car bs) #:name) (extract (car bs) #:span))) (each (cdr bs))))))
-                     (each (s7-an-formals (extract t #:value) (extract t #:span)))))
-               (when (string=? name "define-values") (s7-an-all rest env)))))
+                     (each (s7-an-formals value span))))
+               (when (string=? name "define-values") (s7-an-all rest env))))))
           ((string=? name "define-record-type")
            (letrec ((each (->* (s7-binders) unit)
                       (lambda (bs) (unless (null? bs)
@@ -360,7 +360,7 @@ a macro the top level knows (the prelude's, a program's)."
                (lambda (l a b) (if (null? l) (product (#:a a) (#:b b)) (split (cdr l) b (cons (car l) a))))))
       (if (or (null? l) (null? (cdr l))) l
           (let ((halves (split l nil nil)))
-            (merge (s7-sort-faces (extract halves #:a)) (s7-sort-faces (extract halves #:b))))))))
+            (let-fields halves ((a #:a) (b #:b)) (merge (s7-sort-faces a) (s7-sort-faces b))))))))
 
 "Text `text` (of `file`) analysed."
 (define* s7-analyze (subr s7-eff (string string) s7-analysis)
@@ -371,13 +371,13 @@ a macro the top level knows (the prelude's, a program's)."
                  ;; The data from `i`, and the read's error if any.
                  (lambda (i acc)
                    (tagcase (s7-read-at text i file)
-                     (#:datum d (forms (extract d #:end)
-                                     (cons (product (#:value (extract d #:value))
-                                                    (#:span (product (#:file file) (#:start (extract d #:start)) (#:end (extract d #:end)))))
-                                           acc)))
+                     (#:datum d (let-fields d ((end #:end) (value #:value) (start #:start)) (forms end
+                                     (cons (product (#:value value)
+                                                    (#:span (product (#:file file) (#:start start) (#:end end))))
+                                           acc))))
                      (#:none u (product (#:forms (reverse acc)) (#:problem "") (#:at -1)))
                      (#:incomplete u (product (#:forms (reverse acc)) (#:problem "a form is not closed") (#:at i)))
-                     (#:bad b (product (#:forms (reverse acc)) (#:problem (extract b #:message)) (#:at (extract b #:at))))))))
+                     (#:bad b (let-fields b ((message #:message) (at #:at)) (product (#:forms (reverse acc)) (#:problem message) (#:at at))))))))
         (let ((read (forms 0 nil)))
           (begin
             (s7-an-body (extract read #:forms) nil #t)

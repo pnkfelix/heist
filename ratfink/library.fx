@@ -9,7 +9,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each filter any))
@@ -158,16 +158,16 @@ library exports."
                    (filter (lambda ((b binding-name)) (not (memq-val? (rf-sym (extract b #:local)) args))) inner)))
                 ((eq? head 'prefix)
                  (map (lambda ((b binding-name))
-                        (product (#:local (string->symbol (string-append (symbol->string (rf-sym-of (car args))) (symbol->string (extract b #:local)))))
-                                 (#:name (extract b #:name))))
+                        (let-fields b ((local #:local) (name #:name)) (product (#:local (string->symbol (string-append (symbol->string (rf-sym-of (car args))) (symbol->string local))))
+                                 (#:name name))))
                       inner))
                 (else
                  (map (lambda ((b binding-name))
-                        (iterate find rf-st ((rs rf-vals args)) binding-name
+                        (let-fields b ((local #:local) (name #:name)) (iterate find rf-st ((rs rf-vals args)) binding-name
                           (cond ((null? rs) b)
-                                ((rf-eqv? (rf-car (car rs)) (rf-sym (extract b #:local)))
-                                 (product (#:local (rf-sym-of (rf-cadr (car rs)))) (#:name (extract b #:name))))
-                                (else (find (cdr rs))))))
+                                ((rf-eqv? (rf-car (car rs)) (rf-sym local))
+                                 (product (#:local (rf-sym-of (rf-cadr (car rs)))) (#:name name)))
+                                (else (find (cdr rs)))))))
                       inner))))
         (map (lambda ((n symbol)) (product (#:local n) (#:name n))) exported))))
 

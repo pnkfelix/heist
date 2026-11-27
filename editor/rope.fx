@@ -11,7 +11,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 "The tree. A rope is immutable data, so it is transmissible: an
 analysis in another process can be sent one."
@@ -121,18 +121,18 @@ analysis in another process can be sent one."
                  (let ((ln (rope-length l)))
                    (cond ((< pos ln)
                           (let ((p (split l pos)))
-                            (product (#:before (extract p #:before))
-                                     (#:after (rope-append (extract p #:after) rt)))))
+                            (let-fields p ((before #:before) (after #:after)) (product (#:before before)
+                                     (#:after (rope-append after rt))))))
                          ((= pos ln) (product (#:before l) (#:after rt)))
                          (else
                           (let ((p (split rt (- pos ln))))
-                            (product (#:before (rope-append l (extract p #:before)))
-                                     (#:after (extract p #:after)))))))))))))))
+                            (let-fields p ((before #:before) (after #:after)) (product (#:before (rope-append l before))
+                                     (#:after after)))))))))))))))
 
 (define rope-insert (subr spin (rope int string) rope)
   (lambda (r pos s)
     (let ((p (rope-split r pos)))
-      (rope-append (rope-append (extract p #:before) (string->rope s)) (extract p #:after)))))
+      (let-fields p ((before #:before) (after #:after)) (rope-append (rope-append before (string->rope s)) after)))))
 
 (define rope-delete (subr spin (rope int int) rope)
   (lambda (r start end)

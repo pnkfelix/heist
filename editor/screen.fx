@@ -12,7 +12,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 (define-type face symbol)
 "Columns `start` to `end` of a row, drawn in `face`."
@@ -42,8 +42,8 @@ span covers are in the default face."
 
   (define span=? (subr pure (span span) bool)
     (lambda (a b)
-      (and (= (extract a #:start) (extract b #:start)) (= (extract a #:end) (extract b #:end))
-           (symbol=? (extract a #:face) (extract b #:face)))))
+      (let-fields b ((b-start #:start) (b-end #:end) (b-face #:face)) (let-fields a ((start #:start) (end #:end) (face #:face)) (and (= start b-start) (= end b-end)
+           (symbol=? face b-face))))))
 
   (define spans=? (subr spin (spans spans) bool)
     (lambda (a b)
@@ -53,7 +53,7 @@ span covers are in the default face."
 
   (define row=? (subr spin (row row) bool)
     (lambda (a b)
-      (and (string=? (extract a #:text) (extract b #:text)) (spans=? (extract a #:spans) (extract b #:spans)))))
+      (let-fields b ((b-text #:text) (b-spans #:spans)) (let-fields a ((text #:text) (spans #:spans)) (and (string=? text b-text) (spans=? spans b-spans))))))
 
   (define move-to (subr pure (int int) string)
     (lambda (row col)
@@ -66,7 +66,7 @@ span covers are in the default face."
   ;; its text a span at a time, each in its face.
   (define row-pieces (subr spin (int row strings) strings)
     (lambda (r rw acc)
-      (let ((text (extract rw #:text)))
+      (let-fields rw ((rw-spans #:spans) (rw-text #:text)) (let ((text rw-text))
         (letrec ((go (subr spin (int spans strings) strings)
                    ;; From column `c`, the spans left.
                    (lambda (c ss acc)
@@ -85,7 +85,7 @@ span covers are in the default face."
                                   (if (< from to)
                                       (push (substring text from to) (push (sgr (extract s #:face)) acc))
                                       acc))))))))
-          (push "\x1b;[0m" (go 0 (extract rw #:spans) (push (move-to r 0) acc))))))))
+          (push "\x1b;[0m" (go 0 rw-spans (push (move-to r 0) acc)))))))))
 
 "The SGR parameters of a face."
 (hide (define face-sgr (subr pure (face) string)
@@ -144,21 +144,21 @@ showing `new`; with `old` `no-screen`, all of `new`. \"\" if nothing
 changed."
 (define screen-update (subr spin (screen screen) string)
   (lambda (old new)
-    (let* ((same-size (and (= (extract old #:height) (extract new #:height))
-                           (= (extract old #:width) (extract new #:width))))
+    (let-fields old ((old-height #:height) (old-width #:width) (old-rows #:rows) (old-cursor-row #:cursor-row) (old-cursor-column #:cursor-column)) (let-fields new ((cursor-row #:cursor-row) (cursor-column #:cursor-column) (height #:height) (width #:width) (new-rows #:rows)) (let* ((same-size (and (= old-height height)
+                           (= old-width width)))
            (changed
-            (loop go spin ((r int 0) (news rows (extract new #:rows)) (olds rows (extract old #:rows)) (acc strings nil)) strings
+            (loop go spin ((r int 0) (news rows new-rows) (olds rows old-rows) (acc strings nil)) strings
               (if (null? news)
                   acc
                   (let ((same (and same-size (pair? olds) (row=? (car news) (car olds)))))
                     (go (+ r 1) (cdr news) (if (pair? olds) (cdr olds) olds)
                         (if same acc (row-pieces r (car news) acc)))))))
-           (cursor-same (and (= (extract old #:cursor-row) (extract new #:cursor-row))
-                             (= (extract old #:cursor-column) (extract new #:cursor-column)))))
+           (cursor-same (and (= old-cursor-row cursor-row)
+                             (= old-cursor-column cursor-column))))
       (if (and same-size (null? changed) cursor-same)
           ""
           (apply string-append
                  (append (list "\x1b;[?25l" (if same-size "" "\x1b;[0m\x1b;[2J"))
                          (reverse changed)
-                         (list (move-to (extract new #:cursor-row) (extract new #:cursor-column))
-                               "\x1b;[?25h")))))))
+                         (list (move-to cursor-row cursor-column)
+                               "\x1b;[?25h")))))))))

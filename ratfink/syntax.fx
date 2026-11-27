@@ -15,7 +15,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each filter find))
@@ -205,7 +205,7 @@ one binding for each match."
 "Template t with bindings b; renamed holds this expansion's aliases."
 (hide (define transcribe (subr rf-eff (rf-macro rf-value mbindings (table symbol symbol @rf) syntax-error-proc) rf-value)
   (lambda (m t b renamed error)
-    (letrec ((walk (subr rf-eff (rf-value mbindings bool) rf-value)
+    (let-fields m ((cenv #:cenv) (genv #:genv) (lib #:lib)) (letrec ((walk (subr rf-eff (rf-value mbindings bool) rf-value)
                (lambda (t b escaped?)
                  (cond ((rf-symbol? t)
                         (let ((s (rf-sym-of t)))
@@ -213,7 +213,7 @@ one binding for each match."
                             (#:none u
                               (if (table-has? renamed s)
                                   (rf-sym (table-ref renamed s s))
-                                  (let ((a (make-alias s (extract m #:cenv) (extract m #:genv) (extract m #:lib))))
+                                  (let ((a (make-alias s cenv genv lib)))
                                     (begin (table-set! renamed s a) (rf-sym a)))))
                             (#:some mb
                               (tagcase mb
@@ -254,7 +254,7 @@ one binding for each match."
                                                 b)))
                                   (part (if (= depth 1) (rf-list1 (walk sub bi #f)) (repeat sub bi (- depth 1)))))
                              (each (+ i 1) (rf-cons part acc))))))))))
-      (walk t b #f)))))
+      (walk t b #f))))))
 (define items-of (subr rf-st ((sumof (#:none unit) (#:some mbind))) (listof mbind acyclic))
   (lambda (x) (tagcase x (#:some mb (tagcase mb (#:many items items) (#:one v nil))) (#:none u nil))))
 (hide (define list-ref-mbind (subr rf-st ((listof mbind acyclic) int) mbind)

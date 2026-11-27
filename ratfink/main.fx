@@ -30,7 +30,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 (hide (define kit-records (load-module "../kit/records.fx"))
       (import-with-syntax kit-records (only define-updater)))
 (define-updater check-options-but (unwind timeout verbose playback library-path proofs split max-calls solver))
@@ -50,7 +50,7 @@ condition."
 (hide (define describe-signal (subr rf-eff (rf-signal) string)
   (lambda (s)
     (tagcase s
-      (#:err e (string-append (extract e #:message) (string-concatenate (map (lambda ((i rf-value)) (string-append " " (datum->string i))) (extract e #:irritants)))))
+      (#:err e (let-fields e ((message #:message) (irritants #:irritants)) (string-append message (string-concatenate (map (lambda ((i rf-value)) (string-append " " (datum->string i))) irritants)))))
       (else x "path aborted")))))
 
 (hide (define parse-count (subr rf-st (string) int)
@@ -149,5 +149,5 @@ makes FX-26's forms known to the compiler; a Scheme program's as read."
     (set-input-renderer! render-input)
     (tagcase (parse-arguments arguments)
       (#:usage u (begin (say usage-text) 2))
-      (#:ok p (if (null? (extract p #:files)) (begin (say usage-text) 2)
-                (check-files (extract p #:files) (extract p #:options) (extract p #:library-dirs))))))))
+      (#:ok p (let-fields p ((files #:files) (options #:options) (library-dirs #:library-dirs)) (if (null? files) (begin (say usage-text) 2)
+                (check-files files options library-dirs))))))))

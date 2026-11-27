@@ -30,10 +30,10 @@ irritants, written; anything else, written."
 (define* s7-condition-message (subr s7-drive-eff (s7-value) string)
   (lambda (obj)
     (tagcase obj
-      (#:errobj e (letrec ((go (subr s7-drive-eff (s7-values (listof string acyclic)) (listof string acyclic))
+      (#:errobj e (let-fields e ((irritants #:irritants) (message #:message)) (letrec ((go (subr s7-drive-eff (s7-values (listof string acyclic)) (listof string acyclic))
                                (lambda (l acc) (if (null? l) acc (go (cdr l) (cons (s7-show (car l) #t) (cons " " acc)))))))
                   (string-concatenate (reverse (the (listof string acyclic)
-                                           (go (s7-value->values (extract e #:irritants)) (list (extract e #:message))))))))
+                                           (go (s7-value->values irritants) (list message))))))))
       (else y (string-append "uncaught exception: " (s7-show y #t))))))
 
 "Whether `text` holds whole data, as a REPL's RET asks."
@@ -56,8 +56,8 @@ irritants, written; anything else, written."
                     (sum #:none #u)))
       (#:stop r (sum #:bad (tagcase r
                          (#:incomplete u "the text ends inside a datum")
-                         (#:bad b (string-append (s7-where (product (#:file file) (#:start (extract b #:at)) (#:end (extract b #:at))) text)
-                                               (extract b #:message)))
+                         (#:bad b (let-fields b ((at #:at) (message #:message)) (string-append (s7-where (product (#:file file) (#:start at) (#:end at)) text)
+                                               message)))
                          (else y "")))))))
 
 "The forms of `text` (from `file`, \"\" if typed) made what the machine
@@ -122,9 +122,9 @@ last asked."
                (lambda (cs acc)
                  (if (null? cs) acc
                      (let ((l (car cs)))
-                       (clauses (cdr cs)
-                                (cons (string-append "(" name (string-concatenate (reverse (params (extract l #:names) (extract l #:required) (extract l #:rest) nil))) ")")
-                                      (if (null? acc) acc (cons " | " acc)))))))))
+                       (let-fields l ((names #:names) (required #:required) (rest #:rest)) (clauses (cdr cs)
+                                (cons (string-append "(" name (string-concatenate (reverse (params names required rest nil))) ")")
+                                      (if (null? acc) acc (cons " | " acc))))))))))
       (string-concatenate (reverse (clauses (extract c #:infos) nil))))))
 "What global `name` is, in a line: a procedure's parameters, a special
 form, a macro, or a variable's value; \"\" if it is none of them."
@@ -134,15 +134,15 @@ form, a macro, or a variable's value; \"\" if it is none of them."
         (tagcase (s7-ns-find s7-toplevel (string->symbol name))
           (#:none u "")
           (#:found cell
-            (tagcase (get (extract cell #:syntax))
+            (let-fields cell ((value #:value) (syntax #:syntax)) (tagcase (get syntax)
               (#:special k (string-append name ": a special form"))
               (#:macro m (string-append name ": a macro"))
-              (#:none u (tagcase (get (extract cell #:value))
+              (#:none u (tagcase (get value)
                         (#:undef u "")
                         (#:proc c (s7-signature name c))
-                        (#:prim p (string-append name ": " (s7-arity-words (extract p #:min) (extract p #:max))))
+                        (#:prim p (let-fields p ((min #:min) (max #:max)) (string-append name ": " (s7-arity-words min max))))
                         (else v (let ((s (s7-show v #t)))
-                                  (string-append name " = " (if (> (string-length s) 60) (string-append (substring s 0 60) "...") s))))))))))))
+                                  (string-append name " = " (if (> (string-length s) 60) (string-append (substring s 0 60) "...") s)))))))))))))
 
 "The interpreter made ready: the special forms and the procedures written
 in FX-26, then the prelude (prelude.fx) staged and run. \"\", or what went

@@ -26,7 +26,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop unless)))
+      (import-with-syntax kit-macros (only loop unless let-fields)))
 
 "What a turn may do: read, allocate (an actor spawned, a closure made),
 loop, and nothing another could see."
@@ -189,54 +189,54 @@ It takes messages at once, and runs once the scheduler gets to them."
   (deliver! (poly ((s type)) (subr cmd-eff ((actor s) (envelope s)) unit))
     (plambda ((s type))
       (lambda (a e)
-        (let ((k (extract e #:key)) (act (extract e #:activity)))
+        (let-fields e ((key #:key) (activity #:activity)) (let-fields a ((in #:in) (out #:out) (queued #:queued) (class #:class)) (let ((k key) (act activity))
           (if (and (>= act 0) (given-up? act))
               #u                                    ; given up: dropped
               (begin
                 (if (>= act 0) (activity-add! act 1) #u)
                 (unless (string=? k "")
-                  (set (extract a #:in) ((proj without-key s) k (get (extract a #:in))))
-             (set (extract a #:out) ((proj without-key s) k (get (extract a #:out)))))
-                (set (extract a #:in) (cons e (get (extract a #:in))))
-                (unless (get (extract a #:queued))
-                  (set (extract a #:queued) #t)
-             (enqueue! (get (extract a #:class)) (lambda () ((proj run-one s) a))))))))))
+                  (set in ((proj without-key s) k (get in)))
+             (set out ((proj without-key s) k (get out))))
+                (set in (cons e (get in)))
+                (unless (get queued)
+                  (set queued #t)
+             (enqueue! (get class) (lambda () ((proj run-one s) a))))))))))))
   ;; One turn of `a`: its oldest message, under `attempt`, its activity the
   ;; one what it sends belongs to.
   (run-one (poly ((s type)) (subr cmd-eff ((actor s)) unit))
     (plambda ((s type))
       (lambda (a)
-        (begin
-          (if (null? (get (extract a #:out)))
-              (begin (set (extract a #:out) (reverse (get (extract a #:in)))) (set (extract a #:in) nil))
+        (let-fields a ((out #:out) (in #:in) (queued #:queued) (state #:state) (name #:name) (class #:class)) (begin
+          (if (null? (get out))
+              (begin (set out (reverse (get in))) (set in nil))
               #u)
-          (let ((o (get (extract a #:out))))
+          (let ((o (get out)))
             (if (null? o)
-                (set (extract a #:queued) #f)
+                (set queued #f)
                 (let* ((m (extract (car o) #:msg))
                        (act (extract (car o) #:activity))
                        (skip (and (>= act 0) (given-up? act)))
-                       (st (get (extract a #:state)))
+                       (st (get state))
                        (outcome (if skip
                                     (the (sumof (#:ok (reply s)) (#:lost string)) (sum #:ok (product (#:state st) (#:cmds nil))))
                                     (attempt (the (sumof (#:ok (reply s)) (#:lost string)) (sum #:ok (m st)))
                                       (lambda ((why string)) (the (sumof (#:ok (reply s)) (#:lost string)) (sum #:lost why))))))
                        (outer (get now-activity)))
                   (begin
-                    (set (extract a #:out) (cdr o))
+                    (set out (cdr o))
                     (set turn-count (+ (get turn-count) 1))
                     (set now-activity act)
                     (tagcase outcome
-                      (#:ok r (begin (set (extract a #:state) (extract r #:state))
-                              (run-cmds (extract r #:cmds))))
-                      (#:lost why ((get failed) (extract a #:name) why)))
+                      (#:ok r (let-fields r ((r-state #:state) (cmds #:cmds)) (begin (set state r-state)
+                              (run-cmds cmds))))
+                      (#:lost why ((get failed) name why)))
                     (set now-activity outer)
                     ;; This message of its activity done with (a failed one too).
                     (if (>= act 0) (activity-add! act -1) #u)
                     ;; Its turn again later, if it has more mail.
-                    (if (and (null? (get (extract a #:in))) (null? (get (extract a #:out))))
-                        (set (extract a #:queued) #f)
-                        (enqueue! (get (extract a #:class)) (lambda () ((proj run-one s) a)))))))))))))
+                    (if (and (null? (get in)) (null? (get out)))
+                        (set queued #f)
+                        (enqueue! (get class) (lambda () ((proj run-one s) a))))))))))))))
 
 "A command: send `m` to `a`, once the turn that returns it ends well."
 (define tell (poly ((s type)) (subr pure ((actor s) (msg s)) cmd))

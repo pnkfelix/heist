@@ -16,7 +16,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each))
@@ -95,8 +95,8 @@
   (lambda (a) (tagcase a (#:term t (* 31 (extract t #:id))) (#:int i (+ 7 (* 31 (modulo i 1000003)))) (#:bool b (if b 1 2)) (else x 3)))))
 (hide (define key-hash (subr rf-st (term-key) int)
   (lambda (k)
-    (iterate go rf-st ((l rf-vals (extract k #:args)) (h int (+ 17 (extract k #:op)))) int
-      (if (null? l) h (go (cdr l) (modulo (+ (* h 1000003) (arg-hash (car l))) 4294967291)))))))
+    (let-fields k ((args #:args) (op #:op)) (iterate go rf-st ((l rf-vals args) (h int (+ 17 op))) int
+      (if (null? l) h (go (cdr l) (modulo (+ (* h 1000003) (arg-hash (car l))) 4294967291))))))))
 "Whether two arguments are the same: terms by id, concrete values by value."
 (hide (define same-arg? (subr rf-st (rf-value rf-value) bool)
   (lambda (a b)
@@ -108,7 +108,7 @@
 (hide (define same-args? (subr rf-st (rf-vals rf-vals) bool)
   (lambda (a b) (cond ((null? a) (null? b)) ((null? b) #f) ((same-arg? (car a) (car b)) (same-args? (cdr a) (cdr b))) (else #f)))))
 (hide (define key-same? (subr rf-st (term-key term-key) bool)
-  (lambda (a b) (and (= (extract a #:op) (extract b #:op)) (same-args? (extract a #:args) (extract b #:args))))))
+  (lambda (a b) (let-fields b ((b-op #:op) (b-args #:args)) (let-fields a ((op #:op) (args #:args)) (and (= op b-op) (same-args? args b-args)))))))
 
 (define-type term-table (htable term-key rf-term))
 (hide (define new-term-table (subr rf-st () term-table) (lambda () ((proj ht-make term-key rf-term) key-hash key-same?))))
@@ -301,9 +301,9 @@ element: `none` if the absorbing element was found."
 ite are often shared (a DAG)."
 (define-type pushed-key (productof (#:id int) (#:v rf-value)))
 (hide (define pushed-hash (subr rf-st (pushed-key) int)
-  (lambda (k) (modulo (+ (* 1000003 (extract k #:id)) (arg-hash (extract k #:v))) 4294967291))))
+  (lambda (k) (let-fields k ((id #:id) (v #:v)) (modulo (+ (* 1000003 id) (arg-hash v)) 4294967291)))))
 (hide (define pushed-same? (subr rf-st (pushed-key pushed-key) bool)
-  (lambda (a b) (and (= (extract a #:id) (extract b #:id)) (same-arg? (extract a #:v) (extract b #:v))))))
+  (lambda (a b) (let-fields b ((b-id #:id) (b-v #:v)) (let-fields a ((id #:id) (v #:v)) (and (= id b-id) (same-arg? v b-v)))))))
 (hide (define new-pushed-table (subr rf-st () (htable pushed-key rf-value))
   (lambda () ((proj ht-make pushed-key rf-value) pushed-hash pushed-same?))))
 (hide (define pushed-table (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table))))
@@ -475,8 +475,8 @@ among few integers and b. Memoized: c is a DAG."
                      (#:none u (sum #:none #u))
                      (#:some ns
                        ;; add-cases's arguments, left to right.
-                       (let* ((a (map (lambda ((k a-case)) (product (#:value (extract k #:value)) (#:cond (t-and c (extract k #:cond))))) ys))
-                              (b (map (lambda ((k a-case)) (product (#:value (extract k #:value)) (#:cond (t-and (t-not c) (extract k #:cond))))) ns)))
+                       (let* ((a (map (lambda ((k a-case)) (let-fields k ((value #:value) (k-cond #:cond)) (product (#:value value) (#:cond (t-and c k-cond))))) ys))
+                              (b (map (lambda ((k a-case)) (let-fields k ((value #:value) (k-cond #:cond)) (product (#:value value) (#:cond (t-and (t-not c) k-cond))))) ns)))
                          (add-cases a b))))))))
       (begin (table-set! (get cases-table) (tid t) cs) cs)))))
 
@@ -488,14 +488,14 @@ among few integers and b. Memoized: c is a DAG."
             ((null? ys) (sum #:some acc))
             (else
              (let ((y (car ys)))
-               (tagcase (find-case (extract y #:value) acc)
-                 (#:some k (loop (cdr ys)
+               (let-fields y ((y-cond #:cond) (y-value #:value)) (tagcase (find-case y-value acc)
+                 (#:some k (let-fields k ((value #:value) (k-cond #:cond)) (loop (cdr ys)
                                (map (lambda ((j a-case))
                                       (if (eq? j k)
-                                          (product (#:value (extract k #:value)) (#:cond (t-or (extract k #:cond) (extract y #:cond))))
+                                          (product (#:value value) (#:cond (t-or k-cond y-cond)))
                                           j))
-                                    acc)))
-                 (#:none u (loop (cdr ys) (cons y acc)))))))))))
+                                    acc))))
+                 (#:none u (loop (cdr ys) (cons y acc))))))))))))
 (hide (define find-case (subr rf-st (int cases) (sumof (#:none unit) (#:some a-case)))
   (lambda (v l) (cond ((null? l) (sum #:none #u)) ((= v (extract (car l) #:value)) (sum #:some (car l))) (else (find-case v (cdr l)))))))
 
@@ -526,10 +526,10 @@ for true or false."
                   (let ((pairs (the cases
                                  (apply append
                                   (map (lambda ((x a-case))
-                                         (map (lambda ((y a-case))
-                                                (product (#:value (op (extract x #:value) (extract y #:value)))
-                                                         (#:cond (t-and (extract x #:cond) (extract y #:cond)))))
-                                              ys))
+                                         (let-fields x ((value #:value) (x-cond #:cond)) (map (lambda ((y a-case))
+                                                (let-fields y ((y-value #:value) (y-cond #:cond)) (product (#:value (op value y-value))
+                                                         (#:cond (t-and x-cond y-cond)))))
+                                              ys)))
                                        xs)))))
                     (iterate loop rf-st ((pairs cases pairs) (acc maybe-cases (sum #:some (the cases nil)))) (sumof (#:none unit) (#:some rf-value))
                       (tagcase acc

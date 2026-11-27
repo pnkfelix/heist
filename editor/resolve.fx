@@ -17,7 +17,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member? find last))
 
@@ -131,8 +131,8 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
             (if (string=? n "")
                 acc
                 (tagcase (lookup n env)
-                  (#:found bd (cons (product (#:start a) (#:end b) (#:binder-start (extract bd #:start)) (#:binder-end (extract bd #:end)))
-                                  acc))
+                  (#:found bd (let-fields bd ((start #:start) (end #:end)) (cons (product (#:start a) (#:end b) (#:binder-start start) (#:binder-end end))
+                                  acc)))
                   (#:none u (cons (product (#:start a) (#:end b) (#:binder-start -1) (#:binder-end -1)) acc))))))
         (#:dotted (items tail d a b xpn) (resolve-syn tail env (resolve-all items env acc)))
         (#:vec (items d a b xpn) acc)

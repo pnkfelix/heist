@@ -15,6 +15,8 @@
 ;;;   - strings with \a \b \t \n \r \" \\, and \x1f; for other controls.
 
 (module-parameters ((m-core (load-moduleof "core.fx") #:unqualified)))
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate string-index make-chars))
 (hide (define kit-chars (load-module "../kit/chars.fx"))
@@ -82,7 +84,7 @@
   (lambda (v radix)
     (tagcase v
       (#:int i (int->string-radix i radix))
-      (#:ratio q (string-append (int->string-radix (extract q #:num) radix) "/" (int->string-radix (extract q #:den) radix)))
+      (#:ratio q (let-fields q ((num #:num) (den #:den)) (string-append (int->string-radix num radix) "/" (int->string-radix den radix))))
       (#:real r (flonum->string r))
       (else x ""))))
 (define number->string (subr rf-st (rf-value) string) (lambda (v) (number->string-radix v 10)))

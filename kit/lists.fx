@@ -20,7 +20,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 "(f x) of each element, in order."
 (define map
@@ -309,8 +309,8 @@ depth is bounded by the length, which is passed down as fuel."
                           (let* ((h (quotient n 2))
                                  (left (sort l h (- fuel 1)))
                                  (right (sort (extract left #:rest) (- n h) (- fuel 1))))
-                            (product (#:sorted (merge (extract left #:sorted) (extract right #:sorted)))
-                                     (#:rest (extract right #:rest))))))))
+                            (let-fields right ((sorted #:sorted) (rest #:rest)) (product (#:sorted (merge (extract left #:sorted) sorted))
+                                     (#:rest rest))))))))
                (copy (subr (alloc r) ((listof a acyclic)) (listof a r))
                  (lambda (l) (if (null? l) nil (cons (car l) (copy (cdr l)))))))
         (let ((n (list-length l)))

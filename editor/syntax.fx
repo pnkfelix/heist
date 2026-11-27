@@ -26,7 +26,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member? last))
 
@@ -92,11 +92,11 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
 
 (hide (define* add-face (subr pure (found int int face) found)
   (lambda (acc a b f)
-    (product (#:faces (cons (product (#:start a) (#:end b) (#:face f)) (extract acc #:faces)))
-             (#:definitions (extract acc #:definitions))))))
+    (let-fields acc ((faces #:faces) (definitions #:definitions)) (product (#:faces (cons (product (#:start a) (#:end b) (#:face f)) faces))
+             (#:definitions definitions))))))
 
 (hide (define* add-definition (subr pure (found definition) found)
-  (lambda (acc d) (product (#:faces (extract acc #:faces)) (#:definitions (cons d (extract acc #:definitions)))))))
+  (lambda (acc d) (let-fields acc ((faces #:faces) (definitions #:definitions)) (product (#:faces faces) (#:definitions (cons d definitions)))))))
 
 ;; Keywords, type words and defined names, from the syntax read; and the
 ;; definitions, at the top level or one in (a module's, a `hide`'s). Faces
@@ -119,18 +119,18 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
                                 (else y (product (#:name "") (#:start 0) (#:end 0)))))
                             (else y (product (#:name "") (#:start 0) (#:end 0))))
                           (product (#:name "") (#:start 0) (#:end 0)))))
-            (let* ((name (extract head #:name))
+            (let-fields head ((head-name #:name) (start #:start) (end #:end)) (let* ((name head-name)
                    (acc (cond ((member? name keywords string=?)
-                               (add-face acc (extract head #:start) (extract head #:end) 'keyword))
+                               (add-face acc start end 'keyword))
                               ((member? name type-words string=?)
-                               (add-face acc (extract head #:start) (extract head #:end) 'type))
+                               (add-face acc start end 'type))
                               (else acc)))
                    (acc (if (and (member? name definers string=?) (pair? items) (pair? (cdr items)))
                             (let ((defined (defined-name (car (cdr items)))))
-                              (if (string=? (extract defined #:name) "")
+                              (let-fields defined ((name #:name) (defined-start #:start) (defined-end #:end)) (if (string=? name "")
                                   acc
-                                  (let ((acc (add-face acc (extract defined #:start) (extract defined #:end) 'function-name)))
-                                    (if (<= depth 1) (add-definition acc defined) acc))))
+                                  (let ((acc (add-face acc defined-start defined-end 'function-name)))
+                                    (if (<= depth 1) (add-definition acc defined) acc)))))
                             acc))
                    ;; `(define-rec (name T init) …)`: each item's name.
                    (acc (if (string=? name "define-rec")
@@ -140,12 +140,12 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
                                       (tagcase (car is)
                                         (#:lst (its d a b xpn)
                                           (let ((defined (defined-name (car is))))
-                                            (if (string=? (extract defined #:name) "") acc
-                                                (let ((acc (add-face acc (extract defined #:start) (extract defined #:end) 'function-name)))
-                                                  (if (<= depth 1) (add-definition acc defined) acc)))))
+                                            (let-fields defined ((name #:name) (defined-start #:start) (defined-end #:end)) (if (string=? name "") acc
+                                                (let ((acc (add-face acc defined-start defined-end 'function-name)))
+                                                  (if (<= depth 1) (add-definition acc defined) acc))))))
                                         (else y acc)))))
                             acc)))
-              (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc))))
+              (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc)))))
         (#:dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc)))
         (#:vec (items d a b xpn) (tree-faces items (+ depth 1) acc))
         (#:atom (d a b xpn) acc))))))
@@ -264,13 +264,13 @@ it first differs from the text read last -- and what it is; and the
 memory for next time."
 (define* analyze-incremental (subr (maxeff reader-eff spin) (string int memory) (productof (#:annotation annotation) (#:memory memory)))
   (lambda (s rev mem)
-    (let* ((d (first-difference (extract mem #:text) s))
-           (kept (checkpoints-before (extract mem #:checkpoints) d))
+    (let-fields mem ((text #:text) (checkpoints #:checkpoints)) (let* ((d (first-difference text s))
+           (kept (checkpoints-before checkpoints d))
            (base (if (null? kept) (product (#:at 0) (#:state (eager-start-fx26))) (last kept)))
            (read (read-from s (extract base #:at) (extract base #:state) (reverse kept)))
            (st (eager-feed (extract read #:state) #\newline)))
       (product (#:annotation (annotation-of s rev st))
-               (#:memory (product (#:text s) (#:checkpoints (reverse (extract read #:checkpoints)))))))))
+               (#:memory (product (#:text s) (#:checkpoints (reverse (extract read #:checkpoints))))))))))
 
 "Text `s`, of revision `rev`, read whole, and what it is."
 (define* analyze (subr (maxeff reader-eff spin (read @globals)) (string int) annotation)
@@ -282,16 +282,16 @@ memory for next time."
 unless it is of the revision read last."
 (hide (define* syntax-snapshot (subr pure (snapshot) (msg syntax-state))
   (lambda (snap)
-    (lambda ((st syntax-state))
-      (let ((rev (extract snap #:revision)) (b (extract st #:buffer)))
-        (if (= rev (extract st #:revision))
+    (let-fields snap ((snap-text #:text) (snap-revision #:revision)) (lambda ((st syntax-state))
+      (let-fields st ((revision #:revision) (memory #:memory) (buffer #:buffer)) (let ((rev snap-revision) (b buffer))
+        (if (= rev revision)
             (same st)
-            (let ((text (extract snap #:text)) (cell (extract st #:memory)))
+            (let ((text snap-text) (cell memory))
               (reply-with (product (#:buffer b) (#:revision rev) (#:memory cell))
                           (list (lambda ()
                                   (let ((r (analyze-incremental (rope->string text) rev (get cell))))
-                                    (begin (set cell (extract r #:memory))
-                                      (tell! b (annotate (extract r #:annotation)))))))))))))))
+                                    (let-fields r ((r-memory #:memory) (annotation #:annotation)) (begin (set cell r-memory)
+                                      (tell! b (annotate annotation)))))))))))))))))
 
 "Whether a file is FX-26: its name ends in `.fx`."
 

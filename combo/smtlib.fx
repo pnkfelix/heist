@@ -28,7 +28,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop when unless)))
+      (import-with-syntax kit-macros (only loop when unless let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate))
 
@@ -79,12 +79,12 @@ same name."
 (hide (define* session-smt (subr (read @cb) (session) smt) (lambda (s) (get (extract s #:smt)))))
 
 "Answer text, for the session's output."
-(hide (define* out! (subr cb-eff (session string) unit) (lambda (s x) (set (extract s #:out) (cons x (get (extract s #:out)))))))
+(hide (define* out! (subr cb-eff (session string) unit) (lambda (s x) (let-fields s ((out #:out)) (set out (cons x (get out)))))))
 "The output so far, which is then taken."
 (define* session-take-output! (subr cb-eff (session) string)
-  (lambda (s) (let ((o (get (extract s #:out)))) (begin (set (extract s #:out) nil) (string-concatenate (reverse o))))))
+  (lambda (s) (let-fields s ((out #:out)) (let ((o (get out))) (begin (set out nil) (string-concatenate (reverse o)))))))
 (define* session-take-errors! (subr cb-eff (session) string)
-  (lambda (s) (let ((o (get (extract s #:errout)))) (begin (set (extract s #:errout) nil) (string-concatenate (reverse o))))))
+  (lambda (s) (let-fields s ((errout #:errout)) (let ((o (get errout))) (begin (set errout nil) (string-concatenate (reverse o)))))))
 (define* session-errors? (subr (read @cb) (session) bool) (lambda (s) (get (extract s #:errors))))
 
 (hide (define* bad? (subr (read @cb) (session) bool) (lambda (s) (not (string=? (get (extract s #:err)) "")))))
@@ -100,33 +100,33 @@ same name."
 (hide (define* bound? (subr cb-eff (session string) bool)
   (lambda (s name) (tagcase (lookup s name) (#:e-none () #f) (#:e-const (n t) #t) (#:e-fun (n f) #t)))))
 (hide (define* next-serial! (subr cb-eff (session) int)
-  (lambda (s) (begin (set (extract s #:serial) (+ 1 (get (extract s #:serial)))) (get (extract s #:serial))))))
+  (lambda (s) (let-fields s ((serial #:serial)) (begin (set serial (+ 1 (get serial))) (get serial))))))
 
 (define* bind! (subr cb-eff (session string entry) unit)
   (lambda (s name e)
-    (if (bound? s name)
+    (let-fields s ((s-scopes #:scopes) (names #:names) (defs #:defs)) (if (bound? s name)
         (begin (fail! s (str* (list "invalid declaration, constant '" (symbol->smt-string name) "' already declared"))) #u)
-        (let ((scopes (get (extract s #:scopes))))
+        (let ((scopes (get s-scopes)))
           (begin
             (unless (null? scopes)
-              (set (extract s #:scopes) (cons (cons (product (#:name name) (#:before (e-none))) (car scopes)) (cdr scopes))))
-            (table-set! (get (extract s #:names)) name e)
-            (set (extract s #:defs) (cons (product (#:name name) (#:entry e)) (get (extract s #:defs)))))))))
+              (set s-scopes (cons (cons (product (#:name name) (#:before (e-none))) (car scopes)) (cdr scopes))))
+            (table-set! (get names) name e)
+            (set defs (cons (product (#:name name) (#:entry e)) (get defs)))))))))
 
 (hide (define* push-scope! (subr cb-eff (session) unit)
-  (lambda (s) (begin (set (extract s #:scopes) (cons nil (get (extract s #:scopes)))) (smt-push! (session-smt s))))))
+  (lambda (s) (let-fields s ((scopes #:scopes)) (begin (set scopes (cons nil (get scopes))) (smt-push! (session-smt s)))))))
 (hide (define* pop-scope! (subr cb-eff (session) unit)
   (lambda (s)
-    (begin
-      (loop go cb-eff ((l (listof undo acyclic) (car (get (extract s #:scopes))))) unit
-        (unless (null? l) (table-set! (get (extract s #:names)) (extract (car l) #:name) (extract (car l) #:before)) (go (cdr l))))
-      (set (extract s #:defs)
-           (loop go cb-eff ((ds (listof def acyclic) (get (extract s #:defs)))) (listof def acyclic)
+    (let-fields s ((names #:names) (scopes #:scopes) (defs #:defs)) (begin
+      (loop go cb-eff ((l (listof undo acyclic) (car (get scopes)))) unit
+        (unless (null? l) (table-set! (get names) (extract (car l) #:name) (extract (car l) #:before)) (go (cdr l))))
+      (set defs
+           (loop go cb-eff ((ds (listof def acyclic) (get defs))) (listof def acyclic)
              (cond ((null? ds) nil)
                    ((= (entry-serial (lookup s (extract (car ds) #:name))) (entry-serial (extract (car ds) #:entry))) ds)
                    (else (go (cdr ds))))))
-      (set (extract s #:scopes) (cdr (get (extract s #:scopes))))
-      (smt-pop! (session-smt s))))))
+      (set scopes (cdr (get scopes)))
+      (smt-pop! (session-smt s)))))))
 
 ;;; ------------------------------------------------------------ sexps
 
@@ -237,7 +237,7 @@ on each other, and parsing a body at each use parses the uses within it
 again, exponentially."
 (hide (define apply-fun (subr cb-eff (session string fun-def ints) int)
   (lambda (s name f args)
-    (let ((ps (extract f #:params)))
+    (let-fields f ((cache #:cache) (body #:body) (f-params #:params)) (let ((ps f-params))
       (cond ((not (= (list-length ps) (list-length args)))
              (fail! s (string-append "invalid function application, wrong number of arguments for " (symbol->smt-string name))))
             ((loop go cb-eff ((ps params ps) (as ints args)) bool
@@ -245,11 +245,11 @@ again, exponentially."
              (fail! s (string-append "sort mismatch at argument of " (symbol->smt-string name))))
             (else
              (let ((key (ids-key args)))
-               (if (table-has? (extract f #:cache) key) (table-ref (extract f #:cache) key 0)
-                   (let ((t (parse-term s (extract f #:body)
+               (if (table-has? cache key) (table-ref cache key 0)
+                   (let ((t (parse-term s body
                                         (loop go cb-eff ((ps params ps) (as ints args)) locals
                                           (if (null? ps) nil (cons (product (#:name (extract (car ps) #:name)) (#:term (car as))) (go (cdr ps) (cdr as))))))))
-                     (if (bad? s) 0 (begin (table-set! (extract f #:cache) key t) t)))))))))))
+                     (if (bad? s) 0 (begin (table-set! cache key t) t))))))))))))
 
 ;;; ------------------------------------------------------------ built-in functions
 
@@ -444,7 +444,7 @@ copies times the bound."
 (hide (define* pseudo-boolean (subr cb-eff (session string sexps ints sexp) int)
   (lambda (s name indices args head)
     (let ((is (letrec ((go (subr cb-eff (sexps) ints)
-                         (lambda (l) (if (null? l) nil (let ((i (index-integer (car l)))) (if (extract i #:ok) (cons (extract i #:value) (go (cdr l))) (cons 0 nil))))))
+                         (lambda (l) (if (null? l) nil (let ((i (index-integer (car l)))) (let-fields i ((ok #:ok) (value #:value)) (if ok (cons value (go (cdr l))) (cons 0 nil)))))))
                          (all (subr cb-eff (sexps) bool) (lambda (l) (or (null? l) (and (extract (index-integer (car l)) #:ok) (all (cdr l)))))))
                  (if (all indices) (go indices) nil))))
       (cond
@@ -557,19 +557,19 @@ copies times the bound."
 
 (define* run-command (subr cb-eff (session sexp) int)
   (lambda (s cmd)
-    (let ((l (items cmd)))
+    (let-fields s ((reals #:reals) (print-success #:print-success) (scopes #:scopes) (defs #:defs) (s-smt #:smt) (names #:names) (errout #:errout)) (let ((l (items cmd)))
       (if (not (and (sxlist? cmd) (pair? l) (sym? (car l)))) (begin (fail! s "invalid command, symbol expected") cmd-go)
           (let* ((name (sym-name (car l))) (is (lambda ((n string)) (string=? name n))) (n (len l)) (smt (session-smt s)))
             (cond
              ((is "set-logic")
-              (begin (when (and (> n 1) (sym? (nth l 1))) (set (extract s #:reals) (real-logic? (sym-name (nth l 1)))))
+              (begin (when (and (> n 1) (sym? (nth l 1))) (set reals (real-logic? (sym-name (nth l 1)))))
                      (success s) cmd-go))
              ((is "set-info") (begin (success s) cmd-go))
              ((is "set-option")
               (let ((key (if (> n 1) (sym-name (nth l 1)) "")))
                 (begin
                   (cond ((string=? key ":print-success")
-                         (set (extract s #:print-success) (and (> n 2) (is-sym? (nth l 2) "true"))))
+                         (set print-success (and (> n 2) (is-sym? (nth l 2) "true"))))
                         ((string=? key ":timeout")
                          (smt-set-timeout! smt (if (and (> n 2) (nat? (nth l 2)) (< (nat-value (nth l 2)) 4294967295)) (nat-value (nth l 2)) -1)))
                         ((member-string? key known-options) #u)
@@ -582,7 +582,7 @@ copies times the bound."
                   cmd-go)))
              ((is "get-option")
               (let ((key (if (> n 1) (sym-name (nth l 1)) "")))
-                (begin (out! s (cond ((string=? key ":print-success") (if (get (extract s #:print-success)) "true\n" "false\n"))
+                (begin (out! s (cond ((string=? key ":print-success") (if (get print-success) "true\n" "false\n"))
                                      ((string=? key ":produce-models") "true\n")
                                      (else "unsupported\n")))
                        cmd-go)))
@@ -651,7 +651,7 @@ copies times the bound."
              ((is "pop")
               (let ((k (if (> n 1) (nth l 1) (sx-num 1))))
                 (begin (cond ((not (nat? k)) (begin (fail! s "invalid pop command") #u))
-                             ((> (nat-value k) (list-length (get (extract s #:scopes))))
+                             ((> (nat-value k) (list-length (get scopes)))
                               (begin (fail! s "invalid pop command, argument is greater than the current stack depth") #u))
                              (else (begin (loop go cb-eff ((i int 0)) unit
                                             (unless (= i (nat-value k)) (pop-scope! s) (go (+ i 1))))
@@ -671,7 +671,7 @@ copies times the bound."
               (begin
                 (when (need-model s)
                   (out! s "(\n")
-                  (loop go cb-eff ((ds (listof def acyclic) (reverse (get (extract s #:defs))))) unit
+                  (loop go cb-eff ((ds (listof def acyclic) (reverse (get defs)))) unit
                     (unless (null? ds)
                       (let ((dn (symbol->smt-string (extract (car ds) #:name))))
                         (begin
@@ -681,8 +681,8 @@ copies times the bound."
                                 (out! s (str* (list "  (define-fun " dn " () " (sort->string (term-sort t)) "\n    "
                                                     (value->string (smt-value smt t) (term-sort t)) ")\n")))))
                             (#:e-fun (k f)
-                              (when (null? (extract f #:params))
-                                (out! s (str* (list "  (define-fun " dn " () " (sort->string (extract f #:sort)) "\n    " (sexp->string (extract f #:body)) ")\n")))))
+                              (let-fields f ((params #:params) (sort #:sort) (body #:body)) (when (null? params)
+                                (out! s (str* (list "  (define-fun " dn " () " (sort->string sort) "\n    " (sexp->string body) ")\n"))))))
                             (#:e-none () #u))
                           (go (cdr ds))))))
                   (out! s ")\n"))
@@ -704,28 +704,28 @@ copies times the bound."
                 cmd-go))
              ((is "echo") (begin (out! s (string-append (if (> n 1) (tagcase (nth l 1) (#:sx-str (x) x) (else y "")) "") "\n")) cmd-go))
              ((is "reset")
-              (begin (set (extract s #:smt) (make-smt))
-                     (set (extract s #:names) (new-names))
-                     (set (extract s #:scopes) nil)
-                     (set (extract s #:defs) nil)
-                     (set (extract s #:print-success) #f)
+              (begin (set s-smt (make-smt))
+                     (set names (new-names))
+                     (set scopes nil)
+                     (set defs nil)
+                     (set print-success #f)
                      (success s)
                      cmd-go))
              ((is "reset-assertions")
               (begin
                 (loop go cb-eff () unit
-                  (unless (null? (get (extract s #:scopes))) (pop-scope! s) (go)))
+                  (unless (null? (get scopes)) (pop-scope! s) (go)))
                 ;; Level 0's assertions go with a new context; its names stay.
                 (let ((new-smt (make-smt)))
-                  (begin (smt-set-timeout! new-smt (smt-timeout (session-smt s))) (set (extract s #:smt) new-smt)))
+                  (begin (smt-set-timeout! new-smt (smt-timeout (session-smt s))) (set s-smt new-smt)))
                 (success s)
                 cmd-go))
              ((is "exit") cmd-exit)
              (else
               ;; As z3: a note on the standard error too.
               (begin (out! s "unsupported\n")
-                     (set (extract s #:errout) (cons (str* (list "; " (sexp->string (car l)) "\n")) (get (extract s #:errout))))
-                     cmd-go))))))))
+                     (set errout (cons (str* (list "; " (sexp->string (car l)) "\n")) (get errout)))
+                     cmd-go)))))))))
 
 
 ;;; ------------------------------------------------------------ the loop
@@ -744,15 +744,15 @@ copies times the bound."
 ends, or a command exits; the answers are the session's output."
 (define* smtlib-run! (subr cb-eff (session sexp-reader) int)
   (lambda (s r)
-    (tagcase (sexp-read r)
+    (let-fields s ((errors #:errors) (err #:err)) (tagcase (sexp-read r)
       (#:r-more () run-more)
       (#:r-eof () run-end)
-      (#:r-error (m line col) (begin (set (extract s #:errors) #t)
+      (#:r-error (m line col) (begin (set errors #t)
                                    (out! s (str* (list "(error \"line " (int->string line) " column " (int->string (max 0 (- col 1))) ": " m "\")\n")))
                                    run-stop))
       (#:r-datum (cmd)
-        (let ((what (begin (set (extract s #:err) "") (run-command s cmd))))
+        (let ((what (begin (set err "") (run-command s cmd))))
           (begin
-            (when (bad? s) (report! s r (get (extract s #:err))))
-            (set (extract s #:err) "")
-            (if (= what cmd-exit) run-end (smtlib-run! s r))))))))
+            (when (bad? s) (report! s r (get err)))
+            (set err "")
+            (if (= what cmd-exit) run-end (smtlib-run! s r)))))))))

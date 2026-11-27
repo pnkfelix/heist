@@ -14,7 +14,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-records (load-module "../kit/records.fx"))
       (import-with-syntax kit-records (only define-updater)))
 (define-updater buffer-but (name file kind text point mark revision modified undo subscribers highlight-start highlight-end origin annotation marks))
@@ -199,22 +199,22 @@ frame.fx, which shows buffers, needs neither."
 "`b` with text `t` and point `p`, its old text kept for undo."
 (define* with-text (subr pure (buffer rope int) buffer)
   (lambda (b t p)
-    (buffer-of b t (max 0 (min p (rope-length t)))
-               (min (extract b #:mark) (rope-length t))
-               (+ 1 (extract b #:revision)) #t
+    (let-fields b ((mark #:mark) (revision #:revision) (undo #:undo) (subscribers #:subscribers)) (buffer-of b t (max 0 (min p (rope-length t)))
+               (min mark (rope-length t))
+               (+ 1 revision) #t
                (cons (undo-entry-but b (run-end -1) (run-count 0))
-                     (take undo-limit (extract b #:undo)))
-               (extract b #:subscribers))))
+                     (take undo-limit undo))
+               subscribers))))
 
 (define* with-point (subr pure (buffer int) buffer)
   (lambda (b p)
-    (buffer-of b (extract b #:text) (max 0 (min p (rope-length (extract b #:text)))) (extract b #:mark)
-               (extract b #:revision) (extract b #:modified) (extract b #:undo) (extract b #:subscribers))))
+    (let-fields b ((text #:text) (mark #:mark) (revision #:revision) (modified #:modified) (undo #:undo) (subscribers #:subscribers)) (buffer-of b text (max 0 (min p (rope-length text))) mark
+               revision modified undo subscribers))))
 
 (define* with-mark (subr pure (buffer int) buffer)
   (lambda (b m)
-    (buffer-of b (extract b #:text) (extract b #:point) m (extract b #:revision) (extract b #:modified)
-               (extract b #:undo) (extract b #:subscribers))))
+    (let-fields b ((text #:text) (point #:point) (revision #:revision) (modified #:modified) (undo #:undo) (subscribers #:subscribers)) (buffer-of b text point m revision modified
+               undo subscribers))))
 
 "`b` with uses `ms` marked."
 (define* with-marks (subr pure (buffer text-faces) buffer)
@@ -245,10 +245,10 @@ far back in the ring that text was."
   (new (product (#:left (product (#:name "") (#:revision -1) (#:point -1))) (#:start 0) (#:index 0)))))
 
 (hide (define* left-as? (subr pure (left buffer) bool)
-  (lambda (l b) (and (string=? (extract l #:name) (extract b #:name)) (= (extract l #:revision) (extract b #:revision))
-                     (= (extract l #:point) (extract b #:point))))))
+  (lambda (l b) (let-fields b ((b-name #:name) (b-revision #:revision) (b-point #:point)) (let-fields l ((name #:name) (revision #:revision) (point #:point)) (and (string=? name b-name) (= revision b-revision)
+                     (= point b-point)))))))
 (hide (define* left-by (subr pure (buffer) left)
-  (lambda (b) (product (#:name (extract b #:name)) (#:revision (extract b #:revision)) (#:point (extract b #:point))))))
+  (lambda (b) (let-fields b ((name #:name) (revision #:revision) (point #:point)) (product (#:name name) (#:revision revision) (#:point point))))))
 
 "Text `s` killed from `b`, leaving `b2`: a new entry on the kill ring, or,
 right after another kill, added to its entry (before it, if `before`: a
@@ -273,21 +273,21 @@ kill backward)."
 (define* insert-string (subr spin (string) command)
   (lambda (s)
     (lambda ((b buffer))
-      (done (with-text b (rope-insert (extract b #:text) (extract b #:point) s)
-                       (+ (extract b #:point) (string-length s)))))))
+      (let-fields b ((text #:text) (point #:point)) (done (with-text b (rope-insert text point s)
+                       (+ point (string-length s))))))))
 
 "A character typed: one more of the run of them before it, if it ends
 here, so that one undo takes back the run; else a change of its own."
 (define* self-insert (subr spin (char) command)
   (lambda (c)
     (lambda ((b buffer))
-      (let* ((p (extract b #:point))
-             (t (rope-insert (extract b #:text) p (char->string c)))
-             (u (extract b #:undo))
+      (let-fields b ((mark #:mark) (revision #:revision) (subscribers #:subscribers) (b-point #:point) (text #:text) (undo #:undo)) (let* ((p b-point)
+             (t (rope-insert text p (char->string c)))
+             (u undo)
              (continues (and (pair? u) (= (extract (car u) #:run-end) p)
                              (< (extract (car u) #:run-count) run-limit)
                              (not (char=? c #\newline)))))
-        (done (buffer-of b t (+ p 1) (extract b #:mark) (+ 1 (extract b #:revision)) #t
+        (done (buffer-of b t (+ p 1) mark (+ 1 revision) #t
                          (if continues
                              (cons (product (#:text (extract (car u) #:text)) (#:point (extract (car u) #:point))
                                             (#:modified (extract (car u) #:modified))
@@ -295,51 +295,51 @@ here, so that one undo takes back the run; else a change of its own."
                                    (cdr u))
                              (cons (undo-entry-but b (point p) (run-end (+ p 1)) (run-count 1))
                                    (take undo-limit u)))
-                         (extract b #:subscribers)))))))
+                         subscribers)))))))
 
 (define-buffer-command (delete-backward) (b)
-  (let ((p (extract b #:point)))
+  (let-fields b ((text #:text) (point #:point)) (let ((p point))
     (if (= p 0)
         (say b "Beginning of buffer")
-        (done (with-text b (rope-delete (extract b #:text) (- p 1) p) (- p 1))))))
+        (done (with-text b (rope-delete text (- p 1) p) (- p 1)))))))
 
 (define-buffer-command (delete-forward) (b)
-  (let ((p (extract b #:point)))
-    (if (>= p (rope-length (extract b #:text)))
+  (let-fields b ((text #:text) (point #:point)) (let ((p point))
+    (if (>= p (rope-length text))
         (say b "End of buffer")
-        (done (with-text b (rope-delete (extract b #:text) p (+ p 1)) p)))))
+        (done (with-text b (rope-delete text p (+ p 1)) p))))))
 
 (define-buffer-command (move-by (n int)) (b)
-  (let ((p (+ (extract b #:point) n)))
+  (let-fields b ((text #:text) (point #:point)) (let ((p (+ point n)))
     (cond ((< p 0) (say (with-point b 0) "Beginning of buffer"))
-          ((> p (rope-length (extract b #:text))) (say (with-point b p) "End of buffer"))
-          (else (done (with-point b p))))))
+          ((> p (rope-length text)) (say (with-point b p) "End of buffer"))
+          (else (done (with-point b p)))))))
 
 (define-buffer-command (line-start) (b)
-  (let ((t (extract b #:text)))
-    (done (with-point b (rope-line-start t (rope-line-of t (extract b #:point)))))))
+  (let-fields b ((point #:point) (text #:text)) (let ((t text))
+    (done (with-point b (rope-line-start t (rope-line-of t point)))))))
 
 (define-buffer-command (line-end) (b)
-  (let ((t (extract b #:text)))
-    (done (with-point b (rope-line-end t (rope-line-of t (extract b #:point)))))))
+  (let-fields b ((point #:point) (text #:text)) (let ((t text))
+    (done (with-point b (rope-line-end t (rope-line-of t point)))))))
 
 (define-buffer-command (buffer-start) (b)
   (done (with-mark (with-point b 0) (extract b #:point))))
 
 (define-buffer-command (buffer-end) (b)
-  (done (with-mark (with-point b (rope-length (extract b #:text))) (extract b #:point))))
+  (let-fields b ((text #:text) (point #:point)) (done (with-mark (with-point b (rope-length text)) point))))
 
 "Down `n` lines (up, if negative), keeping the column where the line is
 long enough."
 (define-buffer-command (move-lines (n int)) (b)
-  (let* ((t (extract b #:text))
-         (p (extract b #:point))
+  (let-fields b ((text #:text) (point #:point)) (let* ((t text)
+         (p point)
          (line (rope-line-of t p))
          (column (- p (rope-line-start t line)))
          (target (max 0 (min (- (rope-line-count t) 1) (+ line n)))))
     (if (= target line)
         (say b (if (< n 0) "Beginning of buffer" "End of buffer"))
-        (done (with-point b (min (+ (rope-line-start t target) column) (rope-line-end t target)))))))
+        (done (with-point b (min (+ (rope-line-start t target) column) (rope-line-end t target))))))))
 
 (define* word-char? (subr pure (char) bool)
   (lambda (c) (or (char-alphabetic? c) (char-numeric? c))))
@@ -361,21 +361,21 @@ long enough."
         (skip-word (skip-non p)))))))
 
 (define-buffer-command (move-word (dir int)) (b)
-  (done (with-point b (word-from (extract b #:text) (extract b #:point) dir))))
+  (let-fields b ((text #:text) (point #:point)) (done (with-point b (word-from text point dir)))))
 
 "M-d, M-DEL: the word after point (before it, `dir` -1) killed."
 (define-buffer-command (kill-word (dir int)) (b)
-  (let* ((t (extract b #:text)) (p (extract b #:point)) (q (word-from t p dir))
+  (let-fields b ((text #:text) (point #:point)) (let* ((t text) (p point) (q (word-from t p dir))
          (from (min p q)) (to (max p q)))
     (if (= from to)
         (say b (if (> dir 0) "End of buffer" "Beginning of buffer"))
         (let ((b2 (with-text b (rope-delete t from to) from)))
-          (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring t from to) (< dir 0)))) (#:message ""))))))
+          (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring t from to) (< dir 0)))) (#:message "")))))))
 
 "C-o: a newline after point, point staying."
 (define-buffer-command (open-line) (b)
-  (let ((p (extract b #:point)))
-    (done (with-text b (rope-insert (extract b #:text) p "\n") p))))
+  (let-fields b ((text #:text) (point #:point)) (let ((p point))
+    (done (with-text b (rope-insert text p "\n") p)))))
 
 "M-g g: point to the start of line `n` (from 1)."
 (define-buffer-command (goto-line (n int)) (b)
@@ -394,73 +394,73 @@ long enough."
 
 "Point and mark swapped."
 (define-buffer-command (exchange-point-and-mark) (b)
-  (if (< (extract b #:mark) 0)
+  (let-fields b ((mark #:mark) (point #:point)) (if (< mark 0)
       (say b "No mark set in this buffer")
-      (done (with-mark (with-point b (extract b #:mark)) (extract b #:point)))))
+      (done (with-mark (with-point b mark) point)))))
 
 "The region's text killed: taken out, and put on the kill ring."
 (define-buffer-command (kill-region) (b)
-  (let ((m (extract b #:mark)) (p (extract b #:point)))
+  (let-fields b ((text #:text) (mark #:mark) (point #:point)) (let ((m mark) (p point))
     (if (< m 0)
         (say b "The mark is not set now, so there is no region")
         (let ((from (min m p)) (to (max m p)))
-          (let ((b2 (with-mark (with-text b (rope-delete (extract b #:text) from to) from) from)))
-            (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring (extract b #:text) from to) #f))) (#:message "")))))))
+          (let ((b2 (with-mark (with-text b (rope-delete text from to) from) from)))
+            (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring text from to) #f))) (#:message ""))))))))
 
 "The region's text copied to the kill ring."
 (define-buffer-command (copy-region) (b)
-  (let ((m (extract b #:mark)) (p (extract b #:point)))
+  (let-fields b ((text #:text) (mark #:mark) (point #:point)) (let ((m mark) (p point))
     (if (< m 0)
         (say b "The mark is not set now, so there is no region")
         (product (#:buffer b)
-                 (#:cmds (list (kill-new (rope-substring (extract b #:text) (min m p) (max m p)))))
-                 (#:message "Copied")))))
+                 (#:cmds (list (kill-new (rope-substring text (min m p) (max m p)))))
+                 (#:message "Copied"))))))
 
 "The rest of the line killed, or the newline if at its end."
 (define-buffer-command (kill-line) (b)
-  (let* ((t (extract b #:text))
-         (p (extract b #:point))
+  (let-fields b ((text #:text) (point #:point)) (let* ((t text)
+         (p point)
          (end (rope-line-end t (rope-line-of t p)))
          (to (if (= p end) (min (rope-length t) (+ p 1)) end)))
     (if (= p to)
         (say b "End of buffer")
         (let ((b2 (with-text b (rope-delete t p to) p)))
-          (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring t p to) #f))) (#:message ""))))))
+          (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring t p to) #f))) (#:message "")))))))
 
 "The newest kill inserted at point, the mark left before it."
 (define-buffer-command (yank) (b)
-  (let ((ring (get kill-ring)))
+  (let-fields b ((point #:point) (text #:text)) (let ((ring (get kill-ring)))
     (if (null? ring)
         (say b "Kill ring is empty")
-        (let* ((p (extract b #:point)) (s (car ring))
-               (b2 (with-mark (with-text b (rope-insert (extract b #:text) p s) (+ p (string-length s))) p)))
+        (let* ((p point) (s (car ring))
+               (b2 (with-mark (with-text b (rope-insert text p s) (+ p (string-length s))) p)))
           (product (#:buffer b2)
                    (#:cmds (list (lambda () (set last-yank (product (#:left (left-by b2)) (#:start p) (#:index 0))))))
-                   (#:message ""))))))
+                   (#:message "")))))))
 
 "M-y, right after a yank (C-y or M-y): what it inserted replaced by the
 kill before it in the ring, round to the newest after the oldest."
 (define-buffer-command (yank-pop) (b)
-  (let ((ring (get kill-ring)) (ly (get last-yank)))
-    (if (not (left-as? (extract ly #:left) b))
+  (let-fields b ((text #:text) (point #:point)) (let ((ring (get kill-ring)) (ly (get last-yank)))
+    (let-fields ly ((left #:left) (ly-index #:index) (ly-start #:start)) (if (not (left-as? left b))
         (say b "Previous command was not a yank")
-        (let* ((index (remainder (+ (extract ly #:index) 1) (length ring)))
+        (let* ((index (remainder (+ ly-index 1) (length ring)))
                (s (list-ref ring index))
-               (start (extract ly #:start))
-               (t (rope-delete (extract b #:text) start (extract b #:point)))
+               (start ly-start)
+               (t (rope-delete text start point))
                (b2 (with-mark (with-text b (rope-insert t start s) (+ start (string-length s))) start)))
           (product (#:buffer b2)
                    (#:cmds (list (lambda () (set last-yank (product (#:left (left-by b2)) (#:start start) (#:index index))))))
-                   (#:message ""))))))
+                   (#:message ""))))))))
 
 "The text as it was before the last change."
 (define-buffer-command (undo) (b)
-  (let ((u (extract b #:undo)))
+  (let-fields b ((mark #:mark) (revision #:revision) (subscribers #:subscribers) (undo #:undo)) (let ((u undo))
     (if (null? u)
         (say b "No further undo information")
-        (say (buffer-of b (extract (car u) #:text) (extract (car u) #:point) (extract b #:mark)
-                        (+ 1 (extract b #:revision)) (extract (car u) #:modified) (cdr u) (extract b #:subscribers))
-             "Undo"))))
+        (say (buffer-of b (extract (car u) #:text) (extract (car u) #:point) mark
+                        (+ 1 revision) (extract (car u) #:modified) (cdr u) subscribers)
+             "Undo")))))
 
 (define-buffer-command (keyboard-quit) (b)
   (say (with-marks (with-mark b -1) nil) "Quit"))
@@ -547,7 +547,7 @@ failing for that."
       (if re
           (tagcase (make-regexp text (regexp-fold-case? text))
             (#:ok rx (tagcase (regexp-search rx hay pos forward)
-                     (#:some m (found (extract m #:start) (extract m #:end)))
+                     (#:some m (let-fields m ((start #:start) (end #:end)) (found start end)))
                      (#:none u (failed ""))))
             (#:bad why (failed why)))
           (let ((i (search-text hay text pos forward)))
@@ -557,12 +557,12 @@ failing for that."
 last searched for; after a failure the same way, around the buffer."
 (hide (define* search-again (subr (maxeff spin (read @ed)) (search-state string bool) search-state)
   (lambda (s hay forward)
-    (let ((text (if (string=? (extract s #:text) "") (get (if (extract s #:regexp) last-regexp last-search)) (extract s #:text))))
+    (let-fields s ((s-text #:text) (start #:start) (failing #:failing) (s-forward #:forward) (wrapped #:wrapped) (regexp #:regexp)) (let ((text (if (string=? s-text "") (get (if regexp last-regexp last-search)) s-text)))
       (cond ((string=? text "") s)
-            ((string=? (extract s #:text) "") (search-from s hay text (extract s #:start) forward #f))
-            ((and (extract s #:failing) (bool=? forward (extract s #:forward)))
+            ((string=? s-text "") (search-from s hay text start forward #f))
+            ((and failing (bool=? forward s-forward))
              (search-from s hay text (if forward 0 (string-length hay)) forward #t))
-            (else (search-from s hay text (if forward (+ (extract s #:start) 1) (- (extract s #:start) 1)) forward (extract s #:wrapped))))))))
+            (else (search-from s hay text (if forward (+ start 1) (- start 1)) forward wrapped))))))))
 
 "The rest of the word after the match, or, at a word's end, the next word."
 (hide (define* word-after (subr spin (string search-state) string)
@@ -578,20 +578,20 @@ last searched for; after a failure the same way, around the buffer."
 "The prompt for `s`."
 (hide (define* search-prompt (subr pure (search-state) string)
   (lambda (s)
-    (string-append (if (and (extract s #:failing) (string=? (extract s #:invalid) "")) "Failing " "")
-                   (if (extract s #:wrapped) "Wrapped " "")
-                   (if (extract s #:regexp) "Regexp I-search" "I-search")
-                   (if (extract s #:forward) ": " " backward: ") (extract s #:text)
-                   (if (string=? (extract s #:invalid) "") "" (string-append " [" (extract s #:invalid) "]"))))))
+    (let-fields s ((failing #:failing) (invalid #:invalid) (wrapped #:wrapped) (regexp #:regexp) (forward #:forward) (text #:text)) (string-append (if (and failing (string=? invalid "")) "Failing " "")
+                   (if wrapped "Wrapped " "")
+                   (if regexp "Regexp I-search" "I-search")
+                   (if forward ": " " backward: ") text
+                   (if (string=? invalid "") "" (string-append " [" invalid "]")))))))
 
 "`b` showing `s`: point at the match (its end, going forward), the match
 highlighted; failing, as it was."
 (hide (define* show-search (subr pure (buffer search-state) buffer)
   (lambda (b s)
-    (cond ((extract s #:failing) (with-search b -1 -1 0))
-          ((string=? (extract s #:text) "") (with-search (with-point b (extract s #:start)) -1 -1 0))
-          (else (with-search (with-point b (if (extract s #:forward) (extract s #:end) (extract s #:start)))
-                             (extract s #:start) (extract s #:end) 0))))))
+    (let-fields s ((failing #:failing) (text #:text) (start #:start) (forward #:forward) (end #:end)) (cond (failing (with-search b -1 -1 0))
+          ((string=? text "") (with-search (with-point b start) -1 -1 0))
+          (else (with-search (with-point b (if forward end start))
+                             start end 0)))))))
 
 "A search begun at point, forward or back, for text or a regexp."
 (define-buffer-command (isearch-begin (forward bool) (regexp bool) (report search-report)) (b)
@@ -616,19 +616,19 @@ highlighted; failing, as it was."
          (history (get isearch-history))
          (pushed (the (listof search-state acyclic) (cons s history)))
          (hay (rope->string (extract b #:text))))
-    (tagcase k
-      (#:add t (search-to b (search-from s hay (string-append (extract s #:text) t) (extract s #:start) (extract s #:forward) #f) pushed report))
+    (let-fields s ((s-text #:text) (s-start #:start) (s-forward #:forward) (s-wrapped #:wrapped) (s-regexp #:regexp) (s-failing #:failing)) (tagcase k
+      (#:add t (search-to b (search-from s hay (string-append s-text t) s-start s-forward #f) pushed report))
       (#:again forward (search-to b (search-again s hay forward) pushed report))
-      (#:word u (search-to b (search-from s hay (string-append (extract s #:text) (word-after hay s)) (extract s #:start)
-                                        (extract s #:forward) (extract s #:wrapped))
+      (#:word u (search-to b (search-from s hay (string-append s-text (word-after hay s)) s-start
+                                        s-forward s-wrapped)
                          pushed report))
       (#:toggle-regexp u
-        (let ((flipped (search-state-but s (regexp (not (extract s #:regexp)))
+        (let ((flipped (search-state-but s (regexp (not s-regexp))
                                            (invalid ""))))
-          (search-to b (search-from flipped hay (extract s #:text) (extract s #:start) (extract s #:forward) (extract s #:wrapped)) pushed report)))
+          (search-to b (search-from flipped hay s-text s-start s-forward s-wrapped) pushed report)))
       (#:back u (if (null? history) (search-to b s history report) (search-to b (car history) (cdr history) report)))
       (#:quit u
-        (if (extract s #:failing)
+        (if s-failing
             ;; The part that fails taken back.
             (loop go turn-eff ((h (listof search-state acyclic) history)) outcome
               (cond ((null? h)
@@ -638,7 +638,7 @@ highlighted; failing, as it was."
                     (else (search-to b (car h) (cdr h) report))))
             (product (#:buffer (with-point (with-search b -1 -1 0) (get isearch-origin)))
                      (#:cmds (list (report (sum #:over #u))))
-                     (#:message "Quit")))))))
+                     (#:message "Quit"))))))))
 
 "The search ended where it is: its text kept for C-s C-s, the mark set
 where it began, if point moved."
@@ -646,40 +646,40 @@ where it began, if point moved."
   (let* ((s (get isearch-now))
          (origin (get isearch-origin))
          (moved (not (= (extract b #:point) origin))))
-    (product (#:buffer (let ((c (with-search b -1 -1 0))) (if moved (with-mark c origin) c)))
-             (#:cmds (list (lambda () (cond ((string=? (extract s #:text) "") #u)
-                                          ((extract s #:regexp) (set last-regexp (extract s #:text)))
-                                          (else (set last-search (extract s #:text)))))
+    (let-fields s ((text #:text) (regexp #:regexp)) (product (#:buffer (let ((c (with-search b -1 -1 0))) (if moved (with-mark c origin) c)))
+             (#:cmds (list (lambda () (cond ((string=? text "") #u)
+                                          (regexp (set last-regexp text))
+                                          (else (set last-search text))))
                          (report (sum #:over #u))))
-             (#:message (if moved "Mark saved where search started" "")))))
+             (#:message (if moved "Mark saved where search started" ""))))))
 
 ;;; ------------------------------------------------------------ names
 
 "The reference point is in or just after, if the annotation has one."
 (define* reference-at (subr spin (buffer) (sumof (#:none unit) (#:found reference)))
   (lambda (b)
-    (let ((p (extract b #:point)))
-      (loop go spin ((rs references (extract (extract b #:annotation) #:references))) (sumof (#:none unit) (#:found reference))
+    (let-fields b ((annotation #:annotation) (point #:point)) (let ((p point))
+      (loop go spin ((rs references (extract annotation #:references))) (sumof (#:none unit) (#:found reference))
         (cond ((null? rs) (sum #:none #u))
               ((and (<= (extract (car rs) #:start) p) (<= p (extract (car rs) #:end))) (sum #:found (car rs)))
               ((> (extract (car rs) #:start) p) (sum #:none #u))
-              (else (go (cdr rs))))))))
+              (else (go (cdr rs)))))))))
 
 "The binder at point: of the reference there, or the binder itself (a
 definition's name, a parameter). Its start, or -1."
 (define* binder-at (subr spin (buffer) int)
   (lambda (b)
-    (tagcase (reference-at b)
+    (let-fields b ((annotation #:annotation) (point #:point)) (tagcase (reference-at b)
       (#:found r (extract r #:binder-start))
       (#:none u
         ;; Point on a binder: some reference names it.
-        (let ((p (extract b #:point)))
-          (loop go spin ((rs references (extract (extract b #:annotation) #:references))) int
+        (let ((p point))
+          (loop go spin ((rs references (extract annotation #:references))) int
             (cond ((null? rs) -1)
                   ((and (>= (extract (car rs) #:binder-start) 0)
                         (<= (extract (car rs) #:binder-start) p) (<= p (extract (car rs) #:binder-end)))
                    (extract (car rs) #:binder-start))
-                  (else (go (cdr rs))))))))))
+                  (else (go (cdr rs)))))))))))
 
 (hide (define* merge-uses (subr spin (text-faces text-faces) text-faces)
   (lambda (a b)
@@ -717,7 +717,7 @@ definition's name, a parameter). Its start, or -1."
 "M-n, M-p: point to the next mark after point (`dir` 1) or the last
 before it (-1)."
 (define-buffer-command (next-mark (dir int)) (b)
-  (let ((p (extract b #:point)) (ms (extract b #:marks)))
+  (let-fields b ((point #:point) (marks #:marks)) (let ((p point) (ms marks))
     (letrec ((after (subr spin (text-faces) int)
                (lambda (ms) (cond ((null? ms) -1) ((> (extract (car ms) #:start) p) (extract (car ms) #:start)) (else (after (cdr ms))))))
              (before (subr spin (text-faces int) int)
@@ -729,25 +729,25 @@ before it (-1)."
       (if (null? ms)
           (say b "No uses marked (M-? marks them)")
           (let ((to (if (> dir 0) (after ms) (before ms -1))))
-            (if (< to 0) (say b "No more") (done (with-point b to))))))))
+            (if (< to 0) (say b "No more") (done (with-point b to)))))))))
 
 ;;; ------------------------------------------------------------ messages to a buffer
 
 "A subscriber added, and sent a snapshot now."
 (define-buffer-msg (subscribe (id int) (s subscriber)) (b)
-  (reply-with (buffer-of b (extract b #:text) (extract b #:point) (extract b #:mark) (extract b #:revision)
-                         (extract b #:modified) (extract b #:undo)
-                         (cons (product (#:id id) (#:send s)) (extract b #:subscribers)))
-              (list (s (snapshot-of b)))))
+  (let-fields b ((text #:text) (point #:point) (mark #:mark) (revision #:revision) (modified #:modified) (undo #:undo) (subscribers #:subscribers)) (reply-with (buffer-of b text point mark revision
+                         modified undo
+                         (cons (product (#:id id) (#:send s)) subscribers))
+              (list (s (snapshot-of b))))))
 
 "The subscriber `id` taken off."
 (define-buffer-msg (unsubscribe (id int)) (b)
-  (same (buffer-of b (extract b #:text) (extract b #:point) (extract b #:mark) (extract b #:revision)
-                   (extract b #:modified) (extract b #:undo)
-                   (loop go spin ((ss (listof subscription acyclic) (extract b #:subscribers))) (listof subscription acyclic)
+  (let-fields b ((text #:text) (point #:point) (mark #:mark) (revision #:revision) (modified #:modified) (undo #:undo) (subscribers #:subscribers)) (same (buffer-of b text point mark revision
+                   modified undo
+                   (loop go spin ((ss (listof subscription acyclic) subscribers)) (listof subscription acyclic)
                      (cond ((null? ss) nil)
                            ((= (extract (car ss) #:id) id) (go (cdr ss)))
-                           (else (cons (car ss) (go (cdr ss)))))))))
+                           (else (cons (car ss) (go (cdr ss))))))))))
 
 "Each subscriber's command, sent `b`'s snapshot."
 (define* notify (subr turn-eff (buffer) cmds)
@@ -777,8 +777,8 @@ text now (after a save, or a revert)."
 "Message for a buffer: its text as of revision `rev` is in its file now;
 not modified, if it has not changed since."
 (define-buffer-msg (marked-saved (rev int)) (b)
-  (if (= (extract b #:revision) rev)
-      (let ((b2 (buffer-of b (extract b #:text) (extract b #:point) (extract b #:mark) rev #f
-                           (all-modified (extract b #:undo)) (extract b #:subscribers))))
+  (let-fields b ((revision #:revision) (text #:text) (point #:point) (mark #:mark) (undo #:undo) (subscribers #:subscribers)) (if (= revision rev)
+      (let ((b2 (buffer-of b text point mark rev #f
+                           (all-modified undo) subscribers)))
         (reply-with b2 (notify b2)))
-      (same b)))
+      (same b))))

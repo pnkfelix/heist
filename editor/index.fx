@@ -7,6 +7,8 @@
 ;;; are read between files. M-. looks in the buffers first, then here.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only let-fields)))
 (hide (import m-base text-of-file tell tell! actor-state same reply-with fx26-file? directory-of
               (type actor msg cmds strings) (effect turn-eff)))
 (hide (import m-buffer add-buffer-attacher! analyze-text (type buffer definitions links annotation)))
@@ -28,40 +30,40 @@ cannot be in a union."
 "Message for the index: the file read, and its definitions; then the next."
 (hide (define* index-entry (subr pure ((actor index-state) string annotation) (msg index-state))
   (lambda (ix file a)
-    (lambda ((st index-state))
-      (same (index-of st (extract st #:directories) (extract st #:pending)
-                      (cons (product (#:file file) (#:definitions (extract a #:definitions)) (#:links (extract a #:links)))
-                            (extract st #:files))))))))
+    (let-fields a ((definitions #:definitions) (links #:links)) (lambda ((st index-state))
+      (let-fields st ((directories #:directories) (pending #:pending) (files #:files)) (same (index-of st directories pending
+                      (cons (product (#:file file) (#:definitions definitions) (#:links links))
+                            files)))))))))
 
 "Message for the index: read the next file waiting, if any."
 (hide (define* index-next (subr pure ((actor index-state)) (msg index-state))
   (lambda (ix)
     (lambda ((st index-state))
-      (let ((p (extract st #:pending)))
+      (let-fields st ((directories #:directories) (files #:files) (pending #:pending)) (let ((p pending))
         (if (null? p)
             (same st)
             (let ((file (car p)))
-              (reply-with (index-of st (extract st #:directories) (cdr p) (extract st #:files))
+              (reply-with (index-of st directories (cdr p) files)
                           (list (lambda ()
                                   (begin
                                     (tell! ix (index-entry ix file (analyze-text (text-of-file file))))
-                                    (tell! ix (index-next ix)))))))))))))
+                                    (tell! ix (index-next ix))))))))))))))
 
 "Message for the index: these files to read too."
 (hide (define* index-files (subr pure ((actor index-state) strings) (msg index-state))
   (lambda (ix files)
     (lambda ((st index-state))
-      (reply-with (index-of st (extract st #:directories) (append (extract st #:pending) files) (extract st #:files))
-                  (if (null? (extract st #:pending)) (list (tell ix (index-next ix))) nil))))))
+      (let-fields st ((directories #:directories) (pending #:pending) (st-files #:files)) (reply-with (index-of st directories (append pending files) st-files)
+                  (if (null? pending) (list (tell ix (index-next ix))) nil)))))))
 
 "Message for the index: the `.fx` files of directory `dir` (ending in
 `/`), unless it has been told it already."
 (hide (define* index-directory (subr pure ((actor index-state) string) (msg index-state))
   (lambda (ix dir)
     (lambda ((st index-state))
-      (if (member? dir (extract st #:directories) string=?)
+      (let-fields st ((directories #:directories) (pending #:pending) (files #:files)) (if (member? dir directories string=?)
           (same st)
-          (reply-with (index-of st (cons dir (extract st #:directories)) (extract st #:pending) (extract st #:files))
+          (reply-with (index-of st (cons dir directories) pending files)
                       (list (lambda ()
                               (tagcase (the (sumof (#:names (listof string @ix)) (#:failed io-error)) (list-dir dir))
                                 (#:names ns
@@ -72,7 +74,7 @@ cannot be in a union."
                                                                             ((fx26-file? (car l)) (cons (string-append dir (car l)) (go (cdr l))))
                                                                             (else (go (cdr l)))))))
                                                            (go ns)))))
-                                (else y #u))))))))))
+                                (else y #u)))))))))))
 
 "Where `name` is defined in the index: a file, a position, and the file a
 name imported there comes from (\"\" if it is not imported)."

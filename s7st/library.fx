@@ -95,11 +95,11 @@ neither defined nor standard (to be loaded), by name; or an error."
         (else
          (tagcase (s7-find-library (s7-library-name spec))
            (#:none u (sum #:missing spec))
-           (#:found lib (sum #:bindings (iterate go s7-eff ((l (listof s7-export acyclic) (extract lib #:exports))) (listof s7-ns-entry acyclic)
+           (#:found lib (let-fields lib ((ns #:ns) (exports #:exports)) (sum #:bindings (iterate go s7-eff ((l (listof s7-export acyclic) exports)) (listof s7-ns-entry acyclic)
                                       (if (null? l) nil
                                           (cons (product (#:name (extract (car l) #:external))
-                                                         (#:cell (s7-ns-own-cell! (extract lib #:ns) (extract (car l) #:internal))))
-                                                (go (cdr l)))))))))))))
+                                                         (#:cell (s7-ns-own-cell! ns (extract (car l) #:internal))))
+                                                (go (cdr l))))))))))))))
 "Import sets `specs`, all of them: their bindings together."
 (define* s7-import-sets (subr s7-eff (s7-values) s7-imported)
   (lambda (specs)

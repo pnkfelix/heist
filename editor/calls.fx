@@ -23,7 +23,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member? map remove))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
@@ -63,8 +63,8 @@ line`; the text the buffers have (`texts`), else the file's."
     (lambda ((f frame))
       (let ((name "*xref*"))
         (tagcase (find-buffer (extract f #:buffers) name)
-          (#:found info (reply-with f (list (tell (extract info #:actor) (replace-text (string->rope text)))
-                                          (tell fr (lambda ((f frame)) (show-buffer fr f (extract info #:actor)))))))
+          (#:found info (let-fields info ((actor #:actor)) (reply-with f (list (tell actor (replace-text (string->rope text)))
+                                          (tell fr (lambda ((f frame)) (show-buffer fr f actor)))))))
           (#:none u (let ((b (spawn-actor name (new-buffer name "" (string->rope text)))))
                     (reply-with f (list (lambda () (tell! fr (buffer-made fr name "" b))))))))))))
 
@@ -72,15 +72,15 @@ line`; the text the buffers have (`texts`), else the file's."
 (define* visit-position (subr pure ((actor frame) string int) (msg frame))
   (lambda (fr file pos)
     (lambda ((f frame))
-      (tagcase (find-file-buffer (extract f #:buffers) file)
+      (let-fields f ((buffers #:buffers)) (tagcase (find-file-buffer buffers file)
         (#:found info (go-to-place fr f (product (#:buffer (extract info #:actor)) (#:point pos))))
         (#:none u
-          (let ((bname (unique-name (extract f #:buffers) (base-name file))))
+          (let ((bname (unique-name buffers (base-name file))))
             (reply-with f (list (lambda ()
                                   (let* ((got (file-text file))
                                          (b (spawn-actor bname (new-buffer bname file (extract got #:text)))))
                                     (begin (tell! fr (buffer-made fr bname file b))
-                                      (tell! b (in-buffer fr (goto-position pos))))))))))))))
+                                      (tell! b (in-buffer fr (goto-position pos)))))))))))))))
 
 "RET in *xref*: visit the place on the line point is on."
 (define-frame-command (xref-visit) (fr f)
@@ -116,10 +116,10 @@ another window (Yank's *Uses*)."
          (st (actor-state b))
          (at (binder-at st))
          (marked (reply-with f (list (tell b (in-buffer fr (show-uses)))))))
-    (if (< at 0)
+    (let-fields st ((st-file #:file) (text #:text)) (if (< at 0)
         marked
-        (let* ((file (extract st #:file))
-               (t (extract st #:text))
+        (let* ((file st-file)
+               (t text)
                (name (rope-substring t at (min (rope-length t) (let ((ms (uses-of st at)))
                                                                  (letrec ((end (subr spin (text-faces) int)
                                                                                  (lambda (ms) (cond ((null? ms) at)
@@ -140,7 +140,7 @@ another window (Yank's *Uses*)."
                                                                                       "Uses of " name ":\n"
                                                                                       (apply string-append
                                                                                              (map (lambda ((p int)) (place-line file p texts ""))
-                                                                                                  starts))))))))))))))))))
+                                                                                                  starts)))))))))))))))))))
 
 (define-command! "xref-visit" (sum #:on-frame (xref-visit)))
 (define-command! "xref-find-references" (sum #:on-frame (find-references)))

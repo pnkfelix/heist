@@ -20,7 +20,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop when unless)))
+      (import-with-syntax kit-macros (only loop when unless let-fields)))
 
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate))
@@ -233,45 +233,45 @@ literal. Reasons are clause numbers, -1 for none."
 
 (hide (define* ensure-capacity! (subr cb-eff (sat-solver int) unit)
   (lambda (s nvars)
-    (unless (<= nvars (get (extract s #:cap)))
-      (let* ((cap (loop go spin ((c int (* 2 (get (extract s #:cap))))) int
+    (let-fields s ((s-cap #:cap) (vals #:vals) (levels #:levels) (reasons #:reasons) (activity #:activity) (polarity #:polarity) (seen #:seen) (tpos #:tpos) (lmin #:lmin) (lcount #:lcount) (heap-index #:heap-index) (heap #:heap) (watches #:watches) (wcount #:wcount) (trail #:trail) (trail-lim #:trail-lim) (level-stamp #:level-stamp)) (unless (<= nvars (get s-cap))
+      (let* ((cap (loop go spin ((c int (* 2 (get s-cap)))) int
                     (if (< c nvars) (go (* 2 c)) c)))
              (nv (+ cap 1)) (nl (* 2 nv))
              (grow! (lambda ((r (ref ivec @cb)) (n int) (fill int)) (set r (ivec-grow (get r) n fill))))
              (old-nl (array-length (s-vals s))))
         (begin
-          (grow! (extract s #:vals) nl U) (grow! (extract s #:levels) nv 0) (grow! (extract s #:reasons) nv -1)
-          (grow! (extract s #:activity) nv 0) (grow! (extract s #:polarity) nv 1) (grow! (extract s #:seen) nv 0)
-          (grow! (extract s #:tpos) nv 0) (grow! (extract s #:lmin) nv 0) (grow! (extract s #:lcount) nv 0)
-          (grow! (extract s #:heap-index) nv -1) (grow! (extract s #:heap) nv 0)
+          (grow! vals nl U) (grow! levels nv 0) (grow! reasons nv -1)
+          (grow! activity nv 0) (grow! polarity nv 1) (grow! seen nv 0)
+          (grow! tpos nv 0) (grow! lmin nv 0) (grow! lcount nv 0)
+          (grow! heap-index nv -1) (grow! heap nv 0)
           (let ((w (the (arrayof ivec @cb) (make-array nl (the ivec (make-array 0 0))))) (old (s-watches s)))
             (letrec ((go (subr cb-eff (int) unit)
                        (lambda (i) (unless (>= i nl)
                                      (array-set! w i (if (< i old-nl) (array-ref old i) (the ivec (make-array 4 0))))
                                      (go (+ i 1))))))
-              (begin (go 0) (set (extract s #:watches) w))))
-          (grow! (extract s #:wcount) nl 0)
-          (grow! (extract s #:trail) nv 0) (grow! (extract s #:trail-lim) nv 0) (grow! (extract s #:level-stamp) nv 0)
-          (set (extract s #:cap) cap)))))))
+              (begin (go 0) (set watches w))))
+          (grow! wcount nl 0)
+          (grow! trail nv 0) (grow! trail-lim nv 0) (grow! level-stamp nv 0)
+          (set s-cap cap))))))))
 
 ;;; ------------------------------------------------------------ the order heap
 ;;; Variables by activity, greatest first.
 
 (hide (define* heap-up! (subr cb-eff (sat-solver int) unit)
   (lambda (s i)
-    (let* ((heap (get (extract s #:heap))) (index (get (extract s #:heap-index))) (act (get (extract s #:activity)))
+    (let-fields s ((s-heap #:heap) (heap-index #:heap-index) (activity #:activity)) (let* ((heap (get s-heap)) (index (get heap-index)) (act (get activity))
            (v (array-ref heap i)))
       (loop go cb-eff ((i int i)) unit
         (let ((parent (arithmetic-shift (- i 1) -1)))
           (if (and (> i 0) (> (array-ref act v) (array-ref act (array-ref heap parent))))
               (let ((pv (array-ref heap parent)))
                 (begin (array-set! heap i pv) (array-set! index pv i) (go parent)))
-              (begin (array-set! heap i v) (array-set! index v i)))))))))
+              (begin (array-set! heap i v) (array-set! index v i))))))))))
 
 (hide (define* heap-down! (subr cb-eff (sat-solver int) unit)
   (lambda (s i)
-    (let* ((heap (get (extract s #:heap))) (index (get (extract s #:heap-index))) (act (get (extract s #:activity)))
-           (n (get (extract s #:heap-size))) (v (array-ref heap i)))
+    (let-fields s ((s-heap #:heap) (heap-index #:heap-index) (activity #:activity) (heap-size #:heap-size)) (let* ((heap (get s-heap)) (index (get heap-index)) (act (get activity))
+           (n (get heap-size)) (v (array-ref heap i)))
       (loop go cb-eff ((i int i)) unit
         (let ((left (+ (* 2 i) 1)))
           (if (< left n)
@@ -282,38 +282,38 @@ literal. Reasons are clause numbers, -1 for none."
                 (if (> (array-ref act cv) (array-ref act v))
                     (begin (array-set! heap i cv) (array-set! index cv i) (go child))
                     (begin (array-set! heap i v) (array-set! index v i))))
-              (begin (array-set! heap i v) (array-set! index v i)))))))))
+              (begin (array-set! heap i v) (array-set! index v i))))))))))
 
 (hide (define* heap-insert! (subr cb-eff (sat-solver int) unit)
   (lambda (s v)
-    (unless (>= (array-ref (get (extract s #:heap-index)) v) 0)
-      (let ((n (get (extract s #:heap-size))))
-        (begin (array-set! (get (extract s #:heap)) n v)
-               (array-set! (get (extract s #:heap-index)) v n)
-               (set (extract s #:heap-size) (+ n 1))
-               (heap-up! s n)))))))
+    (let-fields s ((heap-index #:heap-index) (heap #:heap) (heap-size #:heap-size)) (unless (>= (array-ref (get heap-index) v) 0)
+      (let ((n (get heap-size)))
+        (begin (array-set! (get heap) n v)
+               (array-set! (get heap-index) v n)
+               (set heap-size (+ n 1))
+               (heap-up! s n))))))))
 
 "Remove and return the greatest variable (the heap is not empty)."
 (hide (define* heap-pop! (subr cb-eff (sat-solver) int)
   (lambda (s)
-    (let* ((heap (get (extract s #:heap))) (v (array-ref heap 0)) (n (- (get (extract s #:heap-size)) 1)))
-      (begin (array-set! (get (extract s #:heap-index)) v -1)
-             (set (extract s #:heap-size) n)
+    (let-fields s ((heap-index #:heap-index) (heap-size #:heap-size) (s-heap #:heap)) (let* ((heap (get s-heap)) (v (array-ref heap 0)) (n (- (get heap-size) 1)))
+      (begin (array-set! (get heap-index) v -1)
+             (set heap-size n)
              (when (> n 0) (array-set! heap 0 (array-ref heap n)) (heap-down! s 0))
-             v)))))
+             v))))))
 
 (hide (define* heap-remove! (subr cb-eff (sat-solver int) unit)
   (lambda (s v)
-    (let ((i (array-ref (get (extract s #:heap-index)) v)))
+    (let-fields s ((heap-index #:heap-index) (heap-size #:heap-size) (s-heap #:heap)) (let ((i (array-ref (get heap-index) v)))
       (unless (< i 0)
-        (let* ((heap (get (extract s #:heap))) (n (- (get (extract s #:heap-size)) 1)) (last (array-ref heap n)))
-          (begin (array-set! (get (extract s #:heap-index)) v -1)
-                 (set (extract s #:heap-size) n)
+        (let* ((heap (get s-heap)) (n (- (get heap-size) 1)) (last (array-ref heap n)))
+          (begin (array-set! (get heap-index) v -1)
+                 (set heap-size n)
                  (when (< i n)
                    (array-set! heap i last)
-                   (array-set! (get (extract s #:heap-index)) last i)
+                   (array-set! (get heap-index) last i)
                    (heap-down! s i)
-                   (heap-up! s (array-ref (get (extract s #:heap-index)) last))))))))))
+                   (heap-up! s (array-ref (get heap-index) last)))))))))))
 
 "A new variable, which is returned."
 (define* sat-new-var! (subr cb-eff (sat-solver) int)
@@ -331,21 +331,21 @@ literal. Reasons are clause numbers, -1 for none."
 
 (hide (define* rescale-activity! (subr cb-eff (sat-solver) unit)
   (lambda (s)
-    (let ((act (get (extract s #:activity))) (n (sat-nvars s)))
+    (let-fields s ((var-inc #:var-inc) (activity #:activity)) (let ((act (get activity)) (n (sat-nvars s)))
       (letrec ((go (subr cb-eff (int) unit)
                  (lambda (v) (unless (> v n) (array-set! act v (arithmetic-shift (array-ref act v) -32)) (go (+ v 1))))))
-        (begin (go 1) (set (extract s #:var-inc) (max 128 (arithmetic-shift (get (extract s #:var-inc)) -32)))))))))
+        (begin (go 1) (set var-inc (max 128 (arithmetic-shift (get var-inc) -32))))))))))
 
 (hide (define* bump-var! (subr cb-eff (sat-solver int) unit)
   (lambda (s v)
-    (let* ((act (get (extract s #:activity))) (a (+ (array-ref act v) (get (extract s #:var-inc)))))
+    (let-fields s ((heap-index #:heap-index) (activity #:activity) (var-inc #:var-inc)) (let* ((act (get activity)) (a (+ (array-ref act v) (get var-inc))))
       (begin (array-set! act v a)
              (when (> a activity-limit) (rescale-activity! s))
-             (let ((i (array-ref (get (extract s #:heap-index)) v)))
-               (when (>= i 0) (heap-up! s i))))))))
+             (let ((i (array-ref (get heap-index) v)))
+               (when (>= i 0) (heap-up! s i)))))))))
 
 (hide (define* decay-var-activity! (subr cb-eff (sat-solver) unit)
-  (lambda (s) (let ((inc (get (extract s #:var-inc)))) (set (extract s #:var-inc) (+ inc (quotient inc 19)))))))
+  (lambda (s) (let-fields s ((var-inc #:var-inc)) (let ((inc (get var-inc))) (set var-inc (+ inc (quotient inc 19))))))))
 
 ;;; ------------------------------------------------------------ watches
 
@@ -384,7 +384,7 @@ Fixpt calls the accessors, rather than inlining them.)"
 free to be used again."
 (hide (define* sweep-watches! (subr cb-eff (sat-solver) unit)
   (lambda (s)
-    (let ((watches (s-watches s)) (wcount (s-wcount s)) (top (* 2 (+ (sat-nvars s) 1))))
+    (let-fields s ((cdb-dead #:cdb-dead) (cdb-free #:cdb-free) (s-cdb #:cdb)) (let ((watches (s-watches s)) (wcount (s-wcount s)) (top (* 2 (+ (sat-nvars s) 1))))
       (letrec ((each (subr cb-eff (int) unit)
                  (lambda (l)
                    (unless (>= l top)
@@ -401,13 +401,13 @@ free to be used again."
         (begin
           (each 2)
           ;; Nothing refers to the deleted clauses now.
-          (let ((cdb (get (extract s #:cdb))) (empty (the ivec (make-array 0 0))))
+          (let ((cdb (get s-cdb)) (empty (the ivec (make-array 0 0))))
             (letrec ((free (subr cb-eff (ints) unit)
                        (lambda (l) (unless (null? l)
                                      (array-set! cdb (car l) empty)
-                                     (set (extract s #:cdb-free) (cons (car l) (get (extract s #:cdb-free))))
+                                     (set cdb-free (cons (car l) (get cdb-free)))
                                      (free (cdr l))))))
-              (begin (free (get (extract s #:cdb-dead))) (set (extract s #:cdb-dead) nil))))))))))
+              (begin (free (get cdb-dead)) (set cdb-dead nil)))))))))))
 
 ;;; ------------------------------------------------------------ clauses
 
@@ -422,41 +422,41 @@ free to be used again."
         (store-clause! s k))))))
 (hide (define* store-clause! (subr cb-eff (sat-solver ivec) int)
   (lambda (s k)
-    (let ((free (get (extract s #:cdb-free))))
+    (let-fields s ((cdb-free #:cdb-free) (s-cdb #:cdb) (cdb-top #:cdb-top)) (let ((free (get cdb-free)))
       (if (pair? free)
-          (begin (set (extract s #:cdb-free) (cdr free)) (array-set! (get (extract s #:cdb)) (car free) k) (car free))
-          (let* ((n (get (extract s #:cdb-top))) (cdb (get (extract s #:cdb)))
+          (begin (set cdb-free (cdr free)) (array-set! (get s-cdb) (car free) k) (car free))
+          (let* ((n (get cdb-top)) (cdb (get s-cdb))
                  (cdb (if (< n (array-length cdb)) cdb
                           (let ((w (the (arrayof ivec @cb) (make-array (* 2 (array-length cdb)) (the ivec (make-array 0 0))))))
                             (letrec ((go (subr cb-eff (int) unit)
                                        (lambda (i) (unless (>= i n) (array-set! w i (array-ref cdb i)) (go (+ i 1))))))
-                              (begin (go 0) (set (extract s #:cdb) w) w))))))
-            (begin (array-set! cdb n k) (set (extract s #:cdb-top) (+ n 1)) n)))))))
+                              (begin (go 0) (set s-cdb w) w))))))
+            (begin (array-set! cdb n k) (set cdb-top (+ n 1)) n))))))))
 
 ;;; ------------------------------------------------------------ the trail
 
 (hide (define* assign! (subr cb-eff (sat-solver int int) unit)
   (lambda (s l reason)
-    (let ((vals (s-vals s)) (v (lit-var l)) (n (s-trail-size s)))
+    (let-fields s ((tpos #:tpos) (trail-size #:trail-size)) (let ((vals (s-vals s)) (v (lit-var l)) (n (s-trail-size s)))
       (begin (array-set! vals l T)
              (array-set! vals (lit-neg l) F)
              (array-set! (s-levels s) v (s-nlevels s))
              (array-set! (s-reasons s) v reason)
-             (array-set! (get (extract s #:tpos)) v n)
+             (array-set! (get tpos) v n)
              (array-set! (s-trail s) n l)
-             (set (extract s #:trail-size) (+ n 1)))))))
+             (set trail-size (+ n 1))))))))
 
 (hide (define* new-level! (subr cb-eff (sat-solver) unit)
   (lambda (s)
-    (let ((k (s-nlevels s)))
-      (begin (array-set! (get (extract s #:trail-lim)) k (s-trail-size s)) (set (extract s #:nlevels) (+ k 1)))))))
+    (let-fields s ((trail-lim #:trail-lim) (nlevels #:nlevels)) (let ((k (s-nlevels s)))
+      (begin (array-set! (get trail-lim) k (s-trail-size s)) (set nlevels (+ k 1))))))))
 
 "Undo the assignments above `level`, saving their phases."
 (hide (define* cancel-until! (subr cb-eff (sat-solver int) unit)
   (lambda (s level)
-    (unless (<= (s-nlevels s) level)
-      (let ((lim (array-ref (get (extract s #:trail-lim)) level))
-            (trail (s-trail s)) (vals (s-vals s)) (reasons (s-reasons s)) (pol (get (extract s #:polarity))))
+    (let-fields s ((trail-size #:trail-size) (qhead #:qhead) (nlevels #:nlevels) (has-theory #:has-theory) (theory #:theory) (trail-lim #:trail-lim) (polarity #:polarity)) (unless (<= (s-nlevels s) level)
+      (let ((lim (array-ref (get trail-lim) level))
+            (trail (s-trail s)) (vals (s-vals s)) (reasons (s-reasons s)) (pol (get polarity)))
         (letrec ((go (subr cb-eff (int) unit)
                    (lambda (i)
                      (unless (< i lim)
@@ -467,10 +467,10 @@ free to be used again."
                                 (heap-insert! s v)
                                 (go (- i 1))))))))
           (begin (go (- (s-trail-size s) 1))
-                 (set (extract s #:trail-size) lim)
-                 (set (extract s #:qhead) lim)
-                 (set (extract s #:nlevels) level)
-                 (when (get (extract s #:has-theory)) ((extract (get (extract s #:theory)) #:backtrack) lim)))))))))
+                 (set trail-size lim)
+                 (set qhead lim)
+                 (set nlevels level)
+                 (when (get has-theory) ((extract (get theory) #:backtrack) lim))))))))))
 
 ;;; ------------------------------------------------------------ propagation
 ;;; Two watched literals, with blockers. Returns a conflicting clause, or -1.
@@ -505,16 +505,16 @@ keep the rest of them."
 
 (hide (define* propagate-done! (subr cb-eff (sat-solver int int int int) int)
   (lambda (s qhead tsize nprops confl)
-    (begin (set (extract s #:qhead) qhead)
-           (set (extract s #:trail-size) tsize)
-           (incr! (extract s #:propagations) nprops)
-           confl))))
+    (let-fields s ((s-qhead #:qhead) (trail-size #:trail-size) (propagations #:propagations)) (begin (set s-qhead qhead)
+           (set trail-size tsize)
+           (incr! propagations nprops)
+           confl)))))
 
 (hide (define* propagate! (subr cb-eff (sat-solver) int)
   (lambda (s)
-    (let* ((q0 (get (extract s #:qhead))) (trail (s-trail s)) (vals (s-vals s))
-           (watches (s-watches s)) (wcount (s-wcount s)) (cdb (get (extract s #:cdb)))
-           (levels (s-levels s)) (reasons (s-reasons s)) (tpos (get (extract s #:tpos))) (level (s-nlevels s))
+    (let-fields s ((s-qhead #:qhead) (s-cdb #:cdb) (s-tpos #:tpos)) (let* ((q0 (get s-qhead)) (trail (s-trail s)) (vals (s-vals s))
+           (watches (s-watches s)) (wcount (s-wcount s)) (cdb (get s-cdb))
+           (levels (s-levels s)) (reasons (s-reasons s)) (tpos (get s-tpos)) (level (s-nlevels s))
            ;; imply!, here (Fixpt does not inline it): l is implied by clause c,
            ;; at trail position tsize.
            (imply (lambda ((l int) (c int) (tsize int))
@@ -569,7 +569,7 @@ keep the rest of them."
                                         (if (= (array-ref vals first) F)
                                             (begin (propagate-conflict! s fl (+ i 2) (+ j 2))
                                                    (propagate-done! s tsize tsize (+ 1 (- qhead q0)) c))
-                                            (begin (imply first c tsize) (go qhead (+ tsize 1) (+ i 2) (+ j 2))))))))))))))))))))))
+                                            (begin (imply first c tsize) (go qhead (+ tsize 1) (+ i 2) (+ j 2)))))))))))))))))))))))
 
 ;;; ------------------------------------------------------------ conflict analysis
 ;;; First UIP, with recursive minimization.
@@ -577,14 +577,14 @@ keep the rest of them."
 "The number of distinct levels among `lits`."
 (hide (define* compute-lbd (subr cb-eff (sat-solver ints) int)
   (lambda (s lits)
-    (let ((stamp (+ (get (extract s #:stamp)) 1)) (ls (get (extract s #:level-stamp))) (levels (s-levels s)))
+    (let-fields s ((s-stamp #:stamp) (level-stamp #:level-stamp)) (let ((stamp (+ (get s-stamp) 1)) (ls (get level-stamp)) (levels (s-levels s)))
       (begin
-        (set (extract s #:stamp) stamp)
+        (set s-stamp stamp)
         (loop go cb-eff ((l ints lits) (n int 0)) int
           (if (null? l) n
               (let ((lv (array-ref levels (lit-var (car l)))))
                 (if (= (array-ref ls lv) stamp) (go (cdr l) n)
-                    (begin (array-set! ls lv stamp) (go (cdr l) (+ n 1))))))))))))
+                    (begin (array-set! ls lv stamp) (go (cdr l) (+ n 1)))))))))))))
 
 "A learnt clause took part in a conflict."
 (hide (define* touch-clause! (subr cb-eff (sat-solver int) unit)
@@ -608,7 +608,7 @@ level are counted in `pathc`, the others go to the learnt clause. `index`:
 where to go on looking down the trail."
 (hide (define analyze-scan (subr cb-eff (sat-solver int int int int) ints)
   (lambda (s c k pathc index)
-    (let ((cls (cl s c)) (seen (s-seen s)) (levels (s-levels s)) (level (s-nlevels s)))
+    (let-fields s ((aout #:aout)) (let ((cls (cl s c)) (seen (s-seen s)) (levels (s-levels s)) (level (s-nlevels s)))
       (loop go cb-eff ((k int k) (pathc int pathc)) ints
         (if (< k (array-length cls))
             (let* ((q (array-ref cls k)) (v (arithmetic-shift q -1)))
@@ -618,10 +618,10 @@ where to go on looking down the trail."
                     (bump-var! s v)
                     (if (>= (array-ref levels v) level)
                         (go (+ k 1) (+ pathc 1))
-                        (begin (set (extract s #:aout) (cons q (get (extract s #:aout))))
+                        (begin (set aout (cons q (get aout)))
                                (go (+ k 1) pathc))))
                   (go (+ k 1) pathc)))
-            (analyze-next s pathc index)))))))
+            (analyze-next s pathc index))))))))
 
 "The next marked literal down the trail: the first UIP if it is the last
 of its level, else resolve with its reason."
@@ -641,9 +641,9 @@ of its level, else resolve with its reason."
 "Mark `p` (if it is not marked) and remember to clear it."
 (hide (define* mark-seen! (subr cb-eff (sat-solver int int) unit)
   (lambda (s p mark)
-    (let ((seen (s-seen s)))
+    (let-fields s ((toclear #:toclear)) (let ((seen (s-seen s)))
       (when (= 0 (array-ref seen (lit-var p)))
-        (array-set! seen (lit-var p) mark) (set (extract s #:toclear) (cons p (get (extract s #:toclear)))))))))
+        (array-set! seen (lit-var p) mark) (set toclear (cons p (get toclear)))))))))
 
 (define-type frame (productof (#:lit int) (#:pos int)))
 (define-type frames (listof frame acyclic))
@@ -655,8 +655,8 @@ literal of a level with no literal of the clause, or earlier on the trail
 than all of those."
 (hide (define* redundant? (subr cb-eff (sat-solver int) bool)
   (lambda (s p)
-    (let ((reasons (s-reasons s)) (seen (s-seen s)) (levels (s-levels s))
-          (lcount (get (extract s #:lcount))) (lmin (get (extract s #:lmin))) (tpos (get (extract s #:tpos))))
+    (let-fields s ((s-lcount #:lcount) (s-lmin #:lmin) (s-tpos #:tpos)) (let ((reasons (s-reasons s)) (seen (s-seen s)) (levels (s-levels s))
+          (lcount (get s-lcount)) (lmin (get s-lmin)) (tpos (get s-tpos)))
       (loop go cb-eff ((p int p) (k int 2) (stack frames nil)) bool
         (let ((c (cl s (array-ref reasons (lit-var p)))))
           (if (< k (array-length c))
@@ -673,17 +673,17 @@ than all of those."
                       (else (go l 2 (cons (product (#:lit p) (#:pos (+ k 1))) stack)))))
               (begin (mark-seen! s p 3)
                      (if (null? stack) #t
-                         (go (extract (car stack) #:lit) (extract (car stack) #:pos) (cdr stack)))))))))))
+                         (go (extract (car stack) #:lit) (extract (car stack) #:pos) (cdr stack))))))))))))
 
 "Remove from the learnt clause (uip . rest) the literals implied by the
 others, and order it for watching. The literals of rest are marked seen;
 they are unmarked here."
 (hide (define* minimize (subr cb-eff (sat-solver int ints) ints)
   (lambda (s uip rest)
-    (let ((levels (s-levels s)) (tpos (get (extract s #:tpos))) (lmin (get (extract s #:lmin)))
-          (lcount (get (extract s #:lcount))) (seen (s-seen s)) (reasons (s-reasons s)))
+    (let-fields s ((toclear #:toclear) (s-tpos #:tpos) (s-lmin #:lmin) (s-lcount #:lcount)) (let ((levels (s-levels s)) (tpos (get s-tpos)) (lmin (get s-lmin))
+          (lcount (get s-lcount)) (seen (s-seen s)) (reasons (s-reasons s)))
       (begin
-        (set (extract s #:toclear) rest)
+        (set toclear rest)
         ;; The levels of the clause's literals, for redundant?.
         (loop count cb-eff ((l ints rest)) unit
           (unless (null? l)
@@ -700,9 +700,9 @@ they are unmarked here."
                              (go (cdr l) acc))
                             (else (go (cdr l) (cons (car l) acc)))))))
           (begin
-            (loop clear cb-eff ((l ints (get (extract s #:toclear)))) unit
+            (loop clear cb-eff ((l ints (get toclear))) unit
               (unless (null? l) (array-set! seen (lit-var (car l)) 0) (clear (cdr l))))
-            (set (extract s #:toclear) nil)
+            (set toclear nil)
             (loop uncount cb-eff ((l ints rest)) unit
               (unless (null? l) (array-set! lcount (array-ref levels (lit-var (car l))) 0) (uncount (cdr l))))
             ;; The literal of the greatest level second.
@@ -711,7 +711,7 @@ they are unmarked here."
                               (cond ((null? l) best)
                                     ((> (array-ref levels (lit-var (car l))) (array-ref levels (lit-var best))) (go (cdr l) (car l)))
                                     (else (go (cdr l) best))))))
-                  (cons uip (cons best (remv-once best kept))))))))))))
+                  (cons uip (cons best (remv-once best kept)))))))))))))
 
 "The assumptions that, with the clauses, make `p` false: `p` is an
 assumption found false (MiniSat's analyzeFinal)."
@@ -744,28 +744,28 @@ assumption found false (MiniSat's analyzeFinal)."
 
 (hide (define* proof-write! (subr cb-eff (sat-solver string ints) unit)
   (lambda (s prefix lits)
-    (unless (not (get (extract s #:proof)))
+    (let-fields s ((proof #:proof) (proof-lines #:proof-lines)) (unless (not (get proof))
       (letrec ((go (subr cb-eff (ints (listof string acyclic)) (listof string acyclic))
                  (lambda (l acc) (if (null? l) acc (go (cdr l) (cons " " (cons (int->string (lit->int (car l))) acc)))))))
-        (set (extract s #:proof-lines)
-             (cons (string-concatenate (reverse (cons "0\n" (go lits (list prefix))))) (get (extract s #:proof-lines)))))))))
+        (set proof-lines
+             (cons (string-concatenate (reverse (cons "0\n" (go lits (list prefix))))) (get proof-lines)))))))))
 
 ;;; ------------------------------------------------------------ the clause database
 
 (hide (define* push-clause! (subr cb-eff (sat-solver int) unit)
   (lambda (s c)
-    (let ((push! (lambda ((v (ref ivec @cb)) (n (ref int @cb)))
+    (let-fields s ((learnts #:learnts) (nlearnts #:nlearnts) (clauses #:clauses) (nclauses #:nclauses)) (let ((push! (lambda ((v (ref ivec @cb)) (n (ref int @cb)))
                    (begin (when (= (get n) (array-length (get v))) (set v (ivec-grow (get v) (* 2 (get n)) 0)))
                           (array-set! (get v) (get n) c)
                           (set n (+ (get n) 1))))))
-      (if (clause-learnt? s c) (push! (extract s #:learnts) (extract s #:nlearnts)) (push! (extract s #:clauses) (extract s #:nclauses)))))))
+      (if (clause-learnt? s c) (push! learnts nlearnts) (push! clauses nclauses)))))))
 
 (hide (define* delete-clause! (subr cb-eff (sat-solver int) unit)
   (lambda (s c)
-    (let ((k (cl s c)))
+    (let-fields s ((cdb-dead #:cdb-dead) (proof #:proof)) (let ((k (cl s c)))
       (begin (array-set! k 0 (bitwise-ior (array-ref k 0) 2))
-             (set (extract s #:cdb-dead) (cons c (get (extract s #:cdb-dead))))
-             (when (get (extract s #:proof)) (proof-write! s "d " (clause-lits s c))))))))
+             (set cdb-dead (cons c (get cdb-dead)))
+             (when (get proof) (proof-write! s "d " (clause-lits s c)))))))))
 
 "Whether `c` is the reason for an assignment."
 (hide (define* locked? (subr cb-eff (sat-solver int) bool)
@@ -806,7 +806,7 @@ complementary literals are next to each other, then go into the clause
 without the duplicates and those false at level 0."
 (define* sat-add-clause! (subr cb-eff (sat-solver ints) bool)
   (lambda (s lits)
-    (begin
+    (let-fields s ((ok #:ok)) (begin
       (cancel-until! s 0)
       (let ((v (list->ivec lits)))
         (begin
@@ -817,15 +817,15 @@ without the duplicates and those false at level 0."
             (let ((m (clause-compact! s v)))
               (unless (< m 0)
                 (unless (= m (array-length v)) (proof-write! s "" (ivec->list v 0 m)))
-                (cond ((= m 0) (set (extract s #:ok) #f))
+                (cond ((= m 0) (set ok #f))
                       ((= m 1) (begin (assign! s (array-ref v 0) -1)
-                                      (when (>= (propagate! s) 0) (proof-write! s "" nil) (set (extract s #:ok) #f))))
+                                      (when (>= (propagate! s) 0) (proof-write! s "" nil) (set ok #f))))
                       (else (let ((k (the ivec (make-array (+ m 1) 0))))
                               (begin (loop go cb-eff ((i int 0)) unit
                                        (unless (= i m) (array-set! k (+ i 1) (array-ref v i)) (go (+ i 1))))
                                      (let ((c (store-clause! s k)))
                                        (begin (push-clause! s c) (attach-clause! s c))))))))))))
-      (sat-ok? s))))
+      (sat-ok? s)))))
 
 "Drop the deleted clauses from a list of clauses (`v`, `n` of them)."
 (hide (define* compact-list! (subr cb-eff (sat-solver (ref ivec @cb) (ref int @cb)) unit)
@@ -842,7 +842,7 @@ keeping those of LBD 2 or less, those that are reasons, and (once) those
 used since the last reduction."
 (hide (define* reduce-db! (subr cb-eff (sat-solver) unit)
   (lambda (s)
-    (let* ((n (get (extract s #:nlearnts))) (v (ivec-take (get (extract s #:learnts)) n)))
+    (let-fields s ((learnts #:learnts) (nlearnts #:nlearnts)) (let* ((n (get nlearnts)) (v (ivec-take (get learnts) n)))
       (begin
         (ivec-sort! v n (lambda ((a int) (b int)) (> (clause-lbd s a) (clause-lbd s b))))
         (loop go cb-eff ((i int 0)) unit
@@ -853,8 +853,8 @@ used since the last reduction."
                       ((clause-used? s c) (clause-set-used! s c #f))
                       (else (delete-clause! s c)))
                 (go (+ i 1))))))
-        (compact-list! s (extract s #:learnts) (extract s #:nlearnts))
-        (sweep-watches! s))))))
+        (compact-list! s learnts nlearnts)
+        (sweep-watches! s)))))))
 
 (hide (define* satisfied? (subr cb-eff (sat-solver int) bool)
   (lambda (s c)
@@ -867,8 +867,8 @@ satisfy. The units go into the proof first, so that deleting their
 reasons loses nothing."
 (hide (define* simplify! (subr cb-eff (sat-solver) unit)
   (lambda (s)
-    (unless (<= (s-trail-size s) (get (extract s #:simp-trail-size)))
-      (loop units cb-eff ((i int (get (extract s #:simp-trail-size)))) unit
+    (let-fields s ((simp-trail-size #:simp-trail-size) (clauses #:clauses) (nclauses #:nclauses) (learnts #:learnts) (nlearnts #:nlearnts)) (unless (<= (s-trail-size s) (get simp-trail-size))
+      (loop units cb-eff ((i int (get simp-trail-size))) unit
         (unless (= i (s-trail-size s))
           (let ((l (array-ref (s-trail s) i)))
             (begin (array-set! (s-reasons s) (lit-var l) -1) (proof-write! s "" (list l)) (units (+ i 1))))))
@@ -877,23 +877,23 @@ reasons loses nothing."
                       (unless (= i n)
                         (when (satisfied? s (array-ref v i)) (delete-clause! s (array-ref v i)))
                         (go (+ i 1)))))))
-        (begin (del! (get (extract s #:clauses)) (get (extract s #:nclauses)))
-               (del! (get (extract s #:learnts)) (get (extract s #:nlearnts)))))
-      (compact-list! s (extract s #:clauses) (extract s #:nclauses))
-      (compact-list! s (extract s #:learnts) (extract s #:nlearnts))
+        (begin (del! (get clauses) (get nclauses))
+               (del! (get learnts) (get nlearnts))))
+      (compact-list! s clauses nclauses)
+      (compact-list! s learnts nlearnts)
       (sweep-watches! s)
-      (set (extract s #:simp-trail-size) (s-trail-size s))))))
+      (set simp-trail-size (s-trail-size s)))))))
 
 ;;; ------------------------------------------------------------ search
 
 "The next decision literal, or 0 if every variable is assigned."
 (hide (define* pick-branch (subr cb-eff (sat-solver) int)
   (lambda (s)
-    (let ((vals (s-vals s)) (pol (get (extract s #:polarity))))
+    (let-fields s ((heap-size #:heap-size) (polarity #:polarity)) (let ((vals (s-vals s)) (pol (get polarity)))
       (loop go cb-eff () int
-        (if (= 0 (get (extract s #:heap-size))) 0
+        (if (= 0 (get heap-size)) 0
             (let ((v (heap-pop! s)))
-              (if (= (array-ref vals (+ v v)) U) (+ (+ v v) (array-ref pol v)) (go)))))))))
+              (if (= (array-ref vals (+ v v)) U) (+ (+ v v) (array-ref pol v)) (go))))))))))
 
 "Restarts, as in Glucose (Audemard and Simon, 2012): when the recent learnt
 clauses are worse (greater LBD) than those of the whole search, by a
@@ -903,19 +903,19 @@ ints times 2^16: the recent LBDs over about 32 conflicts, the trail over
 about 4096."
 (hide (define* note-conflict! (subr cb-eff (sat-solver int) unit)
   (lambda (s lbd)
-    (let ((fast (get (extract s #:glue-fast))) (tr (get (extract s #:trail-slow))))
-      (begin (set (extract s #:glue-fast) (+ fast (arithmetic-shift (- (* lbd 65536) fast) -5)))
-             (incr! (extract s #:glue-sum) lbd)
-             (incr! (extract s #:glue-count) 1)
-             (set (extract s #:trail-slow) (+ tr (arithmetic-shift (- (* (s-trail-size s) 65536) tr) -12))))))))
+    (let-fields s ((glue-fast #:glue-fast) (glue-sum #:glue-sum) (glue-count #:glue-count) (trail-slow #:trail-slow)) (let ((fast (get glue-fast)) (tr (get trail-slow)))
+      (begin (set glue-fast (+ fast (arithmetic-shift (- (* lbd 65536) fast) -5)))
+             (incr! glue-sum lbd)
+             (incr! glue-count 1)
+             (set trail-slow (+ tr (arithmetic-shift (- (* (s-trail-size s) 65536) tr) -12)))))))))
 (hide (define* restart? (subr cb-eff (sat-solver int) bool)
   (lambda (s nconfl)
-    (and (>= nconfl 50)
-         (> (* (* 4 (get (extract s #:glue-fast))) (get (extract s #:glue-count))) (* 327680 (get (extract s #:glue-sum))))))))
+    (let-fields s ((glue-fast #:glue-fast) (glue-count #:glue-count) (glue-sum #:glue-sum)) (and (>= nconfl 50)
+         (> (* (* 4 (get glue-fast)) (get glue-count)) (* 327680 (get glue-sum))))))))
 (hide (define* block-restart? (subr cb-eff (sat-solver) bool)
   (lambda (s)
-    (and (> (get (extract s #:glue-count)) 10000)
-         (> (* 655360 (s-trail-size s)) (* 14 (get (extract s #:trail-slow))))))))
+    (let-fields s ((glue-count #:glue-count) (trail-slow #:trail-slow)) (and (> (get glue-count) 10000)
+         (> (* 655360 (s-trail-size s)) (* 14 (get trail-slow))))))))
 
 "Learn from a conflict: backjump and assert the learnt clause."
 (hide (define* learn! (subr cb-eff (sat-solver int) unit)
@@ -1024,10 +1024,10 @@ conflicting clause to analyze."
 clock is read only every 256 conflicts."
 (hide (define* out-of-budget? (subr cb-eff (sat-solver bool) bool)
   (lambda (s always?)
-    (or (let ((b (get (extract s #:conflict-budget)))) (and (>= b 0) (>= (get (extract s #:conflicts)) b)))
-        (let ((d (get (extract s #:deadline))))
-          (and (>= d 0) (or always? (= 0 (bitwise-and (get (extract s #:conflicts)) 255)))
-               (>= (now-ns) d)))))))
+    (let-fields s ((conflicts #:conflicts) (conflict-budget #:conflict-budget) (deadline #:deadline)) (or (let ((b (get conflict-budget))) (and (>= b 0) (>= (get conflicts) b)))
+        (let ((d (get deadline)))
+          (and (>= d 0) (or always? (= 0 (bitwise-and (get conflicts) 255)))
+               (>= (now-ns) d))))))))
 
 ;; What a search ends in.
 (hide (define search-sat int 1))
@@ -1037,28 +1037,28 @@ clock is read only every 256 conflicts."
 "Search until a model, unsatisfiability, or a restart."
 (define* search (subr cb-eff (sat-solver ivec) int)
   (lambda (s assumptions)
-    (letrec ((go (subr cb-eff (int) int)
+    (let-fields s ((conflicts #:conflicts) (ok #:ok) (next-reduce #:next-reduce) (reduce-inc #:reduce-inc) (has-theory #:has-theory) (final-conflict #:final-conflict) (decisions #:decisions)) (letrec ((go (subr cb-eff (int) int)
                (lambda (nconfl)
                  (let ((confl (let ((c (propagate! s)))
-                                (if (or (>= c 0) (not (get (extract s #:has-theory)))) c (theory-check! s #f)))))
+                                (if (or (>= c 0) (not (get has-theory))) c (theory-check! s #f)))))
                    (cond
                     ((= confl check-unsat) search-unsat)
                     ((= confl check-continue)
                      (if (out-of-budget? s #t) (begin (cancel-until! s 0) search-restart) (go nconfl)))
                     ((>= confl 0)
                      (begin
-                       (incr! (extract s #:conflicts) 1)
+                       (incr! conflicts 1)
                        (if (= 0 (s-nlevels s))
-                           (begin (proof-write! s "" nil) (set (extract s #:ok) #f) search-unsat)
+                           (begin (proof-write! s "" nil) (set ok #f) search-unsat)
                            (let ((nconfl (if (block-restart? s) -1 nconfl)))
                              (begin (learn! s confl) (go (+ nconfl 1)))))))
                     ((or (restart? s nconfl) (out-of-budget? s #f)) (begin (cancel-until! s 0) search-restart))
                     (else
                      (begin
                        (when (= 0 (s-nlevels s)) (simplify! s))
-                       (when (>= (get (extract s #:conflicts)) (get (extract s #:next-reduce)))
-                         (incr! (extract s #:reduce-inc) 300)
-                         (set (extract s #:next-reduce) (+ (get (extract s #:conflicts)) (+ 2000 (get (extract s #:reduce-inc)))))
+                       (when (>= (get conflicts) (get next-reduce))
+                         (incr! reduce-inc 300)
+                         (set next-reduce (+ (get conflicts) (+ 2000 (get reduce-inc))))
                          (reduce-db! s))
                        (decide nconfl)))))))
              (decide (subr cb-eff (int) int)
@@ -1067,21 +1067,21 @@ clock is read only every 256 conflicts."
                    (if (< k (array-length assumptions))
                        (let* ((p (array-ref assumptions k)) (val (array-ref (s-vals s) p)))
                          (cond ((= val T) (begin (new-level! s) (decide nconfl)))
-                               ((= val F) (begin (set (extract s #:final-conflict) (analyze-final s p)) search-unsat))
+                               ((= val F) (begin (set final-conflict (analyze-final s p)) search-unsat))
                                (else (begin (new-level! s) (assign! s p -1) (go nconfl)))))
                        (let ((next (pick-branch s)))
                          (if (= next 0)
-                             (let ((r (if (get (extract s #:has-theory)) (theory-check! s #t) check-ok)))
+                             (let ((r (if (get has-theory) (theory-check! s #t) check-ok)))
                                (cond ((= r check-ok) search-sat)
                                      ((= r check-unsat) search-unsat)
                                      ((= r check-continue)
                                       (if (out-of-budget? s #t) (begin (cancel-until! s 0) search-restart) (go nconfl)))
                                      (else (begin (learn! s r) (go (+ nconfl 1))))))
-                             (begin (incr! (extract s #:decisions) 1)
+                             (begin (incr! decisions 1)
                                     (new-level! s)
                                     (assign! s next -1)
                                     (go nconfl)))))))))
-      (go 0))))
+      (go 0)))))
 
 "Solve under assumptions (literals): `sat-sat` (see `sat-model`),
 `sat-unsat` (see `sat-final-conflict`: the assumptions that make it so,
@@ -1089,9 +1089,9 @@ none if the clauses alone are unsatisfiable), or `sat-unknown`, when the
 budget runs out."
 (define* sat-solve (subr cb-eff (sat-solver ints) int)
   (lambda (s assumptions)
-    (begin
-      (set (extract s #:model) (the (arrayof bool @cb) (make-array 0 #f)))
-      (set (extract s #:final-conflict) nil)
+    (let-fields s ((model #:model) (final-conflict #:final-conflict) (restarts #:restarts)) (begin
+      (set model (the (arrayof bool @cb) (make-array 0 #f)))
+      (set final-conflict nil)
       (ensure-vars! s (loop go spin ((m int 0) (l ints assumptions)) int
                         (if (null? l) m (go (max m (lit-var (car l))) (cdr l)))))
       (if (not (sat-ok? s)) sat-unsat
@@ -1099,18 +1099,18 @@ budget runs out."
             (loop go cb-eff () int
               (let ((status (search s as)))
                 (begin
-                  (incr! (extract s #:restarts) 1)
+                  (incr! restarts 1)
                   (cond ((= status search-sat)
                          (let* ((n (sat-nvars s)) (m (the (arrayof bool @cb) (make-array (+ n 1) #f))) (vals (s-vals s)))
                            (begin
                              (loop fill cb-eff ((v int 1)) unit
                                (unless (> v n) (array-set! m v (= (array-ref vals (+ v v)) T)) (fill (+ v 1))))
-                             (set (extract s #:model) m)
+                             (set model m)
                              (cancel-until! s 0)
                              sat-sat)))
                         ((= status search-unsat) (begin (cancel-until! s 0) sat-unsat))
                         ((out-of-budget? s #t) sat-unknown)
-                        (else (go)))))))))))
+                        (else (go))))))))))))
 
 "The value of variable `v`, or literal `l`, in the last model."
 (define* sat-value (subr (read @cb) (sat-solver int) bool)
@@ -1132,7 +1132,7 @@ clock (`now-ns`; -1: none)."
 (hide (define* sat-clear-proof-lines! (subr (write @cb) (sat-solver) unit) (lambda (s) (set (extract s #:proof-lines) nil))))
 
 (define* sat-set-theory! (subr (write @cb) (sat-solver theory) unit)
-  (lambda (s th) (begin (set (extract s #:theory) th) (set (extract s #:has-theory) #t))))
+  (lambda (s th) (let-fields s ((theory #:theory) (has-theory #:has-theory)) (begin (set theory th) (set has-theory #t)))))
 
 ;; For theories: the trail, and what is assigned.
 (define* sat-trail-size (subr (read @cb) (sat-solver) int) (lambda (s) (s-trail-size s)))
@@ -1151,10 +1151,10 @@ eliminated); its value in models is false."
 (define-type stat (productof (#:name string) (#:value int)))
 (define* sat-stats (subr (read @cb) (sat-solver) (listof stat acyclic))
   (lambda (s)
-    (list (product (#:name "vars") (#:value (sat-nvars s)))
-          (product (#:name "clauses") (#:value (get (extract s #:nclauses))))
-          (product (#:name "learnts") (#:value (get (extract s #:nlearnts))))
-          (product (#:name "conflicts") (#:value (get (extract s #:conflicts))))
-          (product (#:name "decisions") (#:value (get (extract s #:decisions))))
-          (product (#:name "propagations") (#:value (get (extract s #:propagations))))
-          (product (#:name "restarts") (#:value (get (extract s #:restarts)))))))
+    (let-fields s ((nclauses #:nclauses) (nlearnts #:nlearnts) (conflicts #:conflicts) (decisions #:decisions) (propagations #:propagations) (restarts #:restarts)) (list (product (#:name "vars") (#:value (sat-nvars s)))
+          (product (#:name "clauses") (#:value (get nclauses)))
+          (product (#:name "learnts") (#:value (get nlearnts)))
+          (product (#:name "conflicts") (#:value (get conflicts)))
+          (product (#:name "decisions") (#:value (get decisions)))
+          (product (#:name "propagations") (#:value (get propagations)))
+          (product (#:name "restarts") (#:value (get restarts)))))))

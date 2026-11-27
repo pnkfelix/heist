@@ -25,7 +25,7 @@
 
 ;; Macros, for all of s7st's and the CFA's files: kit's (docs/macros.md).
 (define s7-kit-macros (load-module "../kit/macros.fx"))
-(import-with-syntax s7-kit-macros (only iterate when unless))
+(import-with-syntax s7-kit-macros (only iterate when unless let-fields))
 (define-syntax def-prim
   (syntax-rules ((_ n lo hi (a) body) (s7-prim! n lo hi (lambda ((a s7-values)) body)))))
 
@@ -278,11 +278,11 @@ found (the tortoise and the hare), so this ends."
     (iterate go (maxeff spin (read @sc)) ((fast s7-value v) (slow s7-value v) (step bool #f) (acc s7-values nil)) (sumof (#:none unit) (#:some s7-values))
       (tagcase fast
         (#:null u (sum #:some (reverse acc)))
-        (#:pair p (let ((next (get (extract p #:cdr)))
+        (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (let ((next (get cdr))
                       (slow2 (if step (tagcase slow (#:pair q (get (extract q #:cdr))) (else y slow)) slow)))
                   (if (and step (s7-same-pair? next slow2))
                       (sum #:none #u)
-                      (go next slow2 (not step) (cons (get (extract p #:car)) acc)))))
+                      (go next slow2 (not step) (cons (get car) acc))))))
         (else y (sum #:none #u))))))
 "An error object raised as a condition."
 (define* s7-error-value (subr (maxeff spin (alloc @sc)) (string s7-values) s7-value)

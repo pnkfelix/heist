@@ -35,7 +35,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate when)))
+      (import-with-syntax kit-macros (only iterate when let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map map2 for-each filter))
@@ -295,7 +295,7 @@ builds the form from the parts or their temporaries."
                            (let ((renamed (map rename-formals bindings)))
                              (iterate nest rf-eff ((bs rf-vals bindings) (rs (listof renamed-formals acyclic) renamed)) rf-value
                                (if (null? bs)
-                                   (rf-cons (q 'let) (rf-cons (rf-list (map (lambda ((p name-temp)) (L2 (extract p #:name) (extract p #:temp)))
+                                   (rf-cons (q 'let) (rf-cons (rf-list (map (lambda ((p name-temp)) (let-fields p ((name #:name) (temp #:temp)) (L2 name temp)))
                                                                             (the (listof name-temp acyclic) (apply append (map (lambda ((r renamed-formals)) (extract r #:alist)) renamed)))))
                                                               (body-of (rf-cddr x))))
                                    (let* ((f (playback-form (rf-cadr (car bs))))
@@ -340,7 +340,7 @@ to temporary."
       (cond ((rf-null? f) (product (#:formals rf-nil) (#:alist (the (listof name-temp acyclic) (reverse acc)))))
             ((rf-symbol? f) (let ((t (pb-fresh-temp))) (product (#:formals t) (#:alist (the (listof name-temp acyclic) (reverse (the (listof name-temp acyclic) (cons (product (#:name f) (#:temp t)) acc))))))))
             (else (let* ((t (pb-fresh-temp)) (rest (loop (rf-cdr f) (the (listof name-temp acyclic) (cons (product (#:name (rf-car f)) (#:temp t)) acc)))))
-                    (product (#:formals (rf-cons t (extract rest #:formals))) (#:alist (extract rest #:alist))))))))))
+                    (let-fields rest ((formals #:formals) (alist #:alist)) (product (#:formals (rf-cons t formals)) (#:alist alist))))))))))
 
 "A named let's body without the clauses of a loop with an invariant."
 (hide (define loop-body (subr rf-st (rf-vals) rf-vals)
@@ -475,7 +475,7 @@ what it does raise."
                             (rf-cons (rf-cons name formals)
                                      (rf-append2 (rf-list (get pre))
                                                  (L1 (rf-cons (q 'let*)
-                                                              (rf-cons (rf-append2 (rf-list (map (lambda ((o old-entry)) (L2 (rf-sym (extract o #:var)) (extract o #:expr))) olds))
+                                                              (rf-cons (rf-append2 (rf-list (map (lambda ((o old-entry)) (let-fields o ((var #:var) (expr #:expr)) (L2 (rf-sym var) expr))) olds))
                                                                                    (L1 (L2 rf-result guard-form)))
                                                                        (rf-append2 (rf-list (map2 (lambda ((p rf-value) (e rf-value))
                                                                                                     (L3 (q 'let) (L1 (L2 (rf-car p) rf-result)) (L3 (q 'assert) e (rf-str (label "postcondition" (rf-cdr p))))))
@@ -524,7 +524,7 @@ names of each library before."
                               (or (not (builtin-library? l)) (not (member-datum? l (standard-libraries))))))
                           (rf-elements (rf-cdr form)))))
            import-forms))
-     (map (lambda ((l pb-library)) (rf-cons (q 'only) (rf-cons (extract l #:name) (rf-list (map (lambda ((v rf-value)) (mangle (extract l #:name) v)) (extract l #:vars))))))
+     (map (lambda ((l pb-library)) (let-fields l ((name #:name) (vars #:vars)) (rf-cons (q 'only) (rf-cons name (rf-list (map (lambda ((v rf-value)) (mangle name v)) vars))))))
           (filter (lambda ((l pb-library)) (pair? (extract l #:vars))) (the (listof pb-library acyclic) (reverse (get playback-libraries)))))))))
 
 "Make the macros the import forms import from playback libraries known by
@@ -537,10 +537,10 @@ the names they are imported under, as well as their own."
         (lambda ((iset rf-value))
           (tagcase (find-playback-library (import-set-library iset pb-error))
             (#:some l (for-each (lambda ((ln name-temp))
-                                (tagcase (macro-named (extract ln #:temp))
-                                  (#:some m (when (not (rf-eqv? (extract ln #:name) (extract ln #:temp)))
-                                            (set macros (cons (product (#:name (rf-sym-of (extract ln #:name))) (#:macro m)) (get macros)))))
-                                  (#:none u #u)))
+                                (let-fields ln ((name #:name) (temp #:temp)) (tagcase (macro-named temp)
+                                  (#:some m (when (not (rf-eqv? name temp))
+                                            (set macros (cons (product (#:name (rf-sym-of name)) (#:macro m)) (get macros)))))
+                                  (#:none u #u))))
                               (import-renames iset (extract l #:macros))))
             (#:none u #u)))
         (rf-elements (rf-cdr form))))
@@ -556,14 +556,14 @@ the names they are imported under, as well as their own."
             (cond ((eq? head 'only) (filter (lambda ((p name-temp)) (memq-val? (extract p #:name) args)) inner))
                   ((eq? head 'except) (filter (lambda ((p name-temp)) (not (memq-val? (extract p #:name) args))) inner))
                   ((eq? head 'prefix)
-                   (map (lambda ((p name-temp)) (product (#:name (rf-sym (string->symbol (string-append (str-of-sym (car args)) (str-of-sym (extract p #:name)))))) (#:temp (extract p #:temp))))
+                   (map (lambda ((p name-temp)) (let-fields p ((name #:name) (temp #:temp)) (product (#:name (rf-sym (string->symbol (string-append (str-of-sym (car args)) (str-of-sym name))))) (#:temp temp))))
                         inner))
                   (else
                    (map (lambda ((p name-temp))
-                          (iterate find rf-st ((rs rf-vals args)) name-temp
+                          (let-fields p ((name #:name) (temp #:temp)) (iterate find rf-st ((rs rf-vals args)) name-temp
                             (cond ((null? rs) p)
-                                  ((rf-eqv? (rf-car (car rs)) (extract p #:name)) (product (#:name (rf-cadr (car rs))) (#:temp (extract p #:temp))))
-                                  (else (find (cdr rs))))))
+                                  ((rf-eqv? (rf-car (car rs)) name) (product (#:name (rf-cadr (car rs))) (#:temp temp)))
+                                  (else (find (cdr rs)))))))
                         inner))))
           (map (lambda ((n symbol)) (product (#:name (rf-sym n)) (#:temp (rf-sym n)))) names))))))
 
@@ -629,8 +629,8 @@ the names they are imported under, as well as their own."
                 (rf-list (list (q 'define-library) name
                     (rf-cons (q 'export)
                              (rf-append2 (rf-list (map (lambda ((e binding-name))
-                                                         (if (eq? (extract e #:local) (extract e #:name)) (rf-sym (extract e #:local))
-                                                             (L3 (q 'rename) (rf-sym (extract e #:name)) (rf-sym (extract e #:local)))))
+                                                         (let-fields e ((local #:local) (name #:name)) (if (eq? local name) (rf-sym local)
+                                                             (L3 (q 'rename) (rf-sym name) (rf-sym local)))))
                                                        exports))
                                          (rf-list (map (lambda ((v rf-value)) (L3 (q 'rename) v (mangle name v))) vars))))
                     (rf-cons (q 'import)

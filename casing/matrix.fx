@@ -12,7 +12,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 (define-type matrix (productof (#:arity int) (#:cells ivec)))
 
@@ -242,8 +242,8 @@ result is not said (the caller says it)."
                                (if (null? x) nil (cons (c-ite c ge (car x) (car y)) (pick (cdr x) (cdr y)))))
                              (cons ge q)))))))
         (let ((qr (go (reverse ua) (repeat c-false w) nil)))
-          (product (#:q (i-ite c (c-not (c-iff c (i-sign a) (i-sign b))) (i-neg c (extract qr #:q)) (extract qr #:q)))
-                   (#:r (i-ite c (i-sign a) (i-neg c (extract qr #:r)) (extract qr #:r)))))))))
+          (let-fields qr ((q #:q) (r #:r)) (product (#:q (i-ite c (c-not (c-iff c (i-sign a) (i-sign b))) (i-neg c q) q))
+                   (#:r (i-ite c (i-sign a) (i-neg c r) r)))))))))
 
 "How many of `a`'s tuples there are."
 (define* m-count (subr cb-eff (circuit matrix) bits)

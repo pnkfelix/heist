@@ -90,7 +90,7 @@
   (lambda (text file)
     (iterate go s7-eff ((i int 0) (acc s7-values nil)) s7-values
       (tagcase (s7-read-at text i file)
-        (#:datum d (go (extract d #:end) (cons (extract d #:value) acc)))
+        (#:datum d (let-fields d ((end #:end) (value #:value)) (go end (cons value acc))))
         (else y (reverse acc))))))
 
 ;;; ------------------------------------------------------------ the language
@@ -178,19 +178,19 @@ translating, so that each one's cell is a global)."
 "The items of `(list a …)`, a call of the built-in (nil: another node)."
 (define* sc-list-items (subr cf-eff (s7-node) s7-nodes)
   (lambda (n) (tagcase (extract n #:form)
-                (#:n-call x (tagcase (extract (extract x #:op) #:form)
-                            (#:n-global g (if (and (string=? (s7-symbol-name (extract g #:name)) "list") (not (cf-global-defined? "list"))) (extract x #:args) nil))
-                            (else y nil)))
+                (#:n-call x (let-fields x ((args #:args) (op #:op)) (tagcase (extract op #:form)
+                            (#:n-global g (if (and (string=? (s7-symbol-name (extract g #:name)) "list") (not (cf-global-defined? "list"))) args nil))
+                            (else y nil))))
                 (else y nil))))
 "Whether a call is `(%parameterize (list …) (list …) thunk)`, of the
 prelude's `%parameterize`."
 (define* sc-parameterize? (subr cf-eff ((productof (#:op s7-node) (#:args s7-nodes))) bool)
   (lambda (x)
-    (and (tagcase (extract (extract x #:op) #:form)
+    (let-fields x ((op #:op) (args #:args)) (and (tagcase (extract op #:form)
            (#:n-global g (let ((n (s7-symbol-name (extract g #:name)))) (and (string=? n "%parameterize") (not (cf-global-defined? n)))))
            (else y #f))
-         (= (length (extract x #:args)) 3)
-         (pair? (sc-list-items (car (extract x #:args)))))))
+         (= (length args) 3)
+         (pair? (sc-list-items (car args)))))))
 "A built-in's name, without the space s7st puts first in those only its
 expander calls (`case`'s ` memv`)."
 (define* sc-unhidden (subr spin (string) string)
@@ -316,8 +316,8 @@ boolean, ()), not only its kind."
     (and (pair? ls) (null? (cdr ls)) (pair? args) (null? (cdr args))
          (= (extract (car ls) #:required) 1) (not (extract (car ls) #:rest))
          (tagcase (extract (sc-last-form (extract (car ls) #:body)) #:form)
-           (#:n-if i (and (tagcase (extract (extract i #:test) #:form) (#:n-local l (and (= (extract l #:depth) 0) (= (extract l #:index) 0))) (else y #f))
-                        (tagcase (extract (extract i #:then) #:form) (#:n-local l (and (= (extract l #:depth) 0) (= (extract l #:index) 0))) (else y #f))))
+           (#:n-if i (let-fields i ((test #:test) (then #:then)) (and (tagcase (extract test #:form) (#:n-local l (let-fields l ((depth #:depth) (index #:index)) (and (= depth 0) (= index 0)))) (else y #f))
+                        (tagcase (extract then #:form) (#:n-local l (let-fields l ((depth #:depth) (index #:index)) (and (= depth 0) (= index 0)))) (else y #f)))))
            (else y #f)))))
 "Whether a node cannot return: a call of `error`, `raise` or `exit`; a body
 ending in one; an `if` neither branch of which can."
@@ -349,17 +349,17 @@ the subjects a lambda about to be read is applied to (`let`'s)."
                (src (iterate go spin ((l (listof (productof (#:var int) (#:source cf-path)) acyclic) (get sc-aliases))) (listof cf-path acyclic)
                       (cond ((null? l) nil) ((= (extract (car l) #:var) (extract n #:var)) (list (extract (car l) #:source))) (else (go (cdr l))))))
                (rest (sc-with-aliases (cdr ns))))
-          (cons n (if (null? src) rest
-                      (cons (product (#:var (extract (car src) #:var)) (#:path (append (extract (car src) #:path) (extract n #:path)))
-                                     (#:classes (extract n #:classes)) (#:keep (extract n #:keep)))
-                            rest)))))))
+          (let-fields n ((path #:path) (classes #:classes) (keep #:keep)) (cons n (if (null? src) rest
+                      (cons (product (#:var (extract (car src) #:var)) (#:path (append (extract (car src) #:path) path))
+                                     (#:classes classes) (#:keep keep))
+                            rest))))))))
 ;;; ------------------------------------------------------------ the core
 
 "The frames around a node, innermost first: each a slot's variable by index."
 (define-type sc-frames (listof (arrayof int @cf) acyclic))
 
 (define* sc-span (subr cf-eff (s7-span) cf-span)
-  (lambda (s) (product (#:file (cf-file (extract s #:file))) (#:start (extract s #:start)) (#:end (extract s #:end)))))
+  (lambda (s) (let-fields s ((file #:file) (start #:start) (end #:end)) (product (#:file (cf-file file)) (#:start start) (#:end end)))))
 (define* sc-slot (subr cf-eff (sc-frames int int) int)
   (lambda (fs depth index)
     (cond ((null? fs) -1)
@@ -391,9 +391,9 @@ letters between c and r, each a field, the last first."
                      (iterate go spin ((i int 1)) bool
                        (or (>= i (- k 1)) (and (or (char=? (string-ref n i) #\a) (char=? (string-ref n i) #\d)) (go (+ i 1)))))))))
 (define* sc-builtin? (subr s7-eff (s7-global) bool)
-  (lambda (g) (or (tagcase (get (extract g #:value)) (#:prim p #t) (#:proc p #t) (else y #f))
-                  (member? (s7-symbol-name (extract g #:name)) sc-library-procs string=?)
-                  (sc-arith-proc? (s7-symbol-name (extract g #:name))))))
+  (lambda (g) (let-fields g ((value #:value) (name #:name)) (or (tagcase (get value) (#:prim p #t) (#:proc p #t) (else y #f))
+                  (member? (s7-symbol-name name) sc-library-procs string=?)
+                  (sc-arith-proc? (s7-symbol-name name))))))
 
 "A symbol a constant is (\"\": none); the symbols a constant list is."
 (define* sc-const-symbol (subr spin (s7-node) string)
@@ -411,14 +411,14 @@ one setting it, `(record-predicate T)` one saying a boolean; (none) for
 another definition. `name`: the definition's."
 (define* sc-record-proc (subr sc-eff (s7-node string) (sumof (#:none unit) (#:made core)))
   (lambda (n name)
-    (tagcase (extract n #:form)
+    (let-fields n ((span #:span) (form #:form)) (tagcase form
       (#:n-call x
-        (let* ((op0 (tagcase (extract (extract x #:op) #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
+        (let-fields x ((x-op #:op) (x-args #:args)) (let* ((op0 (tagcase (extract x-op #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
                ;; s7st's record procedures are named with a space first, so that no program names them.
                (op (if (and (> (string-length op0) 0) (char=? (string-ref op0 0) #\space)) (substring op0 1 (string-length op0)) op0))
-               (args (extract x #:args))
+               (args x-args)
                (type (if (pair? args) (tagcase (extract (car args) #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")) ""))
-               (sp (sc-span (extract n #:span)))
+               (sp (sc-span span))
                (lam (lambda ((params ints) (body core))
                       (the (sumof (#:none unit) (#:made core))
                            (sum #:made (k-lam (cf-add-lambda (product (#:span sp) (#:name name) (#:params params) (#:rest -1) (#:body body)))))))))
@@ -441,8 +441,8 @@ another definition. `name`: the definition's."
                                             (k-const (cf-kind "unspecified")))))))
             ((string=? op "record-predicate")
              (let ((r (cf-new-var))) (lam (list r) (k-seq (list (k-var r -1) (k-const (cf-kind "boolean")))))))
-            (else (sum #:none #u)))))
-      (else y (sum #:none #u)))))
+            (else (sum #:none #u))))))
+      (else y (sum #:none #u))))))
 
 "The local variable a node reads, or a field of one: `(car (cdr x))`, x's
 cdr then car, through built-in `car` and `cdr` and records' accessors (var
@@ -450,17 +450,17 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
 (define* sc-subject (subr cf-eff (s7-node sc-frames) cf-path)
   (lambda (n fs)
     (tagcase (extract n #:form)
-      (#:n-local l (product (#:var (sc-slot fs (extract l #:depth) (extract l #:index))) (#:path nil)))
+      (#:n-local l (let-fields l ((depth #:depth) (index #:index)) (product (#:var (sc-slot fs depth index)) (#:path nil))))
       (#:n-call x
-        (let* ((args (extract x #:args))
-               (name (tagcase (extract (extract x #:op) #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
+        (let-fields x ((x-args #:args) (op #:op)) (let* ((args x-args)
+               (name (tagcase (extract op #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
                (label (cond ((string=? name "") "")
                             ((and (member? name (list "car" "cdr") string=?) (not (cf-global-defined? name))) name)
                             ((cf-global-defined? name) (sc-record-field name #f))
                             (else ""))))
           (if (or (string=? label "") (not (pair? args)) (pair? (cdr args))) (product (#:var -1) (#:path nil))
               (let ((p (sc-subject (car args) fs)))
-                (if (< (extract p #:var) 0) p (product (#:var (extract p #:var)) (#:path (append (extract p #:path) (list label)))))))))
+                (let-fields p ((var #:var) (path #:path)) (if (< var 0) p (product (#:var var) (#:path (append path (list label)))))))))))
       (else y (product (#:var -1) (#:path nil))))))
 
 "The field of the record's accessor (modifier) `op` names, if it does."
@@ -473,43 +473,43 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
 (define-rec
   (sc-core (subr sc-eff (s7-node sc-frames) core)
     (lambda (n fs)
-      (let ((sp (sc-span (extract n #:span))))
-        (tagcase (extract n #:form)
+      (let-fields n ((form #:form) (span #:span)) (let ((sp (sc-span span)))
+        (tagcase form
           (#:n-const v (k-const (sc-kind-of v)))
-          (#:n-local l (let ((v (sc-slot fs (extract l #:depth) (extract l #:index))))
-                       (if (< v 0) (k-escape nil) (cf-ref v (s7-symbol-name (extract l #:name)) sp))))
+          (#:n-local l (let-fields l ((name #:name) (depth #:depth) (index #:index)) (let ((v (sc-slot fs depth index)))
+                       (if (< v 0) (k-escape nil) (cf-ref v (s7-symbol-name name) sp)))))
           (#:n-global g (sc-global g sp))
-          (#:n-set-local x (let ((v (sc-slot fs (extract x #:depth) (extract x #:index))))
-                           (if (< v 0) (sc-core (extract x #:value) fs)
-                               (begin (set cf-assigned (cons v (get cf-assigned))) (k-bind v (sc-core (extract x #:value) fs))))))
-          (#:n-set-global x (k-bind (cf-global-var (s7-symbol-name (extract (extract x #:cell) #:name))) (sc-core (extract x #:value) fs)))
-          (#:n-define x (let ((name (s7-symbol-name (extract (extract x #:cell) #:name))))
+          (#:n-set-local x (let-fields x ((value #:value) (depth #:depth) (index #:index)) (let ((v (sc-slot fs depth index)))
+                           (if (< v 0) (sc-core value fs)
+                               (begin (set cf-assigned (cons v (get cf-assigned))) (k-bind v (sc-core value fs)))))))
+          (#:n-set-global x (let-fields x ((cell #:cell) (value #:value)) (k-bind (cf-global-var (s7-symbol-name (extract cell #:name))) (sc-core value fs))))
+          (#:n-define x (let-fields x ((value #:value) (cell #:cell)) (let ((name (s7-symbol-name (extract cell #:name))))
                         (begin (when (null? fs) (set cf-definition name))
                           (k-bind (cf-global-var name)
                                   (if (sc-param-global? name)
-                                      (sc-make-parameter name (extract x #:value) fs)
-                                      (tagcase (sc-record-proc (extract x #:value) name)
+                                      (sc-make-parameter name value fs)
+                                      (tagcase (sc-record-proc value name)
                                         (#:made c c)
-                                        (else y (sc-core (extract x #:value) fs))))))))
-          (#:n-if x (let* ((told (sc-told-by (extract x #:test) fs))
-                         (t (sc-core (extract x #:test) fs))
-                         (a (sc-core (extract x #:then) fs))
+                                        (else y (sc-core value fs)))))))))
+          (#:n-if x (let-fields x ((test #:test) (then #:then)) (let* ((told (sc-told-by test fs))
+                         (t (sc-core test fs))
+                         (a (sc-core then fs))
                          (b (sc-core (extract x else) fs)))
-                    (k-if t (sc-with-aliases (extract told #:yes)) a (sc-with-aliases (extract told #:no)) b)))
+                    (let-fields told ((yes #:yes) (no #:no)) (k-if t (sc-with-aliases yes) a (sc-with-aliases no) b)))))
           (#:n-lambda ls (let ((cs (sc-lambdas ls fs))) (if (and (pair? cs) (null? (cdr cs))) (car cs) (k-alt cs))))
           (#:n-seq ns (k-seq (sc-seq ns fs)))
-          (#:n-call x (if (sc-parameterize? x) (sc-parameterize n (extract x #:args) fs) (sc-call n (extract x #:op) (extract x #:args) fs)))
-          (#:n-scope x (sc-core (extract x #:body) (cons (sc-new-frame (extract x #:size)) fs)))
-          (#:n-fail m (k-none nil))))))
+          (#:n-call x (let-fields x ((args #:args) (op #:op)) (if (sc-parameterize? x) (sc-parameterize n args fs) (sc-call n op args fs))))
+          (#:n-scope x (let-fields x ((body #:body) (size #:size)) (sc-core body (cons (sc-new-frame size) fs))))
+          (#:n-fail m (k-none nil)))))))
   ;; `(make-parameter v [convert])`, defining global `name`: a procedure
   ;; reading a cell of its own (`%param:name`'s site), its field `value` v
   ;; (converted), `convert` the converter.
   (sc-make-parameter (subr sc-eff (string s7-node sc-frames) core)
     (lambda (name call fs)
-      (tagcase (extract call #:form)
+      (let-fields call ((span #:span) (form #:form)) (tagcase form
         (#:n-call x
           (let* ((as (sc-all (extract x #:args) fs))
-                 (sp (sc-span (extract call #:span)))
+                 (sp (sc-span span))
                  (cell (cf-global-var (string-append "%param:" name)))
                  (init (if (pair? as) (car as) (k-const (cf-kind "unspecified"))))
                  (conv (if (and (pair? as) (pair? (cdr as))) (list (car (cdr as))) nil))
@@ -521,7 +521,7 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
                                                      (if (null? conv) nil (list (product (#:label "convert") (#:value (car conv))))))))
                          (k-lam (cf-add-lambda (product (#:span sp) (#:name name) (#:params nil) (#:rest r)
                                                         (#:body (k-field (k-var cell -1) "value")))))))))
-        (else y (sc-core call fs)))))
+        (else y (sc-core call fs))))))
   ;; `(%parameterize (list p …) (list v …) thunk)` (`parameterize`'s): each
   ;; p's cell given its v, and what its converter makes of it; then thunk,
   ;; called. A p not a parameter global: its v escapes.
@@ -554,70 +554,70 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
     (lambda (t fs)
       (let* ((subj (sc-subject t fs))
              (both (lambda ((p cf-path) (cs strings) (full bool))
-                     (the sc-told
-                          (product (#:yes (the (listof cf-narrowing acyclic) (list (product (#:var (extract p #:var)) (#:path (extract p #:path)) (#:classes cs) (#:keep #t)))))
+                     (let-fields p ((var #:var) (path #:path)) (the sc-told
+                          (product (#:yes (the (listof cf-narrowing acyclic) (list (product (#:var var) (#:path path) (#:classes cs) (#:keep #t)))))
                                    (#:no (the (listof cf-narrowing acyclic)
-                                            (if full (list (product (#:var (extract p #:var)) (#:path (extract p #:path)) (#:classes cs) (#:keep #f))) nil))))))))
-        (if (>= (extract subj #:var) 0)
-            (product (#:yes (list (product (#:var (extract subj #:var)) (#:path (extract subj #:path)) (#:classes (list "#f")) (#:keep #f))))
-                     (#:no (list (product (#:var (extract subj #:var)) (#:path (extract subj #:path)) (#:classes (list "#f" "boolean")) (#:keep #t)))))
+                                            (if full (list (product (#:var var) (#:path path) (#:classes cs) (#:keep #f))) nil)))))))))
+        (let-fields subj ((var #:var) (path #:path)) (if (>= var 0)
+            (product (#:yes (list (product (#:var var) (#:path path) (#:classes (list "#f")) (#:keep #f))))
+                     (#:no (list (product (#:var var) (#:path path) (#:classes (list "#f" "boolean")) (#:keep #t)))))
             (tagcase (extract t #:form)
               ;; `and`.
-              (#:n-if x (if (tagcase (sc-const-of (extract x else)) (#:const v (tagcase v (#:bool b (not b)) (else y #f))) (else y #f))
-                          (the sc-told (product (#:yes (append (extract (sc-told-by (extract x #:test) fs) #:yes) (extract (sc-told-by (extract x #:then) fs) #:yes)))
+              (#:n-if x (let-fields x ((test #:test) (then #:then)) (if (tagcase (sc-const-of (extract x else)) (#:const v (tagcase v (#:bool b (not b)) (else y #f))) (else y #f))
+                          (the sc-told (product (#:yes (append (extract (sc-told-by test fs) #:yes) (extract (sc-told-by then fs) #:yes)))
                                                 (#:no (the (listof cf-narrowing acyclic) nil))))
-                          sc-nothing-told))
+                          sc-nothing-told)))
               (#:n-call x
-                (let* ((args (extract x #:args))
-                       (name0 (tagcase (extract (extract x #:op) #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
+                (let-fields x ((op #:op) (x-args #:args)) (let* ((args x-args)
+                       (name0 (tagcase (extract op #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
                        ;; Built-ins the expander calls are named with a space first (`case`'s ` memv`).
                        (name (if (and (> (string-length name0) 1) (char=? (string-ref name0 0) #\space)) (substring name0 1 (string-length name0)) name0))
                        (builtin (and (not (string=? name0 "")) (not (cf-global-defined? name0)))))
                   (cond
                     ;; `or`: a lambda of one parameter, called on `a`, whose body is (if t t b).
-                    ((tagcase (extract (extract x #:op) #:form) (#:n-lambda ls (sc-or-shape? ls args)) (else y #f))
-                     (tagcase (extract (extract x #:op) #:form)
+                    ((tagcase (extract op #:form) (#:n-lambda ls (sc-or-shape? ls args)) (else y #f))
+                     (tagcase (extract op #:form)
                        (#:n-lambda ls (let ((l (car ls)))
-                                      (tagcase (extract (sc-last-form (extract l #:body)) #:form)
+                                      (let-fields l ((size #:size) (body #:body)) (tagcase (extract (sc-last-form body) #:form)
                                         (#:n-if i (product (#:yes (the (listof cf-narrowing acyclic) nil))
                                                          (#:no (append (extract (sc-told-by (car args) fs) #:no)
-                                                                     (extract (sc-told-by (extract i else) (cons (sc-blank-frame (extract l #:size)) fs)) #:no)))))
-                                        (else y sc-nothing-told))))
+                                                                     (extract (sc-told-by (extract i else) (cons (sc-blank-frame size) fs)) #:no)))))
+                                        (else y sc-nothing-told)))))
                        (else y sc-nothing-told)))
                     ((and (pair? args) (null? (cdr args)))
                      (let ((s1 (sc-subject (car args) fs)))
-                       (cond
+                       (let-fields s1 ((s1-var #:var) (s1-path #:path)) (cond
                          ((and builtin (string=? name "not"))
-                          (let ((inner (sc-told-by (car args) fs))) (product (#:yes (extract inner #:no)) (#:no (extract inner #:yes)))))
-                         ((< (extract s1 #:var) 0) sc-nothing-told)
+                          (let ((inner (sc-told-by (car args) fs))) (let-fields inner ((no #:no) (yes #:yes)) (product (#:yes no) (#:no yes)))))
+                         ((< s1-var 0) sc-nothing-told)
                          ((not (string=? (sc-record-pred name) "")) (both s1 (the strings (list (string-append "record:" (sc-record-pred name)))) #t))
-                         ((and (not builtin) (pair? (sc-user-pred name)) (null? (extract s1 #:path)))
+                         ((and (not builtin) (pair? (sc-user-pred name)) (null? s1-path))
                           (let ((l (car (sc-user-pred name))))
-                            (sc-told-by (sc-last-form (extract l #:body))
-                                        (cons (let ((f (sc-blank-frame (max 1 (extract l #:size))))) (begin (array-set! f 0 (extract s1 #:var)) f)) fs))))
+                            (let-fields l ((body #:body) (size #:size)) (sc-told-by (sc-last-form body)
+                                        (cons (let ((f (sc-blank-frame (max 1 size)))) (begin (array-set! f 0 s1-var) f)) fs)))))
                          ((not builtin) sc-nothing-told)
                          (else (tagcase (sc-predicate name)
-                                 (#:pred p (both s1 (extract p #:classes) (extract p #:full)))
-                                 (else y sc-nothing-told))))))
+                                 (#:pred p (let-fields p ((classes #:classes) (full #:full)) (both s1 classes full)))
+                                 (else y sc-nothing-told)))))))
                     ;; A comparison with a constant, or membership in a constant list.
                     ((and builtin (pair? args) (pair? (cdr args)) (null? (cdr (cdr args))))
                      (let* ((a (car args)) (b (car (cdr args)))
                             (sa (sc-subject a fs)) (sb (sc-subject b fs)))
-                       (cond
+                       (let-fields sa ((sa-var #:var)) (cond
                          ((member? name (list "eq?" "eqv?" "equal?") string=?)
                           (let ((pick (lambda ((s cf-path) (k s7-node))
                                         (tagcase (sc-const-of k)
                                           (#:const v (both s (the strings (list (sc-const-class v))) (sc-exact-const? v)))
                                           (else y sc-nothing-told)))))
-                            (cond ((>= (extract sa #:var) 0) (pick sa b)) ((>= (extract sb #:var) 0) (pick sb a)) (else sc-nothing-told))))
-                         ((and (member? name (list "memq" "memv" "member") string=?) (>= (extract sa #:var) 0))
+                            (cond ((>= sa-var 0) (pick sa b)) ((>= (extract sb #:var) 0) (pick sb a)) (else sc-nothing-told))))
+                         ((and (member? name (list "memq" "memv" "member") string=?) (>= sa-var 0))
                           (tagcase (sc-const-of b)
                             (#:const v (let ((vs (s7-value->values v)))
                                        (both sa (map sc-const-class vs) (sc-all-exact? vs))))
                             (else y sc-nothing-told)))
-                         (else sc-nothing-told))))
-                    (else sc-nothing-told))))
-              (else y sc-nothing-told))))))
+                         (else sc-nothing-told)))))
+                    (else sc-nothing-told)))))
+              (else y sc-nothing-told)))))))
   ;; A body's forms: after an `if` one of whose branches cannot return, the
   ;; rest evaluated knowing what the test told the other.
   (sc-seq (subr sc-eff (s7-nodes sc-frames) cores)
@@ -625,12 +625,12 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
       (if (null? ns) nil
           (let ((c (sc-core (car ns) fs)))
             (tagcase (extract (car ns) #:form)
-              (#:n-if x (let ((told (cond ((null? (cdr ns)) sc-nothing-told)
-                                        ((sc-noreturn? (extract x #:then)) (the sc-told (product (#:yes (extract (sc-told-by (extract x #:test) fs) #:no)) (#:no (the (listof cf-narrowing acyclic) nil)))))
-                                        ((sc-noreturn? (extract x else)) (sc-told-by (extract x #:test) fs))
+              (#:n-if x (let-fields x ((then #:then) (test #:test)) (let ((told (cond ((null? (cdr ns)) sc-nothing-told)
+                                        ((sc-noreturn? then) (the sc-told (product (#:yes (extract (sc-told-by test fs) #:no)) (#:no (the (listof cf-narrowing acyclic) nil)))))
+                                        ((sc-noreturn? (extract x else)) (sc-told-by test fs))
                                         (else sc-nothing-told))))
-                        (if (null? (extract told #:yes)) (cons c (sc-seq (cdr ns) fs))
-                            (list c (k-narrow (sc-with-aliases (extract told #:yes)) (k-seq (sc-seq (cdr ns) fs)))))))
+                        (let-fields told ((yes #:yes)) (if (null? yes) (cons c (sc-seq (cdr ns) fs))
+                            (list c (k-narrow (sc-with-aliases yes) (k-seq (sc-seq (cdr ns) fs)))))))))
               (else y (cons c (sc-seq (cdr ns) fs))))))))
   (sc-all (subr sc-eff (s7-nodes sc-frames) cores)
     (lambda (ns fs) (if (null? ns) nil (let ((c (sc-core (car ns) fs))) (cons c (sc-all (cdr ns) fs))))))
@@ -668,8 +668,8 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
   ;; sites and fields; else a call.
   (sc-call (subr sc-eff (s7-node s7-node s7-nodes sc-frames) core)
     (lambda (n op args fs)
-      (let* ((sp (sc-span (extract n #:span)))
-             (prim (tagcase (extract op #:form)
+      (let-fields op ((span #:span) (form #:form)) (let* ((sp (sc-span (extract n #:span)))
+             (prim (tagcase form
                      (#:n-global g (let ((name (s7-symbol-name (extract g #:name))))
                                    (if (and (not (cf-global-defined? name)) (sc-builtin? g)) (sc-unhidden name) "")))
                      (else y "")))
@@ -690,7 +690,7 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
                   (k (k-lam (cf-add-lambda (product (#:span sp) (#:name "continuation") (#:params nil) (#:rest r)
                                                     (#:body (k-seq (list (k-store (k-alloc s nil) "value" (k-field (k-var r -1) "car"))
                                                                        (k-const (cf-kind "unspecified"))))))))))
-             (k-alt (list (k-app (cf-add-call (product (#:span sp) (#:operator (sc-span (extract op #:span))))) (car as) (list k))
+             (k-alt (list (k-app (cf-add-call (product (#:span sp) (#:operator (sc-span span)))) (car as) (list k))
                           (k-field (k-alloc s nil) "value")))))
           ((and (sc-cxr? prim) (= nargs 1))
            (iterate go cf-eff ((i int (- (string-length prim) 2)) (x core (car as))) core
@@ -704,7 +704,7 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
           ((string=? prim "list") (cf-list-core sp as "()"))
           ;; `map`: a list of its own, position by position (engine.fx).
           ((string=? prim "map")
-           (let ((call (cf-add-call (product (#:span sp) (#:operator (sc-span (extract op #:span)))))))
+           (let ((call (cf-add-call (product (#:span sp) (#:operator (sc-span span))))))
              (begin (set cf-call-results (cons (product (#:call call) (#:site (cf-spine-sites! sp))) (get cf-call-results)))
                (k-app call (sc-core op fs) as))))
           ;; A vector's elements: field `elt`.
@@ -810,26 +810,26 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
           (else
            ;; A `let` (a lambda applied where it is made): its variables bound to
            ;; others alias them.
-           (let ((opc (begin (tagcase (extract op #:form)
+           (let ((opc (begin (tagcase form
                                (#:n-lambda ls (when (and (pair? ls) (null? (cdr ls)))
                                               (set sc-pending-args (iterate go cf-eff ((l s7-nodes args)) (listof cf-path acyclic)
                                                                      (if (null? l) nil (cons (sc-subject (car l) fs) (go (cdr l))))))))
                                (else y #u))
                              (sc-core op fs))))
-             (k-app (cf-add-call (product (#:span sp) (#:operator (sc-span (extract op #:span))))) opc as))))))))
+             (k-app (cf-add-call (product (#:span sp) (#:operator (sc-span span)))) opc as)))))))))
 
 "The names a world's top level defines, each a global."
 (define* sc-declare! (subr sc-eff (s7-nodes) unit)
   (lambda (ns)
     (unless (null? ns)
       (tagcase (extract (car ns) #:form)
-        (#:n-define x (let ((name (s7-symbol-name (extract (extract x #:cell) #:name))))
+        (#:n-define x (let-fields x ((value #:value) (cell #:cell)) (let ((name (s7-symbol-name (extract cell #:name))))
                       (begin
                         (cf-global-var name)
                         ;; A record's predicate, accessor or modifier; a parameter; a procedure of one parameter.
-                        (tagcase (extract (extract x #:value) #:form)
-                          (#:n-call c (let ((op (tagcase (extract (extract c #:op) #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
-                                          (args (extract c #:args)))
+                        (tagcase (extract value #:form)
+                          (#:n-call c (let-fields c ((c-op #:op) (c-args #:args)) (let ((op (tagcase (extract c-op #:form) (#:n-global g (s7-symbol-name (extract g #:name))) (else y "")))
+                                          (args c-args))
                                       (cond
                                         ((and (string=? op "make-parameter") (not (cf-global-defined? op)))
                                          (begin (set sc-params (cons name (get sc-params)))
@@ -844,11 +844,11 @@ cdr then car, through built-in `car` and `cdr` and records' accessors (var
                                            (begin
                                              (set sc-record-fields (cons (product (#:name name) (#:field field) (#:modifier modifier)) (get sc-record-fields)))
                                              (when modifier (set cf-stored (cons field (get cf-stored)))))))
-                                        (else #u))))
+                                        (else #u)))))
                           (#:n-lambda ls (when (and (pair? ls) (null? (cdr ls)) (= (extract (car ls) #:required) 1) (not (extract (car ls) #:rest)))
                                          (set sc-user-preds (cons (product (#:name name) (#:lambda (car ls))) (get sc-user-preds)))))
                           (else y #u))
-                        #u)))
+                        #u))))
         (#:n-seq l (sc-declare! l))
         (else y #u))
       (sc-declare! (cdr ns)))))
@@ -885,12 +885,12 @@ inside, the name itself."
     (iterate go s7-eff ((fs s7-values (s7-read-lenient text file))) sc-text-libs
       (if (null? fs) (product (#:imports nil) (#:defines nil))
           (let ((f (car fs)) (rest (go (cdr fs))))
-            (cond ((s7-sym-named? (s7-car f) "import")
-                   (product (#:imports (append (s7-value->values (s7-cdr f)) (extract rest #:imports))) (#:defines (extract rest #:defines))))
+            (let-fields rest ((imports #:imports) (defines #:defines)) (cond ((s7-sym-named? (s7-car f) "import")
+                   (product (#:imports (append (s7-value->values (s7-cdr f)) imports)) (#:defines defines)))
                   ((s7-sym-named? (s7-car f) "define-library")
-                   (product (#:imports (append (s7-decl-items (s7-library-decls (s7-value->values (s7-cddr f))) "import") (extract rest #:imports)))
-                            (#:defines (cons (s7-cadr f) (extract rest #:defines)))))
-                  (else rest)))))))
+                   (product (#:imports (append (s7-decl-items (s7-library-decls (s7-value->values (s7-cddr f))) "import") imports))
+                            (#:defines (cons (s7-cadr f) defines))))
+                  (else rest))))))))
 "Where a file defining library `name` puts the library directories it is
 under: `…/src/yank/analysis/cfa.sld` defining (yank analysis cfa), `…/src/`."
 (define* sc-library-root (subr s7-eff (string s7-value) string)
@@ -923,23 +923,23 @@ s7st's built-ins, or not known."
                        (begin
                          (unless (s7-standard-library? name)
                            (tagcase (s7-library-file name)
-                             (#:found f (unless (member? (extract f #:path) (get seen) string=?)
-                                        (set seen (cons (extract f #:path) (get seen)))
-                                   (let ((ls (sc-text-libraries (extract f #:text) (extract f #:path))))
+                             (#:found f (let-fields f ((path #:path) (text #:text)) (unless (member? path (get seen) string=?)
+                                        (set seen (cons path (get seen)))
+                                   (let ((ls (sc-text-libraries text path)))
                                      (begin (imports! (extract ls #:imports))
-                                       (set acc (append (get acc) (list (product (#:path (extract f #:path)) (#:text (extract f #:text))))))))))
+                                       (set acc (append (get acc) (list (product (#:path path) (#:text text))))))))))
                              (else y #u)))
                          (imports! (cdr specs)))))))
                (files! (subr s7-eff (strings strings) unit)
                  (lambda (ps ts)
                    (unless (null? ps)
                      (let ((ls (sc-text-libraries (car ts) (car ps))))
-                       (begin (set seen (cons (car ps) (get seen)))
+                       (let-fields ls ((defines #:defines) (imports #:imports)) (begin (set seen (cons (car ps) (get seen)))
                          ;; A program's own directory: where its libraries may be.
                          (s7-add-library-directory! (cf-directory-of (car ps)))
-                         (roots! (car ps) (extract ls #:defines))
-                         (imports! (extract ls #:imports))
-                         (files! (cdr ps) (cdr ts))))))))
+                         (roots! (car ps) defines)
+                         (imports! imports)
+                         (files! (cdr ps) (cdr ts)))))))))
         (begin
           (files! paths texts)
           (append (get acc)

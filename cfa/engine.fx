@@ -312,9 +312,9 @@ and lambdas bound to variables (`k-bind v (k-lam l)`), each with v."
           ((kind-val? x) (let ((n (cf-kind-name (quotient x 4))))
                            (if (and (> (string-length n) 1) (char=? (string-ref n 0) #\')) (list n "symbol") (list n))))
           ((site-val? x) (let ((info (site-info-of (quotient x 4))))
-                           (if (string=? (extract info #:kind) "record")
-                               (list "record" (string-append "record:" (extract info #:tag)))
-                               (list (extract info #:kind)))))
+                           (let-fields info ((kind #:kind) (tag #:tag)) (if (string=? kind "record")
+                               (list "record" (string-append "record:" tag))
+                               (list kind)))))
           (else nil))))
 "Whether kind `k` is what a kind named in `classes` widens to."
 (define* widened-in? (subr cf-eff (int strings) bool)
@@ -326,15 +326,15 @@ and lambdas bound to variables (`k-bind v (k-lam l)`), each with v."
   (lambda (v path s)
     (letrec ((apply-one (subr cf-eff (cf-narrowing vals) vals)
                (lambda (n s)
-                 (cond ((null? s) nil)
+                 (let-fields n ((classes #:classes) (keep #:keep)) (cond ((null? s) nil)
                        ((= (car s) cf-unknown) (cons (car s) (apply-one n (cdr s))))
-                       ((eq? (any (lambda ((x string)) (member? x (extract n #:classes) string=?)) (val-classes (car s))) (extract n #:keep))
+                       ((eq? (any (lambda ((x string)) (member? x classes string=?)) (val-classes (car s))) keep)
                         (cons (car s) (apply-one n (cdr s))))
                        ;; A widened kind (`symbol`) may be any it widened (`'add`):
                        ;; kept where one of those is.
-                       ((and (extract n #:keep) (kind-val? (car s)) (widened-in? (quotient (car s) 4) (extract n #:classes)))
+                       ((and keep (kind-val? (car s)) (widened-in? (quotient (car s) 4) classes))
                         (cons (car s) (apply-one n (cdr s))))
-                       (else (apply-one n (cdr s))))))
+                       (else (apply-one n (cdr s)))))))
              (go (subr cf-eff ((listof cf-narrowing acyclic) vals) vals)
                (lambda (ns s) (cond ((null? ns) s)
                                     ((and (= (extract (car ns) #:var) v) (list=? string=? (extract (car ns) #:path) path))
@@ -347,7 +347,7 @@ if it reads one; var -1 if not."
 (define* path-of (subr spin (core) cf-path)
   (lambda (x) (tagcase x
                 (#:k-var (v r) (product (#:var v) (#:path nil)))
-                (#:k-field (e label) (let ((p (path-of e))) (product (#:var (extract p #:var)) (#:path (append (extract p #:path) (list label))))))
+                (#:k-field (e label) (let ((p (path-of e))) (let-fields p ((var #:var) (path #:path)) (product (#:var var) (#:path (append path (list label)))))))
                 (else y (product (#:var -1) (#:path nil))))))
 (define* take-ints (subr spin (int ints) ints)
   (lambda (n l) (if (or (<= n 0) (null? l)) nil (cons (car l) (take-ints (- n 1) (cdr l))))))
@@ -444,10 +444,10 @@ that call's (a loop, a helper), and one made at the top level in none."
     (cond ((null? s) nil)
           ((site-val? (car s))
            (let ((info (site-info-of (quotient (car s) 4))))
-             (vals-union (if (and (string=? (extract info #:kind) "sum") (or (string=? tag "") (string=? (extract info #:tag) tag)))
+             (let-fields info ((kind #:kind) (info-tag #:tag)) (vals-union (if (and (string=? kind "sum") (or (string=? tag "") (string=? info-tag tag)))
                              (site-field (quotient (car s) 4) "payload")
                              nil)
-                         (payload-of (cdr s) tag))))
+                         (payload-of (cdr s) tag)))))
           ((= (car s) cf-unknown) (vals-union (list cf-unknown) (payload-of (cdr s) tag)))
           (else (payload-of (cdr s) tag)))))
 
@@ -513,8 +513,8 @@ list may end before (one of `s` shorter than another, ending there)."
                                      ;; Something here that is no pair: a list may end here.
                                      (ends-here (iterate other spin ((l vals s)) bool
                                                   (and (pair? l) (or (not (site-val? (car l))) (other (cdr l)))))))
-                                 (product (#:elems (cons (fields-of ss "car") (extract rest #:elems))) (#:open (extract rest #:open))
-                                          (#:ends (if ends-here (cons i (extract rest #:ends)) (extract rest #:ends)))))))))))
+                                 (let-fields rest ((elems #:elems) (open #:open) (ends #:ends)) (product (#:elems (cons (fields-of ss "car") elems)) (#:open open)
+                                          (#:ends (if ends-here (cons i ends) ends)))))))))))
       (go s 0 nil))))
 
 "Every element of the lists `s`, whatever its position."
@@ -539,13 +539,13 @@ list may end before (one of `s` shorter than another, ending there)."
             ((closure-val? (car s))
              (let* ((cl (quotient (car s) 4)) (l (closure-lambda cl)) (c (closure-contour cl))
                     (info (array-ref (get cf-lambda-array) l)))
-               (begin
+               (let-fields info ((info-params #:params) (rest #:rest)) (begin
                  (table-set! (get cf-escaped) l 1)
-                 (iterate params cf-eff ((ps ints (extract info #:params))) unit
+                 (iterate params cf-eff ((ps ints info-params)) unit
                    (unless (null? ps) (cf-join! (var-key (car ps) c) (list cf-unknown)) (params (cdr ps))))
-                 (when (>= (extract info #:rest) 0) (cf-join! (var-key (extract info #:rest) c) (list cf-unknown)))
+                 (when (>= rest 0) (cf-join! (var-key rest c) (list cf-unknown)))
                  (cf-ensure-task! cl)
-                 (escape! (cdr s)))))
+                 (escape! (cdr s))))))
             ((site-val? (car s))
              (let ((site (quotient (car s) 4)))
                (begin
@@ -656,7 +656,7 @@ list may end before (one of `s` shorter than another, ending there)."
             (list (+ 1 (* 4 (site-inst site c))))))
         (#:k-field (e label)
           (let ((s (fields-of (eval-core e c) label)) (p (path-of x)))
-            (if (< (extract p #:var) 0) s (narrow (extract p #:var) (extract p #:path) s))))
+            (let-fields p ((var #:var) (path #:path)) (if (< var 0) s (narrow var path s)))))
         (#:k-store (e label v) (let* ((targets (eval-core e c)) (s (eval-core v c))) (begin (store! targets label s) nil)))
         (#:k-escape (xs) (let ((s (union-all (eval-all xs c)))) (begin (cf-count-escape! "given" s) (escape! s) (list cf-unknown))))
         (#:k-inst (e args)
@@ -668,9 +668,9 @@ list may end before (one of `s` shorter than another, ending there)."
              (iterate go cf-eff ((as (listof arm acyclic) arms)) (listof vals acyclic)
                (if (null? as) nil
                    (let ((a (car as)))
-                     (begin
-                       (bind-arm (extract a #:vars) (extract a #:fields) (payload-of subject (extract a #:tag)) c)
-                       (cons (eval-core (extract a #:body) c) (go (cdr as))))))))))
+                     (let-fields a ((vars #:vars) (a-fields #:fields) (tag #:tag) (body #:body)) (begin
+                       (bind-arm vars a-fields (payload-of subject tag) c)
+                       (cons (eval-core body c) (go (cdr as)))))))))))
         (#:k-app (call f args)
           (let* ((ops (eval-core f c)) (as (eval-all args c)))
             (begin
@@ -691,17 +691,17 @@ list may end before (one of `s` shorter than another, ending there)."
                     (c1 (push-contour call c (quotient (car ops) 4)))
                     (info (array-ref (get cf-lambda-array) l))
                     (task (closure-of l c1)))
-               (begin
+               (let-fields info ((params #:params) (rest #:rest)) (begin
                  ;; Its free variables, copied from where it was made.
                  (unless (= c1 made)
                    (iterate copy cf-eff ((vs ints (array-ref (get cf-free) l))) unit
                      (unless (null? vs)
                        (cf-join! (var-key (car vs) c1) (cf-read (var-key (car vs) made)))
                   (copy (cdr vs)))))
-                 (pass-args (extract info #:params) -1 as c1)
-                 (when (>= (extract info #:rest) 0) (pass-rest! l (extract info #:rest) (drop-vals (length (extract info #:params)) as) c1))
+                 (pass-args params -1 as c1)
+                 (when (>= rest 0) (pass-rest! l rest (drop-vals (length params) as) c1))
                  (cf-ensure-task! task)
-                 (vals-union (cf-read (result-key task)) (call-all call c (cdr ops) as)))))
+                 (vals-union (cf-read (result-key task)) (call-all call c (cdr ops) as))))))
             ((prim-val? (car ops))
              (vals-union (call-prim call c (prim-name (car ops)) as) (call-all call c (cdr ops) as)))
             ((= (car ops) cf-unknown)
@@ -728,14 +728,14 @@ list may end before (one of `s` shorter than another, ending there)."
                               (if (null? es) nil
                                   (vals-union (call-all call c (car as) (append middle (take-vals (car es) (extract ps #:elems))))
                                               (go (cdr es)))))))
-                (if (and (extract ps #:open) (pair? (extract ps #:elems)))
+                (let-fields ps ((open #:open) (elems #:elems)) (if (and open (pair? elems))
                     (vals-union ended
                                 (call-all call c (car as)
                                           (append middle
-                                                  (append (extract ps #:elems)
+                                                  (append elems
                                                           (iterate rep spin ((k int 16)) (listof vals acyclic)
-                                                            (if (<= k 0) nil (cons (last-vals (extract ps #:elems)) (rep (- k 1)))))))))
-                    ended))))
+                                                            (if (<= k 0) nil (cons (last-vals elems) (rep (- k 1)))))))))
+                    ended)))))
         (#:m-calls (specs result escapes)
           (letrec ((nth (subr spin ((listof vals acyclic) int) vals)
                           (lambda (l k) (cond ((null? l) nil) ((= k 0) (car l)) (else (nth (cdr l) (- k 1))))))
@@ -812,14 +812,14 @@ parameters included), onto `refs` and `binds`."
 (define-rec
   (refs-binds-of (subr cf-eff (core refs-binds) refs-binds)
     (lambda (x acc)
-      (let ((bind (lambda ((vs ints) (acc refs-binds)) (product (#:refs (extract acc #:refs)) (#:binds (append vs (extract acc #:binds)))))))
+      (let-fields acc ((refs #:refs) (binds #:binds)) (let ((bind (lambda ((vs ints) (acc refs-binds)) (let-fields acc ((acc-refs #:refs) (acc-binds #:binds)) (product (#:refs acc-refs) (#:binds (append vs acc-binds)))))))
         (tagcase x
           (#:k-none (xs) (refs-binds-all xs acc))
-          (#:k-var (v r) (product (#:refs (cons v (extract acc #:refs))) (#:binds (extract acc #:binds))))
+          (#:k-var (v r) (product (#:refs (cons v refs)) (#:binds binds)))
           (#:k-lam (l) (let ((info (array-ref (get cf-lambda-array) l)))
-                       (refs-binds-of (extract info #:body)
-                                      (bind (if (>= (extract info #:rest) 0) (cons (extract info #:rest) (extract info #:params)) (extract info #:params))
-                                            acc))))
+                       (let-fields info ((body #:body) (rest #:rest) (params #:params)) (refs-binds-of body
+                                      (bind (if (>= rest 0) (cons rest params) params)
+                                            acc)))))
           (#:k-app (call f args) (refs-binds-all args (refs-binds-of f acc)))
           (#:k-seq (xs) (refs-binds-all xs acc))
           (#:k-alt (xs) (refs-binds-all xs acc))
@@ -837,7 +837,7 @@ parameters included), onto `refs` and `binds`."
             (iterate go cf-eff ((as (listof arm acyclic) arms) (acc refs-binds (refs-binds-of e acc))) refs-binds
               (if (null? as) acc
                   (go (cdr as) (refs-binds-of (extract (car as) #:body) (bind (extract (car as) #:vars) acc))))))
-          (else y acc)))))
+          (else y acc))))))
   (refs-binds-all (subr cf-eff (cores refs-binds) refs-binds)
     (lambda (xs acc) (if (null? xs) acc (refs-binds-all (cdr xs) (refs-binds-of (car xs) acc))))))
 
@@ -888,11 +888,11 @@ by that name, its body of `cf-small-size` nodes or fewer."
 (define* small-lambda? (subr cf-eff (int) bool)
   (lambda (l)
     (let* ((info (array-ref (get cf-lambda-array) l)) (name (extract info #:name)) (n (string-length name)))
-      (and (> n 0)
+      (let-fields info ((body #:body)) (and (> n 0)
            (not (and (>= n 2) (string=? (substring name (- n 2) n) "/λ")))
-           (<= (node-count (extract info #:body) (+ cf-small-size 1)) cf-small-size)
+           (<= (node-count body (+ cf-small-size 1)) cf-small-size)
            (let ((g (table-ref (get cf-globals) name -1)))
-             (or (< g 0) (not (member? g (extract (refs-binds-of (extract info #:body) (product (#:refs nil) (#:binds nil))) #:refs) =))))))))
+             (or (< g 0) (not (member? g (extract (refs-binds-of body (product (#:refs nil) (#:binds nil))) #:refs) =)))))))))
 
 "The sites of recursive lambdas marked to be split: a lambda bound to a
 variable its body refers to (by its global name, or a loop's)."

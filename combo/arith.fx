@@ -23,7 +23,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map filter)
@@ -107,7 +107,7 @@
   (lambda (ts)
     (loop go cb-eff ((as ints ts) (ms monos nil) (k rat rat-0)) int
       (if (null? as) (linear-term ms k (sum-sort ts))
-          (let ((f (linear-form (car as)))) (go (cdr as) (form+ ms (extract f #:ms)) (rat+ k (extract f #:k))))))))
+          (let ((f (linear-form (car as)))) (let-fields f ((f-ms #:ms) (f-k #:k)) (go (cdr as) (form+ ms f-ms) (rat+ k f-k))))))))
 (define* mk-neg (subr cb-eff (int) int) (lambda (t) (mk-mul (list (num-int -1 (term-sort t)) t))))
 (define* mk-sub (subr cb-eff (int ints) int)
   (lambda (t ts) (if (null? ts) (mk-neg t) (mk-add (cons t (the ints (map mk-neg ts)))))))
@@ -124,7 +124,7 @@ nonlinear product, which the theory does not handle."
       (cond ((null? others) (num c sort))
             ((rat-zero? c) (num rat-0 sort))
             ((null? (cdr others))
-             (let ((f (linear-form (car others)))) (linear-term (form-scale c (extract f #:ms)) (rat* c (extract f #:k)) sort)))
+             (let ((f (linear-form (car others)))) (let-fields f ((ms #:ms) (k #:k)) (linear-term (form-scale c ms) (rat* c k) sort))))
             (else
              (let ((p (make-app "*" nil (list-sort-terms others) sort)))
                (if (rat= c rat-1) p (linear-term (list (product (#:x p) (#:c c))) rat-0 sort))))))))
@@ -205,7 +205,7 @@ nonlinear product, which the theory does not handle."
 (define* compare (subr cb-eff (string int int) int)
   (lambda (op a b)
     (let ((fa (linear-form a)) (fb (linear-form b)))
-      (make-atom op (form+ (extract fa #:ms) (form-scale (rat-neg rat-1) (extract fb #:ms))) (rat- (extract fb #:k) (extract fa #:k))))))
+      (let-fields fb ((fb-ms #:ms) (fb-k #:k)) (let-fields fa ((ms #:ms) (k #:k)) (make-atom op (form+ ms (form-scale (rat-neg rat-1) fb-ms)) (rat- fb-k k)))))))
 (define mk-le (subr cb-eff (int int) int) (lambda (a b) (compare "<=" a b)))
 (define mk-ge (subr cb-eff (int int) int) (lambda (a b) (compare ">=" a b)))
 (define* mk-lt (subr cb-eff (int int) int) (lambda (a b) (mk-not (mk-ge a b))))

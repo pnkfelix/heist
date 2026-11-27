@@ -8,6 +8,8 @@
 ;;; (expt 4 1/2) 2.0, (round 2.5) 2.0, (round 7/2) 4.
 
 (module-parameters ((m-core (load-moduleof "core.fx") #:unqualified)))
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only let-fields)))
 
 (hide (define kit-numbers (load-module "../kit/numbers.fx"))
       (import kit-numbers abs gcd integer-length exact-integer-sqrt))
@@ -23,7 +25,7 @@
 (define real? (subr rf-st (rf-value) bool) (lambda (v) (tagcase v (#:real r #t) (else x #f))))
 "A number as a flonum."
 (define ->flonum (subr rf-st (rf-value) f64)
-  (lambda (v) (tagcase v (#:int i (int->f64 i)) (#:ratio q (ratio->f64 (extract q #:num) (extract q #:den))) (#:real r r) (else x 0.0))))
+  (lambda (v) (tagcase v (#:int i (int->f64 i)) (#:ratio q (let-fields q ((num #:num) (den #:den)) (ratio->f64 num den))) (#:real r r) (else x 0.0))))
 "n/d as the nearest flonum (n, d bignums perhaps)."
 (define ratio->f64 (subr rf-st (int int) f64)
   (lambda (n d)
@@ -51,7 +53,7 @@
 ;;; ------------------------------------------------------------ arithmetic
 
 (define num-neg (subr rf-st (rf-value) rf-value)
-  (lambda (a) (tagcase a (#:int i (rf-int (- 0 i))) (#:ratio q (make-ratio (- 0 (extract q #:num)) (extract q #:den))) (#:real r (sum #:real (f64-neg r))) (else x a))))
+  (lambda (a) (tagcase a (#:int i (rf-int (- 0 i))) (#:ratio q (let-fields q ((num #:num) (den #:den)) (make-ratio (- 0 num) den))) (#:real r (sum #:real (f64-neg r))) (else x a))))
 (define num-add (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
     (cond ((or (real? a) (real? b)) (sum #:real (f64+ (->flonum a) (->flonum b))))
@@ -102,14 +104,14 @@
     (tagcase v
       (#:real r (sum #:real (cond ((= kind 0) (f64-floor r)) ((= kind 1) (f64-ceiling r)) ((= kind 2) (f64-round r)) (else (f64-truncate r)))))
       (#:ratio q
-        (let* ((n (extract q #:num)) (d (extract q #:den))
+        (let-fields q ((num #:num) (den #:den)) (let* ((n num) (d den)
                (fl (floor-div n d)))
           (rf-int
            (cond ((= kind 0) fl)
                  ((= kind 1) (+ fl 1))
                  ((= kind 3) (if (< n 0) (+ fl 1) fl))
                  (else (let ((twice (- (* 2 n) (* 2 (* d fl)))))
-                         (cond ((< twice d) fl) ((> twice d) (+ fl 1)) ((= 0 (modulo fl 2)) fl) (else (+ fl 1)))))))))
+                         (cond ((< twice d) fl) ((> twice d) (+ fl 1)) ((= 0 (modulo fl 2)) fl) (else (+ fl 1))))))))))
       (else x v))))
 (define floor-div (subr rf-st (int int) int)
   (lambda (n d) (let ((q (quotient n d))) (if (and (not (= (* q d) n)) (not (eq? (< n 0) (< d 0)))) (- q 1) q))))
@@ -142,6 +144,6 @@
   (lambda (v)
     (tagcase v
       (#:int i (let ((r (isqrt i))) (if (= (* r r) i) (rf-int r) (sum #:real (f64-sqrt (int->f64 i))))))
-      (#:ratio q (let ((a (isqrt (extract q #:num))) (b (isqrt (extract q #:den))))
-                 (if (and (= (* a a) (extract q #:num)) (= (* b b) (extract q #:den))) (make-ratio a b) (sum #:real (f64-sqrt (->flonum v))))))
+      (#:ratio q (let-fields q ((num #:num) (den #:den)) (let ((a (isqrt num)) (b (isqrt den)))
+                 (if (and (= (* a a) num) (= (* b b) den)) (make-ratio a b) (sum #:real (f64-sqrt (->flonum v)))))))
       (else x (sum #:real (f64-sqrt (->flonum v)))))))

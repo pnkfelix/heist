@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""fx26-let-fields [--apply] [--skip KEY ...] FILE: where a variable is read by `extract` twice or
+more in the scope that binds it, one `(let-fields v ((name #:k) ...) body)` around that
+scope's body, each read its name. Variables only (not `(car l)`, not calls); a chain's first
+step counts as a read. KEY is `line:var` of a binder, to leave a group alone."""
+import sys, re, os
+args=sys.argv[1:]; apply='--apply' in args; noimp='--no-import' in args; args=[a for a in args if a not in ('--apply','--spans','--no-import')]
+skip=set()
+while '--skip' in args:
+    i=args.index('--skip'); skip.add(args[i+1]); del args[i:i+2]
+path=args[0]; s=open(path).read()
+# ---- tokens and tree, with each list's end
+def tokens(s):
+    i=0;n=len(s)
+    while i<n:
+        c=s[i]
+        if c.isspace(): i+=1; continue
+        if c==';':
+            while i<n and s[i]!='\n': i+=1
+            continue
+        if s.startswith('#|',i): i=s.index('|#',i)+2; continue
+        if c=='"':
+            j=i+1
+            while s[j]!='"': j+= 2 if s[j]=='\\' else 1
+            yield ('str',i,j+1); i=j+1; continue
+        if s.startswith('#\\',i):
+            j=i+3
+            while j<n and not s[j].isspace() and s[j] not in '()': j+=1
+            yield ('atom',i,j); i=j; continue
+        if c in '()': yield (c,i,i+1); i+=1; continue
+        if s.startswith('#(',i) or s.startswith('#u8(',i):
+            j=s.index('(',i); yield ('(',j,j+1); i=j+1; continue
+        if s.startswith(',@',i): yield ('q',i,i+2); i+=2; continue
+        if c in "'`,": yield ('q',i,i+1); i+=1; continue
+        j=i
+        while j<n and not s[j].isspace() and s[j] not in '()";': j+=1
+        yield ('atom',i,j); i=j
+def tree(s):
+    root={'k':'list','items':[],'a':0,'b':len(s),'q':False}; stack=[root]; q=False
+    for k,a,b in tokens(s):
+        if k=='q': q=True; continue
+        if k=='(':
+            n={'k':'list','a':a,'items':[],'q':q}; q=False; stack[-1]['items'].append(n); stack.append(n); continue
+        if k==')': stack[-1]['b']=b; stack.pop(); continue
+        stack[-1]['items'].append({'k':k,'a':a,'b':b,'t':s[a:b],'q':q}); q=False
+    return root
+def head(x):
+    it=x.get('items') or []; return it[0]['t'] if it and it[0]['k']=='atom' else None
+def sym(x): return x['k']=='atom' and not x['t'].startswith('#') and not x['t'].startswith('"') and not re.fullmatch(r'[-+]?[\d.]+',x['t'])
+def binder_names(p):
+    # a parameter or binding: x, (x T), (x T init), (x init)
+    if p['k']=='atom': return [p['t']] if sym(p) else []
+    if p['items'] and p['items'][0]['k']=='atom' and sym(p['items'][0]): return [p['items'][0]['t']]
+    return []
+NOBIND={'when','unless','if-so','product-with','define-updater','extract','sum','product','productof','sumof','the','if','cond','begin','and','or','set','get','new','case','typecase','tuple','with','select','proj','display','let-fields'}
+KNOWN_MACROS={'loop','iterate','define-frame-command','define-buffer-command','define-buffer-msg','frame-lambda','def-prim','want','when','unless','if-so','product-with','define-updater','let-fields'}
+MACROS=set()
+for m in re.finditer(r'\(define-syntax ([^\s()]+)',s): MACROS.add(m.group(1))
+# imported macros: import-with-syntax ... (only a b)
+for m in re.finditer(r'import-with-syntax [^\s()]+ \(only ([^)]*)\)',s): MACROS.update(m.group(1).split())
+# ---- scopes: each binding form gives (names, body items)
+def scopes_of(x):
+    """For list x, the scopes it opens: [(names, [body nodes], key-node)]"""
+    h=head(x); it=x['items']
+    if h in ('lambda','plambda','vlambda') and len(it)>=3:
+        ps=it[1]['items'] if it[1]['k']=='list' else [it[1]]
+        names=[n for p in ps for n in binder_names(p)] if h!='vlambda' else binder_names(it[1])
+        return [(names, it[2:])]
+    if h in ('let','letrec','letrec*') and len(it)>=3 and it[1]['k']=='list':
+        return [([n for b in it[1]['items'] for n in binder_names(b)], it[2:])]
+    if h=='let*' and len(it)>=3 and it[1]['k']=='list':
+        return [([n for b in it[1]['items'] for n in binder_names(b)], it[2:])]
+    if h in ('loop','iterate') and len(it)>=6 and it[3]['k']=='list':
+        return [([it[1]['t']]+[n for b in it[3]['items'] for n in binder_names(b)], it[5:])]
+    if h in ('define-frame-command','define-buffer-command','define-buffer-msg') and len(it)>=4:
+        ns=[n for p in (it[1]['items'][1:] if it[1]['k']=='list' else []) for n in binder_names(p)]
+        ns+=[n for p in (it[2]['items'] if it[2]['k']=='list' else []) for n in binder_names(p)]
+        return [(ns, it[3:])]
+    if h=='frame-lambda' and len(it)>=3:
+        return [([n for p in it[1]['items'] for n in binder_names(p)], it[2:])]
+    if h=='def-prim' and len(it)>=6:
+        return [([n for p in it[4]['items'] for n in binder_names(p)], it[5:])]
+    if h=='want' and len(it)>=7:
+        return [(binder_names(it[3]), it[6:])]
+    if h=='tagcase' and len(it)>=3:
+        out=[]
+        for arm in it[2:]:
+            if arm['k']=='list' and len(arm['items'])>=3:
+                v=arm['items'][1]
+                ns=[n for p in v['items'] for n in binder_names(p)] if v['k']=='list' else binder_names(v)
+                out.append((ns, arm['items'][2:]))
+        return out
+    return []
+# ---- walk: each extract of a variable, with the scope that binds the variable
+groups={}   # scope id -> {var: [extract nodes]}
+scope_body={}; bad=set(); scope_vars={}
+def walk(x, env, in_unknown):
+    if x['k']!='list' or x['q']: return
+    h=head(x)
+    if h in ('quote','quasiquote','define-syntax'): return
+    unk = in_unknown or (h in MACROS and h not in KNOWN_MACROS)
+    if h=='extract' and len(x['items'])==3 and sym(x['items'][1]) and x['items'][2]['t'].startswith('#:'):
+        v=x['items'][1]['t']
+        sc=env.get(v)
+        if sc is not None:
+            groups.setdefault(sc,{}).setdefault(v,[]).append(x)
+            if unk: bad.add((sc,v))
+        return
+    scs=scopes_of(x)
+    if scs:
+        consumed=set()
+        for names, body in scs:
+            sid=(x['a'], body[0]['a'] if body else x['a'])
+            scope_body[sid]=body; scope_vars[sid]=names
+            env2=dict(env)
+            for n in names: env2[n]=sid
+            for b in body: walk(b, env2, unk); consumed.add(id(b))
+        # the rest (binding inits, the tagcase subject, a lambda's parameter types)
+        for y in x['items']:
+            if id(y) in consumed: continue
+            if y['k']=='list':
+                # tagcase arms already walked through their bodies; skip the arms themselves
+                if h=='tagcase' and y in x['items'][2:]: continue
+                if h in ('let','let*','letrec','letrec*') and y is x['items'][1]:
+                    for b in y['items']:
+                        if b['k']=='list':
+                            for z in b['items'][1:]: walk(z, env, unk)
+                    continue
+                walk(y, env, unk)
+        return
+    for y in x['items']: walk(y, env, unk)
+T=tree(s)
+for form in T['items']: walk(form, {}, False)
+# ---- names, and the edits
+def toks_in(nodes):
+    out=set()
+    def go(x):
+        if x['k']=='atom': out.add(x['t'])
+        elif x['k']=='list':
+            for y in x['items']: go(y)
+    for n in nodes: go(n)
+    return out
+# Names Fixpt's expander refuses as a macro's binder (`let` takes some of them): kernel
+# words and the words of descriptions and effects; found by trying each field name.
+RESERVED={'cond','fields','prompt','type','stage','read','write','alloc','maxeff','region','effect','pure','spin','nondet','io','unit'}
+plans=[]
+for sid,vs in groups.items():
+    body=scope_body[sid]
+    if len(body)!=1: continue
+    for v,xs in vs.items():
+        key='%d:%s'%(s.count('\n',0,sid[0])+1, v)
+        if len(xs)<2 or (sid,v) in bad or key in skip or v in RESERVED: continue
+        used=toks_in(body)
+        fields=[]
+        for x in xs:
+            k=x['items'][2]['t'][2:]
+            if k not in fields: fields.append(k)
+        # Names other groups chose whose body holds this one's, or lies in it: nested
+        # let-fields must not bind one name, or the inner would capture the outer's reads.
+        b0=body[0]
+        nested=set()
+        for pk,pv,pb,pr,pbinds in plans:
+            if (pb['a']<=b0['a'] and b0['b']<=pb['b']) or (b0['a']<=pb['a'] and pb['b']<=b0['b']):
+                nested|=set(n for n,_ in pbinds)|{pv}
+        names={}; taken=set(used)|set(scope_vars[sid])|nested
+        for k in fields:
+            # Names a macro's binder may not be (Fixpt's expander), though `let` takes them.
+            for cand in (k, v+'-'+k):
+                if cand not in taken and cand!=v and cand not in RESERVED:
+                    names[k]=cand; taken.add(cand); break
+        xs=[x for x in xs if x['items'][2]['t'][2:] in names]
+        if len(xs)<2: continue
+        plans.append((key, v, body[0], [(x['a'],x['b'],names[x['items'][2]['t'][2:]]) for x in xs],
+                      [(names[k],k) for k in fields if k in names]))
+print(f"{path}: {len(plans)} groups, {sum(len(p[3]) for p in plans)} reads")
+if '--spans' in sys.argv:
+    for key,v,b,reads,binds in plans: print('SPAN', key, s.count('\n',0,b['a'])+1, s.count('\n',0,b['b'])+1)
+if apply and plans:
+    edits=[]
+    for key,v,b,reads,binds in plans:
+        edits.append((b['a'],0,'(let-fields %s (%s) '%(v,' '.join('(%s #:%s)'%(n,k) for n,k in binds))))
+        edits.append((b['b'],0,')'))
+        for a,bb,n in reads: edits.append((a,bb-a,n))
+    # apply from the end; at one place, deletions (reads) before insertions; closes before opens
+    edits.sort(key=lambda e:(e[0], 2 if e[1]>0 else (1 if e[2]==')' else 0)), reverse=True)
+    for a,dl,t in edits: s=s[:a]+t+s[a+dl:]
+    # let-fields imported from kit's macros
+    m=re.search(r'\(import-with-syntax (kit-macros|kit) \(only ([^)]*)\)\)',s)
+    if m and 'let-fields' not in m.group(2).split():
+        s=s[:m.start(2)]+m.group(2)+' let-fields'+s[m.end(2):]
+    elif not m and not noimp and 'define-syntax let-fields' not in s:
+        kit='../kit/macros.fx' if '/' in os.path.abspath(path) else 'kit/macros.fx'
+        line='(hide (define kit-macros (load-module "../kit/macros.fx"))\n      (import-with-syntax kit-macros (only let-fields)))\n'
+        mp=re.search(r'\(module-parameters',s)
+        if mp:
+            d=0
+            for i in range(mp.start(),len(s)):
+                if s[i]=='(': d+=1
+                elif s[i]==')':
+                    d-=1
+                    if d==0: e=i+1; break
+            s=s[:e]+'\n'+line.rstrip('\n')+s[e:]
+        else:
+            s=line+s
+    open(path,'w').write(s)
+    for p in plans: print('  ', p[0], p[1], len(p[3]), 'reads:', ' '.join(n for n,_ in p[4]))

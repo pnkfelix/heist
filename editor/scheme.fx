@@ -54,7 +54,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop when)))
+      (import-with-syntax kit-macros (only loop when let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
@@ -168,19 +168,19 @@ anything typed after it); if `prompted`, `s` ends with a new prompt, which
 output then goes before. Point stays after it if it was there or later, as
 comint keeps it. Output is no change of the user's."
 (hide (define-buffer-msg (s7-repl-insert (s string) (prompted bool)) (b)
-  (let* ((t (extract b #:text))
+  (let-fields b ((text #:text) (point #:point) (modified #:modified) (undo #:undo)) (let* ((t text)
          (at (min (get s7-output-at) (rope-length t)))
          (n (string-length s))
-         (p (extract b #:point))
+         (p point)
          (input (get s7-input-start))
          (b1 (with-text b (rope-insert t at s) (if (>= p at) (+ p n) p)))
          (b2 (buffer-of b1 (extract b1 #:text) (extract b1 #:point) (extract b1 #:mark) (extract b1 #:revision)
-                        (extract b #:modified) (extract b #:undo) (extract b1 #:subscribers))))
+                        modified undo (extract b1 #:subscribers))))
     (reply-with b2 (cons (lambda ()
                            (begin
                              (set s7-output-at (if prompted (- (+ at n) (string-length s7-prompt)) (+ at n)))
                              (set s7-input-start (if (or prompted (>= input at)) (max (+ at n) (+ input n)) input))))
-                         (notify b2))))))
+                         (notify b2)))))))
 (hide (define* s7-repl-say! (subr cmd-eff (string bool) unit)
   (lambda (s prompted)
     (let ((r (get s7-repl)))
@@ -253,23 +253,23 @@ comint keeps it. Output is no change of the user's."
 their common one, and the rest said."
 (hide (define* s7-complete-with! (subr cmd-eff (s7-completing strings) unit)
   (lambda (c names)
-    (let* ((fr (extract c #:frame))
+    (let-fields c ((c-buffer #:buffer) (start #:start) (end #:end) (frame #:frame) (c-prefix #:prefix)) (let* ((fr frame)
            (common (s7-common-prefix names))
-           (prefix (extract c #:prefix)))
+           (prefix c-prefix))
       (if (null? names)
           (tell! fr (echo (string-append "No completions for " prefix)))
           (begin
             (when (> (string-length common) (string-length prefix))
-              (tell! (extract c #:buffer)
+              (tell! c-buffer
                      (in-buffer fr (lambda ((b buffer))
-                                     (let ((t (extract b #:text)) (a (extract c #:start)) (e (extract c #:end)))
+                                     (let ((t (extract b #:text)) (a start) (e end))
                                        (if (and (<= e (rope-length t)) (string=? (rope-substring t a e) prefix))
                                            (done (with-text b (rope-insert (rope-delete t a e) a common) (+ a (string-length common))))
                                            (done b)))))))
             (tell! fr (echo (if (null? (cdr names)) (if (> (string-length common) (string-length prefix)) "" "Sole completion")
                                 (one-line (loop go spin ((l strings names) (k int 12)) string
                                             (cond ((null? l) "") ((= k 0) " ...")
-                                                  (else (string-append (car l) " " (go (cdr l) (- k 1))))))))))))))))
+                                                  (else (string-append (car l) " " (go (cdr l) (- k 1)))))))))))))))))
 
 "An answer of the server's, `line`, acted on."
 (hide (define* s7-answer! (subr cmd-eff (string) unit)
@@ -314,13 +314,13 @@ their common one, and the rest said."
          (let ((ds (get s7-describe-for)))
            (if (null? ds) #u
                (let ((d (car ds)))
-                 (begin
+                 (let-fields d ((m-dot #:m-dot) (frame #:frame) (name #:name)) (begin
                    (set s7-describe-for nil)
-                   (if (extract d #:m-dot)
-                       (tell! (extract d #:frame)
-                              (echo (if (string=? text "") (string-append "No definition of " (extract d #:name) " found")
-                                        (string-append "No definition of " (extract d #:name) " in a buffer; in s7st it is " text))))
-                       (tell! (extract d #:frame) (eldoc-show text))))))))
+                   (if m-dot
+                       (tell! frame
+                              (echo (if (string=? text "") (string-append "No definition of " name " found")
+                                        (string-append "No definition of " name " in a buffer; in s7st it is " text))))
+                       (tell! frame (eldoc-show text)))))))))
         ((string=? word "analysis")
          (let ((key (s7-integer text)))
            (letrec ((find (subr spin ((listof s7-pending-analysis acyclic)) (sumof (#:none unit) (#:found s7-pending-analysis)))
@@ -328,8 +328,8 @@ their common one, and the rest said."
                     (drop (subr spin ((listof s7-pending-analysis acyclic)) (listof s7-pending-analysis acyclic))
                       (lambda (l) (cond ((null? l) nil) ((= (extract (car l) #:key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
              (tagcase (find (get s7-analyses))
-               (#:found a (begin (set s7-analyses (drop (get s7-analyses)))
-                          (tell! (extract a #:buffer) (annotate (s7-annotation fields (extract a #:revision))))))
+               (#:found a (let-fields a ((buffer #:buffer) (revision #:revision)) (begin (set s7-analyses (drop (get s7-analyses)))
+                          (tell! buffer (annotate (s7-annotation fields revision))))))
                (#:none u #u)))))
         ((string=? word "completions")
          (let ((cs (get s7-completion)))
@@ -499,9 +499,9 @@ be analysed (the server started if need be) unless it is of the revision
 sent last. The answer comes to `s7-answer!`."
 (hide (define* s7-analysis-snapshot (subr pure (snapshot) (msg s7-analysis-state))
   (lambda (snap)
-    (lambda ((st s7-analysis-state))
-      (let ((rev (extract snap #:revision)) (b (extract st #:buffer)))
-        (if (= rev (extract st #:revision))
+    (let-fields snap ((name #:name) (text #:text) (snap-revision #:revision)) (lambda ((st s7-analysis-state))
+      (let-fields st ((revision #:revision) (buffer #:buffer)) (let ((rev snap-revision) (b buffer))
+        (if (= rev revision)
             (same st)
             (reply-with (product (#:buffer b) (#:revision rev))
                         (list (lambda ()
@@ -510,7 +510,7 @@ sent last. The answer comes to `s7-answer!`."
                                     (begin
                                       (set s7-next-key (+ key 1))
                                       (set s7-analyses (cons (product (#:key key) (#:buffer b) (#:revision rev)) (get s7-analyses)))
-                                      (s7-send! "analyze" (list (int->string key) (extract snap #:name) (rope->string (extract snap #:text))))))))))))))))
+                                      (s7-send! "analyze" (list (int->string key) name (rope->string text)))))))))))))))))
 "A Scheme buffer's analysis actor, idle, subscribed to it."
 (hide (define* s7-attach (subr (maxeff (alloc @ed) (read @globals) spin) ((actor buffer) string) cmds)
   (lambda (b name)
@@ -552,11 +552,11 @@ and point and mark to the text and the file it is said to be of, or the
 reason there is none)."
 (hide (define-frame-command (s7-run-from-buffer (pick (subr (maxeff spin (read @globals)) (rope int int string) (sumof (#:text (productof (#:text string) (#:file string))) (#:none string))))) (fr f)
   (let* ((st (actor-state (extract (selected-window f) #:buffer))))
-    (tagcase (pick (extract st #:text) (extract st #:point) (extract st #:mark) (extract st #:file))
+    (let-fields st ((st-file #:file) (st-text #:text) (point #:point) (mark #:mark)) (tagcase (pick st-text point mark st-file)
       (#:none why (draw (with-echo f why)))
-      (#:text x (reply-with f (list (lambda ()
-                                    (let ((said (s7-run! (extract x #:text) (extract x #:file) (directory-of (extract st #:file)) #f (sum #:echo fr))))
-                                      (if (string=? said "") #u (tell! fr (echo said))))))))))))
+      (#:text x (let-fields x ((text #:text) (file #:file)) (reply-with f (list (lambda ()
+                                    (let ((said (s7-run! text file (directory-of st-file) #f (sum #:echo fr))))
+                                      (if (string=? said "") #u (tell! fr (echo said))))))))))))))
 
 "The start of the top-level form around point `p`: the last line at or
 before its line that begins with `(`; -1 if none."

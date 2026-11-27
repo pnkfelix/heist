@@ -16,9 +16,9 @@
              (if (string=? name "") "λ" name)))
           ((site-val? v)
            (let ((info (site-info-of (quotient v 4))))
-             (cond ((string=? (extract info #:kind) "sum") (string-append "(" (extract info #:tag) ")"))
-                   ((and (string=? (extract info #:kind) "record") (not (string=? (extract info #:tag) ""))) (extract info #:tag))
-                   (else (extract info #:kind)))))
+             (let-fields info ((kind #:kind) (tag #:tag)) (cond ((string=? kind "sum") (string-append "(" tag ")"))
+                   ((and (string=? kind "record") (not (string=? tag ""))) tag)
+                   (else kind)))))
           ((kind-val? v) (cf-kind-name (quotient v 4)))
           (else (prim-name v)))))
 "Values `s`, said: each once (a lambda made in several contours is one)."
@@ -27,8 +27,8 @@
     (string-join (delete-duplicates (map cf-say-val s) string=?) " | ")))
 
 (define* note< (subr pure (cf-note cf-note) bool)
-  (lambda (a b) (or (< (extract a #:start) (extract b #:start))
-                    (and (= (extract a #:start) (extract b #:start)) (< (extract a #:end) (extract b #:end))))))
+  (lambda (a b) (let-fields b ((b-start #:start) (b-end #:end)) (let-fields a ((start #:start) (end #:end)) (or (< start b-start)
+                    (and (= start b-start) (< end b-end)))))))
 (define* insert-note (subr spin (cf-note cf-notes) cf-notes)
   (lambda (n l) (if (or (null? l) (note< n (car l))) (cons n l) (cons (car l) (insert-note n (cdr l))))))
 (define* sort-notes (subr spin (cf-notes) cf-notes)
@@ -88,20 +88,20 @@ joined by ` ; `."
     (let ((acc (the (ref cf-notes @cf) (new nil))))
       (letrec ((one (subr cf-eff (vals-table ints-table int cf-span string) unit)
                  (lambda (tbl ctab i sp prefix)
-                   (let* ((cs (the ints (reverse (table-ref ctab i nil))))
+                   (let-fields sp ((start #:start) (end #:end)) (let* ((cs (the ints (reverse (table-ref ctab i nil))))
                           (says (iterate go cf-eff ((l ints cs)) strings
                                   (if (null? l) nil
                                       (cons (cf-say (table-ref tbl (+ (* i 16777216) (car l)) nil)) (go (cdr l)))))))
                      (unless (or (null? cs) (null? (cdr cs))
                                  (iterate same spin ((l strings says)) bool
                                    (or (null? (cdr l)) (and (string=? (car l) (car (cdr l))) (same (cdr l))))))
-                       (set acc (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end))
+                       (set acc (cons (product (#:start start) (#:end end)
                                                (#:text (string-append prefix
                                                                     (string-join (iterate go cf-eff ((l ints cs) (ss strings says)) strings
                                                                                    (if (null? l) nil
                                                                                        (cons (string-append "in " (cf-say-contour file (car l)) ": " (car ss))
                                                                                              (go (cdr l) (cdr ss))))) " ; "))))
-                                      (get acc))))))))
+                                      (get acc)))))))))
         (begin
           (iterate go cf-eff ((rs (listof ref-info acyclic) (get cf-refs)) (i int (- (length (get cf-refs)) 1))) unit
             (unless (null? rs)
@@ -145,24 +145,24 @@ them now."
         (iterate go cf-eff ((rs (listof ref-info acyclic) (get cf-refs)) (i int (- (length (get cf-refs)) 1))) unit
           (unless (null? rs)
             (let ((sp (extract (car rs) #:span)) (s (table-ref (get cf-ref-vals) i nil)))
-              (begin
-                (when (and (= (extract sp #:file) file) (pair? s)
+              (let-fields sp ((sp-file #:file) (start #:start) (end #:end)) (begin
+                (when (and (= sp-file file) (pair? s)
                            (not (iterate at spin ((l (listof cf-span acyclic) (get operators))) bool
-                                  (and (pair? l) (or (and (= (extract (car l) #:file) file) (= (extract (car l) #:start) (extract sp #:start))
-                                                            (= (extract (car l) #:end) (extract sp #:end)))
+                                  (and (pair? l) (or (and (= (extract (car l) #:file) file) (= (extract (car l) #:start) start)
+                                                            (= (extract (car l) #:end) end))
                                                        (at (cdr l)))))))
-                  (set acc (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end))
+                  (set acc (cons (product (#:start start) (#:end end)
                                           (#:text (string-append (extract (car rs) #:name) ": " (cf-say s))))
                                  (get acc))))
-                (go (cdr rs) (- i 1))))))
+                (go (cdr rs) (- i 1)))))))
         (iterate go cf-eff ((cs (listof call-info acyclic) (get cf-calls)) (i int (- (length (get cf-calls)) 1))) unit
           (unless (null? cs)
             (let ((sp (extract (car cs) #:operator)) (s (table-ref (get cf-callees) i nil)))
-              (begin
-                (when (and (= (extract sp #:file) file) (cf-calls-worth? s))
-                  (set acc (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end))
+              (let-fields sp ((sp-file #:file) (start #:start) (end #:end)) (begin
+                (when (and (= sp-file file) (cf-calls-worth? s))
+                  (set acc (cons (product (#:start start) (#:end end)
                                           (#:text (let ((e (cf-say-effects s)))
                                                   (string-append "calls " (cf-say s) (if (string=? e "") "" (string-append "; effect " e))))))
                                  (get acc))))
-                (go (cdr cs) (- i 1))))))
+                (go (cdr cs) (- i 1)))))))
         (sort-notes (get acc))))))

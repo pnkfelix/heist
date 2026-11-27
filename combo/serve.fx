@@ -34,7 +34,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings reverse-list->string))
 
@@ -114,13 +114,13 @@
       (cond
        ((string=? w "smt")
         (let* ((name (field f 0)) (ns (find-session name)) (s (extract ns #:session)))
-          (begin
-            (sexp-feed! (extract ns #:reader) (field f 1))
-            (let* ((status (smtlib-run! s (extract ns #:reader))) (out (session-take-output! s)))
+          (let-fields ns ((reader #:reader)) (begin
+            (sexp-feed! reader (field f 1))
+            (let* ((status (smtlib-run! s reader)) (out (session-take-output! s)))
               (begin
                 (session-take-errors! s)
                 (if (= status run-more) #u (forget-session! name))
-                (answer "smt" (list name out (cond ((= status run-more) "more") ((= status run-end) "exit") (else "stop")))))))))
+                (answer "smt" (list name out (cond ((= status run-more) "more") ((= status run-end) "exit") (else "stop"))))))))))
        ((string=? w "close") (begin (forget-session! (field f 0)) (answer "closed" (list (field f 0)))))
        (else #u))))))
 

@@ -15,7 +15,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists list-sort)
       (define kit-numbers (load-module "../kit/numbers.fx"))
@@ -71,40 +71,40 @@ the solver they go to."
   rehashed when it is half full."
   (define* room! (subr cb-eff (circuit int) unit)
     (lambda (c n)
-      (let ((cap (array-length (get (extract c #:kinds)))))
+      (let-fields c ((kinds #:kinds) (args #:args) (hashes #:hashes) (chain #:chain) (vars #:vars) (buckets #:buckets) (count #:count)) (let ((cap (array-length (get kinds))))
         (if (< n cap) #u
             (let ((m (* 2 cap)))
               (begin
-                (set (extract c #:kinds) (widen-ivec (get (extract c #:kinds)) m))
-                (set (extract c #:args) (widen-args (get (extract c #:args)) m))
-                (set (extract c #:hashes) (widen-ivec (get (extract c #:hashes)) m))
-                (set (extract c #:chain) (widen-ivec (get (extract c #:chain)) m))
-                (set (extract c #:vars) (widen-ivec (get (extract c #:vars)) m))
-                (let ((b (the ivec (make-array m 0))) (ch (get (extract c #:chain))) (hs (get (extract c #:hashes)))
-                      (ks (get (extract c #:kinds))) (top (get (extract c #:count))))
+                (set kinds (widen-ivec (get kinds) m))
+                (set args (widen-args (get args) m))
+                (set hashes (widen-ivec (get hashes) m))
+                (set chain (widen-ivec (get chain) m))
+                (set vars (widen-ivec (get vars) m))
+                (let ((b (the ivec (make-array m 0))) (ch (get chain)) (hs (get hashes))
+                      (ks (get kinds)) (top (get count)))
                   (letrec ((go (subr cb-eff (int) unit)
                              (lambda (i) (if (>= i top) #u
                                              (if (= (array-ref ks i) 1)
                                                  (let ((k (modulo (array-ref hs i) m)))
                                                    (begin (array-set! ch i (array-ref b k)) (array-set! b k i) (go (+ i 1))))
                                                  (go (+ i 1)))))))
-                    (begin (go 2) (set (extract c #:buckets) b))))))))))
+                    (begin (go 2) (set buckets b)))))))))))
 
   "A new node of kind `k`, inputs `as`, hash `h`."
   (define* new-node! (subr cb-eff (circuit int ints int) int)
     (lambda (c k as h)
-      (let ((n (get (extract c #:count))))
+      (let-fields c ((count #:count) (kinds #:kinds) (args #:args) (hashes #:hashes) (vars #:vars) (chain #:chain) (buckets #:buckets)) (let ((n (get count)))
         (begin
           (room! c n)
-          (set (extract c #:count) (+ n 1))
-          (array-set! (get (extract c #:kinds)) n k)
-          (array-set! (get (extract c #:args)) n as)
-          (array-set! (get (extract c #:hashes)) n h)
-          (array-set! (get (extract c #:vars)) n 0)
+          (set count (+ n 1))
+          (array-set! (get kinds) n k)
+          (array-set! (get args) n as)
+          (array-set! (get hashes) n h)
+          (array-set! (get vars) n 0)
           (if (= k 1)
-              (let* ((b (get (extract c #:buckets))) (i (modulo h (array-length b))))
-                (begin (array-set! (get (extract c #:chain)) n (array-ref b i)) (array-set! b i n) n))
-              n))))))
+              (let* ((b (get buckets)) (i (modulo h (array-length b))))
+                (begin (array-set! (get chain) n (array-ref b i)) (array-set! b i n) n))
+              n)))))))
 
 "A new input: a variable of the problem."
 (define* c-input! (subr cb-eff (circuit) int) (lambda (c) (new-node! c 0 nil 0)))
@@ -115,7 +115,7 @@ the solver they go to."
 duplicates one, none true, one itself."
 (define* c-and (subr cb-eff (circuit ints) int)
   (lambda (c xs)
-    (letrec ((by-node (subr pure (int int) bool)
+    (let-fields c ((hashes #:hashes) (args #:args) (chain #:chain) (buckets #:buckets)) (letrec ((by-node (subr pure (int int) bool)
                (lambda (a b) (let ((x (abs a)) (y (abs b))) (or (< x y) (and (= x y) (< a b))))))
              ;; sorted, so x and -x are next to each other (-x first)
              (clean (subr spin (ints ints) (sumof (#:none unit) (#:some ints)))
@@ -132,13 +132,13 @@ duplicates one, none true, one itself."
           (cond ((null? as) c-true)
                 ((null? (cdr as)) (car as))
                 (else
-                 (let* ((h (hash-ints 7 as)) (b (get (extract c #:buckets))))
+                 (let* ((h (hash-ints 7 as)) (b (get buckets)))
                    (loop look cb-eff ((n int (array-ref b (modulo h (array-length b))))) int
                      (cond ((= n 0) (new-node! c 1 as h))
-                           ((and (= (array-ref (get (extract c #:hashes)) n) h)
-                                 (same-ints? (array-ref (get (extract c #:args)) n) as))
+                           ((and (= (array-ref (get hashes) n) h)
+                                 (same-ints? (array-ref (get args) n) as))
                             n)
-                           (else (look (array-ref (get (extract c #:chain)) n)))))))))))))
+                           (else (look (array-ref (get chain) n))))))))))))))
 
 (define* c-or (subr cb-eff (circuit ints) int)
   (lambda (c xs) (c-not (c-and c (loop neg spin ((l ints xs)) ints
@@ -170,24 +170,24 @@ duplicates one, none true, one itself."
 "The SAT literal of `x`, its nodes encoded if they were not."
 (hide (define* c-lit! (subr cb-eff (circuit int) int)
   (lambda (c x)
-    (let ((n (abs x)))
-      (if (= n 1) (make-lit (extract c #:true-var) (< x 0))
-          (let ((v (array-ref (get (extract c #:vars)) n)))
+    (let-fields c ((true-var #:true-var) (vars #:vars) (kinds #:kinds) (solver #:solver) (args #:args)) (let ((n (abs x)))
+      (if (= n 1) (make-lit true-var (< x 0))
+          (let ((v (array-ref (get vars) n)))
             (if (> v 0) (make-lit v (< x 0))
-                (let ((v (sat-new-var! (extract c #:solver))))
+                (let ((v (sat-new-var! solver)))
                   (begin
-                    (array-set! (get (extract c #:vars)) n v)
-                    (if (= (array-ref (get (extract c #:kinds)) n) 1)
+                    (array-set! (get vars) n v)
+                    (if (= (array-ref (get kinds) n) 1)
                         ;; g = AND(as): g -> a for each a, and (AND as) -> g
-                        (let* ((as (array-ref (get (extract c #:args)) n))
+                        (let* ((as (array-ref (get args) n))
                                (g (make-lit v #f)) (ng (make-lit v #t)))
                           (loop each cb-eff ((l ints as) (negs ints nil)) unit
-                            (if (null? l) (begin (sat-add-clause! (extract c #:solver) (cons g negs)) #u)
+                            (if (null? l) (begin (sat-add-clause! solver (cons g negs)) #u)
                                 (let ((a (c-lit! c (car l))))
-                                  (begin (sat-add-clause! (extract c #:solver) (list ng a))
+                                  (begin (sat-add-clause! solver (list ng a))
                                          (each (cdr l) (cons (bitwise-xor a 1) negs)))))))
                         #u)
-                    (make-lit v (< x 0)))))))))))
+                    (make-lit v (< x 0))))))))))))
 
 "`x` must hold."
 (define* c-assert! (subr cb-eff (circuit int) unit)
@@ -204,16 +204,16 @@ values taken as true for this solve only)."
 input, else as its inputs say."
 (define* c-value (subr cb-eff (circuit int) bool)
   (lambda (c x)
-    (let ((n (abs x)))
+    (let-fields c ((solver #:solver) (kinds #:kinds) (args #:args) (vars #:vars)) (let ((n (abs x)))
       (let ((b (if (= n 1) #t
-                   (let ((v (array-ref (get (extract c #:vars)) n)))
-                     (cond ((> v 0) (sat-value (extract c #:solver) v))
-                           ((= (array-ref (get (extract c #:kinds)) n) 0) #f)
-                           (else (loop all cb-eff ((l ints (array-ref (get (extract c #:args)) n))) bool
+                   (let ((v (array-ref (get vars) n)))
+                     (cond ((> v 0) (sat-value solver v))
+                           ((= (array-ref (get kinds) n) 0) #f)
+                           (else (loop all cb-eff ((l ints (array-ref (get args) n))) bool
                                    (or (null? l) (and (c-value c (car l)) (all (cdr l)))))))))))
-        (if (< x 0) (not b) b)))))
+        (if (< x 0) (not b) b))))))
 
 "The SAT variables made so far, and the gates."
 (hide (define* c-sat-vars (subr (maxeff (read @cb) spin) (circuit) int)
-  (lambda (c) (loop go (maxeff (read @cb) spin) ((i int 2) (k int 1)) int
-                (if (>= i (get (extract c #:count))) k (go (+ i 1) (if (> (array-ref (get (extract c #:vars)) i) 0) (+ k 1) k)))))))
+  (lambda (c) (let-fields c ((count #:count) (vars #:vars)) (loop go (maxeff (read @cb) spin) ((i int 2) (k int 1)) int
+                (if (>= i (get count)) k (go (+ i 1) (if (> (array-ref (get vars) i) 0) (+ k 1) k))))))))

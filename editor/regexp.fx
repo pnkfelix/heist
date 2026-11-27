@@ -23,7 +23,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 "An expression's tree. A repetition's `high` is -1 for no limit; a test is
 one of bol eol bot eot word-boundary not-word-boundary word-start
@@ -80,11 +80,11 @@ regexp."
                               (lambda (alts i g)
                                 (if (at? i "\\|")
                                     (tagcase (sequence (+ i 2) g)
-                                      (#:ok r (more (cons (extract r #:node) alts) (extract r #:i) (extract r #:g)))
+                                      (#:ok r (let-fields r ((node #:node) (i #:i) (g #:g)) (more (cons node alts) i g)))
                                       (#:bad m (sum #:bad m)))
                                     (if (null? (cdr alts)) (ok (car alts) i g) (ok (sum #:alt (rx-reverse alts nil)) i g))))))
                      (tagcase (sequence i g)
-                       (#:ok r (more (list (extract r #:node)) (extract r #:i) (extract r #:g)))
+                       (#:ok r (let-fields r ((node #:node) (i #:i) (g #:g)) (more (list node) i g)))
                        (#:bad m (sum #:bad m))))))
                ;; A sequence, up to \|, \), or the end.
                (sequence (subr spin (int int) parsed)
@@ -104,10 +104,10 @@ regexp."
                               (go (cons (sum #:rep r) (cdr items)) (+ i (if lazy 2 1)) g #f)))
                            ((and (at? i "\\{") (pair? items) (repeatable? (car items)))
                             (tagcase (interval (+ i 2) (car items))
-                              (#:ok r (go (cons (extract r #:node) (cdr items)) (extract r #:i) g #f))
+                              (#:ok r (let-fields r ((node #:node) (i #:i)) (go (cons node (cdr items)) i g #f)))
                               (#:bad m (sum #:bad m))))
                            (else (tagcase (atom i g)
-                                   (#:ok r (go (cons (extract r #:node) items) (extract r #:i) (extract r #:g) #f))
+                                   (#:ok r (let-fields r ((node #:node) (i #:i) (g #:g)) (go (cons node items) i g #f)))
                                    (#:bad m (sum #:bad m))))))))
                (repeatable? (subr spin (rx) bool) (lambda (x) (tagcase x (#:test t #f) (else y #t))))
                ;; Digits at i: their value and where they end; -1 if none.
@@ -124,9 +124,9 @@ regexp."
                           (low (max 0 (extract lo #:value)))
                           (hi (if (is? (extract lo #:i) #\,) (number-at (+ (extract lo #:i) 1)) (product (#:value low) (#:i (extract lo #:i)))))
                           (high (extract hi #:value)))
-                     (cond ((not (at? (extract hi #:i) "\\}")) (sum #:bad "Invalid regexp: unmatched \\{"))
+                     (let-fields hi ((i #:i)) (cond ((not (at? i "\\}")) (sum #:bad "Invalid regexp: unmatched \\{"))
                            ((and (>= high 0) (< high low)) (sum #:bad "Invalid regexp: bad interval \\{"))
-                           (else (ok (sum #:rep (product (#:low low) (#:high high) (#:greedy #t) (#:node node))) (+ (extract hi #:i) 2) 0))))))
+                           (else (ok (sum #:rep (product (#:low low) (#:high high) (#:greedy #t) (#:node node))) (+ i 2) 0)))))))
                (atom (subr spin (int int) parsed)
                  (lambda (i g)
                    (let ((c (ch i)))
@@ -172,10 +172,10 @@ regexp."
                    (let* ((numbered (not (at? i "?:")))
                           (g2 (if numbered (+ g 1) g)))
                      (tagcase (alternatives (if numbered i (+ i 2)) g2)
-                       (#:ok r (if (at? (extract r #:i) "\\)")
-                                 (ok (if numbered (sum #:group (product (#:n g2) (#:node (extract r #:node)))) (extract r #:node))
-                                     (+ (extract r #:i) 2) (extract r #:g))
-                                 (sum #:bad "Invalid regexp: unmatched \\(")))
+                       (#:ok r (let-fields r ((i #:i) (node #:node) (g #:g)) (if (at? i "\\)")
+                                 (ok (if numbered (sum #:group (product (#:n g2) (#:node node))) node)
+                                     (+ i 2) g)
+                                 (sum #:bad "Invalid regexp: unmatched \\("))))
                        (#:bad m (sum #:bad m))))))
                ;; After [: the set, through its ].
                (bracket (subr spin (int int) parsed)
@@ -201,9 +201,9 @@ regexp."
                                     (go (cons (sum #:range (product (#:low low) (#:high high))) items) (+ i 3) #f))))
                              (else (go (cons (sum #:one (ch i)) items) (+ i 1) #f))))))))
         (tagcase (alternatives 0 0)
-          (#:ok r (if (< (extract r #:i) n)
+          (#:ok r (let-fields r ((i #:i) (node #:node) (g #:g)) (if (< i n)
                     (sum #:bad "Invalid regexp: unmatched \\)")
-                    (sum #:ok (product (#:node (extract r #:node)) (#:groups (extract r #:g))))))
+                    (sum #:ok (product (#:node node) (#:groups g))))))
           (#:bad m (sum #:bad m))))))))
 
 "The character each match of `x` starts with, if it is known: tests match
@@ -216,7 +216,7 @@ no characters, so what follows them counts."
                    (cond ((null? l) (sum #:none #u))
                          (else (tagcase (car l) (#:test t (go (cdr l))) (else y (first-char (car l))))))))
       (#:group g (first-char (extract g #:node)))
-      (#:rep r (if (> (extract r #:low) 0) (first-char (extract r #:node)) (sum #:none #u)))
+      (#:rep r (let-fields r ((low #:low) (node #:node)) (if (> low 0) (first-char node) (sum #:none #u))))
       (else y (sum #:none #u))))))
 
 "`source` compiled, matching ignoring case if `fold`; or why it is no
@@ -224,7 +224,7 @@ regexp."
 (define* make-regexp (subr spin (string bool) (sumof (#:ok regexp) (#:bad string)))
   (lambda (source fold)
     (tagcase (rx-parse source)
-      (#:ok r (sum #:ok (product (#:node (extract r #:node)) (#:groups (extract r #:groups)) (#:first (first-char (extract r #:node))) (#:fold fold))))
+      (#:ok r (let-fields r ((node #:node) (groups #:groups)) (sum #:ok (product (#:node node) (#:groups groups) (#:first (first-char node)) (#:fold fold)))))
       (#:bad m (sum #:bad m)))))
 
 ;;; ------------------------------------------------------------ characters
@@ -276,37 +276,37 @@ it."
 
 "Whether there is a character at `pos`, and `ok?` is true of it."
 (hide (define* char-test (subr spin (rx-env int (subr spin (char) bool)) bool)
-  (lambda (env pos ok?) (and (>= pos 0) (< pos (extract env #:size)) (ok? (string-ref (extract env #:text) pos))))))
+  (lambda (env pos ok?) (let-fields env ((size #:size) (text #:text)) (and (>= pos 0) (< pos size) (ok? (string-ref text pos)))))))
 
 (hide (define* in-set? (subr spin (rx-env (listof rx-item acyclic) char) bool)
   (lambda (env items c)
     (and (pair? items)
          (or (tagcase (car items)
                (#:one d (same-char? env d c))
-               (#:range r (let ((lo (char->integer (extract r #:low))) (hi (char->integer (extract r #:high))))
+               (#:range r (let-fields r ((low #:low) (high #:high)) (let ((lo (char->integer low)) (hi (char->integer high)))
                           (letrec ((in (subr pure (char) bool) (lambda (x) (and (<= lo (char->integer x)) (<= (char->integer x) hi)))))
-                            (or (in c) (and (extract env #:fold) (or (in (char-upcase c)) (in (char-downcase c))))))))
+                            (or (in c) (and (extract env #:fold) (or (in (char-upcase c)) (in (char-downcase c)))))))))
                (#:named name (class-char? name c)))
              (in-set? env (cdr items) c))))))
 
 (hide (define* test-holds? (subr spin (rx-env string int) bool)
   (lambda (env t pos)
-    (let* ((before-word (char-test env (- pos 1) word-char?))
+    (let-fields env ((size #:size)) (let* ((before-word (char-test env (- pos 1) word-char?))
            (after-word (char-test env pos word-char?))
            (before-sym (char-test env (- pos 1) symbol-char?))
            (after-sym (char-test env pos symbol-char?)))
       (case t
         (("bol") (or (= pos 0) (char-test env (- pos 1) (lambda ((c char)) (char=? c #\newline)))))
-        (("eol") (or (= pos (extract env #:size)) (char-test env pos (lambda ((c char)) (char=? c #\newline)))))
+        (("eol") (or (= pos size) (char-test env pos (lambda ((c char)) (char=? c #\newline)))))
         (("bot") (= pos 0))
-        (("eot") (= pos (extract env #:size)))
+        (("eot") (= pos size))
         (("word-boundary") (not (bool=? before-word after-word)))
         (("not-word-boundary") (bool=? before-word after-word))
         (("word-start") (and after-word (not before-word)))
         (("word-end") (and before-word (not after-word)))
         (("symbol-start") (and after-sym (not before-sym)))
         (("symbol-end") (and before-sym (not after-sym)))
-        (else #f))))))
+        (else #f)))))))
 
 "Group `n`'s latest capture, if it matched."
 (hide (define* capture-of (subr spin (captures int) (sumof (#:none unit) (#:some (productof (#:start int) (#:end int)))))
@@ -330,65 +330,65 @@ no way of matching makes k succeed."
                          (#:none u (go (cdr l)))))))
       (#:chr c (if (char-test env pos (lambda ((d char)) (same-char? env c d))) (k (+ pos 1) cs) (sum #:none #u)))
       (#:any u (if (char-test env pos (lambda ((d char)) (not (char=? d #\newline)))) (k (+ pos 1) cs) (sum #:none #u)))
-      (#:set s (if (char-test env pos (lambda ((d char)) (not (bool=? (extract s #:negated) (in-set? env (extract s #:items) d)))))
-                 (k (+ pos 1) cs) (sum #:none #u)))
-      (#:class c (if (char-test env pos (lambda ((d char)) (not (bool=? (extract c #:negated) (syntax-class-char? (extract c #:name) d)))))
-                   (k (+ pos 1) cs) (sum #:none #u)))
+      (#:set s (let-fields s ((negated #:negated) (items #:items)) (if (char-test env pos (lambda ((d char)) (not (bool=? negated (in-set? env items d)))))
+                 (k (+ pos 1) cs) (sum #:none #u))))
+      (#:class c (let-fields c ((negated #:negated) (name #:name)) (if (char-test env pos (lambda ((d char)) (not (bool=? negated (syntax-class-char? name d)))))
+                   (k (+ pos 1) cs) (sum #:none #u))))
       (#:rep r
         ;; A repetition that matched nothing is not repeated again, once
         ;; the low count is reached.
-        (let ((low (extract r #:low)) (high (extract r #:high)))
+        (let-fields r ((greedy #:greedy) (node #:node) (r-low #:low) (r-high #:high)) (let ((low r-low) (high r-high))
           (iterate loop spin ((p int pos) (count int 0) (c captures cs)) maybe-match
             (let ((more (lambda ()
                           (if (or (< high 0) (< count high))
-                              (rx-match-node env (extract r #:node) p c
+                              (rx-match-node env node p c
                                              (lambda ((p2 int) (c2 captures))
                                                (if (or (> p2 p) (< count low)) (loop p2 (+ count 1) c2) (sum #:none #u))))
                               (sum #:none #u))))
                   (enough (lambda () (if (>= count low) (k p c) (sum #:none #u)))))
-              (if (extract r #:greedy)
+              (if greedy
                   (tagcase (more) (#:some m (sum #:some m)) (#:none u (enough)))
-                  (tagcase (enough) (#:some m (sum #:some m)) (#:none u (more))))))))
-      (#:group g (rx-match-node env (extract g #:node) pos cs
+                  (tagcase (enough) (#:some m (sum #:some m)) (#:none u (more)))))))))
+      (#:group g (let-fields g ((node #:node) (n #:n)) (rx-match-node env node pos cs
                               (lambda ((p int) (c captures))
-                                (k p (cons (product (#:n (extract g #:n)) (#:start pos) (#:end p)) c)))))
+                                (k p (cons (product (#:n n) (#:start pos) (#:end p)) c))))))
       (#:backref n (tagcase (capture-of cs n)
-                   (#:some g (iterate go spin ((i int (extract g #:start)) (p int pos)) maybe-match
-                             (cond ((= i (extract g #:end)) (k p cs))
+                   (#:some g (let-fields g ((end #:end) (start #:start)) (iterate go spin ((i int start) (p int pos)) maybe-match
+                             (cond ((= i end) (k p cs))
                                    ((char-test env p (lambda ((d char)) (same-char? env (string-ref (extract env #:text) i) d)))
                                     (go (+ i 1) (+ p 1)))
-                                   (else (sum #:none #u)))))
+                                   (else (sum #:none #u))))))
                    (#:none u (sum #:none #u))))
       (#:test t (if (test-holds? env t pos) (k pos cs) (sum #:none #u)))))))
 
 "A match of `re` starting at `pos` in `text`."
 (define* regexp-match-at (subr spin (regexp string int) maybe-match)
   (lambda (re text pos)
-    (let ((env (product (#:text text) (#:size (string-length text)) (#:fold (extract re #:fold)))))
-      (rx-match-node env (extract re #:node) pos nil
-                     (lambda ((end int) (cs captures)) (sum #:some (product (#:start pos) (#:end end) (#:groups cs))))))))
+    (let-fields re ((node #:node) (fold #:fold)) (let ((env (product (#:text text) (#:size (string-length text)) (#:fold fold))))
+      (rx-match-node env node pos nil
+                     (lambda ((end int) (cs captures)) (sum #:some (product (#:start pos) (#:end end) (#:groups cs)))))))))
 
 "The first match of `re` in `text` starting at or after `from` (if not
 `forward`, the last starting at or before it)."
 (define* regexp-search (subr spin (regexp string int bool) maybe-match)
   (lambda (re text from forward)
-    (let* ((size (string-length text))
+    (let-fields re ((fold #:fold) (first #:first)) (let* ((size (string-length text))
            (may-start? (lambda ((pos int))
-                         (tagcase (extract re #:first)
+                         (tagcase first
                            (#:none u #t)
                            (#:some c (and (< pos size)
-                                        (if (extract re #:fold)
+                                        (if fold
                                             (char=? (char-downcase (string-ref text pos)) (char-downcase c))
                                             (char=? (string-ref text pos) c))))))))
       (iterate go spin ((pos int (if forward (max from 0) (min from size)))) maybe-match
         (if (or (< pos 0) (> pos size)) (sum #:none #u)
             (tagcase (if (may-start? pos) (regexp-match-at re text pos) (sum #:none #u))
               (#:some m (sum #:some m))
-              (#:none u (go (if forward (+ pos 1) (- pos 1))))))))))
+              (#:none u (go (if forward (+ pos 1) (- pos 1)))))))))))
 
 "Group `n` of match `m` (0: all of it), if it matched."
 (define* match-group (subr spin (rx-match int) (sumof (#:none unit) (#:some (productof (#:start int) (#:end int)))))
-  (lambda (m n) (if (= n 0) (sum #:some (product (#:start (extract m #:start)) (#:end (extract m #:end)))) (capture-of (extract m #:groups) n))))
+  (lambda (m n) (let-fields m ((start #:start) (end #:end) (groups #:groups)) (if (= n 0) (sum #:some (product (#:start start) (#:end end))) (capture-of groups n)))))
 
 "Whether a search for `s` as a regexp ignores case: unless it has an
 upper-case letter not after a backslash (\\W is not one)."

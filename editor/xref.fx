@@ -17,7 +17,7 @@
 
 ;; Macros: kit's (docs/macros.md), and the frame's.
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
 "Visit `file` at the definition of `name` there (its start if there is
@@ -25,13 +25,13 @@ none): in the buffer that visits it, or, read and analysed in a command,
 in a new one."
 (hide (define* visit-definition (subr turn-eff ((actor frame) frame string string) (reply frame))
   (lambda (fr f file name)
-    (tagcase (find-file-buffer (extract f #:buffers) file)
+    (let-fields f ((buffers #:buffers)) (tagcase (find-file-buffer buffers file)
       (#:found info
-        (let ((st (actor-state (extract info #:actor))))
-          (go-to-place fr f (product (#:buffer (extract info #:actor))
-                                     (#:point (max 0 (definition-in (extract (extract st #:annotation) #:definitions) name)))))))
+        (let-fields info ((actor #:actor)) (let ((st (actor-state actor)))
+          (go-to-place fr f (product (#:buffer actor)
+                                     (#:point (max 0 (definition-in (extract (extract st #:annotation) #:definitions) name))))))))
       (#:none u
-        (let ((bname (unique-name (extract f #:buffers) (base-name file))))
+        (let ((bname (unique-name buffers (base-name file))))
           (reply-with f
                       (list (lambda ()
                               (let* ((got (file-text file))
@@ -43,20 +43,20 @@ in a new one."
                                   (tell! fr (buffer-made fr bname file b))
                                   (tell! b (in-buffer fr (goto-position (max 0 at))))
                                   (if (extract got #:found) #u
-                                      (tell! fr (echo (string-append "No file " file)))))))))))))))
+                                      (tell! fr (echo (string-append "No file " file))))))))))))))))
 
 "Go to place `pl`; or, if a name imported from a file is there, on to its
 definition in that file."
 (hide (define* land (subr turn-eff ((actor frame) frame place) (reply frame))
   (lambda (fr f pl)
-    (let* ((st (actor-state (extract pl #:buffer)))
+    (let-fields pl ((point #:point) (buffer #:buffer)) (let* ((st (actor-state buffer))
            (lk (loop go spin ((ls links (extract (extract st #:annotation) #:links))) string
                  (cond ((null? ls) "")
-                       ((= (extract (car ls) #:start) (extract pl #:point)) (extract (car ls) #:file))
+                       ((= (extract (car ls) #:start) point) (extract (car ls) #:file))
                        (else (go (cdr ls)))))))
-      (if (string=? lk "")
+      (let-fields st ((file #:file) (text #:text)) (if (string=? lk "")
           (go-to-place fr f pl)
-          (visit-definition fr f (linked-file (extract st #:file) lk) (symbol-at (extract st #:text) (+ 1 (extract pl #:point)))))))))
+          (visit-definition fr f (linked-file file lk) (symbol-at text (+ 1 point))))))))))
 
 "The file the module named `m` is loaded from, as a link of a buffer's or
 of the index says it (resolve.fx's `import-links`), resolved from the
@@ -65,10 +65,10 @@ file that names it; \"\" if none says. This buffer first."
   (lambda (f current m)
     (let ((in (lambda ((b (actor buffer)))
                 (let ((st (actor-state b)))
-                  (loop go spin ((ls links (extract (extract st #:annotation) #:links))) string
+                  (let-fields st ((file #:file) (annotation #:annotation)) (loop go spin ((ls links (extract annotation #:links))) string
                     (cond ((null? ls) "")
-                          ((string=? (extract (car ls) #:name) m) (linked-file (extract st #:file) (extract (car ls) #:file)))
-                          (else (go (cdr ls)))))))))
+                          ((string=? (extract (car ls) #:name) m) (linked-file file (extract (car ls) #:file)))
+                          (else (go (cdr ls))))))))))
       (let ((here (in current)))
         (if (not (string=? here "")) here
             (let ((other (loop go turn-eff ((bs buffer-infos (extract f #:buffers))) string
@@ -76,7 +76,7 @@ file that names it; \"\" if none says. This buffer first."
                                (let ((x (in (extract (car bs) #:actor)))) (if (string=? x "") (go (cdr bs)) x))))))
               (if (not (string=? other "")) other
                   (tagcase (m-index::index-lookup m)
-                    (#:found hit (if (string=? (extract hit #:link) "") "" (linked-file (extract hit #:file) (extract hit #:link))))
+                    (#:found hit (let-fields hit ((link #:link) (file #:file)) (if (string=? link "") "" (linked-file file link))))
                     (#:none u ""))))))))))
 
 "M-.: the definition of the name at point. A file named in a string (a
@@ -92,18 +92,18 @@ standard name's documentation (`say-standard`)."
          (bound (tagcase (reference-at st) (#:found r (extract r #:binder-start)) (#:none u -1)))
          (from (lambda ((r (reply frame)))
                  ;; Where M-. was from, kept for M-,.
-                 (reply-with (extract r #:state)
+                 (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state
                              (cons (lambda () (set places (cons (product (#:buffer current) (#:point (extract st #:point)))
                                                                 (get places))))
-                                   (extract r #:cmds))))))
-    (cond
-      ((file-name? (string-at (extract st #:text) (extract st #:point)))
-       (let ((file (linked-file (extract st #:file) (string-at (extract st #:text) (extract st #:point)))))
+                                   cmds))))))
+    (let-fields st ((text #:text) (point #:point) (st-file #:file) (kind #:kind)) (cond
+      ((file-name? (string-at text point))
+       (let ((file (linked-file st-file (string-at text point))))
          (from (visit-definition fr f file ""))))
       ((string=? name "") (draw (with-echo f "No name at point")))
       ((>= (string-search name "::" 0) 0)
        (let* ((k (string-search name "::" 0))
-              (in-module (<= (- (extract st #:point) (symbol-start (extract st #:text) (extract st #:point))) k))
+              (in-module (<= (- point (symbol-start text point)) k))
               (m (substring name 0 k))
               (x (substring name (+ k 2) (string-length name)))
               (file (module-file f current m)))
@@ -117,13 +117,13 @@ standard name's documentation (`say-standard`)."
          (#:none u
            (tagcase (m-index::index-lookup name)
              (#:found hit
-               (from (visit-definition fr f
-                                       (if (string=? (extract hit #:link) "")
-                                           (extract hit #:file)
-                                           (linked-file (extract hit #:file) (extract hit #:link)))
-                                       name)))
-             (#:none u2 (reply-with f (list (if (and (string=? (extract st #:kind) "<scheme>") (pair? (get scheme-no-definition)))
+               (let-fields hit ((link #:link) (file #:file)) (from (visit-definition fr f
+                                       (if (string=? link "")
+                                           file
+                                           (linked-file file link))
+                                       name))))
+             (#:none u2 (reply-with f (list (if (and (string=? kind "<scheme>") (pair? (get scheme-no-definition)))
                                               ((car (get scheme-no-definition)) fr name)
-                                              (say-standard fr name (product (#:buffer current) (#:point (extract st #:point))))))))))))))))
+                                              (say-standard fr name (product (#:buffer current) (#:point point))))))))))))))))
 
 (define-command! "xref-find-definitions" (sum #:on-frame (find-definition-at-point)))

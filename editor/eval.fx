@@ -45,7 +45,7 @@
  (type windows frame frame-action)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings written-string))
 
@@ -101,27 +101,27 @@ Claude's `eval_fx26` (claude.fx)."
 (hide (define* said (subr turn-eff (frame string eval-report) (reply frame))
   (lambda (f s report)
     (let ((r (draw (with-echo f s))))
-      (reply-with (extract r #:state) (append (extract r #:cmds) (report s #f)))))))
+      (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append cmds (report s #f))))))))
 
 "Action `a` done in the frame's turn: the frame, and the commands after."
 (hide (define perform (subr turn-eff ((actor frame) frame ed-action eval-report) (reply frame))
   (lambda (fr f a report)
     (tagcase a
-      (#:nothing u (let ((r (draw f))) (reply-with (extract r #:state) (append (extract r #:cmds) (report "" #f)))))
+      (#:nothing u (let ((r (draw f))) (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append cmds (report "" #f))))))
       (#:message s (said f s report))
       (#:insert s (reply-with f (cons (tell (extract (selected-window f) #:buffer) (in-buffer fr (insert-string s)))
                                     (report (string-append "Inserted " (int->string (string-length s)) " characters") #f))))
       (#:seq as (letrec ((go (subr turn-eff (frame cmds (listof ed-action acyclic)) (reply frame))
                              (lambda (f cs as)
                                (if (null? as)
-                                   (let ((r (draw f))) (reply-with (extract r #:state) (append cs (append (extract r #:cmds) (report (extract f #:echo) #f)))))
+                                   (let ((r (draw f))) (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append cs (append cmds (report (extract f #:echo) #f))))))
                                    (let ((r (perform fr f (car as) no-report)))
-                                     (go (extract r #:state) (append cs (extract r #:cmds)) (cdr as)))))))
+                                     (let-fields r ((state #:state) (cmds #:cmds)) (go state (append cs cmds) (cdr as))))))))
                 (go f nil as)))
-      (#:command c (reply-with f (cons (lambda () (define-command! (extract c #:name) (sum #:on-frame (user-command (extract c #:body)))))
-                                     (report (string-append "Command " (extract c #:name) " defined") #f))))
-      (#:key k (reply-with f (cons (lambda () (define-key! (extract k #:keys) (extract k #:command)))
-                                 (report (string-append (extract k #:keys) " bound to " (extract k #:command)) #f))))))))
+      (#:command c (let-fields c ((name #:name) (body #:body)) (reply-with f (cons (lambda () (define-command! name (sum #:on-frame (user-command body))))
+                                     (report (string-append "Command " name " defined") #f)))))
+      (#:key k (let-fields k ((keys #:keys) (command #:command)) (reply-with f (cons (lambda () (define-key! keys command))
+                                 (report (string-append keys " bound to " command) #f)))))))))
 
 "A command user code defined: `body` run, and what it gives done, in a
 turn of the frame's after the one that ran the command, so that a fault
@@ -157,7 +157,7 @@ is of another type (which), or for another reason (why)."
   (lambda (fr d report)
     (tagcase (session-commit! eval-session d (sum #:rerun #u))
       (#:defined n (begin (tell! fr (echo n)) (run-cmds! (report n #f))))
-      (#:failed why (begin (tell! fr (echo (extract why #:message))) (run-cmds! (report (extract why #:message) #t))))))))
+      (#:failed why (let-fields why ((message #:message)) (begin (tell! fr (echo message)) (run-cmds! (report message #t)))))))))
 
 
 "The initializer of definition `code`, if it runs something: not a
@@ -313,7 +313,7 @@ area."
   (read-string f "Eval: " ""
                (lambda ((fr (actor frame)) (f frame) (text string))
                  (let ((r (draw f)))
-                   (reply-with (extract r #:state) (append (extract r #:cmds) (list (lambda () (eval-text! fr text))))))))))
+                   (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append cmds (list (lambda () (eval-text! fr text)))))))))))
 
 ;;; ------------------------------------------------------------ live definitions
 
@@ -380,13 +380,13 @@ before its line that begins with `(`; -1 if none (scheme.fx's, for s7st)."
   (lambda ()
     (lambda ((f frame))
       (let ((r (draw f)))
-        (reply-with (extract r #:state)
+        (let-fields r ((state #:state) (r-cmds #:cmds)) (reply-with state
                     (append (letrec ((go (subr pure (windows) cmds)
                                        (lambda (ws) (if (null? ws) nil
                                                         (cons (tell (extract (car ws) #:buffer) (lambda ((b buffer)) (reply-with b (notify b))))
                                                               (go (cdr ws)))))))
                               (go (extract f #:windows)))
-                            (extract r #:cmds))))))))
+                            r-cmds))))))))
 
 "Definition `code`, `(define* name type init)` (in a `hide` or not), made
 the running editor's own, if `name` is a live slot's: its `init` staged
@@ -418,12 +418,12 @@ while it runs (`redefine-live!`)."
           ((< e 0) (draw (with-echo f "The form here is not closed")))
           (else
            (let ((r (draw f)) (text (rope-substring t a e)))
-             (reply-with (extract r #:state)
-                         (append (extract r #:cmds)
+             (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state
+                         (append cmds
                                  (list (lambda ()
                                          (tagcase (read-form text)
                                            (#:bad m (tell! fr (echo m)))
-                                           (#:form code (redefine-live! fr code)))))))))))))
+                                           (#:form code (redefine-live! fr code))))))))))))))
 
 (define-command! "eval-defun-live" (sum #:on-frame (eval-defun-live)))
 (define-buffer-key! "<fx26>" "C-M-x" "eval-defun-live")

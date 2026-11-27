@@ -18,7 +18,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop when unless)))
+      (import-with-syntax kit-macros (only loop when unless let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-concatenate))
 
@@ -64,10 +64,10 @@ clauses they subsume. stack: the latest elimination first."
 
 (hide (define* proof-line! (subr cb-eff (elim-state string ivec) unit)
   (lambda (st prefix lits)
-    (unless (not (extract st #:proof))
+    (let-fields st ((proof #:proof) (proof-lines #:proof-lines)) (unless (not proof)
       (letrec ((go (subr cb-eff (int strings) strings)
                  (lambda (k acc) (if (= k (array-length lits)) acc (go (+ k 1) (cons " " (cons (int->string (lit->int (array-ref lits k))) acc)))))))
-        (set (extract st #:proof-lines) (cons (string-concatenate (reverse (cons "0\n" (go 0 (list prefix))))) (get (extract st #:proof-lines)))))))))
+        (set proof-lines (cons (string-concatenate (reverse (cons "0\n" (go 0 (list prefix))))) (get proof-lines)))))))))
 
 "A clause's variables, as bits (v mod 32): if c subsumes d (but for a
 literal negated), c's bits are among d's."
@@ -80,49 +80,49 @@ unit): a unit becomes one, and the empty clause makes the CNF
 unsatisfiable."
 (hide (define el-add! (subr cb-eff (elim-state ivec) unit)
   (lambda (st c)
-    (cond ((= 0 (array-length c)) (set (extract st #:ok) #f))
+    (let-fields st ((ok #:ok) (clauses #:clauses) (sigs #:sigs) (nclauses #:nclauses) (squeue #:squeue) (occs #:occs) (st-noccs #:noccs) (touched #:touched)) (cond ((= 0 (array-length c)) (set ok #f))
           ((= 1 (array-length c)) (el-unit! st (array-ref c 0)))
           (else
-           (let ((n (get (extract st #:nclauses))))
+           (let ((n (get nclauses)))
              (begin
-               (unless (< n (array-length (get (extract st #:clauses))))
-                 (set (extract st #:clauses) (grow-ivecs (get (extract st #:clauses)) n))
-                 (set (extract st #:sigs) (grow-ivec (get (extract st #:sigs)) n 0)))
-               (array-set! (get (extract st #:clauses)) n c)
-               (array-set! (get (extract st #:sigs)) n (signature c))
-               (set (extract st #:nclauses) (+ n 1))
-               (set (extract st #:squeue) (cons n (get (extract st #:squeue))))
+               (unless (< n (array-length (get clauses)))
+                 (set clauses (grow-ivecs (get clauses) n))
+                 (set sigs (grow-ivec (get sigs) n 0)))
+               (array-set! (get clauses) n c)
+               (array-set! (get sigs) n (signature c))
+               (set nclauses (+ n 1))
+               (set squeue (cons n (get squeue)))
                (loop go cb-eff ((k int 0)) unit
                  (unless (= k (array-length c))
                    (let ((l (array-ref c k)))
-                     (begin (array-set! (extract st #:occs) l (cons n (array-ref (extract st #:occs) l)))
-                            (array-set! (extract st #:noccs) l (+ 1 (noccs st l)))
-                            (array-set! (extract st #:touched) (lit-var l) #t)
-                            (go (+ k 1)))))))))))))
+                     (begin (array-set! occs l (cons n (array-ref occs l)))
+                            (array-set! st-noccs l (+ 1 (noccs st l)))
+                            (array-set! touched (lit-var l) #t)
+                            (go (+ k 1))))))))))))))
 
 (define* no-clause (subr (alloc @cb) () ivec) (lambda () (the ivec (make-array 0 0))))
 
 (hide (define* el-delete! (subr cb-eff (elim-state int) unit)
   (lambda (st i)
-    (let ((c (ec st i)))
+    (let-fields st ((clauses #:clauses) (st-noccs #:noccs) (touched #:touched)) (let ((c (ec st i)))
       (begin
         (proof-line! st "d " c)
-        (array-set! (get (extract st #:clauses)) i (no-clause))
+        (array-set! (get clauses) i (no-clause))
         (loop go cb-eff ((k int 0)) unit
           (unless (= k (array-length c))
             (let ((l (array-ref c k)))
-              (begin (array-set! (extract st #:noccs) l (- (noccs st l) 1))
-                     (array-set! (extract st #:touched) (lit-var l) #t)
-                     (go (+ k 1)))))))))))
+              (begin (array-set! st-noccs l (- (noccs st l) 1))
+                     (array-set! touched (lit-var l) #t)
+                     (go (+ k 1))))))))))))
 
 (hide (define el-unit! (subr cb-eff (elim-state int) unit)
   (lambda (st l)
-    (let ((vals (extract st #:vals)))
+    (let-fields st ((ok #:ok) (units #:units) (queue #:queue) (st-vals #:vals)) (let ((vals st-vals))
       (cond ((array-ref vals l) #u)
-            ((array-ref vals (lit-neg l)) (set (extract st #:ok) #f))
+            ((array-ref vals (lit-neg l)) (set ok #f))
             (else (begin (array-set! vals l #t)
-                         (set (extract st #:units) (cons l (get (extract st #:units))))
-                         (set (extract st #:queue) (cons l (get (extract st #:queue)))))))))))
+                         (set units (cons l (get units)))
+                         (set queue (cons l (get queue)))))))))))
 
 "c without x."
 (define* without (subr cb-eff (ivec int) ivec)
@@ -137,10 +137,10 @@ unsatisfiable."
 negations from the others."
 (hide (define* el-propagate! (subr cb-eff (elim-state) unit)
   (lambda (st)
-    (unless (not (and (st-ok? st) (pair? (get (extract st #:queue)))))
-      (let ((l (car (get (extract st #:queue)))) (occs (extract st #:occs)))
+    (let-fields st ((queue #:queue) (st-occs #:occs)) (unless (not (and (st-ok? st) (pair? (get queue))))
+      (let ((l (car (get queue))) (occs st-occs))
         (begin
-          (set (extract st #:queue) (cdr (get (extract st #:queue))))
+          (set queue (cdr (get queue)))
           (loop del cb-eff ((is ints (array-ref occs l))) unit
             (unless (null? is) (when (live? (ec st (car is))) (el-delete! st (car is))) (del (cdr is))))
           (array-set! occs l nil)
@@ -155,14 +155,14 @@ negations from the others."
                           (begin (proof-line! st "" d) (el-delete! st (car is)) (el-add! st d))))
                       (shorten (cdr is))))))
               (array-set! occs nl nil)))
-          (el-propagate! st)))))))
+          (el-propagate! st))))))))
 
 "The live clauses with literal l, which also become l's occurrences."
 (hide (define* live-occs! (subr cb-eff (elim-state int) ints)
   (lambda (st l)
-    (let ((is (loop go cb-eff ((is ints (array-ref (extract st #:occs) l)) (acc ints nil)) ints
+    (let-fields st ((occs #:occs)) (let ((is (loop go cb-eff ((is ints (array-ref occs l)) (acc ints nil)) ints
                 (cond ((null? is) acc) ((live? (ec st (car is))) (go (cdr is) (cons (car is) acc))) (else (go (cdr is) acc))))))
-      (begin (array-set! (extract st #:occs) l is) is)))))
+      (begin (array-set! occs l is) is))))))
 
 ;;; ------------------------------------------------------------ resolving
 ;;; On x: the clauses with x are marked one at a time (mark-clause!), and
@@ -171,12 +171,12 @@ negations from the others."
 
 (hide (define* mark-clause! (subr cb-eff (elim-state ivec) unit)
   (lambda (st p)
-    (let ((stamp (+ 1 (get (extract st #:stamp)))))
-      (begin (set (extract st #:stamp) stamp)
+    (let-fields st ((st-stamp #:stamp) (mark #:mark)) (let ((stamp (+ 1 (get st-stamp))))
+      (begin (set st-stamp stamp)
              (loop go cb-eff ((k int 0)) unit
-               (unless (= k (array-length p)) (array-set! (extract st #:mark) (array-ref p k) stamp) (go (+ k 1)))))))))
+               (unless (= k (array-length p)) (array-set! mark (array-ref p k) stamp) (go (+ k 1))))))))))
 (hide (define* marked? (subr (read @cb) (elim-state int) bool)
-  (lambda (st l) (= (array-ref (extract st #:mark) l) (get (extract st #:stamp))))))
+  (lambda (st l) (let-fields st ((mark #:mark) (stamp #:stamp)) (= (array-ref mark l) (get stamp))))))
 
 "The size of the resolvent of the marked clause p with n (with nx), or -1
 if it is a tautology."
@@ -210,24 +210,24 @@ those neg, or -1 if there are more than limit or one has more than
 max-resolvent literals."
 (hide (define* count-resolvents (subr cb-eff (elim-state int ints ints int) int)
   (lambda (st x pos neg limit)
-    (begin
-      (set (extract st #:limit) limit)
+    (let-fields st ((st-limit #:limit) (budget #:budget)) (begin
+      (set st-limit limit)
       (letrec ((pair-up (subr cb-eff (ivec ints int) int)
                  (lambda (p ns count)
                    (if (null? ns) count
                        (let ((n (ec st (car ns))))
                          (begin
-                           (set (extract st #:budget) (- (get (extract st #:budget)) (array-length n)))
+                           (set budget (- (get budget) (array-length n)))
                            (let ((size (resolvent-size st p n (lit-neg x))))
                              (cond ((< size 0) (pair-up p (cdr ns) count))
-                                   ((or (> size max-resolvent) (>= count (get (extract st #:limit)))) -1)
+                                   ((or (> size max-resolvent) (>= count (get st-limit))) -1)
                                    (else (pair-up p (cdr ns) (+ count 1))))))))))
                (outer (subr cb-eff (ints int) int)
                  (lambda (ps count)
                    (cond ((< count 0) -1)
                          ((null? ps) count)
                          (else (let ((p (ec st (car ps)))) (begin (mark-clause! st p) (outer (cdr ps) (pair-up p neg count)))))))))
-        (outer pos 0))))))
+        (outer pos 0)))))))
 
 "The resolvents (not tautologies) of the clauses pos with those neg on x."
 (hide (define* build-resolvents (subr cb-eff (elim-state int ints ints) clause-list)
@@ -246,7 +246,7 @@ max-resolvent literals."
 "Eliminate variable v if that adds no clauses. Whether it did."
 (hide (define try-eliminate! (subr cb-eff (elim-state int) bool)
   (lambda (st v)
-    (let* ((x (make-lit v #f)) (pos (live-occs! st x)) (neg (live-occs! st (lit-neg x)))
+    (let-fields st ((stack #:stack)) (let* ((x (make-lit v #f)) (pos (live-occs! st x)) (neg (live-occs! st (lit-neg x)))
            (np (list-length pos)) (nn (list-length neg)))
       (and (<= (* np nn) max-pairs)
            (>= (count-resolvents st x pos neg (+ np nn)) 0)
@@ -256,16 +256,16 @@ max-resolvent literals."
                         (each-i (subr cb-eff (ints) unit) (lambda (l) (unless (null? l) (el-delete! st (car l)) (each-i (cdr l))))))
                  (begin
                    (each rs (lambda ((r ivec)) (proof-line! st "" r)))
-                   (set (extract st #:stack)
+                   (set stack
                         (cons (product (#:x x) (#:clauses (loop go cb-eff ((is ints (el-append pos neg))) clause-list
                                                         (if (null? is) nil (cons (ec st (car is)) (go (cdr is)))))))
-                              (get (extract st #:stack))))
+                              (get stack)))
                    (each-i pos)
                    (each-i neg)
                    (each rs (lambda ((r ivec)) (el-add! st r)))))
                (el-propagate! st)
                (subsume-all! st)
-               #t)))))))
+               #t))))))))
 
 (hide (define* el-append (subr spin (ints ints) ints) (lambda (a b) (if (null? a) b (cons (car a) (el-append (cdr a) b))))))
 
@@ -278,11 +278,11 @@ max-resolvent literals."
 
 (hide (define subsume-all! (subr cb-eff (elim-state) unit)
   (lambda (st)
-    (unless (not (and (st-ok? st) (pair? (get (extract st #:squeue))) (> (get (extract st #:budget)) 0)))
-      (let ((i (car (get (extract st #:squeue)))))
-        (begin (set (extract st #:squeue) (cdr (get (extract st #:squeue))))
+    (let-fields st ((squeue #:squeue) (budget #:budget)) (unless (not (and (st-ok? st) (pair? (get squeue)) (> (get budget) 0)))
+      (let ((i (car (get squeue))))
+        (begin (set squeue (cdr (get squeue)))
                (when (live? (ec st i)) (subsume-with! st i) (el-propagate! st))
-               (subsume-all! st)))))))
+               (subsume-all! st))))))))
 
 "The literal of c whose variable has the fewest occurrences."
 (hide (define* rarest (subr cb-eff (elim-state ivec) int)
@@ -311,29 +311,29 @@ or `not-subsumed`. Of d's first k literals, matched are in it, and flipped
 is negated there (0: none)."
 (hide (define* subsume-check (subr cb-eff (elim-state ivec int int int) int)
   (lambda (st d k matched flipped)
-    (if (= k (array-length d))
-        (cond ((and (= matched (get (extract st #:limit))) (= flipped 0)) subsumed)
-              ((and (> flipped 0) (= (+ matched 1) (get (extract st #:limit)))) flipped)
+    (let-fields st ((limit #:limit)) (if (= k (array-length d))
+        (cond ((and (= matched (get limit)) (= flipped 0)) subsumed)
+              ((and (> flipped 0) (= (+ matched 1) (get limit))) flipped)
               (else not-subsumed))
         (let ((l (array-ref d k)))
           (cond ((marked? st l) (subsume-check st d (+ k 1) (+ matched 1) flipped))
                 ((marked? st (lit-neg l)) (if (> flipped 0) not-subsumed (subsume-check st d (+ k 1) matched l)))
-                (else (subsume-check st d (+ k 1) matched flipped))))))))
+                (else (subsume-check st d (+ k 1) matched flipped)))))))))
 
 "Check the marked clause i against the clauses js."
 (hide (define subsume-each! (subr cb-eff (elim-state int ints) unit)
   (lambda (st i js)
-    (unless (or (null? js) (not (live? (ec st i))))
+    (let-fields st ((limit #:limit) (sigs #:sigs) (budget #:budget)) (unless (or (null? js) (not (live? (ec st i))))
       (let* ((j (car js)) (d (ec st j)))
         (begin
-          (when (and (live? d) (not (= i j)) (>= (array-length d) (get (extract st #:limit)))
-                     (= 0 (bitwise-and (array-ref (get (extract st #:sigs)) i) (bitwise-not (array-ref (get (extract st #:sigs)) j)))))
-            (set (extract st #:budget) (- (get (extract st #:budget)) (array-length d)))
+          (when (and (live? d) (not (= i j)) (>= (array-length d) (get limit))
+                     (= 0 (bitwise-and (array-ref (get sigs) i) (bitwise-not (array-ref (get sigs) j)))))
+            (set budget (- (get budget) (array-length d)))
             (let ((r (subsume-check st d 0 0 0)))
               (cond ((= r subsumed) (el-delete! st j))
                     ((> r 0) (let ((e (without d r))) (begin (proof-line! st "" e) (el-delete! st j) (el-add! st e))))
                     (else #u))))
-          (subsume-each! st i (cdr js))))))))
+          (subsume-each! st i (cdr js)))))))))
 
 ;;; ------------------------------------------------------------ rounds
 
@@ -362,12 +362,12 @@ which are then no longer touched."
 since the last, the fewest occurrences first."
 (hide (define* eliminate-all! (subr cb-eff (elim-state int) unit)
   (lambda (st nvars)
-    (let ((vs (candidates st nvars)))
+    (let-fields st ((budget #:budget)) (let ((vs (candidates st nvars)))
       (unless (null? vs)
         (let ((any? (loop go cb-eff ((vs ints vs) (any? bool #f)) bool
-                      (if (or (null? vs) (not (st-ok? st)) (<= (get (extract st #:budget)) 0)) any?
+                      (if (or (null? vs) (not (st-ok? st)) (<= (get budget) 0)) any?
                           (go (cdr vs) (or (and (eligible? st (car vs)) (try-eliminate! st (car vs))) any?))))))
-          (when (and any? (st-ok? st) (> (get (extract st #:budget)) 0)) (eliminate-all! st nvars))))))))
+          (when (and any? (st-ok? st) (> (get budget) 0)) (eliminate-all! st nvars)))))))))
 
 "The literals as a sorted array without duplicates, or an empty one for a
 tautology (a clause read is never empty: lockpick's #f)."
@@ -402,28 +402,28 @@ nvars), keeping a proof if `proof`."
                         (#:budget (new initial-budget)) (#:limit (new 0))
                         (#:proof proof) (#:proof-lines (new (the strings nil)))
                         (#:ok (new #t))))))
-      (begin
+      (let-fields st ((units #:units) (nclauses #:nclauses) (stack #:stack) (proof-lines #:proof-lines)) (begin
         (loop add cb-eff ((cs (listof ints acyclic) clauses)) unit
           (unless (null? cs)
             (let ((n (normalize (car cs))))
-              (begin
-                (when (and (not (extract n #:taut)) (st-ok? st) (not (exists-unit? st (extract n #:c))))
-                  (el-add! st (remove-false st (extract n #:c))))
-                (add (cdr cs))))))
+              (let-fields n ((taut #:taut) (c #:c)) (begin
+                (when (and (not taut) (st-ok? st) (not (exists-unit? st c)))
+                  (el-add! st (remove-false st c)))
+                (add (cdr cs)))))))
         (el-propagate! st)
         (subsume-all! st)
         (when (st-ok? st) (eliminate-all! st nvars))
         (if (st-ok? st)
             (product (#:ok #t)
-                     (#:clauses (append (loop go cb-eff ((l ints (get (extract st #:units)))) (listof ints acyclic)
+                     (#:clauses (append (loop go cb-eff ((l ints (get units))) (listof ints acyclic)
                                         (if (null? l) nil (cons (list (car l)) (go (cdr l)))))
-                                      (loop go cb-eff ((i int (- (get (extract st #:nclauses)) 1)) (acc (listof ints acyclic) nil)) (listof ints acyclic)
+                                      (loop go cb-eff ((i int (- (get nclauses) 1)) (acc (listof ints acyclic) nil)) (listof ints acyclic)
                                         (if (< i 0) acc
                                             (let ((c (ec st i)))
                                               (go (- i 1) (if (live? c) (cons (ivec->list c 0 (array-length c)) acc) acc)))))))
-                     (#:stack (get (extract st #:stack)))
-                     (#:proof (get (extract st #:proof-lines))))
-            (product (#:ok #f) (#:clauses nil) (#:stack nil) (#:proof (get (extract st #:proof-lines)))))))))
+                     (#:stack (get stack))
+                     (#:proof (get proof-lines)))
+            (product (#:ok #f) (#:clauses nil) (#:stack nil) (#:proof (get proof-lines)))))))))
 
 "Whether a literal of c is a unit already."
 (hide (define* exists-unit? (subr cb-eff (elim-state ivec) bool)

@@ -41,7 +41,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only loop)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 
 "A program running: its number, the buffer its output goes to, the frame
 (for the echo area), what it is (\"compilation\", \"command\", \"shell\"),
@@ -72,9 +72,9 @@ typed and not yet sent."
            (cond ((null? ps) nil)
                  ((= (extract (car ps) #:id) id)
                   (let ((p (car ps)))
-                    (cons (product (#:id id) (#:buffer (extract p #:buffer)) (#:frame (extract p #:frame))
-                                   (#:kind (extract p #:kind)) (#:input-start at))
-                          (cdr ps))))
+                    (let-fields p ((buffer #:buffer) (frame #:frame) (kind #:kind)) (cons (product (#:id id) (#:buffer buffer) (#:frame frame)
+                                   (#:kind kind) (#:input-start at))
+                          (cdr ps)))))
                  (else (cons (car ps) (go (cdr ps))))))))))
 
 "The process numbered `id`, if it runs."
@@ -91,17 +91,17 @@ has reached, before any input typed after it; point kept after it if it
 was there or later (as comint does); and the process told where its
 output now ends. The buffer is no more modified than it was."
 (hide (define-buffer-msg (process-insert (id int) (s string)) (b)
-  (let* ((t (extract b #:text))
+  (let-fields b ((text #:text) (point #:point) (modified #:modified)) (let* ((t text)
          (at (tagcase (process-of-id id)
                (#:found p (min (extract p #:input-start) (rope-length t)))
                (#:none u (rope-length t))))
          (n (string-length s))
-         (p (extract b #:point))
+         (p point)
          (b1 (with-text b (rope-insert t at s) (if (>= p at) (+ p n) p)))
          ;; Output is no change of the user's: modified only if it was.
          (b2 (buffer-of b1 (extract b1 #:text) (extract b1 #:point) (extract b1 #:mark) (extract b1 #:revision)
-                        (extract b #:modified) (extract b1 #:undo) (extract b1 #:subscribers))))
-    (reply-with b2 (cons (lambda () (set-input-start! id (+ at n))) (notify b2))))))
+                        modified (extract b1 #:undo) (extract b1 #:subscribers))))
+    (reply-with b2 (cons (lambda () (set-input-start! id (+ at n))) (notify b2)))))))
 
 "What is said in its buffer when a process ends, and in the echo area."
 (hide (define* end-words (subr spin (string bool int) (productof (#:line string) (#:echo string)))
@@ -124,25 +124,25 @@ output now ends. The buffer is no more modified than it was."
 and it dropped."
 (hide (define* poll-one! (subr cmd-eff (running-process) unit)
   (lambda (p)
-    (let* ((id (extract p #:id))
+    (let-fields p ((p-buffer #:buffer) (p-id #:id) (frame #:frame) (kind #:kind)) (let* ((id p-id)
            (status (process-status id))
            (out (process-output id))
            (ended (lambda ((exited bool) (code int))
-                    (let ((w (end-words (extract p #:kind) exited code)))
-                      (begin
-                        (if (string=? (extract w #:line) "") #u (tell! (extract p #:buffer) (process-insert id (extract w #:line))))
-                        (if (string=? (extract w #:echo) "") #u (tell! (extract p #:frame) (echo (extract w #:echo))))
+                    (let ((w (end-words kind exited code)))
+                      (let-fields w ((line #:line) (w-echo #:echo)) (begin
+                        (if (string=? line "") #u (tell! p-buffer (process-insert id line)))
+                        (if (string=? w-echo "") #u (tell! frame (echo w-echo)))
                         ;; Dropped after the buffer's turns that use where its output reached.
-                        (tell! (extract p #:buffer)
+                        (tell! p-buffer
                                (lambda ((b buffer))
-                                 (reply-with b (list (lambda () (set live-processes (without-process id (get live-processes)))))))))))))
+                                 (reply-with b (list (lambda () (set live-processes (without-process id (get live-processes))))))))))))))
       (begin
-        (if (string=? out "") #u (tell! (extract p #:buffer) (process-insert id out)))
+        (if (string=? out "") #u (tell! p-buffer (process-insert id out)))
         (tagcase status
           (#:running u #u)
           (#:exited c (ended #t c))
           (#:signalled s (ended #f s))
-          (#:unknown u (ended #f 0))))))))
+          (#:unknown u (ended #f 0)))))))))
 
 "Processes the editor listens to no more (a server stopped): their
 output thrown away and their ends looked for, so that each is no news
@@ -220,37 +220,37 @@ that shows it already; else the first other window; else the selected
 one split, the new window below showing it (Emacs's `display-buffer`)."
 (define* display-buffer (subr turn-eff ((actor frame) frame (actor buffer)) (reply frame))
   (lambda (fr f b)
-    (let ((ws (extract f #:windows)) (sel (extract f #:selected)))
+    (let-fields f ((buffers #:buffers) (echo #:echo) (prefix #:prefix) (mini #:mini) (next-id #:next-id) (f-windows #:windows) (selected #:selected)) (let ((ws f-windows) (sel selected))
       (cond ((shown? ws b) (draw f))
             ((null? (cdr ws)) (split-showing fr f b))
             (else
              (let* ((old (loop go spin ((ws windows ws)) window
                            (if (= (extract (car ws) #:id) sel) (go (cdr ws)) (car ws))))
-                    (id (extract f #:next-id))
+                    (id next-id)
                     (made (new-window fr f b id (extract old #:height)))
                     (ws2 (loop go spin ((ws windows ws)) windows
                            (cond ((null? ws) nil)
                                  ((= (extract (car ws) #:id) (extract old #:id)) (cons (extract made #:window) (cdr ws)))
                                  (else (cons (car ws) (go (cdr ws))))))))
-               (reply-with (frame-of f ws2 sel (extract f #:buffers) (+ id 1) (extract f #:echo) (extract f #:prefix) (extract f #:mini))
-                           (cons (tell (extract old #:buffer) (unsubscribe (extract old #:id))) (extract made #:cmds)))))))))
+               (let-fields old ((buffer #:buffer) (old-id #:id)) (reply-with (frame-of f ws2 sel buffers (+ id 1) echo prefix mini)
+                           (cons (tell buffer (unsubscribe old-id)) (extract made #:cmds)))))))))))
 
 "Message for the frame: buffer `b` made, known by name, and shown
 elsewhere (`display-buffer`)."
 (define* buffer-made-elsewhere (subr pure ((actor frame) string (actor buffer)) (msg frame))
   (lambda (fr name b)
     (lambda ((f frame))
-      (display-buffer fr (frame-of f (extract f #:windows) (extract f #:selected)
-                                   (append (extract f #:buffers) (list (product (#:name name) (#:file "") (#:actor b))))
-                                   (extract f #:next-id) (extract f #:echo) (extract f #:prefix) (extract f #:mini))
-                      b))))
+      (let-fields f ((windows #:windows) (selected #:selected) (buffers #:buffers) (next-id #:next-id) (echo #:echo) (prefix #:prefix) (mini #:mini)) (display-buffer fr (frame-of f windows selected
+                                   (append buffers (list (product (#:name name) (#:file "") (#:actor b))))
+                                   next-id echo prefix mini)
+                      b)))))
 
 "Message for a buffer: its text replaced by `s`, point at its end if
 `at-end`, else at its start."
 (hide (define-buffer-msg (reset-text (s string) (at-end bool)) (b)
-  (let ((b2 (buffer-of b (string->rope s) (if at-end (string-length s) 0) -1 (+ 1 (extract b #:revision)) #f
-                       nil (extract b #:subscribers))))
-    (reply-with b2 (notify b2)))))
+  (let-fields b ((revision #:revision) (subscribers #:subscribers)) (let ((b2 (buffer-of b (string->rope s) (if at-end (string-length s) 0) -1 (+ 1 revision) #f
+                       nil subscribers)))
+    (reply-with b2 (notify b2))))))
 
 "Program `argv` run in `dir`, its output in buffer `name` after `header`
 (the buffer made, or emptied and its process stopped), shown elsewhere --
@@ -262,16 +262,16 @@ or, if `pop` (a shell), in the selected window, point at its end."
         (#:found info
           (let* ((b (extract info #:actor))
                  (r (if pop (show-buffer fr f b) (display-buffer fr f b))))
-            (reply-with (extract r #:state)
+            (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state
                         (append (list (lambda ()
                                         (begin
                                           (tagcase (process-of b)
-                                            (#:found p (begin (process-signal (extract p #:id) 15)
-                                                       (set live-processes (without-process (extract p #:id) (get live-processes)))))
+                                            (#:found p (let-fields p ((id #:id)) (begin (process-signal id 15)
+                                                       (set live-processes (without-process id (get live-processes))))))
                                             (#:none u #u))
                                           (tell! b (reset-text header pop))
                                           (start-process! fr b kind argv dir (string-length header)))))
-                                (extract r #:cmds)))))
+                                cmds)))))
         (#:none u
           (reply-with f (list (lambda ()
                                 (let ((b (spawn-actor name (buffer-of (new-buffer name "" (string->rope header))
@@ -307,9 +307,9 @@ header saying where it ran (which the places it names are relative to);
     (let* ((header (string-append "-*- mode: " kind "; default-directory: \"" dir "\" -*-\n"
                                   (if (string=? kind "grep") "Grep" "Compilation") " started\n\n" cmd "\n"))
            (r (run-in-buffer fr f name kind (list "/bin/sh" "-c" cmd) dir header #f)))
-      (reply-with (extract r #:state)
+      (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state
                   (cons (lambda () (begin (set next-error-buffer name) (set compile-error-at (string-length header))))
-                        (extract r #:cmds)))))))
+                        cmds)))))))
 
 "The directory an output buffer's header gives, from text `t`."
 (hide (define* output-directory (subr spin (rope) string)
@@ -329,8 +329,8 @@ directory, its output in *compilation*."
     (read-string f "Compile command: " (get last-compile-command)
                  (lambda ((fr (actor frame)) (f frame) (cmd string))
                    (let ((r (run-compilation fr f "*compilation*" "compilation" cmd dir)))
-                     (reply-with (extract r #:state)
-                                 (cons (lambda () (set last-compile-command cmd)) (extract r #:cmds))))))))
+                     (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state
+                                 (cons (lambda () (set last-compile-command cmd)) cmds))))))))
 
 "g in *compilation* or *grep*, M-x recompile: its command run again, where
 it ran before (its header says what and where)."
@@ -351,8 +351,8 @@ output in *grep*."
     (read-string f "Run grep (like this): " (get last-grep-command)
                  (lambda ((fr (actor frame)) (f frame) (cmd string))
                    (let ((r (run-compilation fr f "*grep*" "grep" cmd dir)))
-                     (reply-with (extract r #:state)
-                                 (cons (lambda () (set last-grep-command cmd)) (extract r #:cmds))))))))
+                     (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state
+                                 (cons (lambda () (set last-grep-command cmd)) cmds))))))))
 
 "M-!: a command read, run by the shell, its output in *Shell Command
 Output*."
@@ -369,9 +369,9 @@ sends."
   (lambda (fr f name kind argv dir)
     (tagcase (find-buffer (extract f #:buffers) name)
       (#:found info
-        (tagcase (process-of (extract info #:actor))
-          (#:found p (show-buffer fr f (extract info #:actor)))
-          (#:none u (run-in-buffer fr f name kind argv dir "" #t))))
+        (let-fields info ((actor #:actor)) (tagcase (process-of actor)
+          (#:found p (show-buffer fr f actor))
+          (#:none u (run-in-buffer fr f name kind argv dir "" #t)))))
       (#:none u (run-in-buffer fr f name kind argv dir "" #t))))))
 
 "M-x shell: a shell in *shell*, reading what RET sends."
@@ -396,9 +396,9 @@ it goes to the buffer's directory."
       (cond ((null? ps) #u)
             ((string=? (extract (car ps) #:kind) "fxpt")
              (let ((p (car ps)))
-               (begin (tell! (extract p #:buffer) (process-insert (extract p #:id) (string-append s "\n")))
-                 (process-write (extract p #:id) (string-append s "\n"))
-                 #u)))
+               (let-fields p ((buffer #:buffer) (id #:id)) (begin (tell! buffer (process-insert id (string-append s "\n")))
+                 (process-write id (string-append s "\n"))
+                 #u))))
             (else (go (cdr ps))))))))
 
 "C-x C-e in an FX-26 buffer: the sexp before point sent to *fxpt*'s REPL,
@@ -420,34 +420,34 @@ which is started, and shown in another window, if it runs nothing."
                                      (list "/bin/sh" "-c" "f=\"$PWD/../fixpt/target/release/fixpt\"; cd \"$1\" && exec \"$f\"" "sh"
                                            (if (string=? dir "") "." dir))
                                      "" "" #f))))
-          (reply-with (extract r #:state) (append (extract r #:cmds) (list (lambda () (fxpt-send! s)))))))))
+          (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append cmds (list (lambda () (fxpt-send! s))))))))))
 
 "RET in a process's buffer: the text after its output sent to it, with a
 newline."
 (hide (define-buffer-command (send-input) (b)
-  (let ((t (extract b #:text)))
+  (let-fields b ((name #:name) (text #:text)) (let ((t text))
     (tagcase (letrec ((go (->* ((listof running-process acyclic)) (sumof (#:none unit) (#:found running-process)))
                             (lambda (ps) (cond ((null? ps) (sum #:none #u))
-                                               ((string=? (extract (actor-state (extract (car ps) #:buffer)) #:name) (extract b #:name))
+                                               ((string=? (extract (actor-state (extract (car ps) #:buffer)) #:name) name)
                                                 (sum #:found (car ps)))
                                                (else (go (cdr ps)))))))
                (go (get live-processes)))
       (#:none u (say b "No process"))
       (#:found p
-        (let* ((n (rope-length t))
-               (from (min (extract p #:input-start) n))
+        (let-fields p ((id #:id) (input-start #:input-start)) (let* ((n (rope-length t))
+               (from (min input-start n))
                (line (rope-substring t from n))
                (b2 (with-text b (rope-insert t n "\n") (+ n 1))))
           (product (#:buffer b2)
-                   (#:cmds (list (lambda () (begin (process-write (extract p #:id) (string-append line "\n"))
-                                            (set-input-start! (extract p #:id) (+ n 1))))))
-                   (#:message ""))))))))
+                   (#:cmds (list (lambda () (begin (process-write id (string-append line "\n"))
+                                            (set-input-start! id (+ n 1))))))
+                   (#:message ""))))))))))
 
 "A signal sent to the process of the selected window's buffer."
 (hide (define-frame-command (signal-process (sig int) (what string)) (fr f)
   (tagcase (process-of (extract (selected-window f) #:buffer))
     (#:found p (let ((r (draw (with-echo f what))))
-               (reply-with (extract r #:state) (cons (lambda () (process-signal (extract p #:id) sig)) (extract r #:cmds)))))
+               (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (cons (lambda () (process-signal (extract p #:id) sig)) cmds)))))
     (#:none u (draw (with-echo f "No process"))))))
 
 ;;; ------------------------------------------------------------ places in output
@@ -507,21 +507,21 @@ FILE a word with a `.` or `/` in it, so that a time (10:30) is none."
              (pos-in (lambda ((t rope))
                        (let ((ls (rope-line-start t (max 0 (- line 1)))))
                          (min (+ ls (max 0 (- column 1))) (rope-line-end t (max 0 (- line 1))))))))
-        (tagcase (find-file-buffer (extract f4 #:buffers) file)
+        (let-fields f4 ((buffers #:buffers)) (let-fields f2 ((f2-cmds #:cmds)) (tagcase (find-file-buffer buffers file)
           (#:found info
-            (let ((r (go-to-place fr f4 (product (#:buffer (extract info #:actor))
-                                                 (#:point (pos-in (extract (actor-state (extract info #:actor)) #:text)))))))
-              (reply-with (extract r #:state) (append (extract f2 #:cmds) (extract r #:cmds)))))
+            (let-fields info ((actor #:actor)) (let ((r (go-to-place fr f4 (product (#:buffer actor)
+                                                 (#:point (pos-in (extract (actor-state actor) #:text)))))))
+              (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append f2-cmds cmds))))))
           (#:none u
-            (let ((bname (unique-name (extract f4 #:buffers) (base-name file))))
-              (reply-with f4 (append (extract f2 #:cmds)
+            (let ((bname (unique-name buffers (base-name file))))
+              (reply-with f4 (append f2-cmds
                                      (list (lambda ()
                                              (let* ((got (file-text file))
                                                     (b (spawn-actor bname (new-buffer bname file (extract got #:text)))))
-                                               (if (extract got #:found)
+                                               (let-fields got ((found #:found) (text #:text)) (if found
                                                    (begin (tell! fr (buffer-made fr bname file b))
-                                                     (tell! b (in-buffer fr (goto-position (pos-in (extract got #:text))))))
-                                                   (tell! fr (echo (string-append "No file " file)))))))))))))))))
+                                                     (tell! b (in-buffer fr (goto-position (pos-in text)))))
+                                                   (tell! fr (echo (string-append "No file " file))))))))))))))))))))
 
 "The directory in `s` after `key`, between quotes (` or ', and '), with
 a `/` after it; \"\" if `key` is not in `s`."
@@ -563,13 +563,13 @@ line shown as the current one there. Whether there was one."
       (tagcase (line-location (rope-substring t a e))
         (#:none u (sum #:none #u))
         (#:found l
-          (sum #:found (list (lambda ()
-                             (let ((file (expand-file-name (extract l #:file) (directory-at t i))))
+          (let-fields l ((line #:line) (column #:column) (l-file #:file)) (sum #:found (list (lambda ()
+                             (let ((file (expand-file-name l-file (directory-at t i))))
                                (begin (set compile-error-at (+ e 1))
                                  (set next-error-buffer (extract (actor-state b) #:name))
                                  (tell! b (in-buffer fr (lambda ((b buffer)) (done (with-marks (with-point b a)
                                                                                                 (list (product (#:start a) (#:end e) (#:face 'use))))))))
-                                 (tell! fr (visit-location fr file (extract l #:line) (extract l #:column) b)))))))))))))
+                                 (tell! fr (visit-location fr file line column b))))))))))))))
 
 "C-x `: the next place *compilation* names after the last visited (`dir`
 1); M-g p: the one before (-1)."
@@ -594,9 +594,9 @@ line shown as the current one there. Whether there was one."
 (define-frame-command (compile-goto-error) (fr f)
   (let* ((b (extract (selected-window f) #:buffer))
          (st (actor-state b)))
-    (tagcase (visit-line-of fr b (rope-line-of (extract st #:text) (extract st #:point)))
+    (let-fields st ((text #:text) (point #:point)) (tagcase (visit-line-of fr b (rope-line-of text point))
       (#:found cs (reply-with f cs))
-      (#:none u (draw (with-echo f "No place on this line"))))))
+      (#:none u (draw (with-echo f "No place on this line")))))))
 
 (define-command! "compile" (sum #:on-frame (compile)))
 (define-command! "shell-command" (sum #:on-frame (shell-command)))

@@ -194,10 +194,10 @@ one, stopped: `path`'s text changed."
                         (else (go (cdr l)))))))
 
 (define* cf-place-fields (subr spin (cf-place) strings)
-  (lambda (p) (list (extract p #:path) (int->string (extract p #:start)) (int->string (extract p #:end)) (extract p #:name))))
+  (lambda (p) (let-fields p ((path #:path) (start #:start) (end #:end) (name #:name)) (list path (int->string start) (int->string end) name))))
 (define* cf-place-holds? (subr spin (cf-place string int) bool)
-  (lambda (p path pos) (and (string=? (extract p #:path) path) (<= (extract p #:start) pos) (<= pos (extract p #:end)))))
-(define* cf-place-size (subr pure (cf-place) int) (lambda (p) (- (extract p #:end) (extract p #:start))))
+  (lambda (p path pos) (let-fields p ((p-path #:path) (start #:start) (end #:end)) (and (string=? p-path path) (<= start pos) (<= pos end)))))
+(define* cf-place-size (subr pure (cf-place) int) (lambda (p) (let-fields p ((end #:end) (start #:start)) (- end start))))
 (define* cf-flag (subr pure (bool) string) (lambda (b) (if b "1" "0")))
 
 "The lambda of world `w` named `name`, by number, or -1: one in file
@@ -211,14 +211,14 @@ follows its name), then any."
           (iterate go (maxeff spin (read @cf)) ((i int 0) (best int -1) (rank int 3) (dist int 0)) int
             (if (>= i (array-length ls)) best
                 (let ((p (extract (array-ref ls i) #:place)))
-                  (if (not (string=? (extract p #:name) name)) (go (+ i 1) best rank dist)
-                      (let* ((here (string=? (extract p #:path) path))
-                             (after (and here (>= (extract p #:start) from)))
+                  (let-fields p ((p-name #:name) (p-path #:path) (start #:start)) (if (not (string=? p-name name)) (go (+ i 1) best rank dist)
+                      (let* ((here (string=? p-path path))
+                             (after (and here (>= start from)))
                              (r (cond (after 0) (here 1) (else 2)))
-                             (d (if after (- (extract p #:start) from) 0)))
+                             (d (if after (- start from) 0)))
                         (if (or (< r rank) (and (= r rank) (< d dist)))
                             (go (+ i 1) i r d)
-                            (go (+ i 1) best rank dist)))))))))))
+                            (go (+ i 1) best rank dist))))))))))))
 "Whether `c` ends a name."
 (define* cf-delimiter? (subr pure (char) bool)
   (lambda (c) (or (char-whitespace? c) (char=? c #\() (char=? c #\)) (char=? c #\[) (char=? c #\])
@@ -245,17 +245,17 @@ whether a definition defines it there."
                                     (or (string=? word "define") (string=? word "define*"))))))))))
 "Whether place `inner` lies within place `outer`."
 (define* cf-place-within? (subr spin (cf-place cf-place) bool)
-  (lambda (inner outer) (and (string=? (extract inner #:path) (extract outer #:path))
-                             (<= (extract outer #:start) (extract inner #:start)) (<= (extract inner #:end) (extract outer #:end)))))
+  (lambda (inner outer) (let-fields outer ((outer-path #:path) (outer-start #:start) (outer-end #:end)) (let-fields inner ((path #:path) (start #:start) (end #:end)) (and (string=? path outer-path)
+                             (<= outer-start start) (<= end outer-end))))))
 
 "The answer to a `callees` request `r` on lambda `l` of world `w`: every
 lambda a call in `l`'s body can call, each once, and whether one may call
 code not known; marked \"2\", with `l`'s name."
 (define* cf-answer-calls-of! (subr (maxeff spin (io stdout) (read @cf)) (cf-request-of cf-world-notes int) unit)
   (lambda (r w l)
-    (let* ((ls (extract w #:lambdas))
+    (let-fields w ((lambdas #:lambdas) (calls #:calls)) (let-fields r ((key #:key) (path #:path)) (let* ((ls lambdas)
            (body (extract (array-ref ls l) #:place))
-           (found (iterate go spin ((cs (listof cf-call-found acyclic) (extract w #:calls)) (acc ints nil) (unknown bool #f))
+           (found (iterate go spin ((cs (listof cf-call-found acyclic) calls) (acc ints nil) (unknown bool #f))
                            (productof (#:lambdas ints) (#:unknown bool))
                     (cond ((null? cs) (product (#:lambdas (reverse acc)) (#:unknown unknown)))
                           ((cf-place-within? (extract (car cs) #:place) body)
@@ -264,28 +264,28 @@ code not known; marked \"2\", with `l`'s name."
                                  (cond ((null? ks) acc) ((member? (car ks) acc =) (add (cdr ks) acc)) (else (add (cdr ks) (cons (car ks) acc)))))
                                (or unknown (extract (car cs) #:unknown))))
                           (else (go (cdr cs) acc unknown))))))
-      (cf-answer "callees"
-                 (append (list (extract r #:key) (extract r #:path) "2" (cf-flag (extract found #:unknown)) (extract body #:name))
-                         (iterate go (maxeff spin (read @cf)) ((k ints (extract found #:lambdas))) strings
+      (let-fields found ((unknown #:unknown) (found-lambdas #:lambdas)) (cf-answer "callees"
+                 (append (list key path "2" (cf-flag unknown) (extract body #:name))
+                         (iterate go (maxeff spin (read @cf)) ((k ints found-lambdas)) strings
                            (if (null? k) nil
-                               (append (cf-place-fields (extract (array-ref ls (car k)) #:place)) (go (cdr k))))))))))
+                               (append (cf-place-fields (extract (array-ref ls (car k)) #:place)) (go (cdr k)))))))))))))
 
 "The answer to request `r`, of world `w` analysed."
 (define* cf-answer-request! (subr (maxeff spin (io stdout) (read @cf)) (cf-request-of cf-world-notes) unit)
   (lambda (r w)
-    (let ((path (extract r #:path)) (pos (extract r #:pos)) (kind (extract r #:kind)))
+    (let-fields w ((files #:files) (contexts #:contexts) (lambdas #:lambdas) (calls #:calls) (refs #:refs)) (let-fields r ((key #:key) (r-at #:at) (r-path #:path) (r-pos #:pos) (r-kind #:kind)) (let ((path r-path) (pos r-pos) (kind r-kind))
       (cond
         ((string=? kind "notes")
-         (cf-answer "notes" (list (extract r #:key) path
+         (cf-answer "notes" (list key path
                                   (letrec ((find (subr spin ((listof cf-file-notes-of acyclic)) cf-notes)
                                                  (lambda (l) (cond ((null? l) nil)
                                                                    ((string=? (extract (car l) #:path) path) (extract (car l) #:notes))
                                                                    (else (find (cdr l)))))))
-                                    (cf-notes-field (find (extract w #:files)))))))
+                                    (cf-notes-field (find files))))))
         ((string=? kind "contexts")
          ;; The narrowest context note around `pos`.
          (cf-answer "contexts"
-                    (list (extract r #:key) path
+                    (list key path
                           (letrec ((find (subr spin ((listof cf-file-notes-of acyclic)) cf-notes)
                                          (lambda (l) (cond ((null? l) nil) ((string=? (extract (car l) #:path) path) (extract (car l) #:notes)) (else (find (cdr l))))))
                                    (best (subr spin (cf-notes string int) string)
@@ -295,13 +295,13 @@ code not known; marked \"2\", with `l`'s name."
                                                    (or (< size 0) (< (- (extract (car l) #:end) (extract (car l) #:start)) size)))
                                               (best (cdr l) (extract (car l) #:text) (- (extract (car l) #:end) (extract (car l) #:start))))
                                              (else (best (cdr l) t size))))))
-                            (best (find (extract w #:contexts)) "" -1)))))
+                            (best (find contexts) "" -1)))))
         ((string=? kind "callees")
          ;; The innermost call around `pos`; on a definition's name, or
          ;; where no call is, the calls in the body of the lambda the name
          ;; at `pos` names.
-         (let* ((at (extract r #:at))
-                (best (iterate go spin ((l (listof cf-call-found acyclic) (extract w #:calls)) (best (sumof (#:none unit) (#:call cf-call-found)) (sum #:none #u))) (sumof (#:none unit) (#:call cf-call-found))
+         (let* ((at r-at)
+                (best (iterate go spin ((l (listof cf-call-found acyclic) calls) (best (sumof (#:none unit) (#:call cf-call-found)) (sum #:none #u))) (sumof (#:none unit) (#:call cf-call-found))
                        (cond ((null? l) best)
                              ((and (cf-place-holds? (extract (car l) #:place) path pos)
                                    (tagcase best (#:call b (< (cf-place-size (extract (car l) #:place)) (cf-place-size (extract b #:place)))) (else y #t)))
@@ -313,35 +313,35 @@ code not known; marked \"2\", with `l`'s name."
            (if (>= named 0)
                (cf-answer-calls-of! r w named)
            (tagcase best
-             (#:call c (cf-answer "callees"
-                                (append (list (extract r #:key) path "1" (cf-flag (extract c #:unknown)))
-                                        (iterate go (maxeff spin (read @cf)) ((l ints (extract c #:callees))) strings
+             (#:call c (let-fields c ((unknown #:unknown) (callees #:callees)) (cf-answer "callees"
+                                (append (list key path "1" (cf-flag unknown))
+                                        (iterate go (maxeff spin (read @cf)) ((l ints callees)) strings
                                           (if (null? l) nil
-                                              (append (cf-place-fields (extract (array-ref (extract w #:lambdas) (car l)) #:place)) (go (cdr l))))))))
-             (else y (cf-answer "callees" (list (extract r #:key) path "0" "0")))))))
+                                              (append (cf-place-fields (extract (array-ref lambdas (car l)) #:place)) (go (cdr l)))))))))
+             (else y (cf-answer "callees" (list key path "0" "0")))))))
         ((string=? kind "values")
          ;; The innermost reference or binder around `pos`: what reaches it.
-         (let ((best (iterate go spin ((l (listof cf-ref-found acyclic) (extract w #:refs)) (best (sumof (#:none unit) (#:ref cf-ref-found)) (sum #:none #u))) (sumof (#:none unit) (#:ref cf-ref-found))
+         (let ((best (iterate go spin ((l (listof cf-ref-found acyclic) refs) (best (sumof (#:none unit) (#:ref cf-ref-found)) (sum #:none #u))) (sumof (#:none unit) (#:ref cf-ref-found))
                        (cond ((null? l) best)
                              ((and (cf-place-holds? (extract (car l) #:place) path pos)
                                    (tagcase best (#:ref b (< (cf-place-size (extract (car l) #:place)) (cf-place-size (extract b #:place)))) (else y #t)))
                               (go (cdr l) (sum #:ref (car l))))
                              (else (go (cdr l) best))))))
            (tagcase best
-             (#:ref f (cf-answer "values"
-                               (append (list (extract r #:key) path "1" (extract (extract f #:place) #:name) (cf-flag (extract f #:unknown)) (extract f #:others))
-                                       (iterate go (maxeff spin (read @cf)) ((l ints (extract f #:lambdas))) strings
+             (#:ref f (let-fields f ((place #:place) (unknown #:unknown) (others #:others) (f-lambdas #:lambdas) (sums #:sums)) (cf-answer "values"
+                               (append (list key path "1" (extract place #:name) (cf-flag unknown) others)
+                                       (iterate go (maxeff spin (read @cf)) ((l ints f-lambdas)) strings
                                          (if (null? l) nil
-                                             (append (cf-place-fields (extract (array-ref (extract w #:lambdas) (car l)) #:place)) (go (cdr l)))))
+                                             (append (cf-place-fields (extract (array-ref lambdas (car l)) #:place)) (go (cdr l)))))
                                        ;; Then the sums, each named `#:tag`.
-                                       (iterate go spin ((l (listof cf-place acyclic) (extract f #:sums))) strings
-                                         (if (null? l) nil (append (cf-place-fields (car l)) (go (cdr l))))))))
-             (else y (cf-answer "values" (list (extract r #:key) path "0" "" "0" ""))))))
+                                       (iterate go spin ((l (listof cf-place acyclic) sums)) strings
+                                         (if (null? l) nil (append (cf-place-fields (car l)) (go (cdr l)))))))))
+             (else y (cf-answer "values" (list key path "0" "" "0" ""))))))
         ((string=? kind "callers")
          ;; The lambda the name at `pos` names, else the innermost lambda
          ;; around `pos`.
-         (let* ((ls (extract w #:lambdas))
-                (at (extract r #:at))
+         (let* ((ls lambdas)
+                (at r-at)
                 (named (cf-lambda-named w (extract at #:name) path (extract at #:start)))
                 (best (iterate go (maxeff spin (read @cf)) ((i int 0) (best int -1)) int
                         (if (>= named 0) named
@@ -352,16 +352,16 @@ code not known; marked \"2\", with `l`'s name."
                                            (or (< best 0) (< (cf-place-size p) (cf-place-size (extract (array-ref ls best) #:place)))))
                                       i best))))))))
            (if (< best 0)
-               (cf-answer "callers" (list (extract r #:key) path "0" "" "0"))
+               (cf-answer "callers" (list key path "0" "" "0"))
                (cf-answer "callers"
-                          (append (list (extract r #:key) path "1" (extract (extract (array-ref ls best) #:place) #:name)
+                          (append (list key path "1" (extract (extract (array-ref ls best) #:place) #:name)
                                         (cf-flag (extract (array-ref ls best) #:escaped)))
-                                  (iterate go spin ((l (listof cf-call-found acyclic) (extract w #:calls))) strings
+                                  (iterate go spin ((l (listof cf-call-found acyclic) calls)) strings
                                     (cond ((null? l) nil)
                                           ((member? best (extract (car l) #:callees) =)
                                            (append (cf-place-fields (extract (car l) #:place)) (go (cdr l))))
                                           (else (go (cdr l))))))))))
-        (else #u)))))
+        (else #u)))))))
 
 "The requests whose worlds are analysed, answered; the others kept."
 (define* cf-answer-pending! (subr (maxeff cf-eff (io stdout)) () unit)
@@ -401,7 +401,7 @@ code not known; marked \"2\", with `l`'s name."
 
 "Where span `sp` is, as a place named `name`."
 (define* cf-span-place (subr cf-eff (cf-span string) cf-place)
-  (lambda (sp name) (product (#:path (cf-file-name (extract sp #:file))) (#:start (extract sp #:start)) (#:end (extract sp #:end)) (#:name name))))
+  (lambda (sp name) (let-fields sp ((file #:file) (start #:start) (end #:end)) (product (#:path (cf-file-name file)) (#:start start) (#:end end) (#:name name)))))
 "The world just analysed's lambdas, as places, and whether each escaped."
 (define* cf-lambdas-found (subr cf-eff () (arrayof cf-lambda-found @cf))
   (lambda ()
@@ -410,9 +410,9 @@ code not known; marked \"2\", with `l`'s name."
       (iterate go cf-eff ((i int 0)) (arrayof cf-lambda-found @cf)
         (if (>= i (array-length ls)) a
             (let ((info (array-ref ls i)))
-              (begin (array-set! a i (product (#:place (cf-span-place (extract info #:span) (extract info #:name)))
+              (let-fields info ((span #:span) (name #:name)) (begin (array-set! a i (product (#:place (cf-span-place span name))
                                               (#:escaped (= (table-ref (get cf-escaped) i 0) 1))))
-                (go (+ i 1)))))))))
+                (go (+ i 1))))))))))
 "The world just analysed's calls: each its place, the lambdas it can call
 (each once), and whether it may call code not known."
 (define* cf-calls-found (subr cf-eff () (listof cf-call-found acyclic))
@@ -441,11 +441,11 @@ may be one, and the others, said."
                                (if (null? l) (reverse acc)
                                    (let* ((info (site-info-of (quotient (car l) 4)))
                                           (pl (cf-span-place (extract info #:span) (string-append "#:" (extract info #:tag)))))
-                                     (s (cdr l) (if (iterate has spin ((a (listof cf-place acyclic) acc)) bool
-                                                      (and (pair? a) (or (and (string=? (extract (car a) #:path) (extract pl #:path))
-                                                                              (= (extract (car a) #:start) (extract pl #:start)))
+                                     (let-fields pl ((path #:path) (start #:start)) (s (cdr l) (if (iterate has spin ((a (listof cf-place acyclic) acc)) bool
+                                                      (and (pair? a) (or (and (string=? (extract (car a) #:path) path)
+                                                                              (= (extract (car a) #:start) start))
                                                                          (has (cdr a)))))
-                                                    acc (cons pl acc)))))))
+                                                    acc (cons pl acc))))))))
                        (rest (filter (lambda ((v int)) (not (or (closure-val? v) (= v cf-unknown) (sum-site? v)))) vs)))
                   (go (cdr rs) (- i 1)
                       (cons (product (#:place (cf-span-place (extract (car rs) #:span) (extract (car rs) #:name)))
@@ -458,13 +458,13 @@ and the requests waiting on them answered."
 (define* cf-slice! (subr (maxeff cf-eff (io stdout)) () unit)
   (lambda ()
     (tagcase (get cf-job-now)
-      (#:job j (when (cf-step! 2000)
-               (set cf-analysed (cons (product (#:key (extract j #:key))
-                                               (#:files (iterate go cf-eff ((ps strings (extract j #:paths))) (listof cf-file-notes-of acyclic)
+      (#:job j (let-fields j ((key #:key) (paths #:paths)) (when (cf-step! 2000)
+               (set cf-analysed (cons (product (#:key key)
+                                               (#:files (iterate go cf-eff ((ps strings paths)) (listof cf-file-notes-of acyclic)
                                                         (if (null? ps) nil
                                                             (let ((n (cf-file-notes (cf-file (car ps)))))
                                                               (cons (product (#:path (car ps)) (#:notes n)) (go (cdr ps)))))))
-                                               (#:contexts (iterate go cf-eff ((ps strings (extract j #:paths))) (listof cf-file-notes-of acyclic)
+                                               (#:contexts (iterate go cf-eff ((ps strings paths)) (listof cf-file-notes-of acyclic)
                                                            (if (null? ps) nil
                                                                (let ((n (cf-file-context-notes (cf-file (car ps)))))
                                                                  (cons (product (#:path (car ps)) (#:notes n)) (go (cdr ps)))))))
@@ -473,7 +473,7 @@ and the requests waiting on them answered."
                                                (#:refs (cf-refs-found)))
                                       (get cf-analysed)))
                (set cf-job-now (sum #:none #u))
-               (cf-answer-pending!)))
+               (cf-answer-pending!))))
       (else y #u))))
 
 (define* cf-serve-request! (subr cf-serve-eff (string) unit)

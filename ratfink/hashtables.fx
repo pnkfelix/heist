@@ -25,7 +25,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each))
@@ -85,15 +85,15 @@
                ;; Store entry (key . v) (v may be deleted).
                (put! (subr rf-eff (rf-ctx rf-value rf-table rf-value rf-value rf-value) rf-value)
                  (lambda (ctx src t entries key v)
-                   (begin
-                     (if (extract t #:mutable) #u (fail! ctx 'error (describe-call src "the hashtable is immutable")))
-                     (write! ctx (extract t #:cell) 0
+                   (let-fields t ((mutable #:mutable) (cell #:cell)) (begin
+                     (if mutable #u (fail! ctx 'error (describe-call src "the hashtable is immutable")))
+                     (write! ctx cell 0
                              (rf-cons (rf-cons key v)
                                       (iterate drop rf-eff ((es rf-value entries)) rf-value
                                         (cond ((not (rf-pair? es)) rf-nil)
                                               ((rf-true? (same ctx src t key (rf-caar es))) (drop (rf-cdr es)))
                                               (else (let ((rest (drop (rf-cdr es)))) (rf-cons (rf-car es) rest)))))))
-                     rf-unspecified)))
+                     rf-unspecified))))
                ;; The live entries, oldest first, as a value (a union where
                ;; which are live is symbolic) of a list of (key . value).
                (live-entries (subr rf-eff (rf-ctx rf-value rf-table rf-value) rf-value)
@@ -106,11 +106,11 @@
                            (loop (rf-cdr es) (cons (rf-car e) newer) (merge live (rf-cons e acc) acc)))))))
                (vector-of (subr rf-eff (rf-ctx rf-value) rf-value)
                  (lambda (ctx l)
-                   (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (new-vector (rf-elements (extract m #:v)))))
+                   (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (new-vector (rf-elements v)))))
                                        (guarded-members rf-true l)))))
                (map-members (subr rf-eff ((subr rf-st (rf-value) rf-value) rf-value) rf-value)
                  (lambda (f l)
-                   (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-list (map f (rf-elements (extract m #:v))))))
+                   (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (rf-list (map f (rf-elements v))))))
                                        (guarded-members rf-true l)))))
                (new (subr rf-st (rf-value) rf-value)
                  (lambda (equiv)
@@ -120,7 +120,7 @@
                    (with-table ctx src (car args)
                                (lambda ((ctx rf-ctx) (t rf-table) (es rf-value))
                                  (let ((live (live-entries ctx src t es)))
-                                   (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-int (rf-length (extract m #:v)))))
+                                   (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (rf-int (rf-length v)))))
                                                        (guarded-members rf-true live)))))))))
         (begin
           (define! 'make-eq-hashtable (between 0 1) (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) (new (rf-sym 'eqv))))
@@ -133,7 +133,7 @@
                            (else equiv))))))
           (define! 'hashtable? (exactly 1)
             (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
-              (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-bool (tagcase (extract m #:v) (#:table t #t) (else x #f)))))
+              (merge-members (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (member g (rf-bool (tagcase v (#:table t #t) (else x #f))))))
                                   (guarded-members rf-true (car args))))))
           (define! 'hashtable-ref (between 2 3)
             (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
@@ -162,10 +162,10 @@
             (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
               (with-table ctx src (car args)
                           (lambda ((ctx rf-ctx) (t rf-table) (es rf-value))
-                            (begin
-                              (if (extract t #:mutable) #u (fail! ctx 'error (describe-call src "the hashtable is immutable")))
-                              (write! ctx (extract t #:cell) 0 rf-nil)
-                              rf-unspecified)))))
+                            (let-fields t ((mutable #:mutable) (cell #:cell)) (begin
+                              (if mutable #u (fail! ctx 'error (describe-call src "the hashtable is immutable")))
+                              (write! ctx cell 0 rf-nil)
+                              rf-unspecified))))))
           (define! 'hashtable-copy (between 1 2)
             (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
               (with-table ctx src (car args)

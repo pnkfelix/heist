@@ -31,6 +31,8 @@
                     (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-keymap m-docs m-resolve m-syntax m-sexp m-index m-frame m-calls m-process m-eldoc m-scheme) #:qualified)
                     (m-eval (load-moduleof "eval.fx" m-base m-buffer m-keymap m-docs m-sexp m-view m-frame) #:qualified)
                     (m-claude (load-moduleof "claude.fx" m-base m-buffer m-keymap m-docs m-sexp m-view m-frame m-process m-help m-eval) #:qualified)))
+(hide (define kit-macros (load-module "../kit/macros.fx"))
+      (import-with-syntax kit-macros (only let-fields)))
 (hide (import m-base abort-activity! key=? read-key spawn-actor set-class! idle display start!
               tell! activity-running? run-turns! turns-waiting? on-turn-failure! empty-rope
               no-screen base-name (type actor keys strings) (effect cmd-eff)))
@@ -145,11 +147,11 @@ process such as *shell*'s writes it cannot know is coming."
                 ((get m-eldoc::eldoc-due) (begin (set m-eldoc::eldoc-due #f) (set idle-reported #f) (tell! fr (m-eldoc::eldoc-now fr)) (run-loop fr rows columns)))
                 (else
                  (let ((now (terminal-dimensions)))
-                   (if (and (= (extract now #:rows) rows) (= (extract now #:columns) columns))
+                   (let-fields now ((now-rows #:rows) (now-columns #:columns)) (if (and (= now-rows rows) (= now-columns columns))
                        (run-loop fr rows columns)
-                       (begin (tell! fr (m-frame::resized (extract now #:rows) (extract now #:columns)))
+                       (begin (tell! fr (m-frame::resized now-rows now-columns))
                          (set idle-reported #f)
-                         (run-loop fr (extract now #:rows) (extract now #:columns))))))))))))
+                         (run-loop fr now-rows now-columns))))))))))))
 
 (define* main (subr (maxeff cmd-eff (io stdin) (io clock) (io terminal) (io args) (alloc @a)) () int)
   (lambda ()

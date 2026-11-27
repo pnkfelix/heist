@@ -21,7 +21,7 @@
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only iterate)))
+      (import-with-syntax kit-macros (only iterate let-fields)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map))
@@ -100,7 +100,7 @@ many to list."
   (lambda (v)
     (tagcase (integer-cases (tagcase v (#:choice t (sum #:term t)) (else x v)))
       (#:none u (sum #:none #u))
-      (#:some cs (sum #:some (map (lambda ((c a-case)) (member (extract c #:cond) (rf-sym (array-ref (get indexed-symbols) (extract c #:value)))))
+      (#:some cs (sum #:some (map (lambda ((c a-case)) (let-fields c ((c-cond #:cond) (value #:value)) (member c-cond (rf-sym (array-ref (get indexed-symbols) value)))))
                               cs))))))
 
 "Whether the program can mutate pairs."
@@ -226,5 +226,5 @@ everything but #f is true."
           ((bool-term? v) v)
           (else
            (tagcase v
-             (#:union ms (t-or* (map (lambda ((m rf-member)) (t-and (extract m #:g) (truth (extract m #:v)))) ms)))
+             (#:union ms (t-or* (map (lambda ((m rf-member)) (let-fields m ((g #:g) (v #:v)) (t-and g (truth v)))) ms)))
              (else x rf-true))))))
