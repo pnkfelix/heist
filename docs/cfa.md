@@ -113,8 +113,11 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
 2b. **Labels as keywords** (FX-26, 2026-11-27): `#:n` is the label `n`
    wherever a label is read (`fx-label`: a product's field, `extract`,
    a sum's tag, a `tagcase` arm, a `define-datatype` variant), as Fixpt
-   takes it; a keyword elsewhere is not a name. Not yet: a keyword at a
-   list's head as a sum's construction, `(#:ok v)`.
+   takes it; a keyword elsewhere is not a name, but a constant of its
+   own kind, `keyword`. A keyword at a list's head constructs a sum, as
+   Fixpt reads it: `(#:eof)` of `#u`, `(#:ok v)` of `v`, `(#:rect 3 4)`
+   of a tuple; `(tuple e …)` is a product labelled `1` …, as a
+   `tagcase` arm `(#:rect (w h) …)` binds them (cfa/tests/keywords.fx).
 2a. **Macros** (FX-26), not expanded: Fixpt's expander cannot yet be
    used by a program (docs/requests/fixpt-expand.md).
    - kit's `loop` and `iterate` are read as named lets, `when` and

@@ -1,0 +1,15 @@
+;;; A keyword at a list's head constructs a sum: (#:t), (#:t v), (#:t a b).
+(define-type shape (sumof (#:dot unit) (#:circle int) (#:rect (tupleof int int))))
+(define d (#:dot))
+(define c (#:circle 5))
+(define r (#:rect 3 4))
+(define area (lambda (s)
+  (tagcase s
+    (#:dot u 0)
+    (#:circle n (* 3 (* n n)))
+    (#:rect (w h) (* w h)))))
+(define a1 (area r))
+(define a2 (area c))
+(define pick (lambda (b) (if b (#:circle 1) (#:dot))))
+(define p (pick #t))
+(define t (tuple 1 "x"))

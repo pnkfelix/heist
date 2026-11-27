@@ -91,6 +91,9 @@ code not known, not a standard value."
                         (else (scope-var (cdr env) n)))))
 (define* fx-sym (subr spin (syn) string)
   (lambda (x) (tagcase x (#:atom (d a b xpn) (typecase d (symbol s (symbol->string s)) (else y ""))) (else y ""))))
+"A keyword's name, or \"\" if `x` is not one."
+(define* fx-keyword (subr spin (syn) string)
+  (lambda (x) (tagcase x (#:atom (d a b xpn) (typecase d (keyword k (symbol->string (keyword->symbol k))) (else y ""))) (else y ""))))
 "A label's name (a product's field, a sum's tag, a `tagcase` arm's, a
 datatype's variant): a symbol's, or a keyword's, `#:n` being the label
 `n`."
@@ -115,7 +118,7 @@ datatype's variant): a symbol's, or a keyword's, `#:n` being the label
 (define* fx-literal-kind (subr spin (syn) string)
   (lambda (x)
     (tagcase x
-      (#:atom (d a b xpn) (typecase d (int i "int") (string s "string") (char c "char") (bool b "bool") (f64 r "f64") (else y "datum")))
+      (#:atom (d a b xpn) (typecase d (int i "int") (string s "string") (char c "char") (bool b "bool") (f64 r "f64") (keyword k "keyword") (else y "datum")))
       (else y "datum"))))
 
 "The variable a type names, `n`, is in scope `env` or a binder of file
@@ -334,6 +337,18 @@ none."
                (k-none nil)))
           ((or (string=? head "let") (string=? head "let*") (string=? head "letrec"))
            (if (pair? rest) (fx-let file head (fx-items (car rest)) (cdr rest) env) (k-none nil)))
+          ;; A keyword at the head constructs a sum, as Fixpt reads it:
+          ;; `(#:eof)` is `(sum #:eof #u)`, `(#:ok v)` `(sum #:ok v)`, and
+          ;; `(#:rect 3 4)` `(sum #:rect (tuple 3 4))`.
+          ((and (string=? head "") (pair? (fx-items x)) (not (string=? (fx-keyword (car (fx-items x))) "")))
+           (k-alloc (site "sum" (fx-keyword (car (fx-items x))))
+                    (list (product (#:label "payload")
+                                   (#:value (cond ((null? rest) (k-const (cf-kind "unit")))
+                                                  ((null? (cdr rest)) (fx-core file (car rest) env))
+                                                  (else (fx-tuple file x rest env))))))))
+          ;; `(tuple e …)`: a product labelled by position, 1 …, as a
+          ;; `tagcase` arm's fields bind them (`bind-arm`).
+          ((string=? head "tuple") (fx-tuple file x rest env))
           ((string=? head "product")
            (k-alloc (site "product" "")
                     (iterate fields fx-eff ((fs (listof syn acyclic) rest)) (listof field-init acyclic)
@@ -476,6 +491,13 @@ none."
            (let ((op (if (pair? (fx-items x)) (car (fx-items x)) x)))
              (let* ((f (fx-core file op env)) (args (fx-all file rest env)))
                (k-app (cf-add-call (product (#:span (fx-span file x)) (#:operator (fx-span file op)))) f args))))))))
+  ;; A tuple of `es`, made at `x`: a product, its fields "1" ….
+  (fx-tuple (subr fx-eff (int syn (listof syn acyclic) scope) core)
+    (lambda (file x es env)
+      (k-alloc (cf-add-site (product (#:span (fx-span file x)) (#:kind "tuple") (#:tag "")))
+               (iterate go fx-eff ((l (listof syn acyclic) es) (i int 1)) (listof field-init acyclic)
+                 (if (null? l) nil
+                     (cons (product (#:label (int->string i)) (#:value (fx-core file (car l) env))) (go (cdr l) (+ i 1))))))))
   ;; A definition's value, a lambda named for it.
   (fx-named (subr fx-eff (int syn string scope) core)
     (lambda (file x name env)
