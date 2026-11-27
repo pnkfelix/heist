@@ -684,3 +684,27 @@ underlined, stay M-?'s marks. Not yet: a macro resolve.fx does not know
 (kit's `loop`, `let-fields`, a file's own), whose signature says its
 binders (`x @ bvar`). Test: `ui::binder-faces.fx`.
 
+**A macro's binders by its signature** (2026-11-27): a use of a macro
+whose `define-syntax` gives a `(macro …)` signature is matched against
+its pattern (resolve.fx's `match-parts`: `name @ kind` parts, bare kinds,
+sub-patterns, `...`). Each `bvar` part is a binding site, coloured as a
+kernel form's. Each `(bind A … in C)` fact puts A's binders in scope in C
+and the parts within it, so M-? finds their uses. `label` parts are no
+uses. The signatures come from the text itself and from the index. Each
+annotation carries the text's own (`#:macros`) and the index keeps them
+per file. The index now also reads the files a file loads wherever they
+are, so kit/macros.fx is read for the editor's files (`clean-path`
+makes `editor/../kit/m.fx` one name with `kit/m.fx`). A syntax actor
+uses the signatures of the names its text imports (`imported-macro-sigs`).
+When the index reads a file that defines macros, every syntax actor reads
+its text again (`macros-learned`, `syntax-refresh`), so a buffer opened
+before kit was read is coloured once it is. Not yet:
+
+- a macro reached through a bundle's path (`import-with-syntax
+  m-bundle::m-x`), whose module has no link: frame.fx's and buffer.fx's
+  macros, which resolve.fx still knows by name;
+- a `oneof` part, walked as an expression.
+
+Tests: `ui::macro-binder-faces.fx` (the file's own), and
+`ui::macro-binder-import.fx` (another file's, through the index).
+

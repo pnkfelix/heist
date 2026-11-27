@@ -20,9 +20,9 @@
               reply-with rope->string scheme-name? fx26-file? eager-start-fx26 eager-feed-string
               eager-feed eager-status eager-state-syntax eager-context eager-state-message
               eager-state-position (type actor msg cmds face strings syn state)
-              (effect reader-eff)))
-(hide (import m-buffer add-buffer-attacher! set-text-analyzer! subscribe annotate
-              (type references text-faces definition definitions links annotation snapshot buffer)))
+              (effect reader-eff cmd-eff)))
+(hide (import m-buffer add-buffer-attacher! set-text-analyzer! subscribe annotate known-macros set-macros-learned!
+              (type references text-faces definition definitions links annotation snapshot buffer files-macros)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -332,9 +332,10 @@ the same before it."
         (cons (car ds) (append-definitions (cdr ds) ls))))))
 
 "What text `s` of revision `rev` is, from the reader's state `st` at its
-end."
-(hide (define* annotation-of (subr (maxeff reader-eff spin) (string int state) annotation)
-  (lambda (s rev st)
+end: the text of file `file`, the macros it imports found in `known` (the
+index's)."
+(hide (define* annotation-of (subr (maxeff reader-eff spin) (string int state string files-macros) annotation)
+  (lambda (s rev st file known)
     (let* ((status (eager-status st))
            (found (tree-faces (eager-state-syntax st) 0 (product (#:faces nil) (#:definitions nil)) (macro-names (eager-state-syntax st))))
            (problem (case status
@@ -347,7 +348,7 @@ end."
                  (else -1)))
            (tree (reverse (extract found #:faces)))
            (links (m-resolve::import-links (eager-state-syntax st)))
-           (refs (m-resolve::resolve-text (eager-state-syntax st) nil))
+           (refs (m-resolve::resolve-text (eager-state-syntax st) (m-resolve::imported-macro-sigs file links known)))
            ;; A binding site, a name a scope binds (resolve.fx's references to
            ;; themselves), coloured apart from the uses of it.
            (bound (loop go spin ((rs references refs)) text-faces
@@ -363,24 +364,25 @@ end."
                (#:definitions (append-definitions (reverse (extract found #:definitions)) links))
                (#:references refs)
                (#:links links)
+               (#:macros (m-resolve::text-macro-sigs (eager-state-syntax st) nil))
                (#:problem problem) (#:problem-at at))))))
 
 "Text `s`, of revision `rev`, read -- from the last checkpoint before where
 it first differs from the text read last -- and what it is; and the
-memory for next time."
-(define* analyze-incremental (subr (maxeff reader-eff spin) (string int memory) (productof (#:annotation annotation) (#:memory memory)))
-  (lambda (s rev mem)
+memory for next time. The text of file `file`, the index's macros `known`."
+(define* analyze-incremental (subr (maxeff reader-eff spin) (string int memory string files-macros) (productof (#:annotation annotation) (#:memory memory)))
+  (lambda (s rev mem file known)
     (let-fields mem ((text #:text) (checkpoints #:checkpoints)) (let* ((d (first-difference text s))
            (kept (checkpoints-before checkpoints d))
            (base (if (null? kept) (product (#:at 0) (#:state (eager-start-fx26))) (last kept)))
            (read (read-from s (extract base #:at) (extract base #:state) (reverse kept)))
            (st (eager-feed (extract read #:state) #\newline)))
-      (product (#:annotation (annotation-of s rev st))
+      (product (#:annotation (annotation-of s rev st file known))
                (#:memory (product (#:text s) (#:checkpoints (reverse (extract read #:checkpoints))))))))))
 
 "Text `s`, of revision `rev`, read whole, and what it is."
 (define* analyze (subr (maxeff reader-eff spin (read @globals)) (string int) annotation)
-  (lambda (s rev) (extract (analyze-incremental s rev no-memory) #:annotation)))
+  (lambda (s rev) (extract (analyze-incremental s rev no-memory "" nil) #:annotation)))
 
 (define-type syntax-state (productof (#:buffer (actor buffer)) (#:revision int) (#:memory (ref memory @ed))))
 
@@ -395,9 +397,34 @@ unless it is of the revision read last."
             (let ((text snap-text) (cell memory))
               (reply-with (product (#:buffer b) (#:revision rev) (#:memory cell))
                           (list (lambda ()
-                                  (let ((r (analyze-incremental (rope->string text) rev (get cell))))
+                                  (let ((r (analyze-incremental (rope->string text) rev (get cell)
+                                                                (extract (actor-state b) #:file) (known-macros))))
                                     (let-fields r ((r-memory #:memory) (annotation #:annotation)) (begin (set cell r-memory)
                                       (tell! b (annotate annotation)))))))))))))))))
+
+"Message for a syntax actor: the text read last read again, the index
+having learned macros, so that their binders are found."
+(hide (define* syntax-refresh (subr pure () (msg syntax-state))
+  (lambda ()
+    (lambda ((st syntax-state))
+      (let-fields st ((revision #:revision) (memory #:memory) (buffer #:buffer))
+        (let ((rev revision) (b buffer) (cell memory))
+          (if (< rev 0) (same st)
+              (reply-with st
+                          (list (lambda ()
+                                  (let ((r (analyze-incremental (extract (get cell) #:text) rev (get cell)
+                                                                (extract (actor-state b) #:file) (known-macros))))
+                                    (let-fields r ((r-memory #:memory) (annotation #:annotation)) (begin (set cell r-memory)
+                                      (tell! b (annotate annotation)))))))))))))))
+
+"The syntax actors made, for `syntax-refresh`."
+(define syntax-actors (ref (listof (actor syntax-state) acyclic) @ed) (new nil))
+
+;; Every syntax actor read again when the index learns macros (buffer.fx's
+;; `macros-learned`).
+(set-macros-learned! (lambda ()
+                       (loop go cmd-eff ((l (listof (actor syntax-state) acyclic) (get syntax-actors))) unit
+                         (if (null? l) #u (begin (tell! (car l) (syntax-refresh)) (go (cdr l)))))))
 
 "Whether a file is FX-26: its name ends in `.fx`."
 
@@ -423,7 +450,7 @@ another, none."
     (if (string=? (extract (actor-state b) #:kind) "<fx26>")
         (let ((sx (spawn-actor (string-append "syntax of " name)
                                (product (#:buffer b) (#:revision -1) (#:memory (the (ref memory @ed) (new no-memory)))))))
-          (list (lambda () (set-class! sx idle))
+          (list (lambda () (begin (set-class! sx idle) (set syntax-actors (cons sx (get syntax-actors)))))
                 (tell b (subscribe -1 (lambda ((s snapshot)) (tell-latest sx "snapshot" (syntax-snapshot s)))))))
         nil))))
 

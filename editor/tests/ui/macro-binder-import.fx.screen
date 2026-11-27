@@ -1,0 +1,25 @@
+(hide (define km (load-module "m.fx"))                      |
+      (import-with-syntax km (only with-it)))               |
+(define n 1)                                                |
+(define y (with-it a n (+ a a)))                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+---- a.fx   L1                                              |
+                                                            |
+cursor 0,1
+ kkkk  kkkkkk ff  kkkkkkkkkkk ssssss                        |
+       kkkkkkkkkkkkkkkkkk                                   |
+ kkkkkk f                                                   |
+ kkkkkk f  kkkkkkk v                                        |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                                            |

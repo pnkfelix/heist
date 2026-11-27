@@ -12,8 +12,8 @@
 ;;; binder is what M-. wants either way.
 (module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
 (hide (import m-lower m-base m-buffer))
-(hide (import m-base (type syn)))
-(hide (import m-buffer (type binder binders reference references links)))
+(hide (import m-base directory-of (type syn)))
+(hide (import m-buffer clean-path (type binder binders reference references links link macro-sig macro-sigs files-macros)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -117,10 +117,6 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
 (hide (define* items-binders (subr spin ((listof syn acyclic) binders) binders)
   (lambda (xs acc) (if (null? xs) acc (items-binders (cdr xs) (defined-binders (car xs) acc))))))
 
-;; A macro's signature (docs/macros.md): `(macro PATTERN RESULT FACT …)`,
-;; the form as the defining text has it.
-(define-type macro-sig (productof (#:name string) (#:form syn)))
-(define-type macro-sigs (listof macro-sig acyclic))
 (define-type names (listof string acyclic))
 ;; A part of a pattern matched: its name ("" if none), its kind (`expr`,
 ;; `bvar`, `label`, `_`, …), the use's syntax it matched, and the names
@@ -432,6 +428,23 @@ the use is not of the pattern's shape."
                                  (if (pair? is) (resolve-all sigs (cdr is) env acc) acc))))))
   (bindings-binders (->* ((listof syn acyclic) binders) binders)
     (lambda (bs env) (if (null? bs) env (bindings-binders (cdr bs) (param-binder (car bs) env))))))
+
+"The signatures of the macros a text in file `file` imports (its links'
+names, `links`) from the files in `known`, the index's."
+(define* imported-macro-sigs (subr spin (string links files-macros) macro-sigs)
+  (lambda (file links known)
+    (loop go spin ((ls links links) (acc macro-sigs nil)) macro-sigs
+      (if (null? ls) acc
+          (let-fields (car ls) ((name #:name) (f #:file))
+            (go (cdr ls)
+                (if (and (> (string-length f) 5) (string=? (substring f 0 5) "fx26:")) acc
+                    (let ((path (clean-path (string-append (directory-of file) f))))
+                      (loop files spin ((ks files-macros known)) macro-sigs
+                        (cond ((null? ks) acc)
+                              ((string=? (extract (car ks) #:file) path)
+                               (let ((found (macro-sig-of name (extract (car ks) #:macros))))
+                                 (if (pair? found) (cons (product (#:name name) (#:form (car found))) acc) acc)))
+                              (else (files (cdr ks)))))))))))))
 
 "The references of a text's top-level forms `xs`: each use of a name, and
 its binder (-1 if not in the text). The text's definitions are in scope

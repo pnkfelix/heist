@@ -11,11 +11,12 @@
       (import-with-syntax kit-macros (only loop let-fields)))
 (hide (import m-base text-of-file tell tell! actor-state same reply-with fx26-file? directory-of
               (type actor msg cmds strings) (effect turn-eff)))
-(hide (import m-buffer add-buffer-attacher! analyze-text (type buffer definitions links annotation)))
+(hide (import m-buffer add-buffer-attacher! analyze-text clean-path set-macro-source! macros-learned
+              (type buffer definitions links annotation macro-sigs files-macros)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member?))
 
-(define-type indexed (productof (#:file string) (#:definitions definitions) (#:links links)))
+(define-type indexed (productof (#:file string) (#:definitions definitions) (#:links links) (#:macros macro-sigs)))
 (define-type index-state
   (productof (#:directories strings) (#:pending strings) (#:files (listof indexed acyclic))))
 
@@ -27,13 +28,38 @@ cannot be in a union."
   (lambda (st dirs pending files)
     (product (#:directories dirs) (#:pending pending) (#:files files)))))
 
-"Message for the index: the file read, and its definitions; then the next."
+"Whether the index has file `f`, read or waiting."
+(hide (define* index-has? (subr spin (index-state string) bool)
+  (lambda (st f)
+    (or (member? f (extract st #:pending) string=?)
+        (loop go spin ((fs (listof indexed acyclic) (extract st #:files))) bool
+          (cond ((null? fs) #f) ((string=? (extract (car fs) #:file) f) #t) (else (go (cdr fs)))))))))
+
+"The files a file's links name (resolve.fx's `import-links`) that the index
+has not: so that a module's file is read wherever it is (kit's, beside
+the editor's), Fixpt's own (`fx26:`) aside."
+(hide (define* linked-files (subr spin (index-state string links) strings)
+  (lambda (st file ls)
+    (loop go spin ((ls links ls) (acc strings nil)) strings
+      (if (null? ls) acc
+          (let* ((f (extract (car ls) #:file))
+                 (path (clean-path (string-append (directory-of file) f))))
+            (go (cdr ls)
+                (if (or (and (> (string-length f) 5) (string=? (substring f 0 5) "fx26:"))
+                        (index-has? st path) (member? path acc string=?))
+                    acc (cons path acc)))))))))
+
+"Message for the index: the file read, and its definitions; then the next.
+The files it links to read too; and if it defines macros, the buffers
+read again (buffer.fx's `macros-learned`)."
 (hide (define* index-entry (subr pure ((actor index-state) string annotation) (msg index-state))
   (lambda (ix file a)
-    (let-fields a ((definitions #:definitions) (links #:links)) (lambda ((st index-state))
-      (let-fields st ((directories #:directories) (pending #:pending) (files #:files)) (same (index-of st directories pending
-                      (cons (product (#:file file) (#:definitions definitions) (#:links links))
-                            files)))))))))
+    (let-fields a ((definitions #:definitions) (links #:links) (macros #:macros)) (lambda ((st index-state))
+      (let-fields st ((directories #:directories) (pending #:pending) (files #:files))
+        (reply-with (index-of st directories (append pending (linked-files st file links))
+                              (cons (product (#:file file) (#:definitions definitions) (#:links links) (#:macros macros))
+                                    files))
+                    (if (null? macros) nil (get macros-learned)))))))))
 
 "Message for the index: read the next file waiting, if any."
 (hide (define* index-next (subr pure ((actor index-state)) (msg index-state))
@@ -53,8 +79,13 @@ cannot be in a union."
 (hide (define* index-files (subr pure ((actor index-state) strings) (msg index-state))
   (lambda (ix files)
     (lambda ((st index-state))
-      (let-fields st ((directories #:directories) (pending #:pending) (st-files #:files)) (reply-with (index-of st directories (append pending files) st-files)
-                  (if (null? pending) (list (tell ix (index-next ix))) nil)))))))
+      (let-fields st ((directories #:directories) (pending #:pending) (st-files #:files))
+        (let ((new (loop go spin ((l strings files) (acc strings nil)) strings
+                     (cond ((null? l) acc)
+                           ((or (index-has? st (clean-path (car l))) (member? (clean-path (car l)) acc string=?)) (go (cdr l) acc))
+                           (else (go (cdr l) (cons (clean-path (car l)) acc)))))))
+          (reply-with (index-of st directories (append pending new) st-files)
+                      (if (null? pending) (list (tell ix (index-next ix))) nil))))))))
 
 "Message for the index: the `.fx` files of directory `dir` (ending in
 `/`), unless it has been told it already."
@@ -126,3 +157,14 @@ file and there is an index."
 ;; A new buffer's directory indexed (buffer.fx's `attach-to-buffer`).
 (add-buffer-attacher! (lambda ((b (actor buffer)) (name string) (file string) (new bool))
                         (if new (index-directory-of file) nil)))
+
+;; The macros of the files read, for the syntax actors (buffer.fx's
+;; `known-macros`).
+(set-macro-source! (lambda ()
+                     (let ((ixs (get the-index)))
+                       (if (null? ixs) nil
+                           (loop go spin ((fs (listof indexed acyclic) (extract (actor-state (car ixs)) #:files))) files-macros
+                             (cond ((null? fs) nil)
+                                   ((null? (extract (car fs) #:macros)) (go (cdr fs)))
+                                   (else (cons (product (#:file (extract (car fs) #:file)) (#:macros (extract (car fs) #:macros)))
+                                               (go (cdr fs))))))))))

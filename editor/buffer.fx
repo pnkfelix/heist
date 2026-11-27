@@ -10,7 +10,7 @@
 (hide (import m-base same reply-with rope->string rope-length rope-insert rope-delete rope-ref
               rope-substring rope-line-start rope-line-end rope-line-of rope-line-count
               make-regexp regexp-search regexp-fold-case? file-kind base-name
-              (type actor msg cmd cmds rope face strings rows) (effect turn-eff reader-eff)))
+              (type actor msg cmd cmds rope face strings rows syn) (effect turn-eff reader-eff)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -41,11 +41,53 @@ problem (a read error), each by position in the text."
 the `import`, and the file (as `load-module` names it)."
 (define-type link (productof (#:name string) (#:start int) (#:end int) (#:file string)))
 (define-type links (listof link acyclic))
+;; A macro's signature (docs/macros.md): `(macro PATTERN RESULT FACT …)`,
+;; the form as the defining text has it; and the macros of a file, as the
+;; index has them.
+(define-type macro-sig (productof (#:name string) (#:form syn)))
+(define-type macro-sigs (listof macro-sig acyclic))
+(define-type file-macros (productof (#:file string) (#:macros macro-sigs)))
+(define-type files-macros (listof file-macros acyclic))
 (define-type annotation
   (productof (#:revision int) (#:faces text-faces) (#:definitions definitions)
-             (#:references references) (#:links links) (#:problem string) (#:problem-at int)))
+             (#:references references) (#:links links) (#:macros macro-sigs) (#:problem string) (#:problem-at int)))
 (hide (define no-annotation annotation
-  (product (#:revision -1) (#:faces nil) (#:definitions nil) (#:references nil) (#:links nil) (#:problem "") (#:problem-at -1))))
+  (product (#:revision -1) (#:faces nil) (#:definitions nil) (#:references nil) (#:links nil) (#:macros nil) (#:problem "") (#:problem-at -1))))
+
+"The macros of the files the index has read (index.fx sets it, so that the
+syntax actors, which colour a macro's binders by its signature, need no
+index of their own); none until then."
+(define macro-source (ref (listof (subr turn-eff () files-macros) acyclic) @ed) (new nil))
+(define* set-macro-source! (subr (maxeff (read @ed) (write @ed)) ((subr turn-eff () files-macros)) unit)
+  (lambda (f) (set macro-source (list f))))
+(define* known-macros (subr turn-eff () files-macros)
+  (lambda () (if (null? (get macro-source)) nil ((car (get macro-source))))))
+
+"What the index runs when it has read a file that defines macros: the
+buffers read again, their macros' binders found (syntax.fx sets it)."
+(define macros-learned (ref cmds @ed) (new nil))
+(define* set-macros-learned! (subr (maxeff (read @ed) (write @ed)) (cmd) unit)
+  (lambda (c) (set macros-learned (list c))))
+
+"Path `p` with each `d/../` and `./` taken out, so that two names of one
+file are one string: `editor/../kit/m.fx` is `kit/m.fx`."
+(define* clean-path (subr spin (string) string)
+  (lambda (p)
+    (let ((n (string-length p)))
+      (loop go spin ((i int 0) (start int 0) (segs strings nil)) string
+        (if (or (= i n) (char=? (string-ref p i) #\/))
+            (let* ((seg (substring p start i))
+                   (segs (cond ((and (string=? seg "..") (pair? segs) (not (string=? (car segs) "..")) (not (string=? (car segs) "")))
+                                (cdr segs))
+                               ((and (string=? seg ".") (< i n)) segs)
+                               (else (cons seg segs)))))
+              (if (= i n)
+                  (loop join spin ((l strings segs) (acc string "")) string
+                    (cond ((null? l) acc)
+                          ((string=? acc "") (join (cdr l) (car l)))
+                          (else (join (cdr l) (string-append (car l) "/" acc)))))
+                  (go (+ i 1) (+ i 1) segs)))
+            (go (+ i 1) start segs))))))
 "How a file's text is analysed for what it defines and links to, for the
 index (index.fx), which keeps those of the files around: syntax.fx's
 `analyze`, which it sets as it is made, so that the index needs no

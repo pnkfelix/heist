@@ -232,7 +232,7 @@ comint keeps it. Output is no change of the user's."
            (at (s7-integer (s7-nth-field fs 5))))
       (product (#:revision rev)
                (#:faces (if (< at 0) faces (merge-faces faces (list (product (#:start at) (#:end (+ at 1)) (#:face 'error))))))
-               (#:definitions defs) (#:references refs) (#:links nil) (#:problem problem) (#:problem-at at))))))
+               (#:definitions defs) (#:references refs) (#:links nil) (#:macros nil) (#:problem problem) (#:problem-at at))))))
 
 "The longest prefix strings `l` share."
 (hide (define* s7-common-prefix (subr spin (strings) string)
