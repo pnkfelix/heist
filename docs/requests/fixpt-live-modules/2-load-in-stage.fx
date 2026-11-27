@@ -10,7 +10,7 @@
 (define* reload! (subr (maxeff stage spin (read @ed) (write @ed) (read @globals) (io stdout) (io fs-read)) () unit)
   (lambda ()
     (stage api (maxeff spin (read @ed) (io fs-read)) behaviour
-      '(let ((m ((load-module "shower.fx") (module (define-type pt (productof (x int) (y int))) (define scale int scale)))))
+      '(let* ((s scale) (m ((load-module "shower.fx") (module (define-type pt (productof (x int) (y int))) (define scale int s)))))
          m::show)
       (p (begin (set shown (p)) (write-out "reloaded\n") #u))
       (why (begin (write-out (string-append "refused: " (extract why message) "\n")) #u)))))

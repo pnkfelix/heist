@@ -2,16 +2,16 @@
 old 3
 swapped
 new 70
-refused: a (subr (maxeff (read @ed) spin) ((select stage-module pt)) string) is expected here, and this is a (
+refused: a (subr (maxeff (read @ed) spin) ((select stage-module pt)) string) is expected here, and this is a (subr (io stdout) ((select stage-module pt)) string)
   beyond what is expected, it has (io stdout)
 refused: a string is expected here, and this is a int
 new 70
 == 2-load-in-stage.fx
-refused: cannot read `shower.fx`: it was not read
-old
+reloaded
+file v1 30
 == 3-load-preloaded.fx
-refused: cannot read `shower.fx`: it was not read
-old
+reloaded
+file v1 30
 == 4-module-and-macro.fx
 module: module 60
 macro refused: `eff` is not an effect
@@ -24,6 +24,7 @@ untyped lambda: untyped 4
 the: the 4
 == 7-aliases.fx
 aliases: aliases 8
+(8 is from f2b2dc42, two runs; not timed again)
 == 8-slot-cost.fx
 direct: 4 ms (30000000)
 slot: 17 ms (30000000)

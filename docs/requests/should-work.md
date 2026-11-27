@@ -10,7 +10,11 @@ is fixed too (its repro alone run again). Every repro run again on
 f2b2dc42 (2026-11-19): 12, 13 and 21 stay fixed, and the other 21 are as
 quoted, refusals word for word; 22's sizes are 909,039 and 65,109 bytes,
 21's `main.fasl` 294,191 either way, and 23's cost about 17 ms (37.1 ms
-to 53.9, medians of 10).
+to 53.9, medians of 10). Every repro run again on a0f2bfa2 (2026-11-26): 5, 14, 15, 16,
+17, 19, 20 and 22 are fixed, 1 in part, 2 settled; 7, 8, 9 and 24 say
+more; 4, 6, 10, 11 and 18 are as quoted; 12, 13 and 21 stay fixed
+(21's `main.fasl` 275,880 bytes either way); each marked below. No
+repro needed the 2026-11-23 `utf8` renames.
 
 Each entry has a repro in `bench/should-work/NN-…/`. Run each with
 `fixpt eval FILE` in its directory, or with `repro.sh` where there is one.
@@ -26,6 +30,14 @@ none of them. Its text came up in 9 of these entries.
 ## Signatures and contracts
 
 ### 1. One rib of several sibling binders can't be said directly
+
+**Partly fixed** in Fixpt a0f2bfa2 (TODO §304): one fact naming several
+binders, `(bind (a b) in body)`, works (`3-fact-on-labels.fx` prints
+`3`). Labelled lists (`1-labelled-list`, `2-labelled-list-inner`) are
+refused word for word as below. Two facts binding into one part are now
+warned of and will be refused: "`body` is bound into by more than one
+fact, the later's levels outside the earlier's: write one, its levels
+outermost first, `(bind b a in body)`; two will be refused".
 
 This is the shape of `let`, and of a `lambda` with several parameters.
 Heist's macros that need it are the editor's `define-frame-command`
@@ -47,6 +59,15 @@ macro.
   that `(a b)` is being read as an ellipsis list.
 
 ### 2. Fact order is ring order, undocumented
+
+**Settled** in Fixpt a0f2bfa2 (TODO §304): fact order is now said, later
+facts' levels outside earlier ones', and two facts into one part are
+warned of, to be refused: write one, outermost first, `(bind go (x ...)
+in body)`. Heist's five such signatures (kit's `loop` and `iterate`,
+`define-frame-command`, buffer.fx's two) are rewritten so (001711a8).
+The swapped orders' refusal now names both scopes: "`body` is placed in
+the scope of `go`, and inside that of `(x ...)`, but its signature says
+it is in the scope of `(x ...)`, and inside that of `go`".
 
 The facts of a signature are read innermost ring first.
 - `loop`'s contract is accepted, with the template unchanged, as
@@ -88,6 +109,9 @@ inferred. The s7st survey asked for the same thing.
 
 ### 5. A `tagcase` arm whose tag a use gives
 
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `2-tag-variable.fx` prints `3 :
+int ! pure`.
+
 - `(tagcase e (t x body) (else y 0))`, with `t` a `label` part, is
   refused: "`((t x body) (else y 0))` could be of more than one of this
   part's shapes" (`2-tag-variable.fx`).
@@ -103,6 +127,12 @@ inferred. The s7st survey asked for the same thing.
 
 ### 7. One part placed in two different scopes
 
+**Refusal reworded** in Fixpt a0f2bfa2, still refused: `1-two-defs`
+"`op` is placed in the scope of `f`, but its signature says it is in the
+scope of `g`, and inside that of `f`" (after the two-facts warning);
+`1-two-defs-b` "`op` is placed in the scope of `f`, but its signature
+says it is in the scope of `f` and `g`".
+
 - `def-two` defines `f` and `g`, each using the operand `op`. The first
   `op` is in `f`'s scope, and the second in both `f`'s and `g`'s.
 - Every fact tried is refused: `(bind f in op) (bind g in op)` in either
@@ -117,6 +147,11 @@ inferred. The s7st survey asked for the same thing.
 
 ### 8. One list of description binders, bound by both a `poly` and a `plambda`
 
+**Refusal reworded** in Fixpt a0f2bfa2, still refused: "`e` is placed in
+the scope of `d`, a description and `n`, and inside that of `(d ...)`, a
+description, but its signature says it is in the scope of `(d ...)`, a
+description".
+
 - `define-poly` writes `(define n (poly B T) (plambda B E))` from one
   `B`, and every combination of facts is refused: "`e` is placed in the
   scope of other bindings…" (`define-poly.fx`).
@@ -126,6 +161,11 @@ inferred. The s7st survey asked for the same thing.
   entry 16).
 
 ### 9. Definitions by ellipsis, then one definition that names them all
+
+**Refusal reworded** for 5b in Fixpt a0f2bfa2: "`init` is placed in the
+scope of the earlier repetitions' `v`, and inside that of `v`, but its
+signature says it is in no scope of the pattern's binders". 5-defn-tail
+as below.
 
 - `define-resettable` makes the cells, then a `reset` that sets each
   one. That needs a template tail after `...`: "… is of none of the
@@ -199,6 +239,9 @@ macros.
 
 ### 14. `load-module` in `begin-for-syntax`
 
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `for-syntax-kit.fx` prints `3 :
+int ! pure`.
+
 - "`begin-for-syntax`: cannot read `kit-lists-copy.fx`: it was not read"
   (`for-syntax-kit.fx`).
 - fx26.md lists `load-module` among the forms that `begin-for-syntax`
@@ -211,6 +254,9 @@ macros.
 
 ### 15. A hidden `define-type` can't be named by a type before it
 
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `hide-type-ahead-drv4.fx`
+prints `0`.
+
 - `(hide (define-type node (productof … (next nodes))) (define-type nodes …))`:
   "`nodes` is not a type" (`hide-type-ahead-drv4.fx`).
 - Unhidden, the same types are declared ahead and accepted
@@ -222,6 +268,9 @@ macros.
 
 ### 16. A definition's `poly` binders aren't in scope in its value, in a module file
 
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `poly-scope-file-drv.fx` prints
+`3`.
+
 - At a program's top level, `(define f (poly ((p place) …) T) (lambda …))`
   may use `p` in its body without a `plambda` (`poly-scope-macro.fx`,
   prints 3).
@@ -231,6 +280,9 @@ macros.
 - This is what keeps kit's 31 redundant `plambda`s.
 
 ### 17. A module kept in a record field must be typed again to be opened
+
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `module-from-ref.fx` prints
+`7`, with no `the`.
 
 - `(let ((th (get (extract h th)))) (with th …))`, where the field's
   type is a `moduleof`: "the names `th` gives are not known before it is
@@ -247,11 +299,19 @@ macros.
 
 ### 19. A comment string among `module-parameters` binders
 
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): the comment is accepted. The
+repro then fails on a clash of its own, "`first-name` is defined twice
+in this module" (both parameters are `base.fx`); with one parameter
+after the comment it gives `"a"`.
+
 - "a binder: expected a list" (`param-comment-driver.fx`).
 - Strings are comments among a module's items. A long parameter chain
   would benefit from them too.
 
 ### 20. `restrict` and `import` mark types differently
+
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `rst-marked.fx`, spelt `(type
+t)`, is accepted, its output `rst.fx`'s.
 
 - `restrict` keeps a type by its plain name, `(restrict T x t)`
   (`rst.fx`).
@@ -283,6 +343,9 @@ again.
 
 ### 22. `include` of a loaded file copies it into the client's `.fasl`
 
+**Fixed** in Fixpt a0f2bfa2 (TODO §304): `c-include.fasl` 11,327 bytes
+and `c-import.fasl` 7,991 (were 909,039 and 65,109).
+
 - A two-line client of `combo/sat.fx`, `(hide (include (load-module
   "sat.fx")))`, compiles to 962,400 bytes. With `import` of the names it
   uses, it compiles to 66,951 (`22-include-fasl/repro.sh`). On 7d5ab26d:
@@ -290,6 +353,17 @@ again.
 - A shared load is one value, so `include` shouldn't need its code.
 
 ### 23. A program that loads any procedural macro pays about 15 ms once
+
+**Measured again** on a0f2bfa2 and on f2b2dc42 side by side (2026-11-26,
+interleaved, medians of 10, each build its own copy of the directory and
+its own cache): `plain-drv` 31.2 ms and `er-drv` 100.5 ms on a0f2bfa2;
+30.6 and 96.9 ms on f2b2dc42. The two Fixpts are alike: about 66–69 ms
+this way, not the 17 ms below, on f2b2dc42 too, so the earlier
+measurement differed in a way not found out. The gap is the same on
+every calling convention (a0f2bfa2): 69.7 ms on `fx-regs-rsjit-
+nativecc`, 67.9 on `fx-regs-rsjit-cellcc`, 68.5 on `fx-cells-rsjit-
+cellcc`, so it is not native code made cellular (TODO §312 changed only
+staging); it looks like phase 1's set-up, as guessed below.
 
 - Remeasured on Fixpt 7d5ab26d, `fixpt run` of a driver that loads one
   module file, median of 20, interleaved:
@@ -319,6 +393,12 @@ again.
   `.fasl`s are no larger for it.
 
 ### 24. `fixpt check` of a module file without parameters checks it as a program
+
+**Hint added** in Fixpt a0f2bfa2 (TODO §304): the same refusal, exit 1,
+then "; both checkers agree" and "; checked as a program, whose globals
+a later definition may change: `fixpt check --module kit/strings.fx`
+checks it as a module file"; with `--module` it prints the `moduleof`
+and exits 0.
 
 - `fixpt check kit/strings.fx` reports "`string-index` is declared a
   (subr pure …) … beyond what is expected, it has (read (globals

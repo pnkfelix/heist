@@ -8,7 +8,35 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at f2b2dc42 (2026-11-19), pulled from GitHub: the FX-26
+- Fixpt `main` at a0f2bfa2 (2026-11-26), pulled from GitHub (by way of
+  b18bd9b9 the same day; 60 commits since f2b2dc42). Answers to Heist:
+  the native-code cache kept per heap (e5acbb77; Heist's F9 dropped,
+  `fixpt-native-cache-across-heaps.md`); staged code loads files, each
+  load a fresh module (58dd8f0a), and a module of the program's made by
+  `include` (cbfcf5b6), gaps 1, 3 and 4 of `fixpt-live-modules.md`; a
+  session's steps load files and define syntax (8ebdf0c4, b18bd9b9: gap
+  2 for sessions, not `stage`); `should-work.md` entries 5, 14–17, 19,
+  20 and 22 fixed, 1 in part, 2 settled (TODO §304). Also: `utf8`, a
+  UTF-8 text type, and views `bytes`/`str` (TODO §306, §310); `define*`
+  without a type refused (§309); cell-verifier work (§307, §308).
+  Heist had to change (001711a8): bytes to text is `bytes->utf8` then
+  `utf8->string`, text to bytes `utf8->bytes` of `string->utf8`, in 15
+  places; combo's `bytes` type renamed `cb-bytes` (`bytes` is standard
+  now); five macro signatures binding `body` in two facts written as one
+  (two are warned of, to be refused). `fixpt/` is Fixpt's tree exactly.
+  After `fixpt prewarm` and `bin/heist-compile --force all` twice (69 s;
+  nothing stale after), the tests but `conformance::` (which needs
+  `../inthematrix-rrof`, not on this machine): 222 run, 219 pass, with
+  dumps (16.8 s) and without (30.8 s); the 3 failing are
+  `ui::column-number`, `ui::dired-rename-fails` and `ui::shell`, which
+  failed on f2b2dc42 too. ratfink on shakedown's corpus (80ed588, all of
+  quixbugs and every eighth of the rest, 179 programs, `--solver
+  combo`, 60 s each, four at a time), on a0f2bfa2 and on f2b2dc42 (a
+  worktree of 1b5041fd, built apart): 169 reports the same byte for byte,
+  none differing, 10 past 60 s on both. Every should-work repro run again
+  (`should-work.md` says each). Not run: ratfink's playback (it needs
+  Larceny, another repository's binary).
+- Before: Fixpt `main` at f2b2dc42 (2026-11-19), pulled from GitHub: the FX-26
   parse's check that no later form makes a definition's name a macro is
   linear in the program, not its square (1e8b983a); TODO §292 (gensyms'
   printed names) and §301 (scaling tests) written. Heist needed no
@@ -497,6 +525,13 @@ differs from what Heist had:
   (506–508).
 - F4: `(io process)` is the twelfth I/O kind, code 11, after `(io sys)`.
 
+Reported by Heist and fixed by Fixpt, as of a0f2bfa2:
+
+- **F9, the native-code cache across heaps**
+  (`docs/requests/fixpt-native-cache-across-heaps.md`): Fixpt's
+  e5acbb77, a table for each heap by its serial, a dead heap's dropped.
+  Heist's own fix (F9 below) is dropped; the entry stays as the record.
+
 Reported by Heist and fixed by Fixpt, as of dd369934:
 
 - **A `nat` refused where an `int` is expected, loading a `.fasl`**
@@ -912,6 +947,9 @@ Still open in Fixpt's `TODO.md`:
   callable from it in tail position.
 
 ### F9. The native code of cellular words kept for one heap only (bug fix)
+
+Dropped on pulling a0f2bfa2: Fixpt's e5acbb77 fixes it its own way
+("Upstream", above).
 
 - **Needed for:** the editor's build. `bin/heist-compile editor` (one
   `fixpt compile-file` of every file) panicked at the 24th file, claude.fx,

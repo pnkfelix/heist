@@ -1,8 +1,10 @@
 # Request to Fixpt: `NATIVE_OF_WORD` outlives the heap its weak references are in
 
-Status: open. Drafted 2026-11-26 by Heist, for the user to take to the
-Fixpt team. Against Fixpt f2b2dc42. Heist carries a fix (FIXPT-CHANGES.md,
-F9); this asks for one upstream, in whatever form Fixpt prefers.
+Status: answered. Fixpt e5acbb77 (in a0f2bfa2, pulled 2026-11-26) keeps a
+table for each heap, by its serial, dropping a dead heap's (`native_of_word`
+in `direct.rs`); Heist's F9 is dropped. `bin/heist-compile --force all`,
+which runs the multi-file `compile-file` below, passes on it, twice.
+Drafted 2026-11-26 by Heist, against Fixpt f2b2dc42.
 
 ## The prompt
 

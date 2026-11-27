@@ -1,7 +1,9 @@
 # Request to Fixpt: reloading a module's code while the program runs
 
-Status: open, a proposal. Drafted 2026-11-26 by Heist, for the user to take
-to the Fixpt team. Against Fixpt f2b2dc42 (with Heist's F1–F9).
+Status: mostly answered, on Fixpt a0f2bfa2 (2026-11-26): gaps 1, 3 and
+4 done, gap 2 done for sessions but not for `stage`; see "Answered" at
+the end. Drafted 2026-11-26 by Heist, against Fixpt f2b2dc42 (with
+Heist's F1–F9).
 
 ## What Heist wants
 
@@ -132,3 +134,38 @@ new code.
   `FIXPT_NO_FASL` (ignore them), `FIXPT_STALE_FASL=source` (load a stale
   one's source instead of refusing), `FIXPT_NO_CACHE` (the front end's
   cache).
+
+## Answered (Fixpt a0f2bfa2, 2026-11-26; checked by Heist)
+
+Every repro run again (`results.txt`). Repros 2 and 3 had a fault of
+their own, hidden by gap 1's refusal: the module they pass the file
+wrote `(define scale int scale)`, which names itself (`` `scale` uses
+`scale`, before it is made``); now `(let* ((s scale) …) … (define scale
+int s))`.
+
+- **Gap 1, done** (Fixpt 58dd8f0a): staged code's `(load-module
+  "f.fx")` reads the file as staging runs, from the program's directory
+  or `(stage-directory! "path")`'s. Repros 2 and 3 now print `reloaded`
+  and `file v1 30`.
+- **Gap 3, done the other way round** from step 1's default: a staged
+  load is always the staging's own module, made from the file's text as
+  it is then, never the program's (`%shared:key~stageN`); its
+  generative types new (`docs/fx26.md`, "Staged code may load a file").
+  That is what reloading wants; staged code that wants the program's
+  module is given it in the module it stages against (gap 4).
+- **Gap 4, done** (cbfcf5b6): `(module (include m-base) (include
+  m-view))` is a module of the program's modules, their names and types
+  not restated. Fixpt's `programs/stage/included.fx` gives its expected
+  output here. view.fx's `view-api` (about 70 lines) can become one.
+- **Gap 2, sessions only** (b18bd9b9): a session's step may be a
+  `define-syntax` or an `import-with-syntax` of a module a committed step
+  loaded. `stage` is unchanged: repros 4 and 5 refuse as before
+  (`unbound variable `define-syntax``). Heist's live redefinition stages
+  with `stage`, so `kit-expanded` stays until it moves to a session or
+  `stage` takes syntax.
+- Step 1's `session-forget-file!` is not needed: each staged load reads
+  the file afresh.
+- Also fixed on the way, found by Fixpt measuring staged loads for Heist
+  (TODO §311, §312): a staged load of a file using the scheduler's
+  forms, and of one with a procedural macro, in the native convention.
+
