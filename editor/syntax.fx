@@ -287,11 +287,6 @@ unless it is of the revision read last."
                                       (tell! b (annotate (extract r annotation)))))))))))))))
 
 "Whether a file is FX-26: its name ends in `.fx`."
-(define* fx26-file? (subr spin (string) bool)
-  (lambda (name0)
-    (let* ((name (kind-name name0))
-           (n (string-length name)))
-      (and (> n 3) (string=? (substring name (- n 3) n) ".fx")))))
 
 "What attaches its analysis to a Scheme buffer (scheme.fx sets it), as
 `attach-syntax` attaches the syntax actor to an FX-26 one."
@@ -310,9 +305,9 @@ and subscribe it; for a Scheme one, what `scheme-attach` gives; for
 another, none."
 (define* attach-syntax (subr (maxeff (alloc @ed) (read @ed) spin) ((actor buffer) string) cmds)
   (lambda (b name)
-    (if (and (scheme-name? name) (pair? (get scheme-attach)))
+    (if (and (string=? (extract (actor-state b) kind) "<scheme>") (pair? (get scheme-attach)))
         ((car (get scheme-attach)) b name)
-    (if (fx26-file? name)
+    (if (string=? (extract (actor-state b) kind) "<fx26>")
         (let ((sx (spawn-actor (string-append "syntax of " name)
                                (product (buffer b) (revision -1) (memory (the (ref memory @ed) (new no-memory)))))))
           (list (lambda () (set-class! sx idle))

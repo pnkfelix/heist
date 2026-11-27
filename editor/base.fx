@@ -49,29 +49,32 @@
        (if (< i 0) acc
            (go (- i 1) (cons (let ((c (string-ref s i))) (if (char=? c from) to c)) acc))))))))
 
-"Buffer name `name` without the `<N>` frame.fx's `unique-name` puts after
-a name another buffer has (a second core.fx is core.fx<2>): the name its
-kind is told by."
-(define* kind-name (subr spin (string) string)
+"Whether a file is Scheme: its name ends in .scm, .sld, .ss or .sps."
+(define* scheme-name? (subr pure (string) bool)
   (lambda (name)
-    (let ((n (string-length name)))
-      (if (and (> n 3) (char=? (string-ref name (- n 1)) #\>))
-          (loop go spin ((i int (- n 2))) string
-            (cond ((< i 1) name)
-                  ((char-numeric? (string-ref name i)) (go (- i 1)))
-                  ((and (char=? (string-ref name i) #\<) (< i (- n 2))) (substring name 0 i))
-                  (else name)))
-          name))))
-
-"Whether a file is Scheme: its name ends in .scm, .sld, .ss or .sps (a
-buffer's, its `<N>` aside)."
-(define* scheme-name? (subr spin (string) bool)
-  (lambda (name0)
-    (let* ((name (kind-name name0))
-           (ends (lambda ((x string))
+    (let ((ends (lambda ((x string))
                   (let ((n (string-length name)) (k (string-length x)))
                     (and (> n k) (string=? (substring name (- n k) n) x))))))
       (or (ends ".scm") (ends ".sld") (ends ".ss") (ends ".sps")))))
+"Whether a file is FX-26: its name ends in .fx."
+(define* fx26-file? (subr pure (string) bool)
+  (lambda (name)
+    (let ((n (string-length name)))
+      (and (> n 3) (string=? (substring name (- n 3) n) ".fx")))))
+
+"What kind of buffer one visiting `file` is, for its keys, its analyses,
+its indentation: a directory's listing (the file ends in `/`), Scheme,
+FX-26, or none (\"\": a buffer of no file, or of another). Told by the file
+when the buffer is made (buffer.fx's `new-buffer`), not by its name, which
+may be another's with `<2>` after it."
+(define* file-kind (subr pure (string) string)
+  (lambda (file)
+    (let ((n (string-length file)))
+      (cond ((and (> n 0) (char=? (string-ref file (- n 1)) #\/)) "<listing>")
+            ((scheme-name? file) "<scheme>")
+            ((fx26-file? file) "<fx26>")
+            (else "")))))
+
 "The last part of a file name, after its last `/`."
 (define* base-name (subr spin (string) string)
   (lambda (file)

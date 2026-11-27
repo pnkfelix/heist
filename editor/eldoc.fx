@@ -54,8 +54,8 @@ revision and a position, a note, or \"\"."
 (define flow-eldoc (ref (listof (subr (maxeff spin (read @ed)) ((actor buffer) int int) string) acyclic) @ed) (new nil))
 (hide (define* flow-note (subr (maxeff spin (read @ed)) ((actor buffer) int int) string)
   (lambda (b rev p) (if (pair? (get flow-eldoc)) ((car (get flow-eldoc)) b rev p) ""))))
-(hide (define* scheme-buffer? (subr spin (string) bool)
-  (lambda (name) (or (string=? (buffer-kind name) "<scheme>") (string=? name "*s7st*")))))
+(hide (define* scheme-buffer? (subr spin (buffer) bool)
+  (lambda (st) (or (string=? (extract st kind) "<scheme>") (string=? (extract st name) "*s7st*")))))
 
 "`s` on one line: each run of white space one space."
 (define* one-line (subr spin (string) string)
@@ -194,7 +194,7 @@ the name at point, or else of the operator of the call around it."
              (st (actor-state current)))
         (cond
           ((or (not (get eldoc-on)) (tagcase (extract f mini) (none u #f) (else y #t))) (same f))
-          ((and (scheme-buffer? (extract st name)) (pair? (get scheme-eldoc)))
+          ((and (scheme-buffer? st) (pair? (get scheme-eldoc)))
            (let* ((t (extract st text))
                   (p (extract st point))
                   (sc (scan-at t p)))
@@ -203,7 +203,7 @@ the name at point, or else of the operator of the call around it."
                  (reply-with f (list ((car (get scheme-eldoc)) fr current (extract st revision) p (symbol-at t (name-start t p))
                                                                (if (null? (extract sc opens)) ""
                                                                    (symbol-at t (skip-space t (+ 1 (car (extract sc opens))))))))))))
-          ((not (fx26-file? (extract st name))) (same f))
+          ((not (string=? (extract st kind) "<fx26>")) (same f))
           (else
             (let* ((t (extract st text))
                    (p (extract st point))

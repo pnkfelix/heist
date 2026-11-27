@@ -478,11 +478,11 @@ text, or at the indentation if it was in the old."
                 (with-text b (rope-insert (rope-delete t ls first) ls (make-spaces want)) p2))))))))
 
 (hide (define* fx26-buffer? (subr spin (buffer) bool)
-  (lambda (b) (fx26-file? (extract b name)))))
+  (lambda (b) (string=? (extract b kind) "<fx26>"))))
 "Whether `b` holds Lisp, indented as Lisp is: FX-26, or Scheme (a file's,
 or *s7st*)."
 (hide (define* lisp-buffer? (subr spin (buffer) bool)
-  (lambda (b) (or (fx26-buffer? b) (scheme-name? (extract b name)) (string=? (extract b name) "*s7st*")))))
+  (lambda (b) (or (fx26-buffer? b) (string=? (extract b kind) "<scheme>") (string=? (extract b name) "*s7st*")))))
 
 "TAB: in a Lisp buffer, the line indented; elsewhere, a tab."
 (define-buffer-command (indent-for-tab) (b)

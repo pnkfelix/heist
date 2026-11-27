@@ -311,7 +311,7 @@ selected one, and the echo area."
                 (loop go turn-eff ((bs buffer-infos (extract f buffers))) strings
                   (if (null? bs) nil
                       (let* ((st (actor-state (extract (car bs) actor)))
-                             (kind (buffer-kind (extract st name))))
+                             (kind (extract st kind)))
                         (cons (string-append (extract st name)
                                              (if (string=? (extract st file) "") "" (string-append "\tfile " (extract st file)))
                                              (if (extract st modified) "\tmodified" "")

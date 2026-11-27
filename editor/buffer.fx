@@ -13,7 +13,7 @@
       (import-with-syntax kit-macros (only loop)))
 (hide (define kit-records (load-module "../kit/records.fx"))
       (import-with-syntax kit-records (only define-updater)))
-(define-updater buffer-but (name file text point mark revision modified undo subscribers highlight-start highlight-end origin annotation marks))
+(define-updater buffer-but (name file kind text point mark revision modified undo subscribers highlight-start highlight-end origin annotation marks))
 (define-updater search-state-but (text start end failing forward wrapped regexp invalid))
 (define-updater snapshot-but (name text point mark revision modified highlight-start highlight-end annotation marks))
 (define-updater undo-entry-but (text point modified run-end run-count))
@@ -60,7 +60,9 @@ change."
   (productof (text rope) (point int) (modified bool) (run-end int) (run-count int)))
 (hide (define run-limit int 20))
 (define-type buffer
-  (productof (name string) (file string) (text rope) (point int)
+  (productof (name string) (file string)
+             (kind string)                              ; "<fx26>", "<scheme>", "<listing>", "": base.fx's file-kind
+             (text rope) (point int)
              (mark int)                                 ; -1: none set
              (revision int) (modified bool)
              (undo (listof undo-entry acyclic))
@@ -92,7 +94,7 @@ buffer of arguments `x ...`, which runs `body` with `b` the buffer."
 
 (define* new-buffer (subr pure (string string rope) buffer)
   (lambda (name file text)
-    (product (name name) (file file) (text text) (point 0) (mark -1) (revision 0) (modified #f)
+    (product (name name) (file file) (kind (file-kind file)) (text text) (point 0) (mark -1) (revision 0) (modified #f)
              (undo nil) (subscribers nil) (highlight-start -1) (highlight-end -1) (origin 0)
              (annotation no-annotation) (marks nil))))
 
@@ -310,7 +312,7 @@ long enough."
 (define* set-visited-file (subr spin (string) command)
   (lambda (file)
     (lambda ((b buffer))
-      (done (buffer-but b (name (base-name file)) (file file) (modified #t))))))
+      (done (buffer-but b (name (base-name file)) (file file) (kind (file-kind file)) (modified #t))))))
 
 "Set the mark at point."
 (define-buffer-command (set-mark) (b)

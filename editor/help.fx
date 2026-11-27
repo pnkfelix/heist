@@ -166,12 +166,13 @@ described by this."
 "C-h b: the keys bound in the selected buffer, and then everywhere, with
 their commands, in *Help*."
 (hide (define-frame-command (describe-bindings) (fr f)
-  (let* ((bname (extract (actor-state (extract (selected-window f) buffer)) name))
+  (let* ((bst (actor-state (extract (selected-window f) buffer)))
+         (bname (extract bst name))
          (line (lambda ((ks string) (name string)) (string-append (padded ks 16) name "\n")))
          (here (loop go spin ((m (listof (productof (buffer string) (keys string) (command string)) acyclic) (get buffer-keys))) string
                  (cond ((null? m) "")
                        ((or (string=? (extract (car m) buffer) bname)
-                            (string=? (extract (car m) buffer) (buffer-kind bname)))
+                            (string=? (extract (car m) buffer) (extract bst kind)))
                         (string-append (line (extract (car m) keys) (extract (car m) command)) (go (cdr m))))
                        (else (go (cdr m))))))
          (global (letrec ((go (subr spin ((listof (productof (keys string) (command string)) acyclic)) string)

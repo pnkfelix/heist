@@ -4,7 +4,8 @@
 # rest the keys, one argument of drive.py a line -- and ui/NAME.screen
 # what the screen must show at the end.
 # A scenario's second line may be `#cols N`: its screen N columns wide, not
-# 40. A listing's times and permission bits, which differ from run to run
+# 40; or `#faces`: each cell's face shown too, as for an FX-26 file's.
+# A listing's times and permission bits, which differ from run to run
 # (the clock, the umask), are shown as `YYYY-MM-DD hh:mm` and `.........`.
 #   ui.sh [NAME …]             those scenarios; all if none named
 #   ui.sh --update [NAME …]    their screens written instead (or UPDATE=1)
@@ -28,6 +29,8 @@ for k in "$@"; do
   # arguments they are, so the scenarios' list stays the script's).
   cols=$(sed -n '2s/^#cols \([0-9]*\)$/\1/p' "$k"); skip=2
   [ -n "$cols" ] && skip=3 || cols=40
+  # Or `#faces`: its faces shown, whatever its file.
+  if [ "$(sed -n 2p "$k")" = "#faces" ]; then faces=--faces; skip=3; fi
   keys() { set --
     while IFS= read -r line; do set -- "$@" "$line"; done <<KEYS
 $(tail -n +$skip "$k")

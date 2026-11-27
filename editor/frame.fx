@@ -494,20 +494,6 @@ fx26-for-yank.md, R7.)"
                 (else y (product (text empty-rope) (found #t)))))
       (else y (product (text empty-rope) (found #f))))))
 
-"What kind of buffer one named `name` is, for its keys: a directory's
-listing (its name ends in `/`), Scheme (.scm, .sld, .ss, .sps: scheme.fx),
-FX-26 (.fx), or none."
-(define* buffer-kind (subr spin (string) string)
-  (lambda (name0)
-    (let* ((name (kind-name name0))
-           (n (string-length name))
-           (ends (lambda ((x string))
-                   (let ((k (string-length x))) (and (> n k) (string=? (substring name (- n k) n) x))))))
-      (cond ((and (> n 0) (char=? (string-ref name (- n 1)) #\/)) "<listing>")
-            ((or (ends ".scm") (ends ".sld") (ends ".ss") (ends ".sps")) "<scheme>")
-            ((ends ".fx") "<fx26>")
-            (else "")))))
-
 "Directory `dir` (ending in `/`) with `..` and `.` steps taken out."
 (define* simplify-directory (subr spin (string) string)
   (lambda (dir)
@@ -1060,7 +1046,7 @@ standard name's documentation (`say-standard`)."
                                            (extract hit file)
                                            (linked-file (extract hit file) (extract hit link)))
                                        name)))
-             (none u2 (reply-with f (list (if (and (scheme-name? (extract st name)) (pair? (get scheme-no-definition)))
+             (none u2 (reply-with f (list (if (and (string=? (extract st kind) "<scheme>") (pair? (get scheme-no-definition)))
                                               ((car (get scheme-no-definition)) fr name)
                                               (say-standard fr name (product (buffer current) (point (extract st point))))))))))))))))
 
@@ -1127,7 +1113,7 @@ extended, as Emacs's is, by tables it consults each time."
 (define more-commands (ref (listof named acyclic) @ed) (new nil))
 (define more-keys (ref (listof (productof (keys string) (command string)) acyclic) @ed) (new nil))
 "Keys bound in buffers of one name only (*xref*'s RET), or of one kind
-(`buffer-kind`), looked up first."
+(its `kind`, from its file: base.fx's `file-kind`), looked up first."
 (define buffer-keys (ref (listof (productof (buffer string) (keys string) (command string)) acyclic) @ed) (new nil))
 
 "What C-h k does with the keys it read (as `keys->string` writes them)
@@ -1264,8 +1250,8 @@ names of their commands."
 (define prefixes strings (list "C-x" "C-c" "M-g" "C-h" "ESC" "C-x ESC" "C-c ESC" "C-h ESC"))
 
 "The name of the command `ks` is bound to in buffer `buffer-name`, or \"\"."
-(define* binding-name (subr (maxeff (read @ed) spin) (keys string) string)
-  (lambda (ks buffer-name)
+(define* binding-name (subr (maxeff (read @ed) spin) (keys string string) string)
+  (lambda (ks buffer-name kind)
     (let ((s (keys->string ks)))
       (letrec ((bound (subr spin ((listof (productof (keys string) (command string)) acyclic)) string)
                  (lambda (m) (cond ((null? m) "")
@@ -1274,22 +1260,22 @@ names of their commands."
         (let ((n (loop local spin ((m (listof (productof (buffer string) (keys string) (command string)) acyclic) (get buffer-keys))) string
                    (cond ((null? m) "")
                          ((and (or (string=? (extract (car m) buffer) buffer-name)
-                                   (string=? (extract (car m) buffer) (buffer-kind buffer-name)))
+                                   (string=? (extract (car m) buffer) kind))
                                (string=? (extract (car m) keys) s))
                           (extract (car m) command))
                          (else (local (cdr m)))))))
           (cond ((not (string=? n "")) n)
                 ;; Paredit's keys, while it is on, in FX-26 and Scheme buffers.
-                ((and (get paredit-on) (or (fx26-file? buffer-name) (scheme-name? buffer-name))
+                ((and (get paredit-on) (or (string=? kind "<fx26>") (string=? kind "<scheme>"))
                       (not (string=? (bound paredit-keys) "")))
                  (bound paredit-keys))
                 ((not (string=? (bound keymap) "")) (bound keymap))
                 (else (bound (get more-keys)))))))))
 
 "What `ks` does: a command, more keys to come, or nothing."
-(define* binding (subr (maxeff (read @ed) spin) (keys string) (sumof (command action) (prefix unit) (undefined unit)))
-  (lambda (ks buffer-name)
-    (let ((s (keys->string ks)) (name (binding-name ks buffer-name)))
+(define* binding (subr (maxeff (read @ed) spin) (keys string string) (sumof (command action) (prefix unit) (undefined unit)))
+  (lambda (ks buffer-name kind)
+    (let ((s (keys->string ks)) (name (binding-name ks buffer-name kind)))
       (letrec ((prefix? (subr spin (strings) bool)
                  (lambda (ps) (and (pair? ps) (or (string=? (car ps) s) (prefix? (cdr ps)))))))
         (cond ((not (string=? name ""))
@@ -1413,17 +1399,19 @@ After C-h k, the keys are described (`key-describer`), not run."
   (lambda (fr f k)
     (let* ((ks (keys-then (extract f prefix) k))
            (cleared (with-echo (with-prefix f nil) ""))
-           (bname (extract (actor-state (extract (selected-window f) buffer)) name)))
+           (bst (actor-state (extract (selected-window f) buffer)))
+           (bname (extract bst name))
+           (bkind (extract bst kind)))
       (if (describing? ks)
           (let* ((rest (cdr (cdr ks)))
                  (describe (lambda ((name string))
                              (run-action fr cleared (sum on-frame ((get key-describer) (keys->string rest) name))))))
-            (tagcase (binding rest bname)
+            (tagcase (binding rest bname bkind)
               (prefix u (draw (with-echo (with-prefix f ks) (string-append "Describe key: " (keys->string rest) "-"))))
-              (command a (let ((n (binding-name rest bname)))
+              (command a (let ((n (binding-name rest bname bkind)))
                            (describe (if (string=? n "") "self-insert-command" n))))
               (undefined u (describe ""))))
-        (tagcase (binding ks bname)
+        (tagcase (binding ks bname bkind)
           (command a (let ((r (run-action fr cleared a)))
                        ;; The echo area cleared, and shown so, if it said something.
                        (if (string=? (extract f echo) "")
@@ -1578,7 +1566,8 @@ Fixpt's TODO §75)."
                        (draw (with-echo f "Not a line number"))
                        (reply-with f (list (tell (extract (selected-window f) buffer) (in-buffer fr (goto-line n)))))))))))
 
-"C-x C-w: the buffer written to another file, which it visits from then on."
+"C-x C-w: the buffer written to another file, which it visits from then on,
+its kind the new file's."
 (hide (define-frame-command (write-file-command) (fr f)
   (let ((b (extract (selected-window f) buffer)))
     (read-completing f "Write file: " (directory-of (extract (actor-state b) file)) (sum files #u)
@@ -1591,8 +1580,17 @@ Fixpt's TODO §75)."
                                                     (cons (product (name (base-name file)) (file file) (actor b)) (cdr bs)))
                                                    (else (cons (car bs) (go (cdr bs))))))
                                            (extract f next-id) (extract f echo) (extract f prefix) (extract f mini))
-                                 (list (tell b (in-buffer fr (set-visited-file file)))
-                                       (tell b (save-buffer-to fr b))))))))))
+                                 (append
+                                  (list (tell b (in-buffer fr (set-visited-file file)))
+                                        (tell b (save-buffer-to fr b)))
+                                  ;; Of a kind it was not (a.txt written as a.fx): its
+                                  ;; analyses attached, once its kind is the new one.
+                                  (if (or (string=? (file-kind file) (extract (actor-state b) kind))
+                                          (string=? (file-kind file) ""))
+                                      nil
+                                      (list (tell b (lambda ((st buffer))
+                                                      (reply-with st (append (attach-syntax b (base-name file))
+                                                                             (attach-flow b file)))))))))))))))
 
 "A buffer killed: no longer listed, and the windows that showed it
 showing another, or *scratch* made anew."

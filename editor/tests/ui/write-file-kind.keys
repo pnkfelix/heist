@@ -1,0 +1,6 @@
+(define x "one") ; a comment
+#faces
+\x18\x17
+\x01\x0b
+a.fx\r
+@500

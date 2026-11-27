@@ -462,3 +462,31 @@ since the UI scenarios have one file. Not yet:
 - **Paths of three or more parts** (`a::b::c`).
 - **A name defined by a macro other than frame.fx's and kit's.**
   syntax.fx knows which macros are definers by name.
+
+## A buffer's kind is its file's (2026-11-26, later)
+
+A buffer's kind (`"<fx26>"`, `"<scheme>"`, `"<listing>"` or `""`) decides
+its syntax actor and the CFA's, its keys, eldoc, paredit and its
+indentation. It used to be read off the buffer's name by its ending.
+That failed for a second buffer of a name: `unique-name` makes a second
+`core.fx` into `core.fx<2>`, which is no `.fx` name, so the cfa/ copy got
+no colouring. A buffer's name is the buffer's identity here, as in Emacs,
+`<2>` and all, so it is the wrong thing to tell a kind by.
+
+Now a buffer has a `kind` field (buffer.fx), set from its file when it is
+made (`new-buffer`, by base.fx's `file-kind`) and again when `C-x C-w`
+gives it another file. Then, if the kind is a new one, its analyses are
+attached. Every test of kind reads the field: `attach-syntax`,
+`binding`/`binding-name` (which now take it), eldoc, `C-h b`, sexp.fx's
+indentation, M-.'s Scheme fallback, Claude's `list_buffers`. Emacs
+decides a major mode the same way, from the file and not the buffer's
+name. So a buffer of no file is of no kind, whatever its name: `C-x b
+x.fx` makes a plain buffer, as Emacs does. `*s7st*` is still Lisp for
+indentation and eldoc by its name, which names that one buffer.
+Tests: `ui::second-buffer-of-a-name.fx`, `ui::write-file-kind`
+(`ui.sh` now takes a `#faces` line). Not yet:
+- **Leaving a kind.** A buffer written from `.fx` to `.txt` keeps the
+  syntax actor it has.
+- **The settings kept by name.** `set-wrap!` and the mode-line notes
+  (view.fx) are still keyed by the buffer's name, so a new buffer that
+  takes a killed one's name gets its settings.
