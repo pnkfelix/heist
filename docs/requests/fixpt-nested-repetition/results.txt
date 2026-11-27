@@ -1,0 +1,4 @@
+== fixpt run paths.fx
+fixpt: read error: paths.fx:8:23: a repeated part in a repeated part: not yet
+== fixpt run oneof.fx
+fixpt: read error: oneof.fx:3:34: a label in a union's member that has no name: name the member, a node in a `letrec-shape`, whose facts may say it
