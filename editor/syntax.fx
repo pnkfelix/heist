@@ -36,7 +36,7 @@
         "moduleof" "->" "->*" "vsubr" "icell" "addr" "inbox" "bytevectorof" "flatarrayof" "mu"
         "select" "nlist" "dlambda")))
 (hide (define definers strings
-  (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative"
+  (list "define" "define*" "define-type" "define-datatype" "define-effect" "define-generative" "define-syntax"
         ;; frame.fx's and kit's macros.
         "define-frame-command" "define-buffer-command" "define-buffer-msg" "define-updater")))
 
@@ -124,6 +124,19 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
                                   acc
                                   (let ((acc (add-face acc (extract defined start) (extract defined end) 'function-name)))
                                     (if (<= depth 1) (add-definition acc defined) acc))))
+                            acc))
+                   ;; `(define-rec (name T init) …)`: each item's name.
+                   (acc (if (string=? name "define-rec")
+                            (loop go spin ((is (listof syn acyclic) (if (pair? items) (cdr items) nil)) (acc found acc)) found
+                              (if (null? is) acc
+                                  (go (cdr is)
+                                      (tagcase (car is)
+                                        (lst (its d a b xpn)
+                                          (let ((defined (defined-name (car is))))
+                                            (if (string=? (extract defined name) "") acc
+                                                (let ((acc (add-face acc (extract defined start) (extract defined end) 'function-name)))
+                                                  (if (<= depth 1) (add-definition acc defined) acc)))))
+                                        (else y acc)))))
                             acc)))
               (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc))))
         (dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc)))

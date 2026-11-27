@@ -1,0 +1,5 @@
+(define z (tagcase (sum a 1) (a n n)))
+\x13
+(tagcase
+\r
+\x1b.

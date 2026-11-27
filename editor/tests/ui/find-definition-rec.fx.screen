@@ -1,0 +1,25 @@
+(define-rec                             |
+  (evn? (->* (int) bool) (lambda (n) (if|
+  (od? (->* (int) bool) (lambda (n) (if |
+(define y (od? 4))                      |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L3                          |
+od?: (->* (int) bool)                   |
+cursor 2,3
+ kkkkkkkkkk                             |
+   ffff                                 |
+   fff  ttt              kkkkkk      kk |
+ kkkkkk f                               |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |

@@ -1,0 +1,5 @@
+(define-rec\n  (evn? (->* (int) bool) (lambda (n) (if (= n 0) #t (od? (- n 1)))))\n  (od? (->* (int) bool) (lambda (n) (if (= n 0) #f (evn? (- n 1))))))\n(define y (od? 4))
+\x13
+y (od?
+\r
+\x1b.

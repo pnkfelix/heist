@@ -2,18 +2,21 @@
 \x06
 \x1b.
 =
+\x1b,
 \x1b<
 \x13(let
 \r
 \x02
 \x1b.
 =
+\x1b,
 \x1b<
 \x13 int
 \r
 \x02
 \x1b.
 =
+\x1b,
 \x1b<
 \x13(car
 \r

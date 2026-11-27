@@ -17,7 +17,7 @@
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
-      (import kit-lists member? find))
+      (import kit-lists member? find last))
 
 
 (define-type syns-a (listof syn acyclic))
@@ -276,11 +276,12 @@ everywhere in it."
       (if (null? l) acc (rev (cdr l) (cons (car l) acc))))))
 
 "The file a module expression loads: the string of the first
-`(load-module \"f\")` or `(load-input \"f\")` in it, or \"\"."
+`(load-module \"f\")`, `(load-moduleof \"f\" …)` or `(load-input \"f\")`
+in it, or \"\"."
 (hide (define* loaded-file (subr spin (syn) string)
   (lambda (x)
     (let ((is (items-of x)))
-      (if (and (pair? is) (member? (atom-symbol (car is)) (list "load-module" "load-input") string=?)
+      (if (and (pair? is) (member? (atom-symbol (car is)) (list "load-module" "load-moduleof" "load-input") string=?)
                (pair? (cdr is)))
           (tagcase (car (cdr is))
             (atom (d a b xpn) (typecase d (string s s) (else y "")))
@@ -289,24 +290,47 @@ everywhere in it."
             (if (null? xs) ""
                 (let ((f (loaded-file (car xs)))) (if (string=? f "") (go (cdr xs)) f)))))))))
 
-"The names a text's top-level `import`s bring in from modules it defines
-by loading a file, `(define m (… (load-module \"f\") …))`: each name's
-place, and the file."
+"A text's links: each module it names by loading a file, at its binder
+-- `(define m (… (load-module \"f\") …))`, or `(m (load-moduleof \"f\" …))`
+in its `module-parameters` -- to the file, so that M-. on `m` visits it;
+and each name its `import`s and `import-with-syntax`es bring in from such
+a module, to the module's file. At the top level, or in a `hide`."
 (define* import-links (subr spin ((listof syn acyclic)) links)
   (lambda (xs)
-    (letrec ((modules (subr spin ((listof syn acyclic) (listof (productof (name string) (file string)) acyclic))
-                            (listof (productof (name string) (file string)) acyclic))
-               (lambda (xs acc)
-                 (if (null? xs) acc
+    (letrec ((tops (subr spin ((listof syn acyclic)) (listof syn acyclic))
+               ;; The top-level forms, those in a `hide` among them.
+               (lambda (xs)
+                 (if (null? xs) nil
                      (let ((is (items-of (car xs))))
-                       (modules (cdr xs)
-                                (if (and (pair? is) (string=? (atom-symbol (car is)) "define")
-                                         (pair? (cdr is)) (pair? (cdr (cdr is))))
-                                    (let ((f (loaded-file (car (cdr (cdr is))))))
-                                      (if (string=? f "") acc
-                                          (cons (product (name (atom-symbol (car (cdr is)))) (file f)) acc)))
-                                    acc))))))
-             (file-of (subr spin (string (listof (productof (name string) (file string)) acyclic)) string)
+                       (if (and (pair? is) (string=? (atom-symbol (car is)) "hide"))
+                           (append (tops (cdr is)) (tops (cdr xs)))
+                           (cons (car xs) (tops (cdr xs))))))))
+             (binder (subr spin (syn string) links)
+               ;; The module named by atom `x`, of file `f`, as a link.
+               (lambda (x f)
+                 (tagcase x
+                   (atom (d a b xpn)
+                     (let ((n (atom-symbol x)))
+                       (if (or (string=? n "") (string=? f "")) nil (list (product (name n) (start a) (end b) (file f))))))
+                   (else y nil))))
+             (modules (subr spin ((listof syn acyclic)) links)
+               (lambda (xs)
+                 (if (null? xs) nil
+                     (let ((is (items-of (car xs))))
+                       (append
+                        (cond ((and (pair? is) (string=? (atom-symbol (car is)) "define")
+                                    (pair? (cdr is)) (pair? (cdr (cdr is))))
+                               ;; `(define m init)` or `(define m T init)`: the file of `init`.
+                               (binder (car (cdr is)) (loaded-file (last (cdr (cdr is))))))
+                              ((and (pair? is) (string=? (atom-symbol (car is)) "module-parameters") (pair? (cdr is)))
+                               (loop each spin ((ps (listof syn acyclic) (items-of (car (cdr is))))) links
+                                 (if (null? ps) nil
+                                     (let ((p (items-of (car ps))))
+                                       (append (if (and (pair? p) (pair? (cdr p))) (binder (car p) (loaded-file (car (cdr p)))) nil)
+                                               (each (cdr ps)))))))
+                              (else nil))
+                        (modules (cdr xs)))))))
+             (file-of (subr spin (string links) string)
                (lambda (m ms) (cond ((null? ms) "")
                                     ((string=? (extract (car ms) name) m) (extract (car ms) file))
                                     (else (file-of m (cdr ms))))))
@@ -320,13 +344,15 @@ place, and the file."
                                 (let ((n (atom-symbol (car xs))))
                                   (if (string=? n "") acc (cons (product (name n) (start a) (end b) (file f)) acc))))
                               (else y acc))))))
-             (imports (subr spin ((listof syn acyclic) (listof (productof (name string) (file string)) acyclic) links) links)
+             (imports (subr spin ((listof syn acyclic) links links) links)
                (lambda (xs ms acc)
                  (if (null? xs) acc
                      (let ((is (items-of (car xs))))
                        (imports (cdr xs) ms
-                                (if (and (pair? is) (string=? (atom-symbol (car is)) "import") (pair? (cdr is)))
+                                (if (and (pair? is) (member? (atom-symbol (car is)) (list "import" "import-with-syntax") string=?)
+                                         (pair? (cdr is)))
                                     (let ((f (file-of (atom-symbol (car (cdr is))) ms)))
                                       (if (string=? f "") acc (names (cdr (cdr is)) f acc)))
                                     acc)))))))
-      (imports xs (modules xs nil) nil))))
+      (let* ((ts (tops xs)) (ms (modules ts)))
+        (append ms (imports ts ms nil))))))

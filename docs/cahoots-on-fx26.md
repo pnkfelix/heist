@@ -426,3 +426,39 @@ Not yet:
   one is used only by a `lay-out` that defines it itself.
 - **Saving.** A redefinition lasts until the editor ends. To keep it,
   save the file and rebuild.
+
+## M-. on every kind of name (2026-11-26, later)
+
+The user's aim: the editor as the place to read and explore FX-26, so
+that `M-.` does something useful on whatever is under the cursor. A probe
+of 25 names of each kind, on the editor's own files, found these failing,
+each fixed:
+- **Macros** (`loop`, `define-frame-command`). syntax.fx's definers now
+  include `define-syntax`, and `import-with-syntax` brings in links as
+  `import` does (resolve.fx's `import-links`).
+- **`define-rec` items** (`command-named`). Each item's name is a
+  definition.
+- **A module's name** (`m-base`, `kit-macros`). A name bound to a module
+  by `define` or by `module-parameters`, at the top level or in a `hide`,
+  is a link to the file it is loaded from, `load-moduleof` included. Not
+  looking inside `hide` was also why `M-.` on an imported name such as
+  base.fx's `empty-rope` worked only once its file was open, or once the
+  index, filled while the editor is idle, had reached it.
+- **`m::x`.** With point on `x`, `x`'s definition in `m`'s file; with
+  point on `m`, the file itself.
+- **A file named in a string** (a `load-module`'s): the file is opened.
+- **Built-in names.** These used to give only an echo-area note. Now a
+  special form or type syntax opens Fixpt's grammar
+  (`fixpt/docs/fx26-grammar.md`) at its production. A standard procedure
+  opens fx26.md's table row for it, or else its entry in `standard.rs`,
+  and its type is said. `M-,` comes back from these as from any
+  definition.
+
+Tests: `ui::find-definition-macro.fx`, `-rec.fx`, `-special.fx`, and
+`ui::builtin-names.fx`, which now goes back with `M-,` after each lookup.
+The cross-file cases were checked by hand on the editor's own files,
+since the UI scenarios have one file. Not yet:
+- **`(select m x)`**, as types write it.
+- **Paths of three or more parts** (`a::b::c`).
+- **A name defined by a macro other than frame.fx's and kit's.**
+  syntax.fx knows which macros are definers by name.

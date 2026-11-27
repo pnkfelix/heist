@@ -1,0 +1,5 @@
+(define-syntax twice (syntax-rules ((_ e) (* 2 e))))\n(define x (twice 3))
+\x13
+(twice
+\r
+\x1b.

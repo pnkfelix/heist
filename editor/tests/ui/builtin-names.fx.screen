@@ -1,18 +1,18 @@
 == screen 1
-(define x int (let ((y 1)) (car (list y)|
+             | "(" "include" variable ")|
                                         |
                                         |
+             | expression               |
                                         |
+definition ::= "(" "define" name express|
+             | "(" "define" name type ex|
+             | "(" "define*" name type l|
+             | "(" "define-rec" rec-bind|
                                         |
+---- fx26-grammar.md   L80              |
+define is a special form of FX-26: its g|
+cursor 5,0
                                         |
-                                        |
-                                        |
-                                        |
-                                        |
----- a.fx   L1                          |
-define is a special form of FX-26, so ha|
-cursor 0,1
- kkkkkk f      kkk                      |
                                         |
                                         |
                                         |
@@ -25,20 +25,20 @@ cursor 0,1
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
                                         |
 == screen 2
-(define x int (let ((y 1)) (car (list y)|
+             | "(" "if" expression expre|
+             | "(" "cond" ("(" expressio|
+             | "(" "and" expression* ")"|
+             | "(" "or" expression* ")" |
+             | "(" "begin" body ")"     |
+             | "(" "let" "(" ("(" name e|
+             | "(" "let*" "(" ("(" name |
+             | "(" "letrec" "(" ("(" nam|
+             | "(" region-form name body|
+             | "(" "letfreeze" "(" name |
+---- fx26-grammar.md   L317             |
+let is a special form of FX-26: its gram|
+cursor 5,0
                                         |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
----- a.fx   L1                          |
-let is a special form of FX-26, so has n|
-cursor 0,17
- kkkkkk f      kkk                      |
                                         |
                                         |
                                         |
@@ -51,20 +51,20 @@ cursor 0,17
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
                                         |
 == screen 3
-(define x int (let ((y 1)) (car (list y)|
+             | "(" "restrict" type name*|
                                         |
                                         |
+             | "(" function description+|
                                         |
+base-type  ::= "int" | "bool" | "char" ||
+             | "i32" | "u32" | "i64" | "|
+             | "tword" | "wcell" | "wglo|
                                         |
+subr-param ::= type                     |
+---- fx26-grammar.md   L194             |
+int is type syntax of FX-26: its grammar|
+cursor 5,0
                                         |
-                                        |
-                                        |
-                                        |
-                                        |
----- a.fx   L1                          |
-int is type syntax of FX-26, so has no d|
-cursor 0,12
- kkkkkk f      kkk                      |
                                         |
                                         |
                                         |
@@ -77,20 +77,20 @@ cursor 0,12
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
                                         |
 == at the end
-(define x int (let ((y 1)) (car (list y)|
+    ("rcons", "(poly ((p place) (r regio|
+    ("rnew", "(poly ((p place) (r region|
+    ("rmake-array", "(poly ((p place) (r|
+    ("rmake-string", "(poly ((p place) (|
+    ("rmake-icell", "(poly ((p place) (r|
+    ("car", "(poly ((r region)) (poly ((|
+    ("cdr", "(poly ((r region)) (poly ((|
+    // The identity, which the native co|
+    // procedure calling it runs as cell|
+    ("stay-cellular", "(poly ((t type)) |
+---- standard.rs   L42                  |
+car is built in to FX-26: (poly ((r regi|
+cursor 5,0
                                         |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
----- a.fx   L1                          |
-car is built in to FX-26, so has no defi|
-cursor 0,30
- kkkkkk f      kkk                      |
                                         |
                                         |
                                         |

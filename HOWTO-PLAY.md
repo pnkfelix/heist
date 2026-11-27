@@ -63,7 +63,13 @@ Things to try once you are in:
   on an expression and press `C-c t`: that is its type, from Fixpt's
   checker. `M-x eldoc-mode` shows types as you move.
 - **Follow a name.** `M-.` jumps to the definition of the name under the
-  cursor, and `M-,` jumps back. `M-?` lists every use.
+  cursor, and `M-,` jumps back. `M-?` lists every use. It works on most
+  names: a global (in another file too), a macro, a `define-rec` item, a
+  name an `import` brings in, a module (`m-base` opens base.fx), either half
+  of `m::x`, and a file named in a string. On a special form, or on type
+  syntax like `subr`, it opens Fixpt's grammar at that form. On a standard
+  procedure, it opens fx26.md's table row for it (or Fixpt's table of
+  built-ins) and shows its type.
 - **Ask who calls whom.** On a call, `C-c e` lists the procedures it may
   reach, and `C-c r` lists the callers. That is the CFA answering.
 - **Run Scheme.** `M-x run-s7st` opens a Scheme REPL in a buffer. In a

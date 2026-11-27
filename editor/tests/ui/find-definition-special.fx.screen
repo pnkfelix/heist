@@ -1,0 +1,25 @@
+             | "(" region-form name body|
+             | "(" "letfreeze" "(" name |
+             | "(" "product" ("(" label |
+             | "(" "extract" expression |
+             | "(" "sum" label expressio|
+             | "(" "tagcase" expression |
+             | "(" "acyclic" expression |
+             | "(" "confirm-nat" express|
+             | "(" "syscall-available?" |
+             | "(" "confirm-length" expr|
+---- fx26-grammar.md   L325             |
+tagcase is a special form of FX-26: its |
+cursor 5,0
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |

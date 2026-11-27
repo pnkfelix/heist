@@ -880,27 +880,69 @@ its base types (parse.rs, TYPE_FORMS and its effect atoms; check.rs)."
         "int" "bool" "string" "unit" "char" "symbol" "false" "f32" "f64" "i8" "u8" "i32" "u32" "i64" "u64"
         "bytevector" "tword" "wcell" "wglobal"))
 
-"M-. on a name the program does not define: said to be a special form or
-type syntax of FX-26, if it is; else one of its standard names, with its
-type, if Fixpt's table of them (standard.rs, where the checker learns
-their types) has it. Read in a command."
-(hide (define* say-standard (subr pure ((actor frame) string) cmd)
-  (lambda (fr name)
+"Message for the frame: `file` visited with point at `at`, in the buffer
+that visits it or in a new one of text `t` (just read); M-, back to `from`."
+(hide (define* visited-at (subr pure ((actor frame) string int rope place) (msg frame))
+  (lambda (fr file at t from)
+    (lambda ((f frame))
+      (let ((r (tagcase (find-file-buffer (extract f buffers) file)
+                 (found info (go-to-place fr f (product (buffer (extract info actor)) (point at))))
+                 (none u (let* ((bname (unique-name (extract f buffers) (base-name file)))
+                                (b (spawn-actor bname (with-point (new-buffer bname file t) at))))
+                           (reply-with f (list (lambda () (tell! fr (buffer-made fr bname file b))))))))))
+        (reply-with (extract r state) (cons (lambda () (set places (cons from (get places)))) (extract r cmds))))))))
+
+"Where FX-26's own documents are, from the editor's directory."
+(define fixpt-docs string "../fixpt/docs/")
+
+"File `file`, read: its text, and where in it the first of `needles` is
+found, at the start of its line; -1 if none is, or the file is not."
+(hide (define* place-in-file (subr (maxeff (io fs-read) spin) (string strings) (productof (text rope) (at int)))
+  (lambda (file needles)
+    (let* ((got (file-text file))
+           (t (extract got text))
+           (s (rope->string t))
+           (at (loop go spin ((ns strings needles)) int
+                 (if (null? ns) -1
+                     (let ((k (string-search s (car ns) 0))) (if (>= k 0) k (go (cdr ns))))))))
+      (product (text t) (at (if (< at 0) -1 (rope-line-start t (rope-line-of t at)))))))))
+
+"M-. on a name the program does not define, read in a command. A special
+form or type syntax of FX-26: its production in Fixpt's grammar
+(fx26-grammar.md) visited. One of FX-26's standard names: its row in
+fx26.md's tables, else its entry in Fixpt's table of them (standard.rs,
+where the checker learns their types), visited, and its type said. Else
+that no definition was found. M-, comes back to `from`."
+(hide (define* say-standard (subr pure ((actor frame) string place) cmd)
+  (lambda (fr name from)
     (lambda ()
-      (cond ((member? name special-forms string=?)
-             (tell! fr (echo (string-append name " is a special form of FX-26, so has no definition here"))))
-            ((member? name type-syntax string=?)
-             (tell! fr (echo (string-append name " is type syntax of FX-26, so has no definition here"))))
-            (else
-             (let* ((got (file-text (string-append fixpt-sources "standard.rs")))
-                    (s (if (extract got found) (rope->string (extract got text)) ""))
-                    (key (string-append "(\"" name "\", \""))
-                    (at (string-search s key 0))
-                    (to (if (< at 0) -1 (string-search s "\")," (+ at (string-length key))))))
-               (tell! fr (echo (if (< to 0)
-                                   (string-append "No definition of " name " found")
-                                   (string-append name " is built in to FX-26, so has no definition here: "
-                                                  (substring s (+ at (string-length key)) to))))))))))))
+      (let ((kind (cond ((member? name special-forms string=?) "a special form")
+                        ((member? name type-syntax string=?) "type syntax")
+                        (else ""))))
+        (if (not (string=? kind ""))
+            (let* ((file (string-append fixpt-docs "fx26-grammar.md"))
+                   (p (place-in-file file (list (string-append "\"(\" \"" name "\"") (string-append "\"" name "\"")))))
+              (begin
+                (if (>= (extract p at) 0) (tell! fr (visited-at fr file (extract p at) (extract p text) from)) #u)
+                (tell! fr (echo (string-append name " is " kind " of FX-26"
+                                               (if (>= (extract p at) 0) ": its grammar (M-, goes back)" ", so has no definition here"))))))
+            (let* ((std-file (string-append fixpt-sources "standard.rs"))
+                   (std (place-in-file std-file (list (string-append "(\"" name "\", \""))))
+                   (s (rope->string (extract std text)))
+                   (key (string-append "(\"" name "\", \""))
+                   (k (string-search s key 0))
+                   (e (if (< k 0) -1 (string-search s "\")," (+ k (string-length key)))))
+                   (type (if (< e 0) "" (substring s (+ k (string-length key)) e)))
+                   (doc-file (string-append fixpt-docs "fx26.md"))
+                   (doc (place-in-file doc-file (list (string-append "| `" name "` ") (string-append "| `" name "`|")))))
+              (cond ((>= (extract doc at) 0)
+                     (begin (tell! fr (visited-at fr doc-file (extract doc at) (extract doc text) from))
+                            (tell! fr (echo (string-append name " is built in to FX-26"
+                                                           (if (string=? type "") "" (string-append ": " type)))))))
+                    ((>= (extract std at) 0)
+                     (begin (tell! fr (visited-at fr std-file (extract std at) (extract std text) from))
+                            (tell! fr (echo (string-append name " is built in to FX-26: " type)))))
+                    (else (tell! fr (echo (string-append "No definition of " name " found"))))))))))))
 
 "Go to place `pl`; or, if a name imported from a file is there, on to its
 definition in that file."
@@ -919,10 +961,67 @@ definition in that file."
 it: what s7st knows of it)."
 (define scheme-no-definition (ref (listof (subr pure ((actor frame) string) cmd) acyclic) @ed) (new nil))
 
-"M-.: the definition of the name at point. Its binder in this text, if it
-is here; else a definition in a buffer, else in the index; a standard
-name, said to be one (`say-standard`); through an `import`, on to the file
-the name comes from."
+"Where the symbol point is in or just after starts, in `t`."
+(hide (define* symbol-start (subr spin (rope int) int)
+  (lambda (t p) (if (and (> p 0) (symbol-char? (rope-ref t (- p 1)))) (symbol-start t (- p 1)) p))))
+
+"The string literal point is in, on its line, in `t`: its text, or \"\"
+if point is in none."
+(hide (define* string-at (subr spin (rope int) string)
+  (lambda (t p)
+    (let* ((i (rope-line-of t p))
+           (ls (rope-line-start t i))
+           (line (rope-substring t ls (rope-line-end t i)))
+           (n (string-length line))
+           (at (- p ls)))
+      ;; The quotes before point, in pairs, a backslash's character skipped.
+      (loop go spin ((j int 0) (open int -1)) string
+        (cond ((>= j n) "")
+              ((and (>= open 0) (char=? (string-ref line j) #\\)) (go (+ j 2) open))
+              ((char=? (string-ref line j) #\")
+               (cond ((< open 0) (if (> j at) "" (go (+ j 1) j)))
+                     ((>= j at) (if (> at open) (substring line (+ open 1) j) ""))
+                     (else (go (+ j 1) -1))))
+              ((and (< open 0) (char=? (string-ref line j) #\;)) "")
+              (else (go (+ j 1) open))))))))
+
+"Whether string `s` names a file M-. may visit: an FX-26, Scheme or
+Markdown file, or one of Fixpt's (`fx26:`)."
+(hide (define* file-name? (subr spin (string) bool)
+  (lambda (s)
+    (let ((n (string-length s))
+          (ends (lambda ((x string)) (and (>= (string-length s) (string-length x))
+                                          (string=? (substring s (- (string-length s) (string-length x)) (string-length s)) x)))))
+      (and (> n 0) (not (char-in? #\space s))
+           (or (ends ".fx") (ends ".scm") (ends ".sld") (ends ".md") (string-prefix? "fx26:" s)))))))
+
+"The file the module named `m` is loaded from, as a link of a buffer's or
+of the index says it (resolve.fx's `import-links`), resolved from the
+file that names it; \"\" if none says. This buffer first."
+(hide (define* module-file (subr turn-eff (frame (actor buffer) string) string)
+  (lambda (f current m)
+    (let ((in (lambda ((b (actor buffer)))
+                (let ((st (actor-state b)))
+                  (loop go spin ((ls links (extract (extract st annotation) links))) string
+                    (cond ((null? ls) "")
+                          ((string=? (extract (car ls) name) m) (linked-file (extract st file) (extract (car ls) file)))
+                          (else (go (cdr ls)))))))))
+      (let ((here (in current)))
+        (if (not (string=? here "")) here
+            (let ((other (loop go turn-eff ((bs buffer-infos (extract f buffers))) string
+                           (if (null? bs) ""
+                               (let ((x (in (extract (car bs) actor)))) (if (string=? x "") (go (cdr bs)) x))))))
+              (if (not (string=? other "")) other
+                  (tagcase (index-lookup m)
+                    (found hit (if (string=? (extract hit link) "") "" (linked-file (extract hit file) (extract hit link))))
+                    (none u ""))))))))))
+
+"M-.: the definition of the name at point. A file named in a string (a
+`load-module`'s), visited. In `m::x`, `x` in the file module `m` is loaded
+from, or, point in `m`, that file. Else the name's binder in this text, if
+it is here; else a definition in a buffer, else in the index; through an
+`import`, or a module's name, on to the file it comes from; else a
+standard name's documentation (`say-standard`)."
 (hide (define-frame-command (find-definition-at-point) (fr f)
   (let* ((current (extract (selected-window f) buffer))
          (st (actor-state current))
@@ -935,7 +1034,19 @@ the name comes from."
                                                                 (get places))))
                                    (extract r cmds))))))
     (cond
+      ((file-name? (string-at (extract st text) (extract st point)))
+       (let ((file (linked-file (extract st file) (string-at (extract st text) (extract st point)))))
+         (from (visit-definition fr f file ""))))
       ((string=? name "") (draw (with-echo f "No name at point")))
+      ((>= (string-search name "::" 0) 0)
+       (let* ((k (string-search name "::" 0))
+              (in-module (<= (- (extract st point) (symbol-start (extract st text) (extract st point))) k))
+              (m (substring name 0 k))
+              (x (substring name (+ k 2) (string-length name)))
+              (file (module-file f current m)))
+         (cond ((string=? file "") (draw (with-echo f (string-append "No file found for module " m))))
+               (in-module (from (visit-definition fr f file "")))
+               (else (from (visit-definition fr f file x))))))
       ((>= bound 0) (from (land fr f (product (buffer current) (point bound)))))
       (else
        (tagcase (find-definition f current name)
@@ -950,7 +1061,7 @@ the name comes from."
                                        name)))
              (none u2 (reply-with f (list (if (and (scheme-name? (extract st name)) (pair? (get scheme-no-definition)))
                                               ((car (get scheme-no-definition)) fr name)
-                                              (say-standard fr name)))))))))))))
+                                              (say-standard fr name (product (buffer current) (point (extract st point))))))))))))))))
 
 "M-,: back to where the last M-. was from."
 (hide (define-frame-command (pop-definition) (fr f)
