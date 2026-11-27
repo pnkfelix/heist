@@ -108,6 +108,14 @@
       ((499) "%region-new")
       ((503) "%region-closure")
       ((506) "%symbol-hash")
+      ((560) "%fx26-utf8-length")
+      ((561) "%fx26-utf8-byte-length")
+      ((562) "%fx26-utf8-ref")
+      ((563) "%fx26-utf8-next")
+      ((569) "%fx26-bytes-length")
+      ((570) "%fx26-bytes-u8-ref")
+      ((574) "%fx26-str-length")
+      ((575) "%fx26-str-ref")
       (else ""))))
 
 ;; The number of the runtime primitive register code names `name`.
@@ -116,6 +124,14 @@
     (case name
       (("string-length") 69)
       (("string-ref") 70)
+      (("%fx26-utf8-length") 560)
+      (("%fx26-utf8-byte-length") 561)
+      (("%fx26-utf8-ref") 562)
+      (("%fx26-utf8-next") 563)
+      (("%fx26-bytes-length") 569)
+      (("%fx26-bytes-u8-ref") 570)
+      (("%fx26-str-length") 574)
+      (("%fx26-str-ref") 575)
       (("%region-cons") 498)
       (("%bloblet-fields") 445)
       (("%bloblet-set!") 448)
@@ -389,6 +405,19 @@
       ((506) #t)  ; %symbol-hash
       ((522) #t)  ; %fx26-keyword->symbol
       ((523) #t)  ; %fx26-keyword?
+      ((559) #t)  ; %fx26-utf8?
+      ((560) #t)  ; %fx26-utf8-length
+      ((561) #t)  ; %fx26-utf8-byte-length
+      ((562) #t)  ; %fx26-utf8-ref
+      ((563) #t)  ; %fx26-utf8-next
+      ((565) #t)  ; %fx26-utf8=?
+      ((569) #t)  ; %fx26-bytes-length
+      ((570) #t)  ; %fx26-bytes-u8-ref
+      ((572) #t)  ; %fx26-bytes=?
+      ((574) #t)  ; %fx26-str-length
+      ((575) #t)  ; %fx26-str-ref
+      ((577) #t)  ; %fx26-str=?
+      ((578) #t)  ; %fx26-str<?
       (else #f))))
 
 ;; The `i`th kind shape test `name` takes a bloblet of (`shape_test`), or -1.

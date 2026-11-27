@@ -874,7 +874,10 @@ impl Checker {
         // Each parameter as bound in the body: `name_nat`'s opening of it.
         let mut inside: Vec<(TyId, Vec<DVar>)> = Vec::new();
         let named = self.skolems.len();
-        let (mut given, mut back): (HashMap<(usize, Sym), TyId>, HashMap<DVar, D>) = (HashMap::default(), HashMap::default());
+        let (mut given, mut back): (HashMap<crate::check::ParamKey, TyId>, HashMap<DVar, D>) = (HashMap::default(), HashMap::default());
+        // Each module parameter's anchor, whose paths' abstract types are
+        // its members', `(select (with $k m) t)` (`params_paths_back`).
+        let mut anchors: Vec<(usize, DVar)> = Vec::new();
         for (j, (n, t)) in typed.iter_mut().enumerate() {
             let resolved = match self.resolve_selects_outside(*t, &names[j..], span) {
                 Ok(r) => r,
@@ -889,14 +892,19 @@ impl Checker {
             let bound = self.name_nat(*n, resolved);
             inside.push((bound, self.skolems[opened_from..].to_vec()));
             self.env.push((*n, bound));
+            self.params_paths_back(&anchors, &mut given, &mut back);
             *t = if back.is_empty() { resolved } else { self.subst(resolved, &back) };
             if let Ty::Module { abs, .. } = self.arena.get(self.arena.resolve(bound)).clone() {
                 for (a, w) in abs {
-                    given.insert((j, a), self.arena.ty(Ty::Var(w)));
-                    back.insert(w, D::Type(self.arena.ty(Ty::ParamSel(j, a))));
+                    given.insert((j, Vec::new(), a), self.arena.ty(Ty::Var(w)));
+                    back.insert(w, D::Type(self.arena.ty(Ty::ParamSel(j, Vec::new(), a))));
                 }
             }
+            if let Some(a) = self.module_anchors.get(&bound) {
+                anchors.push((j, a.anchor));
+            }
         }
+        self.params_paths_back(&anchors, &mut given, &mut back);
         let result = result.map(|r| self.instantiate_params(r, &given));
         // The body's effect is masked *with the parameters in scope*: they
         // are free in the body, so what reaches them stays.
@@ -911,7 +919,8 @@ impl Checker {
         self.truncate_env(depth);
         let span = self.arena.span_of(e);
         // What the result says of a parameter's types, it says as the
-        // procedure's type does.
+        // procedure's type does: a path's from it too, read in the body.
+        self.params_paths_back(&anchors, &mut given, &mut back);
         let r = r.map(|(t, latent)| (if back.is_empty() { t } else { self.subst(t, &back) }, latent));
         let r = r.and_then(|(t, latent)| Ok((self.forget_nats(named, t, span)?, latent)));
         self.skolems.truncate(named);
@@ -2315,19 +2324,26 @@ impl Checker {
         Ok(())
     }
 
-    /// A region no value so far is in, named after the binder it stands for.
-    /// Uninterned, so the program cannot name it by accident.
+    /// A region made up, named after the binder it stands for.
     fn fresh_region(&mut self, v: DVar) -> Region {
         let base = format!("@{}", self.interner.name(self.arena.dvar_name(v)));
         self.fresh_region_named(&base)
     }
 
-    /// A region no value so far is in, and no program can name: `base`
-    /// with a number, uninterned.
+    /// A region made up: a constant, `base`, the definition being checked
+    /// if any, and how many it has made up (TODO §305), as the FX-26
+    /// checker's `k-fresh-region`. Interned, so that a definition checked
+    /// from source and one whose type a `.fasl` kept give it one name: two
+    /// constants are taken not to overlap (`regions_distinct`), so one
+    /// region must never be two. Two regions so made one, of definitions
+    /// of one name, say, are merely less precise.
     pub(crate) fn fresh_region_named(&mut self, base: &str) -> Region {
         self.fresh_regions += 1;
-        let name = format!("{base}.{}", self.fresh_regions);
-        Region::Const(self.interner.uninterned(&name))
+        let name = match &self.fresh_scope {
+            Some(d) => format!("{base}.{d}.{}", self.fresh_regions),
+            None => format!("{base}.{}", self.fresh_regions),
+        };
+        Region::Const(self.interner.intern(&name))
     }
 
     fn partial_map(&self, u: &Unknowns) -> HashMap<DVar, D> {
@@ -2531,7 +2547,7 @@ impl Checker {
                     stack.extend(descs.iter().chain(&vals).map(|(_, t)| *t));
                     false
                 }
-                Ty::Select(..) | Ty::ParamSel(..) => false,
+                Ty::Select(..) | Ty::ParamSel(..) | Ty::MemberSel(..) => false,
                 Ty::PromptTag { answer: x, payload: y, effect: e, region: r }
                 | Ty::Composable { arg: x, answer: y, effect: e, region: r, .. } => {
                     stack.extend([x, y]);
@@ -2750,7 +2766,7 @@ impl Checker {
             Ty::Pair(a, b, _, _)
             | Ty::PromptTag { answer: a, payload: b, .. }
             | Ty::Composable { arg: a, answer: b, .. } => self.walk_vars(a, seen, hit) || self.walk_vars(b, seen, hit),
-            Ty::Base(_) | Ty::Nat(_) | Ty::Void | Ty::Nil | Ty::False | Ty::Link(_) | Ty::Place(_) | Ty::Select(..) | Ty::ParamSel(..) => false,
+            Ty::Base(_) | Ty::Nat(_) | Ty::Void | Ty::Nil | Ty::False | Ty::Link(_) | Ty::Place(_) | Ty::Select(..) | Ty::ParamSel(..) | Ty::MemberSel(..) => false,
             Ty::Module { descs, vals, .. } => descs.iter().chain(&vals).any(|(_, t)| self.walk_vars(*t, seen, hit)),
             Ty::Named { args, .. } => args.iter().any(|d| matches!(d, D::Type(x) | D::Fun(x) if self.walk_vars(*x, seen, hit))),
             Ty::App { fun, args } => {
@@ -2929,6 +2945,11 @@ impl Checker {
                 self.unify(t2, tail, u, trail);
             }
             (Ty::Named { which: g, args: xs }, Ty::Named { which: h, args: ys }) if g == h => self.unify_ds(&xs, &ys, u, trail),
+            // A view wanted, a whole buffer given (`TODO.md` §310): the
+            // same arguments.
+            (Ty::Named { which: g, args: xs }, Ty::Named { which: h, args: ys }) if crate::check::VIEWS.contains(&(h, g)) => {
+                self.unify_ds(&xs, &ys, u, trail)
+            }
             // A function applied, against another applied to as many: the
             // function, if it is a binder still to be found, is the other's;
             // what each was given, matched. Nothing else is solved for: a

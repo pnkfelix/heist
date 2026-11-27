@@ -82,7 +82,8 @@
       (include check-modules-read) (include check-subst) (include check-synth)
       (include check-module-rules) (include check-subtype) (include parser))
 (import check-effects k-atom-region k-one k-insert)
-(import check-resolve k-defs k-free-into k-has-region-in? k-last-uses k-reset k-runs exp-reading)
+(import check-resolve k-defs k-free-into k-has-region-in? k-last-uses k-reset k-runs exp-reading
+        k-defs-snapshot k-defs-restore!)
 (import check-read k-items k-name-of k-sfail k-symbol-head)
 (define k-names-onto (with check-modorder k-names-onto))
 
@@ -590,7 +591,21 @@
             (let ((params (k-ids-shapes ps (+ depth 1))) (res (k-type-shape r (+ depth 1))))
               (if (or (not (null? res)) (k-any-shaped? params)) (list (sh-fun params res)) nil)))
           (ty-poly (bs body) (k-type-shape body (+ depth 1)))
+          ;; A cell of a known shape; a product's fields of known shapes.
+          (ty-ref (x r)
+            (let ((s (k-type-shape x (+ depth 1)))) (if (null? s) nil (list (sh-cell s)))))
+          (ty-product (ps)
+            (let ((fs (k-fields-shapes ps (+ depth 1))))
+              (if (null? fs) nil (list (sh-product fs)))))
           (else y nil)))))
+;; Fields `ps`, those of known shapes, with them.
+(define k-fields-shapes (->* (k-parts int) members)
+  (lambda (ps depth)
+    (if (null? ps)
+        nil
+        (let ((s (k-type-shape (extract (car ps) 2) depth))
+              (rest (k-fields-shapes (cdr ps) depth)))
+          (if (null? s) rest (cons (tuple (extract (car ps) 1) s) rest))))))
 (define k-own-name? (->* (symbol) bool)
   (lambda (n) (not (string=? (substring (symbol->string n) 0 1) "%"))))
 (define k-parts-shapes (->* (k-parts int) members)
@@ -752,7 +767,7 @@
 (define check-try
   (->* (k-tops symbol (bytevectorof @t)) (productof (1 k-result) (2 string) (3 (bytevectorof @t))))
   (lambda (forms n rep)
-    (let* ((mark (k-mark)) (defs (get k-defs)) (broken (get k-broken)) (runs (get k-runs))
+    (let* ((mark (k-mark)) (defs (k-defs-snapshot)) (broken (get k-broken)) (runs (get k-runs))
            (uses (get k-last-uses)) (deferring (get k-defer-reruns))
            (r (begin (set k-defer-reruns #t) (check-more-with forms rep)))
            (found (tagcase r (k-ok (ls) (k-lookup n)) (else y -1)))
@@ -760,7 +775,7 @@
            ;; And as a rep, for the steps after to name, not read
            ;; (`docs/research/heap-types.md`, step 4); empty if none.
            (tr (if (< found 0) (the (bytevectorof @t) (make-bytevector 0 0)) (k-try-rep found))))
-      (begin (k-unbind-to mark) (set k-defs defs) (set k-broken broken) (set k-runs runs)
+      (begin (k-unbind-to mark) (k-defs-restore! defs) (set k-broken broken) (set k-runs runs)
              (set k-last-uses uses) (set k-defer-reruns deferring)
              (product (1 r) (2 t) (3 tr))))))
 ;; Type `t` as a rep, if a rep takes it and it names no variable; else
@@ -782,7 +797,7 @@
 (define k-stage-base (ref int @t) (new 0))
 (define k-stage-growth int 4)
 (define k-stage-mark (ref int @t) (new 0))
-(define k-stage-defs (ref (listof k-def acyclic) @t) (new nil))
+(define k-stage-defs (ref k-defs-snap @t) (new (product (1 nil) (2 -1) (3 0))))
 (define k-stage-broken (ref (listof k-break acyclic) @t) (new nil))
 (define k-stage-uses (ref k-names @t) (new nil))
 (define k-stage-dscope (ref k-scope @t) (new nil))
@@ -793,14 +808,15 @@
           #u
           (begin (check-staged-program standard nil (the (bytevectorof @t) (make-bytevector 0 0)))
                  (set k-stage-base (get k-ntys))))
-      (set k-stage-mark (k-mark)) (set k-stage-defs (get k-defs))
+      (set k-stage-mark (k-mark)) (set k-stage-defs (k-defs-snapshot))
       (set k-stage-broken (get k-broken)) (set k-stage-uses (get k-last-uses))
       (set k-stage-dscope (get k-dscope))
+      (set k-checking-staged #t)
       (check-more-with forms rep))))
 ;; What the stage `check-staged` checked last bound, undone.
 (define check-staged-undo! (->* () unit)
   (lambda ()
-    (begin (k-unbind-to (get k-stage-mark)) (set k-defs (get k-stage-defs))
+    (begin (k-unbind-to (get k-stage-mark)) (k-defs-restore! (get k-stage-defs))
            (set k-broken (get k-stage-broken)) (set k-runs nil)
            (set k-last-uses (get k-stage-uses)) (set k-dscope (get k-stage-dscope)))))
 
@@ -810,6 +826,10 @@
 ;; Each name the program checked last defines, in order, and its type as a
 ;; rep, in its binary form (`check-reps.fx`): for the two checkers to be
 ;; compared by reps (`docs/research/heap-types.md`, step 2).
+;; Global `n`'s type as it was defined (`k-written-globals`), else as bound.
+(define k-written-type (->* (symbol) int)
+  (lambda (n)
+    (let ((w (k-part-find (get k-written-globals) n))) (if (< w 0) (k-lookup-raw n) w))))
 (define checked-reps (->* () (listof (productof (1 symbol) (2 (bytevectorof @t))) acyclic))
   (lambda ()
     (letrec ((names (->* (k-names (listof (productof (1 symbol) (2 (bytevectorof @t))) acyclic))
@@ -817,7 +837,7 @@
                    (lambda (ns acc)
                      (if (null? ns)
                          acc
-                         (let* ((t (k-lookup-raw (car ns)))
+                         (let* ((t (k-written-type (car ns)))
                                 (r (if (< t 0)
                                        (the (bytevectorof @t) (make-bytevector 0 0))
                                        ((with check-reps k-ty-rep) t))))
@@ -844,7 +864,7 @@
                      (if (null? xs)
                          nil
                          (let* ((n (extract (car xs) 1))
-                                (t (k-lookup-raw n))
+                                (t (k-written-type n))
                                 (r ((with check-reps k-ty-rep) t))
                                 (holes ((with check-reps k-rep-holes)))
                                 (back ((with check-reps k-rep-ty) r holes))

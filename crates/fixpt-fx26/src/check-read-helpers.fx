@@ -234,6 +234,37 @@
     (cond ((null? es) nil)
           ((symbol=? (car (car es)) p) (list (cdr (car es))))
           (else (k-select-path-find (cdr es) p)))))
+;; A path's name, `%path:(with (with m a) b)`, as its first name and its
+;; members', `m` and `(a b)`; a variable's, itself and none. As the Rust
+;; parser's `path_steps_of`.
+(define k-path-steps (->* (symbol) (productof (1 symbol) (2 k-names)))
+  (lambda (m)
+    (let ((p (k-module-path-of m)))
+      (if (null? p)
+          (product (1 m) (2 (the k-names nil)))
+          (let ((q (k-path-steps (car (car p)))))
+            (product (1 (extract q 1)) (2 (append (extract q 2) (list (cdr (car p)))))))))))
+;; The name of path `(with … x)` from `m` through `path`, noted
+;; (`k-select-paths`) as `k-module-named` makes it; `m` itself if `path` is
+;; none. As the Rust parser's `path_named`.
+(define k-path-named (->* (symbol k-names) symbol)
+  (lambda (m path)
+    (if (null? path)
+        m
+        (let ((p (string->symbol (k-cat5 "%path:(with " (k-module-path-shown m) " "
+                                         (symbol->string (car path)) ")"))))
+          (begin (if (null? (k-module-path-of p))
+                     (set k-select-paths (cons (cons p (cons m (car path))) (get k-select-paths)))
+                     #u)
+                 (k-path-named p (cdr path)))))))
+;; The type of the member `path` reaches in a module of type `t`, as written;
+;; `t` itself if `path` is none, -1 if it reaches none.
+(define k-member-type-at (->* (int k-names) int)
+  (lambda (t path)
+    (cond ((or (null? path) (< t 0)) t)
+          (else (tagcase (k-get (k-resolve t))
+                  (ty-module (abs ds vs) (k-member-type-at (k-part-find vs (car path)) (cdr path)))
+                  (else y -1))))))
 ;; A module's name as written: a path's `(with m x)`, a variable's itself.
 (define k-module-path-shown (->* (symbol) string)
   (lambda (m)
@@ -402,44 +433,14 @@
                 (and (not (null? d))
                      (tagcase (car d) (ds-eff (e) #t) (ds-var (v k) (= k 1)) (else x #f))))))
         (let ((h (k-list-head s))) (or (k-atom-head? h) (string=? h "maxeff"))))))
-;; The types of parts `ps`, onto `tail`.
-(define k-parts-onto (->* (k-parts k-ids) k-ids)
-  (lambda (ps tail)
-    (if (null? ps) tail (cons (extract (car ps) 2) (k-parts-onto (cdr ps) tail)))))
-;; `ts`, and `t` after them.
-(define k-ids-then (->* (k-ids int) k-ids)
-  (lambda (ts t) (if (null? ts) (cons t nil) (cons (car ts) (k-ids-then (cdr ts) t)))))
-;; The types and functions among descriptions `ds`.
-(define k-desc-kids (->* (k-descs) k-ids)
-  (lambda (ds)
-    (if (null? ds)
-        nil
-        (let ((rest (k-desc-kids (cdr ds))))
-          (tagcase (car ds) (dt (x) (cons x rest)) (df (x) (cons x rest)) (else y rest))))))
-;; The types `t` is made of, one level down.
-(define k-ty-kids (->* (int) k-ids)
-  (lambda (t)
-    (tagcase (k-get t)
-      (ty-subr (e ps r cv spc) (k-ids-then ps r))
-      (ty-poly (bs x) (the k-ids (cons x nil)))
-      (ty-ref (a r) (the k-ids (cons a nil)))
-      (ty-array (a nz r) (the k-ids (cons a nil)))
-      (ty-icell (a r) (the k-ids (cons a nil)))
-      (ty-markkey (a r) (the k-ids (cons a nil)))
-      (ty-pair (a d r nl) (k-ids-then (the k-ids (cons a nil)) d))
-      (ty-tag (a h e r) (k-ids-then (the k-ids (cons a nil)) h))
-      (ty-comp (x a e r once) (k-ids-then (the k-ids (cons x nil)) a))
-      (ty-product (ps) (k-parts-onto ps nil))
-      (ty-sum (ps) (k-parts-onto ps nil))
-      (ty-bloblet (fs z r) fs)
-      (ty-union (ms) ms)
-      (ty-allof (ms) ms)
-      (ty-named (g ds) (k-desc-kids ds))
-      (ty-app (f ds) (the k-ids (cons f (k-desc-kids ds))))
-      (ty-lam (bs x) (k-desc-kids (the k-descs (cons x nil))))
-      (ty-nlist (e z r) (the k-ids (cons e nil)))
-      (ty-module (abs ds vs) (k-parts-onto ds (k-parts-onto vs nil)))
-      (else y nil))))
+;; The types of parts `ps`, onto `tail`; `ts`, and `t` after them; the types
+;; and functions among descriptions `ds`; and the types `t` is made of, one
+;; level down: `check-subst.fx`'s, which a dependent module type's members
+;; are found by (`k-member-sels-from`).
+(define k-parts-onto k-type-parts-onto)
+(define k-ids-then k-type-ids-then)
+(define k-desc-kids k-type-desc-kids)
+(define k-ty-kids k-type-kids)
 ;; `ss` reversed, onto `acc`.
 (define k-selects-reversed
   (->* (k-selects k-selects) k-selects)
@@ -526,11 +527,14 @@
     (if (null? found)
         nil
         (let* ((m (extract (car found) 1)) (x (extract (car found) 2))
-               (k (k-name-last names m 0))
+               ;; Or a path from one, `(select (with m a …) x)`, its members'.
+               (rp (k-path-steps m))
+               (k (k-name-last names (extract rp 1) 0))
                (rest (k-param-selects (cdr found) names)))
           (if (< k 0)
               rest
-              (the k-selects (cons (product (1 m) (2 x) (3 (k-ty-new (ty-param k x)))) rest)))))))
+              (let ((sel (k-ty-new (ty-param k x (extract rp 2)))))
+                (the k-selects (cons (product (1 m) (2 x) (3 sel)) rest))))))))
 (define k-all-unnamed? (->* (k-names) bool)
   (lambda (ns) (or (null? ns) (and (symbol=? (car ns) k-no-name) (k-all-unnamed? (cdr ns))))))
 

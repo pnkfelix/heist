@@ -46,10 +46,18 @@
               ((char? d) (mix 9 (char->integer d)))
               ((bool? d) (mix 10 (if d 1 0)))
               ((keyword? d) (mix 11 (text-hash (symbol->string (keyword->symbol d)))))
+              ((utf8? d) (mix 13 (text-hash (utf8->string d))))
+              ((bytevector? d) (bytes-hash d 0 12))
               (else 3)))
       (lst (xs d a b x) (syns-hash 4 xs))
       (dotted (xs t d a b x) (mix (syns-hash 5 xs) (syn-hash t)))
       (vec (xs d a b x) (syns-hash 6 xs)))))
+;; `h` with bytevector `v`'s bytes from `i` mixed in, as `syn_hash`'s.
+(define bytes-hash (->* (bytevector int int) int)
+  (lambda (v i h)
+    (if (< i (bytevector-length v))
+        (bytes-hash v (+ i 1) (mix h (u8->int (bytevector-u8-ref v i))))
+        h)))
 (define text-hash (->* (string) int) (lambda (t) (remainder (string-hash t) hash-p)))
 (define syns-hash (->* (int syns-a) int)
   (lambda (h xs) (if (null? xs) h (syns-hash (mix h (syn-hash (car xs))) (cdr xs)))))
@@ -194,6 +202,34 @@
     (begin (set form-key (extract s 1)) (set fresh-count (extract s 2))
            (set captors-made (extract s 3)) (set expanded (extract s 6))
            (set form-tags (extract s 7)))))
+;; Module `m`, the name of an instance a file's macros are imported of,
+;; which may be a path, `env::m` (`import-with-syntax` of one), at `a` to
+;; `b`: as an expression, the path's `with`s, `(with env m)`; else the name
+;; (`macros.rs`'s `module_named`).
+(define module-named (->* (string int int) syn)
+  (lambda (m a b)
+    (let ((k (path-sep m)))
+      (if (<= k 0)
+          (atom (string->symbol m) a b 0)
+          (module-named-from m (atom (string->symbol (substring m 0 k)) a b 0) (+ k 2) a b)))))
+(define module-named-from (->* (string syn int int int) syn)
+  (lambda (m out start a b)
+    (let* ((k (string-search m "::" start)) (end (if (< k 0) (string-length m) k))
+           (x (atom (string->symbol (substring m start end)) a b 0))
+           (items (list (atom 'with a b 0) out x))
+           (w (lst items (syn-datums items) a b 0)))
+      (if (< k 0) w (module-named-from m w (+ k 2) a b)))))
+;; Where a path's first `::` is in `m`, -1 if it is no path (a name of the
+;; expander's own, `%…`, is none).
+(define path-sep (->* (string) int)
+  (lambda (m)
+    (if (and (> (string-length m) 0) (char=? (string-ref m 0) #\%)) -1 (string-search m "::" 0))))
+;; The name a binder at a use would capture module `m` by (`module-named`):
+;; a path's first (`macros.rs`'s `path_root`).
+(define module-root (->* (symbol) symbol)
+  (lambda (m)
+    (let* ((s (symbol->string m)) (k (path-sep s)))
+      (if (<= k 0) m (string->symbol (substring s 0 k))))))
 ;; The state a session keeps after a form, and puts back before the next.
 (define seen-now (->* () seen-keys) (lambda () (get keys-seen)))
 (define seen! (->* (seen-keys) unit) (lambda (ks) (set keys-seen ks)))

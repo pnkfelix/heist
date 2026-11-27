@@ -375,30 +375,8 @@ fn every_directory_surveyed() {
 }
 
 /// The words not yet verified, each a rule the certificate does not yet
-/// carry what it needs for (`TODO.md` §117): a prompt's own transfers of
-/// control that the checker drops where nothing but its tag's variable
-/// reaches the tag (`given`); a global redefined at another type, which
-/// the certificate gives one type (`f` and `h`, and the program's own
-/// word); a variable of a `poly` type given where one is wanted, the
-/// checker instantiating it at the binders it generalizes over, which the
-/// verifier wraps in another `poly` instead (`go`; a local's as well, and a
-/// global's since `TODO.md` §211, 5, let one be read there); and a value a
-/// path to a module reaches, which the checkers take at the path's types,
-/// `mid.a..t` (`docs/fx26.md`, "A *path* to a module"), where the verifier
-/// sees the module's own abstract `t`, having no rule for a path (`TODO.md`
-/// §291), written `a::b::c` too (§296).
-const KNOWN_GAPS: &[&str] = &[
-    "higher-kinds/poly-global-read.fx `go`",
-    "modules/colons.fx `lambda@584`",
-    "modules/colons.fx `program`",
-    "modules/path-deep.fx `lambda@590`",
-    "modules/path-deep.fx `program`",
-    "modules/path-with.fx `program`",
-    "native/raw-args.fx `given`",
-    "redefine/knot-spin.fx `f`",
-    "redefine/knot-spin.fx `h`",
-    "redefine/rerun-chain.fx `program`",
-];
+/// carry what it needs for (`TODO.md` §117): none now.
+const KNOWN_GAPS: &[&str] = &[];
 
 // Every word verified, a test for each shard of the programs
 // (`common::shard`), which nextest runs at once.
@@ -487,6 +465,155 @@ fn specifications_as_they_say() {
         }
     }
     assert!(wrong.is_empty(), "not as their first line says: {wrong:?}");
+}
+
+/// A path's types are its root's (`TODO.md` §307): in a program of two
+/// modules made by one maker, each a global's, `m1` and `m2`, every read
+/// of `m1`'s cell made a read of `m2`'s, one at a time, in a word that
+/// verifies, is refused: `one`'s value then of `m2.a..t`, not `m1.a..t`,
+/// and `q`, which keeps `m1.a`'s types, written with `m2.a`.
+#[test]
+fn a_path_read_from_another_root_is_refused() {
+    use fixpt_heap::layout::cellular::{operands, routine, GLOBAL_NAME, PRIMITIVES, ROUTINES, WORD_CELL0};
+    use fixpt_heap::ObjType;
+    let name = "modules/path-two-roots.fx";
+    let text = std::fs::read_to_string(modules_dir().join("path-two-roots.fx")).unwrap();
+    let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
+    let (mut c, tops) = checked_in(&text, base_of(name)).expect("checks");
+    fixpt_fx26::syn::set_load_base(Some(base_of(name)));
+    let (mut made, mut kept) = (0, Vec::new());
+    s.scheme.scope(|sc| {
+        sc.make(|m| {
+            let (certs, unsettled) = certified(m.heap(), &mut c, &text, &tops).expect("compiles");
+            assert!(unsettled.is_none(), "not settled: {unsettled:?}");
+            // Each `global` cell: its word, its place, and the global's name.
+            let mut reads = Vec::new();
+            for raw in certs.words.keys() {
+                let w = Value::from_raw(*raw);
+                let heap = m.heap();
+                let n = heap.bloblet_head(w).fields;
+                let mut k = WORD_CELL0;
+                while k <= n {
+                    let cell = heap.bloblet_slot(w, k); // fields: the word's cells, walked by their operands
+                    let r = cell.is_fixnum().then(|| cell.as_fixnum() as usize).filter(|r| *r < PRIMITIVES).map(|r| ROUTINES[r].0);
+                    if r == Some("global") {
+                        let g = heap.bloblet_slot(w, k + 1); // fields: its operand, the global
+                        let named = heap.bloblet_slot(g, GLOBAL_NAME);
+                        if heap.is_a(named, ObjType::Symbol) {
+                            reads.push((w, k + 1, g, heap.symbol_name(named).to_string()));
+                        }
+                    }
+                    k += 1 + r.map_or(0, operands);
+                }
+            }
+            let _ = routine;
+            let m2 = reads.iter().find(|(.., n)| n == "m2").map(|(_, _, g, _)| *g).expect("m2 read");
+            for (w, at, g, n) in reads.iter().filter(|(.., n)| n == "m1") {
+                assert!(verify(&mut c, m.heap(), &certs, *w).verified(), "{n}'s reader verifies");
+                m.heap().set_bloblet_slot(*w, *at, m2); // fields: the read made of `m2`
+                made += 1;
+                if verify(&mut c, m.heap(), &certs, *w).verified() {
+                    kept.push(format!("a read of `m1` at field {at} made `m2`'s"));
+                }
+                m.heap().set_bloblet_slot(*w, *at, *g); // fields: and back
+            }
+            Value::NULL
+        });
+    });
+    assert!(made >= 2, "too few mutants: {made}");
+    assert!(kept.is_empty(), "mutants verified:\n{}", kept.join("\n"));
+}
+
+/// Two modules of one type, made by one maker and included as a module's
+/// members, `p` and `q` (the program's slots 1 and 2), bind one variable
+/// for their abstract types: each read of either made the other's is
+/// refused, a value of one given to the other's procedure. Neither the
+/// module a global's type names nor a parameter's, each is opened apart
+/// (`Verifier::unpack`, `TODO.md` §307); before, these were verified.
+#[test]
+fn a_module_read_for_another_of_its_type_is_refused() {
+    let (made, kept) = slot_swaps("include-two-of-one-type.fx", "program", 1, 2);
+    assert!(made >= 4, "too few mutants: {made}");
+    assert!(kept.is_empty(), "mutants verified:\n{}", kept.join("\n"));
+}
+
+/// A closure over two modules of one type, `p` and `q` (the definition's
+/// slots 0 and 1), whose word takes each for the module of the type a
+/// value it is also given is of, `x` and `y` (`Verifier::free_claims`):
+/// each read of either made the other's, the closure made over `q` for `p`
+/// among them, is refused, `q` not shown to be `p`'s type's module. Before
+/// (TAL's unpack points, `TODO.md` §308), a closure's free value was taken
+/// for the module of a type its word's type binds alone, unshown.
+#[test]
+fn a_prompt_delimits_only_where_nothing_else_reaches_its_region() {
+    // `own`'s prompt drops its transfers to @p, which the verifier must
+    // see to verify `own` at all; `other`'s inner prompt reaches `v`, so
+    // a latent effect without its `goto` must be refused, at `other` and
+    // at the program that calls it (`Verifier::prompt_delimits`).
+    let name = "run/prompt-delimits.fx";
+    let text = include_str!("programs/run/prompt-delimits.fx");
+    let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
+    let mut t = Tally::default();
+    verify_program(&mut s, name, text, &mut t);
+    assert!(t.unverified.is_empty() && t.failed.is_empty(), "{:?} {:?}", t.unverified, t.failed);
+    let (made, kept, _) = weakened(&mut s, name, text);
+    let gotos: Vec<&String> = kept.iter().filter(|k| k.contains("Goto(")).collect();
+    assert!(made >= 3 && gotos.is_empty(), "{made} weakened; a `goto` left out and verified: {gotos:?}");
+}
+
+#[test]
+fn a_closure_over_another_module_of_its_type_is_refused() {
+    let (made, kept) = slot_swaps("closure-two-of-one-type.fx", "program", 0, 1);
+    assert!(made >= 4, "too few mutants: {made}");
+    assert!(kept.is_empty(), "mutants verified:\n{}", kept.join("\n"));
+}
+
+/// The mutants of `modules/FILE`'s word `word` each with one `slot` read
+/// of slot `a` made of `b`, or the reverse, verified each: how many were
+/// made, and those that verified.
+fn slot_swaps(file: &str, word: &str, a: i64, b: i64) -> (usize, Vec<String>) {
+    use fixpt_heap::layout::cellular::{operands, routine, PRIMITIVES, ROUTINES, WORD_CELL0, WORD_NAME};
+    use fixpt_heap::ObjType;
+    let name = format!("modules/{file}");
+    let text = std::fs::read_to_string(modules_dir().join(file)).unwrap();
+    let mut s = Fx26Session::with_backend(Backend::Bytecode).expect("starts");
+    let (mut c, tops) = checked_in(&text, base_of(&name)).expect("checks");
+    fixpt_fx26::syn::set_load_base(Some(base_of(&name)));
+    let (mut made, mut kept) = (0, Vec::new());
+    s.scheme.scope(|sc| {
+        sc.make(|m| {
+            let (certs, unsettled) = certified(m.heap(), &mut c, &text, &tops).expect("compiles");
+            assert!(unsettled.is_none(), "not settled: {unsettled:?}");
+            let slot = Value::fixnum(routine("slot") as i64);
+            for raw in certs.words.keys() {
+                let w = Value::from_raw(*raw);
+                let named = m.heap().bloblet_slot(w, WORD_NAME);
+                if !m.heap().is_a(named, ObjType::Symbol) || m.heap().symbol_name(named) != word {
+                    continue;
+                }
+                assert!(verify(&mut c, m.heap(), &certs, w).verified(), "the word verifies");
+                let n = m.heap().bloblet_head(w).fields;
+                let mut k = WORD_CELL0;
+                while k <= n {
+                    let cell = m.heap().bloblet_slot(w, k); // fields: the word's cells, walked by their operands
+                    let r = cell.is_fixnum().then(|| cell.as_fixnum() as usize).filter(|r| *r < PRIMITIVES).map(|r| ROUTINES[r].0);
+                    let at = if cell == slot { m.heap().bloblet_slot(w, k + 1) } else { Value::NULL }; // fields: a `slot`'s operand, its index
+                    if at == Value::fixnum(a) || at == Value::fixnum(b) {
+                        let other = Value::fixnum(a + b - at.as_fixnum());
+                        m.heap().set_bloblet_slot(w, k + 1, other); // fields: that read made of the other slot
+                        made += 1;
+                        if verify(&mut c, m.heap(), &certs, w).verified() {
+                            kept.push(format!("slot {} at cell {} made {}", at.as_fixnum(), k - WORD_CELL0, other.as_fixnum()));
+                        }
+                        m.heap().set_bloblet_slot(w, k + 1, at); // fields: and back
+                    }
+                    k += 1 + r.map_or(0, operands);
+                }
+            }
+            Value::NULL
+        });
+    });
+    (made, kept)
 }
 
 /// A word that verifies against its specification, its arithmetic

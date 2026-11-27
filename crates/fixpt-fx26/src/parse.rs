@@ -879,8 +879,34 @@ impl Checker {
                 let inc = self.interner.intern("%include");
                 Ok(self.arena.ty(Ty::Select(inc, sym)))
             }
-            _ => Err(FxError::at(s.span(), format!("`{}` is not a type", self.name(sym)))),
+            _ => self.shared_abs_named(sym).ok_or_else(|| FxError::at(s.span(), format!("`{}` is not a type", self.name(sym)))),
         }
+    }
+
+    /// A loaded file's abstract type written as it is shown, `x.fx..t`,
+    /// which nothing else binds: as a session's step writes a definition's
+    /// type found by a trial (`sessions.rs`). The variable the module type of
+    /// a load bound now, of file `x.fx` (its key after the last `/`), gives
+    /// for `t`; none if no such load is bound. As `k-shared-abs-named`.
+    fn shared_abs_named(&mut self, sym: Sym) -> Option<TyId> {
+        let name = self.name(sym).to_string();
+        let (file, t) = name.rsplit_once("..")?;
+        let t = self.interner.get(t)?;
+        let globals: Vec<Sym> = self.shared_globals.iter().copied().collect();
+        for g in globals {
+            let key = self.name(g).strip_prefix("%shared:").unwrap_or_default();
+            let shown = key.rsplit_once('/').map_or(key.strip_prefix("input:").unwrap_or(key), |(_, f)| f);
+            if shown != file {
+                continue;
+            }
+            let Some(ty) = self.global_type(g) else { continue };
+            if let Ty::Module { abs, .. } = self.arena.get(self.arena.resolve(ty)).clone()
+                && let Some((_, v)) = abs.iter().find(|(n, _)| *n == t)
+            {
+                return Some(self.arena.ty(Ty::Var(*v)));
+            }
+        }
+        None
     }
 
     fn parse_type_list(&mut self, s: &Syn) -> R<TyId> {
@@ -1991,6 +2017,15 @@ impl Checker {
             }
             V::Number(fixpt_read::Num::Big { negative, digits, radix }) => return Ok(self.big_literal(*negative, digits, *radix, span)),
             V::Str(t) => return Ok(self.arena.exp(span, Exp::Str(t.clone()))),
+            // `#utf8"…"` and a bytevector, `#u8(…)` or `#u8"…"`, evaluate
+            // to themselves: a constant, made once and interned, as a
+            // quote's (as the parser written in FX-26 has it); a bytevector
+            // `(bytevectorof const)`, nothing writing it.
+            V::Utf8(_) | V::Bytevector(_) => {
+                let name = if matches!(s.view(), V::Utf8(_)) { "utf8" } else { "bytevector" };
+                let ty = self.base[&self.interner.intern(name)];
+                return Ok(self.arena.exp(span, Exp::Quote { datum: crate::heap_syn::Form::new(*s), ty }));
+            }
             V::Bool(b) => return Ok(self.arena.exp(span, Exp::Bool(*b))),
             V::Char(c) => return Ok(self.arena.exp(span, Exp::Char(*c))),
             V::Number(fixpt_read::Num::Real(x)) => return Ok(self.arena.exp(span, Exp::Float(*x))),
@@ -2659,6 +2694,44 @@ impl Checker {
         let p = self.interner.intern(&format!("%path:{shown}"));
         self.arena.withs.paths.insert(p, (m, x));
         Ok(Some(p))
+    }
+
+    /// A path's name, `%path:(with (with m a) b)`, as its first name and
+    /// its members', `(m, [a, b])`; a variable's, itself and none.
+    pub(crate) fn path_steps_of(&self, m: Sym) -> (Sym, Vec<Sym>) {
+        match self.arena.withs.paths.get(&m).copied() {
+            Some((p, x)) => {
+                let (root, mut path) = self.path_steps_of(p);
+                path.push(x);
+                (root, path)
+            }
+            None => (m, Vec::new()),
+        }
+    }
+
+    /// The name of path `(with … x)` from `m`, `%path:(with m x)`, noted
+    /// (`WithTables::paths`), as `module_named` makes it; `m` itself if
+    /// `path` is empty.
+    pub(crate) fn path_named(&mut self, m: Sym, path: &[Sym]) -> Sym {
+        let mut out = m;
+        for x in path {
+            let shown = format!("(with {} {})", self.path_shown(out), self.name(*x));
+            let p = self.interner.intern(&format!("%path:{shown}"));
+            self.arena.withs.paths.insert(p, (out, *x));
+            out = p;
+        }
+        out
+    }
+
+    /// The type of the member `path` reaches in a module of type `t`, as
+    /// written (no binding's): `t` itself if `path` is empty.
+    pub(crate) fn member_type_at(&self, t: TyId, path: &[Sym]) -> Option<TyId> {
+        let mut t = t;
+        for x in path {
+            let Ty::Module { vals, .. } = self.arena.get(self.arena.resolve(t)) else { return None };
+            t = vals.iter().find(|(n, _)| n == x)?.1;
+        }
+        Some(t)
     }
 
     /// A module's name as written: a path's `(with m x)`, a variable's
@@ -3362,14 +3435,17 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
         self.selects_in(t, &mut Default::default(), &mut found);
         let mut sel = fixpt_hash::HashMap::default();
         for (m, x, _) in found {
-            if let Some(k) = names.iter().rposition(|n| *n == Some(m)) {
+            // Or a path from one, `(select (with m a …) x)`, its members'.
+            let (root, path) = self.path_steps_of(m);
+            if let Some(k) = names.iter().rposition(|n| *n == Some(root)) {
                 if let Some(&mt) = tys.get(k)
+                    && let Some(mt) = self.member_type_at(mt, &path)
                     && matches!(self.arena.get(self.arena.resolve(mt)), Ty::Module { .. })
                     && !self.module_types(mt).iter().any(|(n, _)| *n == x)
                 {
-                    return Err(FxError::at(span, format!("`{}` has no type `{}`", self.name(m), self.name(x))));
+                    return Err(FxError::at(span, format!("`{}` has no type `{}`", self.path_shown(m), self.name(x))));
                 }
-                sel.insert((m, x), self.arena.ty(Ty::ParamSel(k, x)));
+                sel.insert((m, x), self.arena.ty(Ty::ParamSel(k, path, x)));
             }
         }
         if sel.is_empty() {
@@ -3500,12 +3576,48 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                     self.dscope.push((binder.unwrap_or(names[0]), DScope::Rec(t)));
                     descs.push((names[0], t));
                 }
-                Some("val") => vals.push((names[0], self.parse_type_syn(what)?)),
+                Some("val") => {
+                    let t = self.parse_type_syn(what)?;
+                    let t = self.select_members(t, &vals, what.span())?;
+                    vals.push((names[0], t));
+                }
                 _ => return Err(FxError::at(head.span(), usage)),
             }
         }
         let _ = span;
         Ok(self.arena.ty(Ty::Module { abs, descs, vals }))
+    }
+
+    /// A `moduleof`'s value's type `t` (read at `span`) with each `(select x
+    /// n)` of a value before it, the `k`th of `earlier`, made a member's,
+    /// `Ty::MemberSel`: a dependent module type, its members' types naming
+    /// earlier members' (`docs/research/dependent-moduleof.md`; TODO §304,
+    /// Heist's should-work note, entry 11), as a procedure's parameters'
+    /// may name earlier ones' (`select_params`). Written directly or by a
+    /// `load-moduleof`'s argument, which is read so (`type_made`). The
+    /// member must be a module that gives a type `n`.
+    fn select_members(&mut self, t: TyId, earlier: &[(Sym, TyId)], span: fixpt_read::Span) -> R<TyId> {
+        if earlier.is_empty() {
+            return Ok(t);
+        }
+        let mut found = Vec::new();
+        self.selects_in(t, &mut Default::default(), &mut found);
+        let mut sel = fixpt_hash::HashMap::default();
+        for (m, x, _) in found {
+            let Some(k) = earlier.iter().rposition(|(n, _)| *n == m) else { continue };
+            let mt = earlier[k].1;
+            if !matches!(self.arena.get(self.arena.resolve(mt)), Ty::Module { .. }) || !self.module_types(mt).iter().any(|(n, _)| *n == x) {
+                return Err(FxError::at(span, format!("`{}` gives no type `{}`: a member's type names an earlier member's types", self.name(m), self.name(x))));
+            }
+            sel.insert((m, x), self.arena.ty(Ty::MemberSel(k, m, x)));
+        }
+        if sel.is_empty() {
+            return Ok(t);
+        }
+        let outer = std::mem::replace(&mut self.select_map, sel);
+        let r = self.subst(t, &fixpt_hash::HashMap::default());
+        self.select_map = outer;
+        Ok(r)
     }
 
     /// `(load-module "path")` or, `input`, `(load-input "path")`: every
@@ -3607,15 +3719,29 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
         };
         let mut kept = Vec::new();
         for n in names {
-            let Some(name) = n.sym() else { return Err(FxError::at(n.span(), "`restrict` keeps names")) };
+            // A name, or a type's spelt as `import` spells it, `(type t)`
+            // (Heist's should-work note, entry 20).
+            let typed = match n.list().as_deref() {
+                Some([h, x]) if h.sym().is_some_and(|h| self.name(h) == "type") => x.sym(),
+                _ => None,
+            };
+            let name = match (n.sym(), typed) {
+                (Some(name), _) => name,
+                (None, Some(name)) => name,
+                (None, None) => return Err(FxError::at(n.span(), "`restrict` keeps names: `x`, or a type's `(type t)`")),
+            };
             let has = |ps: &[(Sym, TyId)]| ps.iter().any(|(m, _)| *m == name);
-            if !(abs.iter().any(|(m, _)| *m == name) || has(&descs) || has(&vals)) {
+            let a_type = abs.iter().any(|(m, _)| *m == name) || has(&descs);
+            if typed.is_some() && !a_type {
+                return Err(FxError::at(n.span(), format!("the module gives no type `{}`", self.name(name))));
+            }
+            if !(a_type || has(&vals)) {
                 return Err(FxError::at(n.span(), format!("the module gives no `{}`", self.name(name))));
             }
             kept.push(name);
         }
         let descs: Vec<(Sym, TyId)> = descs.into_iter().filter(|(n, _)| kept.contains(n)).collect();
-        let vals: Vec<(Sym, TyId)> = vals.into_iter().filter(|(n, _)| kept.contains(n)).collect();
+        let vals = self.vals_kept(&vals, &kept);
         let mut out = Vec::new();
         for (n, v) in abs {
             if kept.contains(&n) {
@@ -3626,6 +3752,49 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
             }
         }
         Ok(self.arena.ty(Ty::Module { abs: out, descs, vals }))
+    }
+
+    /// The values `vals` of a module type that `restrict` keeps: those
+    /// named in `kept`, and, unnamed, `%hidden:x`, each left out that one
+    /// kept names, or one so kept does (a dependent module type's,
+    /// `Ty::MemberSel`), so that what is kept means what it meant: its types
+    /// the same member's (`docs/research/dependent-moduleof.md`, §4.5). Each
+    /// member named by its place among those kept.
+    fn vals_kept(&mut self, vals: &[(Sym, TyId)], kept: &[Sym]) -> Vec<(Sym, TyId)> {
+        let mut at: Vec<bool> = vals.iter().map(|(n, _)| kept.contains(n)).collect();
+        let mut found = Vec::new();
+        loop {
+            found.clear();
+            let mut seen = crate::ast::TySet::default();
+            for (i, (_, t)) in vals.iter().enumerate() {
+                if at[i] {
+                    self.member_sels(*t, &mut seen, &mut found);
+                }
+            }
+            let more: Vec<usize> = found.iter().map(|(k, _)| *k).filter(|k| !at[*k]).collect();
+            if more.is_empty() {
+                break;
+            }
+            more.into_iter().for_each(|k| at[k] = true);
+        }
+        let place: Vec<usize> = at.iter().scan(0, |n, a| {
+            let p = *n;
+            *n += usize::from(*a);
+            Some(p)
+        }).collect();
+        let mut map = fixpt_hash::HashMap::default();
+        for (k, n) in &found {
+            map.insert((*k, *n), self.arena.ty(Ty::MemberSel(place[*k], vals[*k].0, *n)));
+        }
+        let mut out = Vec::new();
+        for (i, (n, t)) in vals.iter().enumerate() {
+            if !at[i] {
+                continue;
+            }
+            let n = if kept.contains(n) { *n } else { self.interner.intern(&format!("%hidden:{}", self.name(*n))) };
+            out.push((n, self.instantiate_members(*t, &map)));
+        }
+        out
     }
 
     /// The hidden global a load of `path` is (`parse_load`).
@@ -3679,11 +3848,13 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                     let mut found = Vec::new();
                     self.param_sels(result, &mut Default::default(), &mut found);
                     let mut map = fixpt_hash::HashMap::default();
-                    for (k, x) in found {
+                    for (k, steps, x) in found {
                         let Some(m) = now[k].sym() else {
                             return Err(FxError::at(now[k].span(), format!("argument {} is a module the types `{path}` makes depend on: give it by name", k + 1)));
                         };
-                        map.insert((k, x), self.arena.ty(Ty::Select(m, x)));
+                        // A member's, by the path from the argument.
+                        let m = self.path_named(m, &steps);
+                        map.insert((k, steps, x), self.arena.ty(Ty::Select(m, x)));
                     }
                     t = self.instantiate_params(result, &map);
                     args = rest;
@@ -4024,11 +4195,32 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
         any.then_some(all)
     }
 
+    /// Definition `init`, of signature `ty`: its `poly`s' binders in scope in
+    /// it, as at a program's top level (`Checker::bind_signature`).
+    fn parse_signed(&mut self, ty: TyId, init: &Syn) -> R<ExpId> {
+        let depth = self.dscope.len();
+        self.bind_signature(ty);
+        let e = self.parse_exp_syn(init);
+        self.dscope.truncate(depth);
+        e
+    }
+
     fn parse_module_in_scope(&mut self, forms: &[Syn]) -> R<Vec<ModItem>> {
         let outer = (std::mem::take(&mut self.ahead), std::mem::take(&mut self.ahead_filled));
         let mut names: Vec<Sym> = Vec::new();
         let mut twice: Vec<Sym> = Vec::new();
-        for f in forms {
+        // A `hide`'s items are the module's, its types declared ahead too, as
+        // the FX-26 checker has them (`k-module-type-names`).
+        let mut items_all: Vec<Syn> = Vec::new();
+        let mut work: Vec<Syn> = forms.iter().rev().cloned().collect();
+        while let Some(f) = work.pop() {
+            let listed = f.list();
+            match listed.as_deref() {
+                Some([h, inner @ ..]) if h.sym().is_some_and(|h| self.name(h) == "hide") => work.extend(inner.iter().rev().cloned()),
+                _ => items_all.push(f),
+            }
+        }
+        for f in &items_all {
             let listed = f.list();
             let items = listed.as_deref().unwrap_or(&[]);
             if let [h, n, d] = items
@@ -4231,7 +4423,7 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                         return Err(FxError::at(t.span(), "`define*` and `->*` each find what a procedure does: write one"));
                     }
                     let ty = self.parse_type_syn(t)?;
-                    out.push(ModItem::Val { name, ty: Some(ty), init: self.parse_exp_syn(init)?, infer });
+                    out.push(ModItem::Val { name, ty: Some(ty), init: self.parse_signed(ty, init)?, infer });
                 }
                 // `(include m)` (`TODO.md` §69): `m`'s values the module's own.
                 (Some("include"), [_, _, ..]) if self.include_item(f) => {
@@ -4249,7 +4441,7 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                         let (name, _) = name_of(self, n)?;
                         self.arrow_star = self.written_arrow_star(t);
                         let ty = self.parse_type_syn(t)?;
-                        group.push((name, ty, self.parse_exp_syn(init)?));
+                        group.push((name, ty, self.parse_signed(ty, init)?));
                     }
                     out.push(ModItem::Rec(group));
                 }
@@ -4554,7 +4746,7 @@ enum CaseLeaves<'a> {
 impl Checker {
     /// What builds datum `x`, quoted (`depth` none) or quasiquoted at
     /// `depth` (TODO §51): atoms as themselves, symbols quoted, `()` as
-    /// `nil`, lists as `cons`es, vectors and bytevectors from lists; a
+    /// `nil`, lists as `cons`es, vectors from lists; a
     /// list or vector in `(the datum …)`. Under `quasiquote`, `(unquote e)`
     /// at depth 1 is `e`, and `(unquote-splicing e)` is `e` appended to
     /// what follows; nested `quasiquote`s count depth as R7RS does. The
@@ -4565,7 +4757,7 @@ impl Checker {
     pub(crate) fn quoted(&mut self, x: &Syn, depth: Option<u32>) -> Syn {
         let built = self.quoted_in(x, depth);
         match &x.view() {
-            V::List { .. } | V::Vector(_) | V::Bytevector(_) if self.unquoted(x, depth).is_none() => {
+            V::List { .. } | V::Vector(_) if self.unquoted(x, depth).is_none() => {
                 let the = self.named(x.span(), "the");
                 let datum = self.named(x.span(), "datum");
                 Syn::lst(x.span(), vec![the, datum, built])
@@ -4580,7 +4772,6 @@ impl Checker {
         match items {
             [_, x] if depth.is_none() && x.sym().is_some() => Ok(self.arena.exp(span, Exp::Symbol(x.sym().expect("a symbol")))),
             [_, x] => {
-                Self::no_bytevector(x)?;
                 let built = self.quoted(x, depth);
                 self.parse_exp_syn(&built)
             }
@@ -4611,7 +4802,6 @@ impl Checker {
             V::Vector(_) => false,
             _ => return Err(FxError::at(x.span(), usage)),
         };
-        Self::no_bytevector(x)?;
         Self::constant_atoms(x)?;
         let ty = if proper {
             let (l, d, a) = (self.named(span, "listof"), self.named(span, "datum"), self.named(span, "acyclic"));
@@ -4638,20 +4828,6 @@ impl Checker {
                 tail.as_ref().map_or(Ok(()), Self::constant_atoms)
             }
             V::Vector(items) => items.iter().try_for_each(Self::constant_atoms),
-            _ => Ok(()),
-        }
-    }
-
-    /// FX-26 has no way to read a bytevector's bytes, so the parser written
-    /// in it could not build a quoted one: refused in both, for now.
-    fn no_bytevector(x: &Syn) -> R<()> {
-        match &x.view() {
-            V::Bytevector(_) => Err(FxError::at(x.span(), "a bytevector cannot be quoted yet")),
-            V::List { items, tail } => {
-                items.iter().try_for_each(Self::no_bytevector)?;
-                tail.as_ref().map_or(Ok(()), Self::no_bytevector)
-            }
-            V::Vector(items) => items.iter().try_for_each(Self::no_bytevector),
             _ => Ok(()),
         }
     }
@@ -4747,7 +4923,7 @@ impl Checker {
                 }
             },
             V::Nil => self.named(span, "nil"),
-            V::Bool(_) | V::Number(_) | V::Char(_) | V::Str(_) | V::Keyword(_) => x.clone(),
+            V::Bool(_) | V::Number(_) | V::Char(_) | V::Str(_) | V::Keyword(_) | V::Utf8(_) | V::Bytevector(_) => x.clone(),
             V::List { items, tail } => {
                 let inner = self.quasi_inner(items, depth);
                 // Under a quasiquote, the items after the last that an
@@ -4794,8 +4970,6 @@ impl Checker {
                 let l = self.quoted_in(&list, depth);
                 self.call(span, "datum-list->vector", vec![l])
             }
-            // Refused before (`no_bytevector`).
-            V::Bytevector(_) => x.clone(),
         }
     }
 }
@@ -4818,6 +4992,7 @@ const TYPECASE_SHAPES: &[(&str, &str)] = &[
     ("vector", "vector?"),
     ("bytevector", "bytevector?"),
     ("keyword", "keyword?"),
+    ("utf8", "utf8?"),
 ];
 
 fn typecase_predicate(shape: &str) -> Option<&'static str> {

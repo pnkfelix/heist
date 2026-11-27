@@ -617,13 +617,17 @@
                              (or (= k 0) (k-sub (k-nlist-tail x m r) tail ea eb trail labels)))))))
                 (else z #f)))
             ;; A generative type is related only to itself, argument
-            ;; by argument, as its variance says.
+            ;; by argument, as its variance says; and a whole buffer's to
+            ;; its view's (§310), at the same arguments, the view's.
             (ty-named (g xs)
               (tagcase tb
                 (ty-named (h ys)
-                  (and (= g h)
-                       (k-sub-descs (k-to-end-forgot g xs ys) ys (extract (k-gen-of g) 3)
-                                    ea eb trail labels)))
+                  (cond ((= g h)
+                         (k-sub-descs (k-to-end-forgot g xs ys) ys (extract (k-gen-of g) 3)
+                                      ea eb trail labels))
+                        ((k-view-of? g h)
+                         (k-sub-descs xs ys (extract (k-gen-of h) 3) ea eb trail labels))
+                        (else #f)))
                 (else z #f)))
             ;; A description function applied: the same function, given
             ;; the same descriptions (FX-91's congruence).
@@ -637,7 +641,8 @@
             (ty-lam (bs x)
               (tagcase tb (ty-lam (cs y) (k-fun-same? a b ea eb trail labels)) (else z #f)))
             (ty-module (abs ds vs) (k-sub-modules a b ta tb ea eb trail labels))
-            (ty-param (k x) (k-sub-modules a b ta tb ea eb trail labels))
+            (ty-param (k x p) (k-sub-modules a b ta tb ea eb trail labels))
+            (ty-member (k m x) (k-sub-modules a b ta tb ea eb trail labels))
             (else z #f)))))
   ;; Generative type arguments `xs ≤ ys`, each as its variance in `vs` says.
   (k-sub-descs (->* (k-descs k-descs k-ids k-benv k-benv k-strail k-labels) bool)
@@ -710,7 +715,8 @@
             (tagcase (k-get f)
               (ty-var (x) (tagcase (k-get g) (ty-var (y) (k-benv-var=? x y ea eb)) (else z #f)))
               ;; A dependent procedure's parameter's, or a `select` as written.
-              (ty-param (k x) (k-param-is? g k x))
+              (ty-param (k x p) (k-param-is? g k x p))
+              (ty-member (k m x) (k-member-is? g k x))
               (ty-select (m x) (k-select-is? g m x))
               (ty-lam (pa ba)
                 (tagcase (k-get g)
@@ -743,13 +749,30 @@
     (and (not (null? xs))
          (or (>= (k-part-find ys (extract (car xs) 1)) 0) (k-comps-meet? (cdr xs) ys)))))
 ;; Whether `xs` and `ys` are values of the same names, in order.
-(define k-same-names? (->* (k-parts k-parts) bool)
+(define k-val-names-fit? (->* (k-parts k-parts) bool)
   (lambda (xs ys)
     (if (null? xs)
         (null? ys)
         (and (not (null? ys))
-             (symbol=? (extract (car xs) 1) (extract (car ys) 1))
-             (k-same-names? (cdr xs) (cdr ys))))))
+             (k-val-fits-name? (extract (car xs) 1) (extract (car ys) 1))
+             (k-val-names-fit? (cdr xs) (cdr ys))))))
+;; Whether value `a` of one module type is value `b` of another: the same
+;; name, or `b` the one `restrict` keeps unnamed (`%hidden:a`), a member a
+;; kept one's type names. Not the other way: a member kept unnamed is named
+;; by no client. As `Checker::val_fits_name`.
+(define k-val-fits-name? (->* (symbol symbol) bool)
+  (lambda (a b)
+    (or (symbol=? a b)
+        (let ((s (symbol->string b)))
+          (and (> (string-length s) 8) (string=? (substring s 0 8) "%hidden:")
+               (string=? (substring s 8 (string-length s)) (symbol->string a)))))))
+;; The position in `ps` of the value that fits `n` (`k-val-fits-name?`), from
+;; `i`; or -1.
+(define k-val-position (->* (k-parts symbol int) int)
+  (lambda (ps n i)
+    (cond ((null? ps) -1)
+          ((k-val-fits-name? (extract (car ps) 1) n) i)
+          (else (k-val-position (cdr ps) n (+ i 1))))))
 ;; Each abstract type of `ab` (from position `i`) paired with `aa`'s of its
 ;; name, as a `poly`'s binders are, in the environments `es`; or met by a
 ;; description of `da`'s. None, if one is neither.
@@ -840,13 +863,18 @@
   (lambda (a b ta tb ea eb trail labels)
     (tagcase ta
       ;; `(select $k x)`: only itself.
-      (ty-param (k x) (tagcase tb (ty-param (j y) (and (= k j) (symbol=? x y))) (else z #f)))
-      (ty-module (aa da va)
+      (ty-param (k x p)
+        (tagcase tb (ty-param (j y q) (and (= k j) (symbol=? x y) (k-path=? p q))) (else z #f)))
+      (ty-member (k m x) (tagcase tb (ty-member (j n y) (and (= k j) (symbol=? x y))) (else z #f)))
+      (ty-module (aa da0 va0)
         (tagcase tb
-          (ty-module (ab db vb)
+          (ty-module (ab db vb0)
             (and (not (k-comps-meet? aa db))
-                 (k-same-names? va vb)
-                 (let ((paired (k-pair-abs ab aa da a b 0 (the k-benvs (cons ea eb)) labels)))
+                 (k-val-names-fit? va0 vb0)
+                 ;; A dependent module type's members naming earlier ones':
+                 ;; `a`'s by its own, `b`'s by `a`'s (`k-members-closed-as`).
+                 (let* ((da da0) (va (k-members-closed va0)) (vb (k-members-closed-as vb0 va))
+                        (paired (k-pair-abs ab aa da a b 0 (the k-benvs (cons ea eb)) labels)))
                    (and (not (null? paired))
                         (let* ((ia (car (car paired))) (ib (cdr (car paired)))
                                (parts (k-module-parts a b aa da ab db vb ia labels)))
@@ -862,7 +890,7 @@
   (lambda (wanted vs)
     (if (null? wanted)
         (the (listof k-ids acyclic) (cons (the k-ids nil) nil))
-        (let ((k (k-part-position vs (extract (car wanted) 1) 0))
+        (let ((k (k-val-position vs (extract (car wanted) 1) 0))
               (rest (k-positions (cdr wanted) vs)))
           (if (or (< k 0) (null? rest))
               nil
@@ -870,9 +898,6 @@
 ;; Whether `at` is each position of `n`, in order, from `i`.
 (define k-in-order? (->* (k-ids int int) bool)
   (lambda (at n i) (if (null? at) (= i n) (and (= (car at) i) (k-in-order? (cdr at) n (+ i 1))))))
-;; The values of `vs` at positions `at`.
-(define k-vals-at (->* (k-parts k-ids) k-parts)
-  (lambda (vs at) (if (null? at) nil (cons (k-nth vs (car at)) (k-vals-at vs (cdr at))))))
 ;; A module of type `got` made one of type `want`, which has fewer of its
 ;; values or the same in another order: each of `want`'s values' position in
 ;; `got`, if `got`'s values so chosen fit `want`; none otherwise.
@@ -885,7 +910,9 @@
             (let ((at (k-positions wanted vs)))
               (if (or (null? at) (k-in-order? (car at) (k-length vs) 0))
                   nil
-                  (let ((t (k-ty-new (ty-module abs ds (k-vals-at vs (car at))))))
+                  ;; Its members' types naming earlier ones' closed first, so
+                  ;; that the values chosen name none left behind or moved.
+                  (let ((t (k-reshaped-type abs ds (k-members-closed vs) (car at))))
                     (if (k-subtype t want) at nil)))))
           (else z nil)))
       (else z nil))))

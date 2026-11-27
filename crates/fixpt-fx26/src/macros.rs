@@ -638,9 +638,10 @@ pub(crate) type MadeSyntax = (Sym, At, Option<Rc<Macro>>);
 /// knows of the modules forms open.
 #[derive(Clone, Default)]
 pub(crate) struct Withs {
-    /// The phase-1 forms in force (`begin-for-syntax`'s texts, in order),
-    /// each transformer defined now running where they are (`phase1.rs`).
-    pub(crate) phase1: Rc<Vec<String>>,
+    /// The phase-1 forms in force (`begin-for-syntax`'s, in order, each its
+    /// text and its file's directory), each transformer defined now running
+    /// where they are (`phase1.rs`).
+    pub(crate) phase1: Rc<Vec<crate::phase1::Form>>,
     /// The uses of macros the expansion is inside, the innermost last: each
     /// its macro, its form, and how many parts the form has, once it is
     /// looked at (`Macros::enter`).
@@ -752,6 +753,10 @@ struct Kernel {
     /// The standard environment's trailmarks (`STANDARD_MARKS`), which a
     /// file sees too.
     marks: HashMap<Sym, Rc<Mark>>,
+    /// The words its signatures write, `(literal else)`: which its forms
+    /// read by name, where a label may be too (`tagcase`'s arms), so that
+    /// no use gives a label one (`literal_word`).
+    literals: HashSet<Sym>,
 }
 
 /// The kernel's forms a template may use, with their binding structure
@@ -767,6 +772,15 @@ const OVERLAP_DEPTH: usize = 6;
 const FITS_DEPTH: usize = OVERLAP_DEPTH + 2;
 
 /// The list quoted in the kernel's `(define name datum (quote list))`.
+/// Each word `s` writes as `(literal word)`, onto `out`, a dotted list's too.
+fn literals_in(s: &Syn, interner: &Interner, out: &mut HashSet<Sym>) {
+    let V::List { items, tail } = s.view() else { return };
+    match (items.as_slice(), &tail) {
+        ([h, w], None) if h.sym().is_some_and(|h| interner.name(h) == "literal") && w.sym().is_some() => _ = out.insert(w.sym().expect("a word")),
+        _ => items.iter().chain(tail.as_ref()).for_each(|i| literals_in(i, interner, out)),
+    }
+}
+
 fn kernel_list(forms: &[Syn], interner: &Interner, name: &str) -> Vec<Syn> {
     let def = forms.iter().find_map(|f| match f.list().as_deref() {
         Some([_, n, _, q]) if n.sym().is_some_and(|n| interner.name(n) == name) => Some(q.clone()),
@@ -962,6 +976,16 @@ pub(crate) enum Head {
 type Step = (usize, Rc<STy>, Syn, usize);
 
 impl Macros {
+    /// Whether `n` is a word the kernel's signatures write, `(literal
+    /// else)`, which its forms read by name where a label may be too: a
+    /// template's label never fits one (`fits_shaped`), so a use's label is
+    /// never one, and `(tagcase e (t x body) …)` of a label `t` stays a
+    /// tag's arm (Heist's should-work note, entry 5). Any other reserved
+    /// word is a label as any name is, `(isearch-but s (prompt p))`.
+    fn literal_word(&self, n: Sym) -> bool {
+        self.k.literals.contains(&n)
+    }
+
     fn ensure_kernel(&mut self, interner: &mut Interner) -> R<()> {
         if !self.k.forms.is_empty() {
             return Ok(());
@@ -996,6 +1020,9 @@ impl Macros {
         k.heads = names("description-heads", interner);
         k.words = names("description-words", interner);
         k.type_forms = names("type-forms", interner);
+        for list in ["kernel-forms", "scope-forms"] {
+            kernel_list(&forms, interner, list).iter().for_each(|f| literals_in(f, interner, &mut k.literals));
+        }
         for (i, (n, said)) in STANDARD_MARKS.iter().enumerate() {
             k.marks.insert(interner.intern(n), Rc::new(Mark { id: usize::MAX - i, said: Some(said.to_string()) }));
         }
@@ -1394,8 +1421,14 @@ impl Macros {
             // a list's shape, which a name never has.
             let name = pvars.get(&n).is_some_and(|p| matches!(&*p.core, Bvar | Dvar | Id | Label));
             let list = matches!(&*self.unfold(t), Pair(..) | Nil | Lambda);
+            // And a label's, never a reserved word a signature writes,
+            // which no use gives it (Heist's should-work note, entry 5,
+            // TODO §304): `tagcase`'s `(t x body)` of a label `t` is no
+            // `(else y body)`.
+            let unreserved = pvars.get(&n).is_some_and(|p| matches!(&*p.core, Label));
+            let word = matches!(&*self.unfold(t), Literal(w) if reserved(interner.name(*w)));
             let mark = self.mark_of(n).is_some();
-            if (mode == Mode::Pattern && !lit && !mark && interner.name(n) != "_") || (mode == Mode::Template && pvars.contains_key(&n) && !(name && list)) {
+            if (mode == Mode::Pattern && !lit && !mark && interner.name(n) != "_") || (mode == Mode::Template && pvars.contains_key(&n) && !(name && list) && !(unreserved && word)) {
                 return true;
             }
             // A trailmark, where a use, a pattern or a template writes one:
@@ -1433,7 +1466,9 @@ impl Macros {
             Mark(_, id) => shape.sym().and_then(|n| self.mark_of(n)).is_some_and(|m| m.id == *id),
             Bvar | Dvar => shape.sym().is_some_and(|n| mode == Mode::Program || !reserved(interner.name(n))),
             Id => shape.sym().is_some(),
-            Label => matches!(shape, Shape::Keyword(_)) || (matches!(mode, Mode::Use | Mode::Program) && shape.sym().is_some()) || (mode == Mode::Program && shape == Shape::Atom && matches!(syn().view(), V::Number(_))),
+            // A use's label any name but a word the kernel's forms read
+            // (`literal_word`).
+            Label => matches!(shape, Shape::Keyword(_)) || (matches!(mode, Mode::Use | Mode::Program) && shape.sym().is_some_and(|n| mode == Mode::Program || !self.literal_word(n))) || (mode == Mode::Program && shape == Shape::Atom && matches!(syn().view(), V::Number(_))),
             Expr => (mode == Mode::Program || !shape.sym().is_some_and(|n| reserved(interner.name(n)))) && shape != Shape::Nil,
             Lambda => shape == Shape::List && lambda_shaped(&syn(), interner),
             Defn => matches!(shape, Shape::List | Shape::Dotted),
@@ -1753,7 +1788,7 @@ impl Macros {
             for e in &file.entries {
                 match e {
                     // The file's phase-1 forms, in force for its macros after them.
-                    FileEntry::Syntax(form, _) if form.head_sym().is_some_and(|h| interner.name(h) == "begin-for-syntax") => own.for_syntax(form, interner)?,
+                    FileEntry::Syntax(form, _) if form.head_sym().is_some_and(|h| interner.name(h) == "begin-for-syntax") => own.for_syntax(form, interner, &crate::phase1::dir_of_key(&file.key))?,
                     FileEntry::Syntax(form, hidden) => {
                         let scope = FileScope { shared, instance: instance.is_some(), values: file.values.clone(), types: file.types.clone(), internal: internal.clone(), frame: file.frame.clone(), is_standard };
                         for n in own.define_in(form, interner, Some(&scope))? {
@@ -2067,6 +2102,7 @@ impl Macros {
         // `(macro (export σ (rho (ℓ δ) …)) defn)`, which is read the same.
         // In shapes and facts: elaborated to Herman's form, which is read.
         let sig = if contract::is_contract(&sig, interner) { contract::elaborated(&sig, interner)? } else { sig };
+        say_signature_notes();
         // Herman's form, as `macro/addressed` writes it: its addresses paths.
         let addressed = sig.list().and_then(|l| l.first().and_then(|h| h.sym())).is_some_and(|h| interner.name(h) == "macro/addressed");
         let (sig, defn, desc) = match sig.list().as_deref() {
@@ -2453,7 +2489,7 @@ impl Macros {
                 },
             };
             let select = interner.intern("select");
-            contracts.insert(*n, Kept::new(Syn::lst(ty.at(), vec![Syn::symbol(ty.at(), select, interner), Syn::symbol(ty.at(), module, interner), ty])));
+            contracts.insert(*n, Kept::new(Syn::lst(ty.at(), vec![Syn::symbol(ty.at(), select, interner), module_named(ty.at(), module, interner), ty])));
         }
         let pvars: Vec<(Sym, PInfo)> = order.into_iter().map(|n| (n, pvars[&n].clone())).collect();
         let names = pvars.iter().filter(|(_, p)| matches!(&*p.core, STy::Bvar | STy::Dvar | STy::Id)).map(|(n, _)| *n).collect();
@@ -3264,13 +3300,13 @@ impl Macros {
     /// Transformer `code`, of `style`, defined in the phase-1 namespace of
     /// the runtime lent with the syntax, where it is defined: none where no
     /// runtime is lent, or it has no phase 1.
-    fn phase1_define(&mut self, style: procedural::Style, code: &str, forms: &[String]) -> Option<Result<(), String>> {
+    fn phase1_define(&mut self, style: procedural::Style, code: &str, forms: &[crate::phase1::Form]) -> Option<Result<(), String>> {
         if !self.withs.world.borrow().session {
             return None;
         }
         crate::heap_syn::with_runtime(|rt| {
             crate::phase1::Phase1::current(rt).ok()?;
-            Some(crate::phase1::Phase1::current_for(rt, forms).and_then(|ph| ph.transformer(rt, style.ty(), &procedural::key(style, code), &procedural::helpers(code)).map(|_| ())))
+            Some(crate::phase1::Phase1::current_for(rt, forms).map_err(String::from).and_then(|ph| ph.transformer(rt, style.ty(), &procedural::key(style, code), &procedural::helpers(code)).map(|_| ())))
         })
         .flatten()
     }
@@ -3279,18 +3315,29 @@ impl Macros {
     /// each transformer defined after (`Withs::phase1`), checked, compiled
     /// and run in their namespace now, so that one refused is refused here
     /// (in the session's runtime if it is lent, else the transformers'
-    /// session). Phase 1's alone: nothing of it is the program's.
-    pub(crate) fn for_syntax(&mut self, s: &Syn, interner: &mut Interner) -> R<()> {
+    /// session). Phase 1's alone: nothing of it is the program's. `dir`, the
+    /// directory of the file `s` is written in, which its loads are read
+    /// from (`phase1::Form`). A refusal at a place in one of its forms is
+    /// said there, at the part whose text holds it.
+    pub(crate) fn for_syntax(&mut self, s: &Syn, interner: &mut Interner, dir: &str) -> R<()> {
         let items = s.list().unwrap_or_default();
+        let new: Vec<Syn> = items.iter().skip(1).cloned().collect();
+        let old = self.withs.phase1.len();
         let mut forms = (*self.withs.phase1).clone();
-        forms.extend(items.iter().skip(1).map(|f| f.written(interner)));
+        forms.extend(new.iter().map(|f| crate::phase1::Form { text: f.written(interner), dir: dir.to_string() }));
         let session = self.withs.world.borrow().session;
         let lent = session.then(|| crate::heap_syn::with_runtime(|rt| crate::phase1::Phase1::current(rt).ok().map(|_| crate::phase1::Phase1::current_for(rt, &forms).map(|_| ())))).flatten().flatten();
         let made = match lent {
             Some(made) => made,
             None => procedural::with_forms_checked(&forms),
         };
-        made.map_err(|e| FxError::at(s.at(), format!("`begin-for-syntax`: {e}")))?;
+        if let Err(r) = made {
+            let at = match r.at {
+                Some((i, a, _)) if i >= old && i - old < new.len() => written_part(new[i - old].clone(), interner, a).at(),
+                _ => s.at(),
+            };
+            return Err(FxError::at(at, format!("`begin-for-syntax`: {}", r.why)));
+        }
         self.withs.phase1 = Rc::new(forms);
         Ok(())
     }
@@ -3816,6 +3863,9 @@ impl Aligner<'_> {
             },
             STy::Label => match shape {
                 Shape::Keyword(_) => Ok(None),
+                // A use's any name but a word the kernel's forms read, which
+                // a template's label never is (`fits_shaped`), its form's.
+                Shape::Symbol(n) if self.mode == Mode::Use && self.m.literal_word(n) => Err(fail(format!("`{}` is a reserved word, not a tag or label", self.name(n)))),
                 Shape::Symbol(_) if matches!(self.mode, Mode::Use | Mode::Program) => Ok(None),
                 // A product's field by its position, a program's.
                 Shape::Atom if self.mode == Mode::Program && matches!(s.view(), V::Number(_)) => Ok(None),
@@ -5067,9 +5117,50 @@ impl Aligner<'_> {
             return Err(FxError::at(span, format!("`{name}` is placed where its syntax type is not one the form takes there")));
         }
         if normal(env) != normal(&info.declared) {
-            return Err(FxError::at(span, format!("`{name}` is placed in the scope of other bindings than its signature says it is")));
+            let (found, said) = (self.scope_said(env), self.scope_said(&info.declared));
+            return Err(FxError::at(span, format!("`{name}` is placed in {found}, but its signature says it is in {said}")));
         }
         Ok(())
+    }
+
+    /// Environment `env` as a refusal says it (Heist's should-work note,
+    /// entry 2): its levels outermost first, each by the pattern's binders
+    /// it holds, `x`, `(x ...)` every repetition's, a rib's in the order of
+    /// their names; as `macros-scopes.fx`'s `scope-said`.
+    fn scope_said(&self, env: &[Level]) -> String {
+        let levels: Vec<String> = normal(env)
+            .iter()
+            .rev()
+            .filter_map(|l| match l {
+                Level::Rib(atoms) => Some(self.atoms_said(atoms)),
+                Level::Earlier(atoms) => Some(format!("the earlier repetitions' {}", self.atoms_said(atoms))),
+                Level::Cage(n) => Some(format!("what `{}` gives", self.name(*n))),
+                Level::Shape(_) => None,
+            })
+            .collect();
+        match levels.split_first() {
+            None => "no scope of the pattern's binders".to_string(),
+            Some((first, rest)) => rest.iter().fold(format!("the scope of {first}"), |s, l| format!("{s}, and inside that of {l}")),
+        }
+    }
+
+    fn atoms_said(&self, atoms: &[Atom]) -> String {
+        let mut names: Vec<String> = atoms
+            .iter()
+            .filter_map(|a| match a {
+                // Gathered by `k` lists, `((x ...) ...)`; a description's
+                // binder said so.
+                Atom::Var(n, ns, k) => {
+                    let s = (0..*k).fold(self.name(*n).to_string(), |s, _| format!("({s} ...)"));
+                    Some(if *ns == Ns::Desc { format!("`{s}`, a description") } else { format!("`{s}`") })
+                }
+                Atom::RibOf(n) => Some(format!("`({} ...)`", self.name(*n))),
+                Atom::Lit(..) => None,
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names.join(" and ")
     }
 }
 
@@ -5477,8 +5568,34 @@ fn path_named(name: &str) -> bool {
     !name.starts_with('%') && name.contains("::")
 }
 
+/// Module `m`, the name of an instance its macros are imported of, which
+/// may be a path, `env::m` (`import-with-syntax` of one): as an expression,
+/// a path's `with`s, `(with env m)`; else the name.
+pub(crate) fn module_named(at: At, m: Sym, interner: &mut Interner) -> Syn {
+    let name = interner.name(m).to_string();
+    if !path_named(&name) {
+        return Syn::symbol(at, m, interner);
+    }
+    let mut parts = name.split("::");
+    let mut out = Syn::named(at, parts.next().unwrap_or_default(), interner);
+    for p in parts {
+        out = Syn::lst(at, vec![Syn::named(at, "with", interner), out, Syn::named(at, p, interner)]);
+    }
+    out
+}
+
+/// The name a binder at a use would capture module `m` by
+/// (`module_named`): a path's first.
+pub(crate) fn path_root(m: Sym, interner: &Interner) -> Sym {
+    let name = interner.name(m);
+    if !path_named(name) {
+        return m;
+    }
+    name.split("::").next().and_then(|r| interner.get(r)).unwrap_or(m)
+}
+
 /// Whether a path is written in `s`, outside a quoted datum.
-fn names_path(s: &Syn, interner: &Interner) -> bool {
+pub(crate) fn names_path(s: &Syn, interner: &Interner) -> bool {
     match &s.view() {
         V::Symbol(n) => path_named(interner.name(*n)),
         V::List { items, tail } => {
@@ -5679,10 +5796,60 @@ pub(crate) fn lowered(t: &Rc<STy>) -> Option<Rc<STy>> {
     if refers.get() { None } else { Some(r.unwrap_or_else(|| t.clone())) }
 }
 
+/// What reading a signature found to say (`contract::notes_taken`), said
+/// once a thread each: its uses read it again and again.
+fn say_signature_notes() {
+    thread_local! {
+        static SAID: std::cell::RefCell<fixpt_hash::HashSet<String>> = std::cell::RefCell::new(fixpt_hash::HashSet::default());
+    }
+    for n in contract::notes_taken() {
+        if SAID.with(|s| s.borrow_mut().insert(n.clone())) {
+            eprintln!("fixpt: warning: a signature: {n}");
+        }
+    }
+}
+
+/// The deepest part of `s` whose text, as `s` is written (`Syn::written`),
+/// holds its character `at`: where a phase-1 form's refusal is
+/// (`Macros::for_syntax`); `s` if no part of it does. The expander written
+/// in FX-26's `syn-at`.
+fn written_part(s: Syn, interner: &Interner, at: i64) -> Syn {
+    let (items, tail, open) = match s.view() {
+        V::List { items, tail } => (items, tail, 1),
+        V::Vector(items) => (items, None, 2),
+        _ => return s,
+    };
+    let mut o = open;
+    for x in items {
+        let n = x.written(interner).chars().count() as i64;
+        if at >= o && at < o + n {
+            return written_part(x, interner, at - o);
+        }
+        o += n + 1;
+    }
+    // ` . ` after the last item's space.
+    if let Some(t) = tail {
+        let t_at = o + 2;
+        let n = t.written(interner).chars().count() as i64;
+        if at >= t_at && at < t_at + n {
+            return written_part(t, interner, at - t_at);
+        }
+    }
+    s
+}
+
 /// A form's name, `#%fx` or `#%toplevel`: never bound, so never a binder or
 /// a variable.
 fn reserved(name: &str) -> bool {
-    crate::top::KEYWORDS.contains(&name) || name == "#%fx" || name == "#%toplevel" || name == "define-syntax" || name == "define-syntax-rec"
+    // The set made once, as the FX-26 expander's table (`reserved-table`):
+    // a name looked for by its hash, not among the 140.
+    static RESERVED: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
+    RESERVED
+        .get_or_init(|| {
+            let extra = ["#%fx", "#%toplevel", "define-syntax", "define-syntax-rec"];
+            crate::top::KEYWORDS.iter().copied().chain(extra).collect()
+        })
+        .contains(name)
 }
 
 /// Whether `name` is a word of a macro's definition: `syntax-rules`, a
@@ -5992,6 +6159,7 @@ fn syn_hash(s: &Syn, interner: &Interner) -> i64 {
         V::Bool(b) => mix(10, b as i64),
         V::Keyword(x) => mix(11, text(interner.name(x))),
         V::Bytevector(bs) => bs.iter().fold(12, |h, b| mix(h, *b as i64)),
+        V::Utf8(t) => mix(13, text(&t)),
     }
 }
 

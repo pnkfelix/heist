@@ -102,6 +102,13 @@
 (define d-h-suffix-frozen-lo int 13)  ; a header's field
 (define d-h-fields-lo int 14)  ; a header's field
 (define d-h-bytes-lo int 32)  ; a header's field
+(define d-utf8-slice-owner int 2)  ; a utf8 slice's field
+(define d-utf8-slice-start int 3)  ; a utf8 slice's field
+(define d-utf8-slice-end int 4)  ; a utf8 slice's field
+(define d-utf8-slice-count int 5)  ; a utf8 slice's field
+(define d-view-slice-owner int 2)  ; a bytes or str slice's field
+(define d-view-slice-start int 3)  ; a bytes or str slice's field
+(define d-view-slice-end int 4)  ; a bytes or str slice's field
 (define d-kind-extension int 255)  ; a header's kind when F is in an extension word
 (define d-flat-i32 int 0)  ; a flat layout
 (define d-flat-u32 int 1)  ; a flat layout
@@ -127,6 +134,7 @@
 (define d-kind-continuation int 14)  ; a kind
 (define d-kind-cellular-closure int 38)  ; a kind
 (define d-kind-cellular-continuation int 39)  ; a kind
+(define d-kind-utf8-ascii int 50)  ; a kind
 (define d-false int 3)  ; a Value's bits
 (define d-true int 11)  ; a Value's bits
 (define d-null int 19)  ; a Value's bits
@@ -332,7 +340,15 @@
       ((548) "%fx26-rep-nodes") ((549) "%fx26-dump-heap") ((550) "%fx26-rep-cell")
       ((551) "%fx26-rep-of-hex") ((552) "%fx26-expand-procedural") ((553) "%provenance-id")
       ((554) "%gc-major-every!") ((555) "%gc-code-every!") ((556) "%fx26-macro-limit")
-      ((557) "%fx26-call-procedural") ((558) "%fx26-write-file-unflushed")
+      ((557) "%fx26-call-procedural") ((558) "%fx26-write-file-unflushed") ((559) "%fx26-utf8?")
+      ((560) "%fx26-utf8-length") ((561) "%fx26-utf8-byte-length") ((562) "%fx26-utf8-ref")
+      ((563) "%fx26-utf8-next") ((564) "%fx26-utf8-substring") ((565) "%fx26-utf8=?")
+      ((566) "%fx26-bytes->utf8") ((567) "%fx26-utf8->bytes") ((568) "%fx26-utf8-slice")
+      ((569) "%fx26-bytes-length") ((570) "%fx26-bytes-u8-ref") ((571) "%fx26-bytes-slice")
+      ((572) "%fx26-bytes=?") ((573) "%fx26-bytes->bytevector") ((574) "%fx26-str-length")
+      ((575) "%fx26-str-ref") ((576) "%fx26-str-slice") ((577) "%fx26-str=?") ((578) "%fx26-str<?")
+      ((579) "%fx26-str->string") ((580) "%fx26-bytes-as-utf8") ((581) "%fx26-stage-directory!")
+      ((582) "%fx26-session-directory!") ((583) "%fx26-session-eval-loads")
       (else "?"))))
 
 ;; Whether runtime primitive `n` never collects (`fixpt_runtime::never_collects`).
@@ -367,7 +383,8 @@
       ((385) #t) ((398) #t) ((399) #t) ((400) #t) ((401) #t) ((402) #t) ((403) #t) ((408) #t)
       ((431) #t) ((445) #t) ((453) #t) ((454) #t) ((456) #t) ((457) #t) ((458) #t) ((463) #t)
       ((464) #t) ((466) #t) ((467) #t) ((468) #t) ((469) #t) ((470) #t) ((506) #t) ((522) #t)
-      ((523) #t)
+      ((523) #t) ((559) #t) ((560) #t) ((561) #t) ((562) #t) ((563) #t) ((565) #t) ((569) #t)
+      ((570) #t) ((572) #t) ((574) #t) ((575) #t) ((577) #t) ((578) #t)
       (else #f))))
 
 ;; Whether runtime primitive `n` needs no engine, of a fixed number of arguments (`min`) at least.
@@ -433,6 +450,9 @@
       ((532) 1) ((533) 3) ((534) 2) ((535) 3) ((536) 2) ((537) 3) ((538) 3) ((539) 4) ((540) 5)
       ((541) 3) ((542) 1) ((543) 1) ((544) 1) ((545) 4) ((546) 1) ((547) 3) ((548) 2) ((549) 2)
       ((550) 1) ((551) 1) ((552) 1) ((553) 1) ((554) 1) ((555) 1) ((556) 1) ((557) 5) ((558) 2)
+      ((559) 1) ((560) 1) ((561) 1) ((562) 2) ((563) 2) ((564) 3) ((565) 2) ((566) 1) ((567) 1)
+      ((568) 3) ((569) 1) ((570) 2) ((571) 3) ((572) 2) ((573) 1) ((574) 1) ((575) 2) ((576) 3)
+      ((577) 2) ((578) 2) ((579) 1) ((580) 1) ((581) 1) ((582) 2) ((583) 2)
       (else -1))))
 
 ;; The most arguments runtime primitive `n` takes, -1 for any number.
@@ -500,6 +520,9 @@
       ((532) 1) ((533) 3) ((534) 2) ((535) 3) ((536) 2) ((537) 3) ((538) 3) ((539) 4) ((540) 5)
       ((541) 3) ((542) 1) ((543) 1) ((544) 1) ((545) 4) ((546) 1) ((547) 3) ((548) 2) ((549) 2)
       ((550) 1) ((551) 1) ((552) 1) ((553) 1) ((554) 1) ((555) 1) ((556) 1) ((557) 5) ((558) 2)
+      ((559) 1) ((560) 1) ((561) 1) ((562) 2) ((563) 2) ((564) 3) ((565) 2) ((566) 1) ((567) 1)
+      ((568) 3) ((569) 1) ((570) 2) ((571) 3) ((572) 2) ((573) 1) ((574) 1) ((575) 2) ((576) 3)
+      ((577) 2) ((578) 2) ((579) 1) ((580) 1) ((581) 1) ((582) 2) ((583) 2)
       (else -1))))
 
 ;; Routine `n`'s name, "?" past them.

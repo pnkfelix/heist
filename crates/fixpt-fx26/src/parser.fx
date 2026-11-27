@@ -27,7 +27,7 @@
 (import parser-types e-var e-int e-bool e-str e-char e-float e-sym e-quote e-unit e-lambda e-app
         e-plambda e-proj e-if e-letrec e-let e-begin e-prompt e-letregion e-rlambda e-the
         e-convention e-bloblet e-product e-extract e-sum e-tagcase e-module e-with rl-none
-        rl-unknown rl-names sh-module sh-fun t-define
+        rl-unknown rl-names sh-module sh-fun sh-cell sh-product t-define
         t-define-rec t-define-type t-define-effect t-define-convention t-define-syscall
         t-define-generative t-exp p-ok p-err
         (type syns-a names relied shape shapes members exp top exp-list param-list letrec-list
@@ -764,8 +764,7 @@
         (else
           (tagcase x
             (atom (d c e xpn)
-              (cond ((not (symbol? d))
-                     (if (bytevector? d) (pfail "a bytevector cannot be quoted yet" x) x))
+              (cond ((not (symbol? d)) x)
                     ((or (symbol=? d sym-true) (symbol=? d sym-false)) x)
                     (else (mk-form "quote" (list x) a b))))
             (lst (items d c e xpn)

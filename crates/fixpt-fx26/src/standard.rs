@@ -116,7 +116,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // `(stringof const)`, at which a read is pure (the user's, 2026-10-28).
     ("string-length", "(poly ((r region)) (subr pure ((stringof r)) nat))"),
     ("string-ref", "(poly ((r region)) (subr (read r) ((stringof r) int) char))"),
-    ("substring", "(poly ((r region)) (subr (read r) ((stringof r) int int) string))"),
+    // Of a string view (`TODO.md` §310), a copy.
+    ("substring", "(poly ((r region)) (subr (read r) ((strof r) int int) string))"),
     ("string=?", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (read r2)) ((stringof r1) (stringof r2)) bool))"),
     // A string made, written and copied at a region, as a bytevector is:
     // frozen (`letfreeze`), it is a `string`, nothing copied.
@@ -209,8 +210,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // The fixed-width integers (PLAN.md, Q2 b): wrapping arithmetic.
     // I/O (`TODO.md` §84): each with an effect of the fixed family; a
     // failure a value the program sees.
-    ("write-out", "(subr (io stdout) (string) (sumof (done unit) (failed io-error)))"),
-    ("write-err", "(subr (io stderr) (string) (sumof (done unit) (failed io-error)))"),
+    ("write-out", "(subr (io stdout) (str) (sumof (done unit) (failed io-error)))"),
+    ("write-err", "(subr (io stderr) (str) (sumof (done unit) (failed io-error)))"),
     ("exit", "(subr (io exit) (int) void)"),
     // Files: a path as the working directory resolves it; what is read made
     // at a region; a file replaced whole, atomically.
@@ -290,7 +291,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "%stage-check",
         concat!(
             "(poly ((r region)) (subr (maxeff spin (io fs-read) (read r)) (string string wcell ",
-            "(listof (bytevectorof r) acyclic)) (sumof (checked string) (failed stage-failure))))",
+            "(listof (bytevectorof r) acyclic)) (sumof (checked (productof (1 string) ",
+            "(2 (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic)))) ",
+            "(failed stage-failure))))",
         ),
     ),
     // Sessions on the evaluator written in FX-26 (`fx-ast-eval`), which
@@ -317,6 +320,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // the procedure that evaluates it, or a definition, pending;
     // `session-commit!` one over `%session-ready`, the initializer the
     // program runs, then `%session-committed!`.
+    // Where a path a staged `load-module` names is from, if relative; the
+    // evaluator's (`fx-ast-eval`), whose own effects have no `stage`.
+    ("stage-directory!", "(subr stage (string) unit)"),
+    ("%stage-eval-directory!", "(subr (io fs-read) (string) unit)"),
+    ("session-directory!", "(poly ((m type) (r region)) (subr (write r) ((sessionof m r) string) unit))"),
+    ("%session-eval-loads", "(poly ((r region)) (poly ((t type)) (subr (maxeff (io fs-read) (read r) (write r)) ((arrayof t r) string) (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic))))"),
+    ("%session-eval-directory!", "(poly ((r region)) (poly ((t type)) (subr (write r) ((arrayof t r) string) unit)))"),
     ("make-session", "(poly ((r region)) (poly ((m type)) (subr (alloc r) (m) (sessionof m r))))"),
     ("%session-check", "(poly ((e effect) (t type)) (poly ((m type) (r region) (g type)) (subr (maxeff stage spin (read r)) ((sessionof m r) datum g) (sumof (ok (sumof (expression (subr e () t)) (definition (pending e r)))) (failed stage-failure)))))"),
     ("session-redefines", "(poly ((m type) (r region) (e effect)) (subr (read r) ((sessionof m r) (pending e r)) (sumof (fresh unit) (redefines session-redefinition))))"),
@@ -349,8 +359,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("file-info", "(subr (io fs-read) (string) (sumof (info (productof (kind (sumof (file unit) (directory unit) (symlink unit) (other unit))) (size int) (modified int) (mode int))) (failed io-error)))"),
     ("read-symlink", "(subr (io fs-read) (string) (sumof (target string) (failed io-error)))"),
     ("get-environment-variable", "(subr (io env-read) (string) (sumof (value string) (unset unit) (not-text unit)))"),
-    ("write-file", "(poly ((r region)) (subr (maxeff (io fs-write) (read r)) (string (bytevectorof r)) (sumof (done unit) (failed io-error))))"),
-    ("write-file-unflushed", "(poly ((r region)) (subr (maxeff (io fs-write) (read r)) (string (bytevectorof r)) (sumof (done unit) (failed io-error))))"),
+    ("write-file", "(poly ((r region)) (subr (maxeff (io fs-write) (read r)) (string (bytesof r)) (sumof (done unit) (failed io-error))))"),
+    ("write-file-unflushed", "(poly ((r region)) (subr (maxeff (io fs-write) (read r)) (string (bytesof r)) (sumof (done unit) (failed io-error))))"),
     // The heap dumped, and the procedure a resumed run starts by calling
     // (`fixpt resume`, `TODO.md` §189). It is not called here, so its
     // effect is none of this one's.
@@ -384,13 +394,44 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("bytevector-length", "(poly ((r region)) (subr pure ((bytevectorof r)) nat))"),
     ("bytevector-u8-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int) u8))"),
     ("bytevector-u8-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int u8) unit))"),
-    ("bytevector-copy", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (alloc r2)) ((bytevectorof r1) int int) (bytevectorof r2)))"),
-    ("bytevector-copy!", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (write r2)) ((bytevectorof r2) int (bytevectorof r1) int int) unit))"),
+    ("bytevector-copy", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (alloc r2)) ((bytesof r1) int int) (bytevectorof r2)))"),
+    ("bytevector-copy!", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (write r2)) ((bytevectorof r2) int (bytesof r1) int int) unit))"),
     ("bytevector=?", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (read r2)) ((bytevectorof r1) (bytevectorof r2)) bool))"),
-    // A string's UTF-8, and back: bytes not UTF-8 give the offset of the
-    // first bad one.
-    ("string->utf8", "(poly ((r region) (s region)) (subr (maxeff (read s) (alloc r)) ((stringof s)) (bytevectorof r)))"),
-    ("utf8->string", "(poly ((r region)) (subr (read r) ((bytevectorof r)) (sumof (text string) (bad int))))"),
+    // UTF-8 text, `utf8` (`TODO.md` §306): frozen, indexed by byte offset,
+    // a character read where one starts (an error elsewhere), the offset
+    // after it the next; a piece between two such offsets. A `string`'s
+    // text as a `utf8`, and back, a copy each; bytes as UTF-8, validated
+    // (not UTF-8: the offset they are valid up to), and a `utf8`'s bytes.
+    ("utf8?", "(poly ((t type)) (subr pure (t) (bool (then (shape 0 utf8)) (else (not (shape 0 utf8))))))"),
+    ("utf8-length", "(subr pure (utf8) nat)"),
+    ("utf8-byte-length", "(subr pure (utf8) nat)"),
+    ("utf8-ref", "(subr pure (utf8 int) char)"),
+    ("utf8-next", "(subr pure (utf8 int) nat)"),
+    ("utf8-substring", "(subr pure (utf8 int int) utf8)"),
+    // A view of the piece, nothing copied (`TODO.md` §310).
+    ("utf8-slice", "(subr pure (utf8 int int) utf8)"),
+    // Views into bytes and into a string (`TODO.md` §310): a whole buffer
+    // or a slice of one, read only, at its region; a slice of a piece,
+    // nothing copied; a whole buffer copied of one.
+    ("bytes-length", "(poly ((r region)) (subr pure ((bytesof r)) nat))"),
+    ("bytes-u8-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int) u8))"),
+    ("bytes-slice", "(poly ((r region)) (subr pure ((bytesof r) int int) (bytesof r)))"),
+    ("bytes=?", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (read r2)) ((bytesof r1) (bytesof r2)) bool))"),
+    ("bytes->bytevector", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (alloc r2)) ((bytesof r1)) (bytevectorof r2)))"),
+    ("str-length", "(poly ((r region)) (subr pure ((strof r)) nat))"),
+    ("str-ref", "(poly ((r region)) (subr (read r) ((strof r) int) char))"),
+    ("str-slice", "(poly ((r region)) (subr pure ((strof r) int int) (strof r)))"),
+    ("str=?", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (read r2)) ((strof r1) (strof r2)) bool))"),
+    ("str<?", "(poly ((r1 region) (r2 region)) (subr (maxeff (read r1) (read r2)) ((strof r1) (strof r2)) bool))"),
+    ("str->string", "(poly ((r region)) (subr (read r) ((strof r)) string))"),
+    // A `utf8` viewing frozen bytes, validated, nothing copied: of `bytes`
+    // alone, frozen into the heap, since a `utf8` has no region.
+    ("bytes-as-utf8", "(subr pure (bytes) (sumof (text utf8) (bad int)))"),
+    ("utf8=?", "(subr pure (utf8 utf8) bool)"),
+    ("string->utf8", "(poly ((s region)) (subr (read s) ((strof s)) utf8))"),
+    ("utf8->string", "(subr pure (utf8) string)"),
+    ("bytes->utf8", "(poly ((r region)) (subr (read r) ((bytesof r)) (sumof (text utf8) (bad int))))"),
+    ("utf8->bytes", "(poly ((r region)) (subr (alloc r) (utf8) (bytevectorof r)))"),
     ("i8+", "(subr pure (i8 i8) i8)"),
     ("i8-", "(subr pure (i8 i8) i8)"),
     ("i8*", "(subr pure (i8 i8) i8)"),
@@ -560,8 +601,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("datum-vector->list", "(subr pure (datum) datum)"),
     ("datum-list->bytevector", "(subr pure (datum) datum)"),
     ("datum-byte?", "(subr pure (datum) bool)"),
-    // A bytevector datum's length and bytes, which `bytevector?` narrows
-    // to no region a `bytevector-` operation reads (`readings.fx`).
+    // A bytevector datum's length and bytes (`readings.fx`), from before a
+    // `bytevector` was `(bytevectorof const)`, which `bytevector-length`
+    // and `bytevector-u8-ref` read now too (`TODO.md` §310).
     ("datum-bytevector-length", "(subr pure (datum) int)"),
     ("datum-bytevector-ref", "(subr pure (datum int) int)"),
     // Whether a datum is a rational number, an integer, a finite float or a
@@ -864,6 +906,8 @@ pub fn standard_text() -> String {
         crate::check::TYPEREP,
         crate::check::EFFECTBOUND,
         crate::check::TYPEBOUND,
+        crate::check::BYTESOF,
+        crate::check::STROF,
     ]
         .iter()
         // Its conversions named as they were (`docs/research/generative-types.md`

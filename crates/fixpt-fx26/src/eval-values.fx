@@ -61,6 +61,26 @@
   (lambda (v)
     (tagcase (as-other v "a bytevector") (o-bytes (b) b) (else y (efail-expected "a bytevector")))))
 
+;; `v`, a bytes view (`TODO.md` §310): a whole bytevector or a slice.
+(define as-bytesv (->* (val) (bytesof @v))
+  (lambda (v)
+    (tagcase (as-other v "a bytevector")
+      (o-bytes (b) b)
+      (o-bytesv (s) s)
+      (else y (efail-expected "a bytevector")))))
+
+;; `v`, a string view: a slice, or a whole string, a `string` (`const`'s,
+;; which no view at `@v` is) copied to the evaluator's region, unseen,
+;; since it is frozen.
+(define as-strv (->* (val) (strof @v))
+  (lambda (v)
+    (if (string? v)
+        (the (stringof @v) (string-copy v 0 (string-length v)))
+        (tagcase (as-other v "a string")
+          (o-mstr (m) m)
+          (o-strv (s) s)
+          (else y (efail-expected "a string"))))))
+
 ;; `v`, an `other`; or fails, `what` being expected.
 (define as-other (->* (val string) other)
   (lambda (v what) (typecase v (sum o o) (else (efail-expected what)))))
@@ -78,6 +98,7 @@
         v
         (tagcase (as-other v "a string")
           (o-mstr (m) (list->string (string->list m)))
+          (o-strv (s) (str->string s))
           (else y (efail-expected "a string"))))))
 
 ;; `v`, a string made at a region, to be written; or fails.
@@ -96,6 +117,8 @@
 
 (define as-keyword (->* (val) keyword)
   (lambda (v) (if (keyword? v) v (efail-expected "a keyword"))))
+(define as-utf8 (->* (val) utf8)
+  (lambda (v) (if (utf8? v) v (efail-expected "a utf8"))))
 
 ;; `v`, a pair; or fails, as the machines say a `car` or `cdr` of a
 ;; non-pair does (`DONE.md` §85).
@@ -196,6 +219,8 @@
       (o-vec (x) (tagcase b (o-vec (y) (eq? x y)) (else y #f)))
       (o-eqt (x) (tagcase b (o-eqt (y) (eq? x y)) (else y #f)))
       (o-mstr (x) (tagcase b (o-mstr (y) (eq? x y)) (else y #f)))
+      (o-bytesv (x) (tagcase b (o-bytesv (y) (eq? x y)) (else y #f)))
+      (o-strv (x) (tagcase b (o-strv (y) (eq? x y)) (else y #f)))
       (o-host (x) (tagcase b (o-host (y) (eq? x y)) (else y #f)))
       (else y #f))))
 
@@ -284,6 +309,10 @@
                                                 (ev-same-elements? xs ys (- (array-length xs) 1))))
                                (else y #f)))
                       (else #f)))
+                  (o-bytes (xs)
+                    (typecase b
+                      (sum p (tagcase p (o-bytes (ys) (bytevector=? xs ys)) (else y #f)))
+                      (else #f)))
                   (else y #f)))
               (else #f))))))
 
@@ -354,6 +383,10 @@
           (begin (array-set! ys i (car yh))
                  (ev-intern-elements! xs ys (- i 1) (ev-mix h (cdr yh))))))))
 
+;; Bytevector `b`'s hash, its bytes from `i` down mixed into `h`.
+(define ev-bytes-hash (->* ((bytevectorof @v) int int) int)
+  (lambda (b i h)
+    (if (< i 0) h (ev-bytes-hash b (- i 1) (ev-mix h (u8->int (bytevector-u8-ref b i)))))))
 ;; `v` interned, with its hash.
 (define ev-interned-h (->* (val) (pairof val int @v))
   (lambda (v)
@@ -369,6 +402,7 @@
                            (h (ev-intern-elements! xs ys (- n 1) 29)))
                       (ev-intern-as
                         (if (ev-same-elements? xs ys (- n 1)) v (the val (o-vec ys))) h)))
+                  (o-bytes (b) (ev-intern-as v (ev-bytes-hash b (- (bytevector-length b) 1) 31)))
                   (else y (cons v 0))))
               (else (cons v (ev-atom-hash v))))))))
 (define ev-intern (->* (val) val) (lambda (v) (car (ev-interned-h v))))
@@ -412,6 +446,10 @@
       (o-vec (xs) (k-cat3 "#(" (show-vec xs (- (array-length xs) 1) "") ")"))
       (o-eqt (es) "#<eqtable>")
       (o-mstr (m) (k-cat3 "\"" (list->string (string->list m)) "\""))
+      (o-bytesv (s)
+        (let ((b (the (bytevectorof @v) (bytes->bytevector s))))
+          (k-cat3 "#u8(" (show-bytes b (- (bytevector-length b) 1) "") ")")))
+      (o-strv (s) (k-cat3 "\"" (str->string s) "\""))
       (o-tag (t) "#<prompt-tag>")
       (o-cont (k) "#<continuation>")
       (o-once (k s) "#<continuation>")
@@ -434,6 +472,8 @@
         (char c (string-append "#\\" (char->string c)))
         (symbol s (symbol->string s))
         (keyword k (string-append "#:" (symbol->string (keyword->symbol k))))
+        ;; As the machines write one (`TODO.md` §306).
+        (utf8 u (k-cat3 "#utf8\"" (utf8->string u) "\""))
         (nil z "()")
         (pair p (if (<= fuel 0) "…" (k-cat3 "(" (show-items p fuel) ")")))
         (procedure f "#<procedure>")

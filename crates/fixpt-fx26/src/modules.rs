@@ -46,8 +46,14 @@ impl Checker {
         let span = self.arena.span_of(e);
         let (depth, named) = (self.env.len(), self.skolems.len());
         let r = self.synth_module_items(items, span);
+        // The items' own types, which a later item's may name as that
+        // member's (`members_named`).
+        let r = r.map(|(abs, descs, vals, eff)| {
+            let owned = self.items_own_types(&vals, depth);
+            (abs, descs, vals, eff, owned)
+        });
         self.truncate_env(depth);
-        let r = r.and_then(|(abs, descs, vals, eff)| {
+        let r = r.and_then(|(abs, descs, vals, eff, owned)| {
             // The product its items make, one value each (an `include` the
             // module included), before its type is made of it: what the
             // paths of `reshaped` are into.
@@ -59,18 +65,76 @@ impl Checker {
             // outside can name.
             let mut inner: Vec<DVar> = self.skolems[named..].to_vec();
             inner.extend(self.anchored(&inner));
+            inner.retain(|v| !owned.iter().any(|(w, _, _)| w == v));
             for (n, t) in &vals {
                 if let Some(v) = inner.iter().find(|v| self.mentions_var(*t, **v)) {
                     let shown = self.interner.name(self.arena.dvar_name(*v)).to_string();
                     return Err(FxError::at(span, format!("`{}`'s type mentions `{shown}`, which is not known outside the module", self.interner.name(*n))));
                 }
             }
-            self.module_type(e, span, items, abs, descs, vals).map(|t| (t, eff))
+            let t = self.module_type(e, span, items, abs, descs, vals)?;
+            self.members_named(t, &owned, span).map(|t| (t, eff))
         });
         self.skolems.truncate(named);
         let (t, eff) = r?;
         let eff = self.mask(e, &eff, t);
         Ok((t, eff))
+    }
+
+    /// Each value of `vals` of a module being made bound in it, at `depth`
+    /// or after, to a module of abstract types (`name_module`): each type's
+    /// variable, `base..t`, the item and the type's name; a name of the
+    /// checkers' own (`%…`) none. What a later item's type may name as that
+    /// member's (`members_named`).
+    fn items_own_types(&self, vals: &[(Sym, TyId)], depth: usize) -> Vec<(DVar, Sym, Sym)> {
+        let mut out = Vec::new();
+        for (x, _) in vals {
+            if self.interner.name(*x).starts_with('%') {
+                continue;
+            }
+            let Some(i) = self.env.positions(*x).find(|i| *i >= depth) else { continue };
+            if let Ty::Module { abs, .. } = self.arena.get(self.arena.resolve(self.env[i].1)) {
+                out.extend(abs.iter().map(|(a, w)| (*w, *x, *a)));
+            }
+        }
+        out
+    }
+
+    /// Module type `t`, as made, each value's type that names an item's own
+    /// types (`owned`, `items_own_types`) naming them as that member's,
+    /// `(select base t)` (`Ty::MemberSel`), by its place in `t`: the
+    /// module's type a dependent one, which a binding of it reads as its
+    /// paths, `e.base..t` (`docs/research/dependent-moduleof.md`, step 3).
+    /// Refused if the item is no earlier value of `t` (hidden, or after),
+    /// or a description names one, as a type no one outside knows.
+    fn members_named(&mut self, t: TyId, owned: &[(DVar, Sym, Sym)], span: Span) -> R<TyId> {
+        if owned.is_empty() {
+            return Ok(t);
+        }
+        let Ty::Module { abs, descs, vals } = self.arena.get(self.arena.resolve(t)).clone() else { return Ok(t) };
+        let unknown = |c: &Self, n: Sym, w: DVar| {
+            let shown = c.interner.name(c.arena.dvar_name(w)).to_string();
+            FxError::at(span, format!("`{}`'s type mentions `{shown}`, which is not known outside the module", c.interner.name(n)))
+        };
+        for (n, d) in &descs {
+            if let Some((w, _, _)) = owned.iter().find(|(w, _, _)| self.mentions_var(*d, *w)) {
+                return Err(unknown(self, *n, *w));
+            }
+        }
+        let mut out = Vec::with_capacity(vals.len());
+        for (j, (n, ty)) in vals.iter().enumerate() {
+            let mut map: HashMap<DVar, D> = HashMap::default();
+            for (w, x, a) in owned {
+                if !self.mentions_var(*ty, *w) {
+                    continue;
+                }
+                let Some(k) = vals[..j].iter().position(|(m, _)| m == x) else { return Err(unknown(self, *n, *w)) };
+                let sel = self.arena.ty(Ty::MemberSel(k, *x, *a));
+                map.insert(*w, if self.arena.dvar_kind(*w) == Kind::Type { D::Type(sel) } else { D::Fun(sel) });
+            }
+            out.push((*n, if map.is_empty() { *ty } else { self.subst(*ty, &map) }));
+        }
+        Ok(self.arena.ty(Ty::Module { abs, descs, vals: out }))
     }
 
     /// A module's type, of its abstract types, descriptions and values: an
@@ -351,6 +415,35 @@ impl Checker {
         Ok(self.arena.ty(Ty::Module { abs, descs, vals: out }))
     }
 
+    /// Item `init`, of type `t`, bound at `bound`, opened as it was bound
+    /// (the variables made since `from`): said for the verifier as a
+    /// `let`'s is (`Facts::let_opened`).
+    fn item_opened(&mut self, init: ExpId, t: TyId, bound: TyId, from: usize) {
+        if self.record_types && bound != t && self.skolems.len() > from && !matches!(self.arena.exp_at(init), crate::ast::Exp::Var(_)) {
+            let vars = self.skolems[from..].to_vec();
+            self.facts.let_opened.insert(init, (bound, vars));
+        }
+    }
+
+    /// Item `name`'s type, its value `init` synthesized at `t`, and as it is
+    /// bound in the module: a path to a module, `(with m x)`, keeping the
+    /// path's types, as a `let` of one does (`module_path_type`), so that an
+    /// `include` of `env::m-base` gives `env.m-base..t`, which a parameter's
+    /// type gives on (`params_paths_back`); else, a variable's too, whose
+    /// types are its binding's already, as `name_nat` names it.
+    fn item_bound(&mut self, name: Sym, init: ExpId, t: TyId) -> (TyId, TyId) {
+        if matches!(self.arena.exp_at(init), crate::ast::Exp::Var(_)) {
+            return (t, self.name_nat(name, t));
+        }
+        match self.module_path_type(init) {
+            Some((k, at)) => {
+                let k = self.kept_here(k, at);
+                (k, k)
+            }
+            None => (t, self.name_nat(name, t)),
+        }
+    }
+
     /// A module's items, as `letrec*`'s (`crate::modorder`): its typed
     /// lambdas bound first, at their written types; every other item checked
     /// in order, in the scope of all of those and the items before it; then
@@ -388,7 +481,9 @@ impl Checker {
             let ModItem::Val { name, init, .. } = items[i] else { unreachable!("a value") };
             let (t, ie) = self.synth(init)?;
             eff = eff.union(&ie);
-            let bound = self.name_nat(name, t);
+            let opened_from = self.skolems.len();
+            let (t, bound) = self.item_bound(name, init, t);
+            self.item_opened(init, t, bound, opened_from);
             self.fixed_slots.insert(self.env.len());
             self.env.push((name, bound));
             typed.push((i, name, t));
@@ -505,7 +600,9 @@ impl Checker {
                     };
                     self.run_item_does(name, &ie, init)?;
                     eff = eff.union(&ie);
-                    let bound = self.name_nat(name, t);
+                    let opened_from = self.skolems.len();
+                    let (t, bound) = if ty.is_none() { self.item_bound(name, init, t) } else { (t, self.name_nat(name, t)) };
+                    self.item_opened(init, t, bound, opened_from);
                     self.env.push((name, bound));
                     typed.push((i, name, t));
                 }
@@ -914,10 +1011,45 @@ impl Checker {
         // Checked, an error at the body is said of the `with`, so that a
         // call's argument's is the argument's (`as_argument`).
         let at = self.arena.span_of(body);
-        let (t, be) = self.in_scope(&vals, |c| match expected {
-            Some(x) => Ok((x, c.check(body, x).map_err(|err| if err.span == at { err.reworded(span, err.message.clone()) } else { err })?)),
-            None => c.synth(body),
-        })?;
+        // A member module that has abstract types bound as `(with m x)`
+        // gives it: the path's types from `m`'s binding, if it has one
+        // (`component`), else opened here, as a `let` of it is
+        // (`name_nat`), so that two members of one module type are two
+        // modules (`TODO.md` §308; F-ing modules' unpack).
+        let depth = self.env.len();
+        let named = self.skolems.len();
+        let base = self.path_base(m);
+        let mut opened = Vec::new();
+        for (k, (x, t)) in vals.into_iter().enumerate() {
+            let t = if self.binds_abstract(t) {
+                match base.clone().and_then(|(bt, at)| self.component(bt, at, x)) {
+                    Some((p, Some(at))) => self.kept_here(p, Some(at)),
+                    _ => {
+                        let from = self.skolems.len();
+                        let bound = self.name_nat(x, t);
+                        // Said for the verifier, as a `let`'s is.
+                        if bound != t && self.skolems.len() > from {
+                            opened.push((k, bound, self.skolems[from..].to_vec()));
+                        }
+                        bound
+                    }
+                }
+            } else {
+                t
+            };
+            self.env.push((x, t));
+        }
+        if self.record_types && !opened.is_empty() {
+            self.facts.with_opened.insert(e, opened);
+        }
+        let r = match expected {
+            Some(x) => self.check(body, x).map(|eff| (x, eff)).map_err(|err| if err.span == at { err.reworded(span, err.message.clone()) } else { err }),
+            None => self.synth(body),
+        };
+        self.truncate_env(depth);
+        let r = r.and_then(|(t, be)| Ok((self.forget_nats(named, t, span)?, be)));
+        self.skolems.truncate(named);
+        let (t, be) = r?;
         let eff = self.mask(e, &naming.union(&be), t);
         Ok((t, eff))
     }
@@ -986,6 +1118,13 @@ impl Checker {
             _ => n.to_string(),
         };
         let holds = self.holds_abstract(&vals);
+        // A dependent module type's members naming earlier ones' types
+        // (`Ty::MemberSel`): a binding of no path its own, as a module's own
+        // making keeps the names its module has.
+        if n.starts_with('%') && !self.named_members(&vals).is_empty() {
+            let vals = self.members_closed(&vals);
+            return self.arena.ty(Ty::Module { abs, descs, vals });
+        }
         if n.starts_with('%') || (abs.is_empty() && !holds) {
             return t;
         }
@@ -998,13 +1137,23 @@ impl Checker {
             fresh.push((*a, w));
         }
         let descs = descs.iter().map(|(d, x)| (*d, self.subst(*x, &map))).collect();
-        let vals = vals.iter().map(|(x, y)| (*x, self.subst(*y, &map))).collect();
-        let named = self.arena.ty(Ty::Module { abs: fresh, descs, vals });
-        if holds {
-            // Bound as long as the binding, as its own names are.
+        let vals: Vec<(Sym, TyId)> = vals.iter().map(|(x, y)| (*x, self.subst(*y, &map))).collect();
+        // Bound as long as the binding, as its own names are.
+        let anchor = holds.then(|| {
             let anchor = self.arena.dvar_of(self.interner.intern(&n), Kind::Type);
             self.skolems.push(anchor);
             self.module_vars.insert(anchor);
+            anchor
+        });
+        // Each member a later one names, and what that one says of it, the
+        // path's from this binding (`m.base..t`), as `component` reads it:
+        // every file given this module agrees on them by path.
+        let vals = match anchor {
+            Some(anchor) => self.members_closed_by(&vals, &mut |c, x, t| c.path_opened(anchor, &format!("{n}.{}", c.interner.name(x)), &[x], t)),
+            None => self.members_closed(&vals),
+        };
+        let named = self.arena.ty(Ty::Module { abs: fresh, descs, vals });
+        if let Some(anchor) = anchor {
             let slot = self.env.len();
             self.module_anchors.insert(named, Anchor { anchor, path: n, slot });
         }
@@ -1036,6 +1185,14 @@ impl Checker {
     fn holds_abstract(&self, vals: &[(Sym, TyId)]) -> bool {
         let mut seen: HashMap<TyId, bool> = HashMap::default();
         vals.iter().any(|(_, t)| self.abstract_within(*t, &mut seen))
+    }
+
+    /// Whether type `t` is a module that has abstract types, or holds one
+    /// that has: a global of it names them for its binding (`m..t`,
+    /// `m.a..t`), so no other module may take its place (`top.rs`'s
+    /// `fits_old`).
+    pub(crate) fn binds_abstract(&self, t: TyId) -> bool {
+        self.abstract_within(t, &mut HashMap::default())
     }
 
     fn abstract_within(&self, t: TyId, seen: &mut HashMap<TyId, bool>) -> bool {
@@ -1151,26 +1308,25 @@ impl Checker {
         if abs.is_empty() && !self.holds_abstract(&vals) {
             return Some((*c, None));
         }
+        let _ = (descs, vals);
         let (anchor, base) = at?;
         let path = format!("{base}.{}", self.interner.name(x));
-        let made = match self.module_paths.get(&(anchor, path.clone())) {
-            Some(ws) => ws.clone(),
-            None => {
-                let ws: Vec<DVar> = abs.iter().map(|(a, v)| self.module_var(&format!("{path}..{}", self.interner.name(*a)), *v)).collect();
-                self.anchored_vars.entry(anchor).or_default().extend(ws.iter().copied());
-                self.module_paths.insert((anchor, path.clone()), ws.clone());
-                ws
-            }
-        };
-        let mut map: HashMap<DVar, D> = HashMap::default();
-        let mut shown = Vec::new();
-        for ((a, v), w) in abs.iter().zip(&made) {
-            map.insert(*v, self.var_desc(*w));
-            shown.push((*a, self.arena.ty(Ty::Var(*w))));
+        // Its members' names from the binding: the base's, and `x`.
+        let mut steps = self.path_steps.get(&(anchor, base)).cloned().unwrap_or_default();
+        steps.push(x);
+        let (opened, _) = self.path_opened(anchor, &path, &steps, *c);
+        Some((opened, Some((anchor, path))))
+    }
+
+    /// The module type the path `path` of members from module variable
+    /// `v` reaches, as `(with (with v a) b)` reads it (`component`): its
+    /// abstract types the path's from `v`'s binding.
+    pub(crate) fn member_path_type(&mut self, v: Sym, path: &[Sym]) -> Option<TyId> {
+        let (mut t, mut at) = self.path_base(v)?;
+        for x in path {
+            (t, at) = self.component(t, at, *x)?;
         }
-        shown.extend(descs.iter().map(|(d, y)| (*d, self.subst(*y, &map))));
-        let vals = vals.iter().map(|(y, z)| (*y, self.subst(*z, &map))).collect();
-        Some((self.arena.ty(Ty::Module { abs: Vec::new(), descs: shown, vals }), Some((anchor, path))))
+        Some(t)
     }
 
     /// The module type `select`'s `m` names: a variable's as it is bound,
@@ -1338,7 +1494,7 @@ impl Checker {
             .iter()
             .copied()
             .filter(|n| match self.arena.get(*n) {
-                Ty::Select(..) | Ty::ParamSel(..) => true,
+                Ty::Select(..) | Ty::ParamSel(..) | Ty::MemberSel(..) => true,
                 Ty::Subr { effect, .. } | Ty::PromptTag { effect, .. } | Ty::Composable { effect, .. } => names_given(effect),
                 Ty::Lam { body: D::Effect(e), .. } => names_given(e),
                 Ty::App { args, .. } | Ty::Named { args, .. } => args.iter().any(|d| matches!(d, D::Effect(e) if names_given(e))),
@@ -1564,6 +1720,74 @@ impl Checker {
         false
     }
 
+    /// Whether `t` mentions variable `v` free: not where a module type's
+    /// abstract types or a `poly`'s binders bind it (two members of one
+    /// module type each bind the type's own variable, and neither's type
+    /// names the other's).
+    pub(crate) fn mentions_free_var(&self, t: TyId, v: DVar) -> bool {
+        let mut stack = vec![t];
+        let mut seen = HashSet::default();
+        while let Some(t) = stack.pop() {
+            let t = self.arena.resolve(t);
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.arena.get(t) {
+                Ty::Var(w) if *w == v => return true,
+                Ty::Module { abs, .. } if abs.iter().any(|(_, w)| *w == v) => continue,
+                Ty::Poly { binders, .. } if binders.iter().any(|(w, _)| *w == v) => continue,
+                _ => {}
+            }
+            self.each_ty_kid(t, |k| stack.push(k));
+        }
+        false
+    }
+
+    /// For the cell verifier, packing a module (TODO §307's gap; as the
+    /// checker's `left_members_types` lets a type wanted say abstractly what
+    /// a member left out gives): a witness for each of `vars`, abstract
+    /// types of `t`, found where `s` has a type at the place `t` has the
+    /// variable, onto `out` (the first found kept). Members are matched by
+    /// name as `module_sub` matches them, and anything else part by part,
+    /// where the two are made alike. Nothing is taken on trust from what
+    /// is found: a value is of an existential type at any witness its
+    /// value is of the body at, and whoever asks checks that.
+    pub(crate) fn witnesses_matched(&mut self, s: TyId, t: TyId, vars: &[DVar], out: &mut HashMap<DVar, TyId>) {
+        let mut stack = vec![(s, t)];
+        let mut seen = HashSet::default();
+        while let Some((s, t)) = stack.pop() {
+            let (s, t) = (self.arena.resolve(s), self.arena.resolve(t));
+            if !seen.insert((s, t)) {
+                continue;
+            }
+            match (self.arena.get(s).clone(), self.arena.get(t).clone()) {
+                (_, Ty::Var(x)) if vars.contains(&x) => {
+                    out.entry(x).or_insert(s);
+                }
+                (Ty::Module { descs: ds, vals: vs, .. }, Ty::Module { descs: dt, vals: vt, .. }) => {
+                    for (n, y) in dt {
+                        let n = self.bare_name(n);
+                        if let Some(&(_, x)) = ds.iter().find(|(m, _)| *m == n) {
+                            stack.push((x, y));
+                        }
+                    }
+                    for (n, y) in vt {
+                        if let Some(&(_, x)) = vs.iter().find(|(m, _)| self.val_fits_name(*m, n)) {
+                            stack.push((x, y));
+                        }
+                    }
+                }
+                (a, b) if std::mem::discriminant(&a) == std::mem::discriminant(&b) => {
+                    let (ks, kt) = (self.ty_kids(s), self.ty_kids(t));
+                    if ks.len() == kt.len() {
+                        stack.extend(ks.into_iter().zip(kt));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The types `t` is made of, one level down.
     pub(crate) fn ty_kids(&self, t: TyId) -> Vec<TyId> {
         let mut out = Vec::new();
@@ -1578,7 +1802,7 @@ impl Checker {
     pub(crate) fn each_ty_kid(&self, t: TyId, mut f: impl FnMut(TyId)) {
         let arg = |d: &D| if let D::Type(x) | D::Fun(x) = d { Some(*x) } else { None };
         match self.arena.get(self.arena.resolve(t)) {
-            Ty::Base(_) | Ty::Void | Ty::Nil | Ty::False | Ty::Var(_) | Ty::Nat(_) | Ty::Place(_) | Ty::Select(..) | Ty::ParamSel(..) | Ty::Link(_) => {}
+            Ty::Base(_) | Ty::Void | Ty::Nil | Ty::False | Ty::Var(_) | Ty::Nat(_) | Ty::Place(_) | Ty::Select(..) | Ty::ParamSel(..) | Ty::MemberSel(..) | Ty::Link(_) => {}
             Ty::Union(ms) | Ty::AllOf(ms) | Ty::Bloblet { fields: ms, .. } => ms.iter().copied().for_each(f),
             Ty::Subr { params, result, .. } => params.iter().copied().chain([*result]).for_each(f),
             Ty::Poly { body, .. } => f(*body),
@@ -1605,13 +1829,59 @@ impl Checker {
         else {
             return None;
         };
-        let at: Vec<usize> = wanted.iter().map(|(n, _)| vals.iter().position(|(m, _)| m == n)).collect::<Option<_>>()?;
+        let at: Vec<usize> = wanted.iter().map(|(n, _)| vals.iter().position(|(m, _)| self.val_fits_name(*m, *n))).collect::<Option<_>>()?;
         if at.len() == vals.len() && at.iter().enumerate().all(|(i, k)| i == *k) {
             return None;
         }
-        let chosen = at.iter().map(|k| vals[*k]).collect();
+        // Its members' types naming earlier ones' closed first, so that the
+        // values chosen name none left behind or moved.
+        let vals = self.members_closed(&vals);
+        let chosen: Vec<(Sym, TyId)> = at.iter().map(|k| vals[*k]).collect();
+        let (abs, descs) = self.left_members_types(abs, descs, &vals, &at, &chosen);
         let t = self.arena.ty(Ty::Module { abs, descs, vals: chosen });
         self.subtype(t, want).then_some((at, t))
+    }
+
+    /// The types of a module type `abs` and `descs`, its values `vals`
+    /// made `chosen` (those at `at`), with those of each member left out
+    /// that one chosen names (a dependent module type's, closed): by their
+    /// own names, an abstract one's abstract, a path's that path, so that
+    /// the type wanted may say them abstractly, `(moduleof (abs t type) (val
+    /// user …t…))`, as it may a module's own (M4). A name the module's own
+    /// types have, or two members left out give, is no one's: what it names
+    /// is not known (`docs/research/dependent-moduleof.md`, §4.5).
+    fn left_members_types(&mut self, mut abs: Vec<(Sym, DVar)>, mut descs: Vec<(Sym, TyId)>, vals: &[(Sym, TyId)], at: &[usize], chosen: &[(Sym, TyId)]) -> (Vec<(Sym, DVar)>, Vec<(Sym, TyId)>) {
+        let named = |c: &Self, v: DVar| chosen.iter().any(|(_, t)| c.mentions_var(*t, v));
+        // Each, and whether abstract.
+        let mut given: Vec<(Sym, DVar, bool)> = Vec::new();
+        for (k, (_, t)) in vals.iter().enumerate() {
+            if at.contains(&k) {
+                continue;
+            }
+            let Ty::Module { abs: ma, descs: md, .. } = self.arena.get(self.arena.resolve(*t)).clone() else { continue };
+            for (n, v) in ma {
+                if named(self, v) {
+                    given.push((n, v, true));
+                }
+            }
+            for (n, d) in md {
+                if let Ty::Var(w) = self.arena.get(self.arena.resolve(d)).clone()
+                    && named(self, w)
+                {
+                    given.push((n, w, false));
+                }
+            }
+        }
+        let own = |n: Sym| abs.iter().any(|(m, _)| *m == n) || descs.iter().any(|(m, _)| *m == n);
+        let once: Vec<(Sym, DVar, bool)> = given.iter().filter(|(n, _, _)| !own(*n) && given.iter().filter(|(m, _, _)| m == n).count() == 1).copied().collect();
+        for (n, v, abstract_) in once {
+            if abstract_ {
+                abs.push((n, v));
+            } else {
+                descs.push((n, self.arena.ty(Ty::Var(v))));
+            }
+        }
+        (abs, descs)
     }
 
     /// A module-typed binding's types, by component name: each abstract
@@ -1627,8 +1897,34 @@ impl Checker {
         }
     }
 
+    /// Of a dependent procedure's module parameters, each `k`th's binding's
+    /// `anchor` (`anchors`), the abstract types of each path from it read
+    /// so far, `env.m-base..t`, onto `back` as the procedure's type says
+    /// them, `(select (with $k m-base) t)` (`Ty::ParamSel`), and onto
+    /// `given` as the body has them: so a parameter of a dependent module
+    /// type, whose abstract types are its members', gives them as one whose
+    /// own they are does.
+    pub(crate) fn params_paths_back(&mut self, anchors: &[(usize, DVar)], given: &mut HashMap<crate::check::ParamKey, TyId>, back: &mut HashMap<DVar, D>) {
+        for (k, anchor) in anchors {
+            for w in self.anchored_vars.get(anchor).cloned().unwrap_or_default() {
+                if back.contains_key(&w) {
+                    continue;
+                }
+                let Some((path, a)) = self.path_members.get(&w).cloned() else { continue };
+                given.insert((*k, path.clone(), a), self.arena.ty(Ty::Var(w)));
+                back.insert(w, self.var_desc_of(*k, path, a, w));
+            }
+        }
+    }
+
+    /// `(select (with $k path…) a)`, a description of `w`'s kind.
+    fn var_desc_of(&mut self, k: usize, path: Vec<Sym>, a: Sym, w: DVar) -> D {
+        let t = self.arena.ty(Ty::ParamSel(k, path, a));
+        if self.arena.dvar_kind(w) == Kind::Type { D::Type(t) } else { D::Fun(t) }
+    }
+
     /// `t` with each `(select $k x)` what `map` says it is.
-    pub(crate) fn instantiate_params(&mut self, t: TyId, map: &HashMap<(usize, Sym), TyId>) -> TyId {
+    pub(crate) fn instantiate_params(&mut self, t: TyId, map: &HashMap<crate::check::ParamKey, TyId>) -> TyId {
         if map.is_empty() {
             return t;
         }
@@ -1638,14 +1934,157 @@ impl Checker {
         r
     }
 
-    pub(crate) fn param_sels(&self, t: TyId, seen: &mut crate::ast::TySet, out: &mut Vec<(usize, Sym)>) {
+    /// `t` with each `(select x n)` of a `moduleof`'s earlier member what
+    /// `map` says it is (`Ty::MemberSel`).
+    pub(crate) fn instantiate_members(&mut self, t: TyId, map: &HashMap<(usize, Sym), TyId>) -> TyId {
+        if map.is_empty() {
+            return t;
+        }
+        let outer = std::mem::replace(&mut self.member_map, map.clone());
+        let r = self.subst(t, &HashMap::default());
+        self.member_map = outer;
+        r
+    }
+
+    /// Each earlier member's type `(k, n)` that `t` names (`Ty::MemberSel`).
+    pub(crate) fn member_sels(&self, t: TyId, seen: &mut crate::ast::TySet, out: &mut Vec<(usize, Sym)>) {
         let t = self.arena.resolve(t);
         if !seen.insert(t) {
             return;
         }
-        if let Ty::ParamSel(k, n) = self.arena.get(t) {
+        if let Ty::MemberSel(k, _, n) = self.arena.get(t) {
             if !out.contains(&(*k, *n)) {
                 out.push((*k, *n));
+            }
+            return;
+        }
+        self.each_ty_kid(t, |k| self.member_sels(k, seen, out));
+    }
+
+    /// Whether a member of `vals` names an earlier one's types.
+    pub(crate) fn dependent_vals(&self, vals: &[(Sym, TyId)]) -> bool {
+        !self.named_members(vals).is_empty()
+    }
+
+    /// The members of `vals` that a later one's type names, by number: a
+    /// dependent module type's (`docs/research/dependent-moduleof.md`).
+    fn named_members(&self, vals: &[(Sym, TyId)]) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut seen = crate::ast::TySet::default();
+        for (_, t) in vals {
+            self.member_sels(*t, &mut seen, &mut found);
+        }
+        let mut ks: Vec<usize> = found.into_iter().map(|(k, _)| k).collect();
+        ks.sort_unstable();
+        ks.dedup();
+        ks
+    }
+
+    /// Values `vals` of a module type, each member's type naming an earlier
+    /// member's closed (`Ty::MemberSel`), in order: member `k`'s, once its
+    /// own type is closed, as `open` makes it (its type, and its types by
+    /// name). A member named so is `open`'s too, so that what a later one
+    /// says of it and what it says of itself are the same types.
+    fn members_closed_by(&mut self, vals: &[(Sym, TyId)], open: &mut dyn FnMut(&mut Self, Sym, TyId) -> (TyId, Vec<(Sym, TyId)>)) -> Vec<(Sym, TyId)> {
+        let named = self.named_members(vals);
+        let mut map: HashMap<(usize, Sym), TyId> = HashMap::default();
+        let mut out = Vec::with_capacity(vals.len());
+        for (k, (x, t)) in vals.iter().enumerate() {
+            let t = self.instantiate_members(*t, &map);
+            let t = if named.contains(&k) {
+                let (opened, types) = open(self, *x, t);
+                for (n, y) in types {
+                    map.insert((k, n), y);
+                }
+                opened
+            } else {
+                t
+            };
+            out.push((*x, t));
+        }
+        out
+    }
+
+    /// [`members_closed_by`](Self::members_closed_by) each member's own
+    /// types: a written dependent type taken apart where no binding names
+    /// it (a comparison's left side, a module's own making).
+    pub(crate) fn members_closed(&mut self, vals: &[(Sym, TyId)]) -> Vec<(Sym, TyId)> {
+        if self.named_members(vals).is_empty() {
+            return vals.to_vec();
+        }
+        self.members_closed_by(vals, &mut |c, _, t| (t, c.module_types(t)))
+    }
+
+    /// `vals` closed by the members of `by`, by number: in a comparison of
+    /// `by`'s module type with `vals`'s, a later member's type read with the
+    /// earlier members `by`'s (a dependent product's depth). `by` closed.
+    pub(crate) fn members_closed_as(&mut self, vals: &[(Sym, TyId)], by: &[(Sym, TyId)]) -> Vec<(Sym, TyId)> {
+        let named = self.named_members(vals);
+        if named.is_empty() {
+            return vals.to_vec();
+        }
+        let mut map: HashMap<(usize, Sym), TyId> = HashMap::default();
+        for k in named {
+            if let Some((_, t)) = by.get(k) {
+                for (n, y) in self.module_types(*t) {
+                    map.insert((k, n), y);
+                }
+            }
+        }
+        vals.iter().map(|(x, t)| (*x, self.instantiate_members(*t, &map))).collect()
+    }
+
+    /// The variables of path `path` from the binding of `anchor`, for a
+    /// module of abstract types `abs`: made the first time it is read, and
+    /// bound as long as the binding (`module_paths`, `anchored_vars`).
+    /// Its members' names from the binding, `steps`, noted, and each
+    /// variable's (`path_members`).
+    fn path_made(&mut self, anchor: DVar, path: &str, steps: &[Sym], abs: &[(Sym, DVar)]) -> Vec<DVar> {
+        if let Some(ws) = self.module_paths.get(&(anchor, path.to_string())) {
+            return ws.clone();
+        }
+        let ws: Vec<DVar> = abs.iter().map(|(a, v)| self.module_var(&format!("{path}..{}", self.interner.name(*a)), *v)).collect();
+        self.path_steps.insert((anchor, path.to_string()), steps.to_vec());
+        for ((a, _), w) in abs.iter().zip(&ws) {
+            self.path_members.insert(*w, (steps.to_vec(), *a));
+        }
+        self.anchored_vars.entry(anchor).or_default().extend(ws.iter().copied());
+        self.module_paths.insert((anchor, path.to_string()), ws.clone());
+        ws
+    }
+
+    /// Module type `t`, of the value path `path` reaches from the binding of
+    /// `anchor`, its abstract types that path's (`path_made`), transparent:
+    /// as [`component`](Self::component) gives it, and its types by name.
+    fn path_opened(&mut self, anchor: DVar, path: &str, steps: &[Sym], t: TyId) -> (TyId, Vec<(Sym, TyId)>) {
+        let Ty::Module { abs, descs, vals } = self.arena.get(self.arena.resolve(t)).clone() else { return (t, Vec::new()) };
+        let made = self.path_made(anchor, path, steps, &abs);
+        let mut map: HashMap<DVar, D> = HashMap::default();
+        let mut shown = Vec::new();
+        for ((a, v), w) in abs.iter().zip(&made) {
+            map.insert(*v, self.var_desc(*w));
+            shown.push((*a, self.arena.ty(Ty::Var(*w))));
+        }
+        shown.extend(descs.iter().map(|(d, y)| (*d, self.subst(*y, &map))));
+        let vals: Vec<(Sym, TyId)> = vals.iter().map(|(y, z)| (*y, self.subst(*z, &map))).collect();
+        let vals = self.members_closed_by(&vals, &mut |c, x, t| {
+            let mut deeper = steps.to_vec();
+            deeper.push(x);
+            c.path_opened(anchor, &format!("{path}.{}", c.interner.name(x)), &deeper, t)
+        });
+        let opened = self.arena.ty(Ty::Module { abs: Vec::new(), descs: shown.clone(), vals });
+        (opened, shown)
+    }
+
+    pub(crate) fn param_sels(&self, t: TyId, seen: &mut crate::ast::TySet, out: &mut Vec<crate::check::ParamKey>) {
+        let t = self.arena.resolve(t);
+        if !seen.insert(t) {
+            return;
+        }
+        if let Ty::ParamSel(k, p, n) = self.arena.get(t) {
+            let key = (*k, p.clone(), *n);
+            if !out.contains(&key) {
+                out.push(key);
             }
             return;
         }
@@ -1666,7 +2105,7 @@ impl Checker {
             return Ok((params.to_vec(), result));
         }
         let mut map = HashMap::default();
-        for (k, x) in found {
+        for (k, path, x) in found {
             let named = match args.get(k).map(|a| self.arena.exp_at(*a).clone()) {
                 Some(crate::ast::Exp::Var(v)) => self.lookup(v).map(|t| (v, t)),
                 _ => None,
@@ -1677,10 +2116,15 @@ impl Checker {
                     format!("argument {} is a module the procedure's types depend on: give it by name (bind it with `let` first)", k + 1),
                 ));
             };
-            let Some((_, t)) = self.module_types(mt).into_iter().find(|(n, _)| *n == x) else {
-                return Err(FxError::at(span, format!("`{}` has no type `{}`", self.interner.name(v), self.interner.name(x))));
+            // A member's, `(select (with $k m …) t)`: the module the path
+            // from the argument reaches, as `(with v m)` reads it, its
+            // abstract types the path's from `v`'s binding.
+            let mt = if path.is_empty() { Some(mt) } else { self.member_path_type(v, &path) };
+            let shown = self.with_path(self.interner.name(v), &path);
+            let Some((_, t)) = mt.and_then(|mt| self.module_types(mt).into_iter().find(|(n, _)| *n == x)) else {
+                return Err(FxError::at(span, format!("`{shown}` has no type `{}`", self.interner.name(x))));
             };
-            map.insert((k, x), t);
+            map.insert((k, path, x), t);
         }
         let params: Vec<TyId> = params.iter().map(|p| self.instantiate_params(*p, &map)).collect();
         let result = self.instantiate_params(result, &map);

@@ -26,7 +26,7 @@
         (type include-given)
         t-define-convention t-define-syscall t-define-generative t-exp p-ok p-err shared-taken
         shared-reset! loaded loaded-next input-key? label-name e-app e-plambda e-proj e-if
-        loaded-based in-loaded-as
+        loaded-based in-loaded-as load-base
         e-letrec e-let e-begin e-prompt e-letregion e-rlambda e-the e-convention e-bloblet
         e-product e-extract e-sum e-tagcase e-with rl-none
         (type syns-a exp top param-list top-list presult names)
@@ -63,8 +63,21 @@
 (import macros-module expand expand-top define-macro defines-syntax? macros-at! macros-after!
         made-syntax-taken! global-now?
         syntax-names imports-syntax? globals! global-before? macro? later-macro-site def-envs-given
-        file-scope-begin! file-scope-end! source-of for-syntax? for-syntax! macro-relevant
-        relevant-after loads)
+        file-scope-begin! file-scope-end! source-of for-syntax? for-syntax! key-dir macro-relevant
+        relevant-after loads by-state state-at)
+;; State `s` given the macros, loads and globals state `from` has, if it has
+;; none of its own: a session's step, read in its session's state with the
+;; types it is checked against folded in (`with-reps`), sees what the steps
+;; before it defined.
+(define macros-inherit! (->* (int int) unit)
+  (lambda (s from)
+    (let ((at (state-at from (get by-state))))
+      (if (or (null? at) (= s from) (not (null? (state-at s (get by-state)))))
+          #u
+          (let ((x (car at)))
+            (set by-state (cons (tuple s (extract x 2) (extract x 3) (extract x 4) (extract x 5)
+                                       (extract x 6) (extract x 7))
+                                (get by-state))))))))
 ;; `(define name type expression)` or `(define name expression)`; for a
 ;; `define*` (`star?`), the type's list holds the head too.
 (define parse-define (->* (syn bool) top)
@@ -75,9 +88,15 @@
                       (heads (if star? (the syns-a (cons (car items) nil)) (the syns-a nil)))
                       (ty (the syns-a (cons (nth items 2) heads))))
                  (t-define name ty (parse-exp (nth items 3)) a b)))
+              ;; `define*` is for a type written (TODO §309).
               ((3)
-               (let ((name (syn-symbol (nth items 1))))
-                 (t-define name (the syns-a nil) (parse-exp (nth items 2)) a b)))
+               (if star?
+                   (pfail (string-append "`(define* name type lambda)`: `define*` finds what a "
+                                         "procedure reads, for a type written; with none written, "
+                                         "`define` finds the whole type")
+                          s)
+                   (let ((name (syn-symbol (nth items 1))))
+                     (t-define name (the syns-a nil) (parse-exp (nth items 2)) a b))))
               (else (pfail "`(define name type expression)` or `(define name expression)`" s))))))
 (define parse-top (->* (syn) top)
   (lambda (s)
@@ -272,7 +291,7 @@
                    (macro-checks (define-macro pfail-at written nil))))
            ;; Phase 1's forms, in force for the transformers defined after:
            ;; nothing of the program's.
-           ((for-syntax? written) (begin (for-syntax! pfail-at written) nil))
+           ((for-syntax? written) (begin (for-syntax! pfail-at written "") nil))
            ;; A file's macros, and the `include` of the rest.
            ;; Each macro it defines held to the globals, as an expansion's
            ;; is: one a file's use makes is not seen ahead (`bad-name`).
@@ -600,7 +619,8 @@
 ;; `import-with-syntax`, hidden or not, of a name the file defines before
 ;; it by `load-module`, defines the macros of that file it takes there,
 ;; each as that file means it, and is the `include` of the rest
-;; (`binding-shapes.md`, step 4; Heist's (b)). Its `define-syntax`es kept; a
+;; (`binding-shapes.md`, step 4; Heist's (b)); a file that writes a path,
+;; `a::b`, too (`paths-in?`). Its `define-syntax`es kept; a
 ;; shape's no macro. Once for each file, both lists of them alike; a file
 ;; whose expansion fails keeps why, which its load says. The forms each
 ;; file changed was read as kept, for an importer (`raw-files!`).
@@ -623,7 +643,8 @@
 (define file-own-expanded (->* (loaded-file) loaded-file)
   (lambda (f)
     (if (or (<= (extract f 2) 0) (extract f 8)
-            (not (or (own-macros? (extract f 5)) (imports-syntax-in? (extract f 5)))))
+            (not (or (own-macros? (extract f 5)) (imports-syntax-in? (extract f 5))
+                     (paths-in? (extract f 5)))))
         f
         (let* ((saved (file-scope-begin!))
                (named (fresh-scope-begin! (file-prefix (extract f 7) #f)))
@@ -662,6 +683,21 @@
                         (and (form-of? (car xs) 'hide)
                              (imports-syntax-in? (cdr (syn-items (car xs) ""))))
                         (imports-syntax-in? (cdr xs))))))
+;; Whether forms `xs` write a path, `a::b` (`TODO.md` §296), outside a
+;; quoted datum, which the expander writes as the `with`s it is.
+(define paths-in? (->* (syns-a) bool)
+  (lambda (xs) (and (not (null? xs)) (or (path-in? (car xs)) (paths-in? (cdr xs))))))
+(define path-in? (->* (syn) bool)
+  (lambda (s)
+    (tagcase s
+      (lst (items d a b x) (and (not (form-of? s 'quote)) (paths-in? items)))
+      (dotted (items t d a b x) (and (not (form-of? s 'quote)) (or (paths-in? items) (path-in? t))))
+      (vec (items d a b x) #f)
+      (atom (d a b x)
+        (and (syn-symbol? s)
+             (let ((n (symbol->string (syn-symbol s))))
+               (and (> (string-length n) 0) (not (char=? (string-ref n 0) #\%))
+                    (>= (string-search n "::" 0) 0))))))))
 ;; Whether forms `xs` define a macro, hidden or not.
 (define own-macros? (->* (syns-a) bool)
   (lambda (xs)
@@ -669,6 +705,16 @@
          (or (own-macro? (car xs)) (for-syntax? (car xs))
              (and (form-of? (car xs) 'hide) (own-macros? (cdr (syn-items (car xs) ""))))
              (own-macros? (cdr xs))))))
+;; Where the loads of a module file's phase-1 form `x` are from: its file's
+;; directory, by its key (`key-dir`; `top.rs`'s `own_dir`), `""` the
+;; program's.
+(define phase1-dir (->* (syn) string)
+  (lambda (x)
+    (let* ((a (syn-start x))
+           (f (if (< a load-base)
+                  nil
+                  (loaded-based (get loaded) (* load-base (quotient a load-base))))))
+      (if (null? f) "" (key-dir (extract (car f) 7))))))
 (define own-macro? (->* (syn) bool)
   (lambda (x) (and (defines-syntax? x) (not (shape-definition? x)))))
 (define own-each (->* (syns-a) syns-a)
@@ -689,7 +735,8 @@
                             ;; Phase 1's, in force for the file's macros after;
                             ;; kept for an importer's, as its macros are, and
                             ;; no item of its module's (`file-items`).
-                            ((for-syntax? x) (begin (for-syntax! pfail-at x) (list x)))
+                            ((for-syntax? x)
+                             (begin (for-syntax! pfail-at x (phase1-dir x)) (list x)))
                             ((form-of? x 'hide)
                              (let* ((items (syn-items x ""))
                                     (inner (begin (set own-hidden #t) (own-each (cdr items)))))

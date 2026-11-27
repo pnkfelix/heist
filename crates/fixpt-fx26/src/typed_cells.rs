@@ -91,7 +91,9 @@ pub struct Cert {
     /// Where a `plambda`'s body is, by its first cell and the cell after
     /// its last, and its binders: the value it makes there, if made purely,
     /// is of the `poly` type over them (`generalize`).
-    pub gens: Vec<(usize, usize, Vec<(crate::ast::DVar, crate::ast::Kind)>)>,
+    /// And how many of `ops` are before it ends: those at its last cell
+    /// are inside it, the rest of that cell's after (a `proj` of it).
+    pub gens: Vec<(usize, usize, Vec<(crate::ast::DVar, crate::ast::Kind)>, usize)>,
     /// The cells whose standard operation runs at its own binders, not
     /// instantiated: a standard operation's word as a value, verified
     /// generically.
@@ -142,6 +144,30 @@ pub struct Certs {
     /// conversions are certified at. Made by `Certs::settle`, which refuses
     /// two that differ.
     pub reps: HashMap<crate::ast::DVar, TyId>,
+    /// The globals a path of a module's abstract types is read from
+    /// (`TODO.md` §307): each cell whose binding names its module's paths'
+    /// types, `mid.a..t` (`Checker::module_anchors`), by the binding's
+    /// anchor, and the members from it to the module the cell holds: none
+    /// for the binding's own, the path for one that keeps a path's
+    /// (`(define q (with outer mid))`, `Checker::kept_here`), whose write
+    /// must be of that path (`global!`). Only a cell the program writes
+    /// once; a binding's own, the one global of its anchor: every read of
+    /// it is then the one module, and a path from it the same module
+    /// wherever it is read. Made by `Certs::settle`.
+    pub path_roots: HashMap<u64, (crate::ast::DVar, Vec<Sym>)>,
+    /// Each path's abstract type, by the anchor of the binding it is from,
+    /// the members from that binding, and the type's name: the variable
+    /// the checkers have for it (`Checker::path_members`), each of one path.
+    pub path_vars: HashMap<(crate::ast::DVar, Vec<Sym>, Sym), crate::ast::DVar>,
+    /// Each abstract type a global's module type binds, by its variable:
+    /// the one cell whose module it names, if it is bound by no other
+    /// global's type and the cell is written once; `None` if bound so but not of one cell. A
+    /// member read from another value is at a fresh variable
+    /// (`Verifier::unpacked`). Made by `Certs::settle`.
+    pub binder_owners: HashMap<crate::ast::DVar, Option<u64>>,
+    /// The global cells the program writes more than once: a read of one
+    /// is not the value another read of it is.
+    pub rewritten: fixpt_hash::HashSet<u64>,
 }
 
 impl Certs {
@@ -151,7 +177,8 @@ impl Certs {
     /// different representations are an error: the certificates would let a
     /// value of one be taken for the other.
     /// And each standard `vsubr`'s word's signature, its type unfolded.
-    pub fn settle(&mut self, c: &mut Checker) -> Result<(), String> {
+    pub fn settle(&mut self, c: &mut Checker, heap: &Heap) -> Result<(), String> {
+        self.settle_paths(c, heap);
         for cert in self.words.values_mut() {
             let Some(t) = cert.vsubr else { continue };
             let Some((effect, params, result)) = unfolded(c, t).and_then(|s| c.arena.get(s).as_subr()) else {
@@ -175,6 +202,102 @@ impl Certs {
         }
         Ok(())
     }
+}
+
+impl Certs {
+    /// `path_roots` and `path_vars`, from the checker's anchors and the
+    /// words' cells.
+    fn settle_paths(&mut self, c: &Checker, heap: &Heap) {
+        let mut writes: HashMap<u64, usize> = HashMap::default();
+        for raw in self.words.keys() {
+            for ins in cells_of(heap, Value::from_raw(*raw)) {
+                if ins.name == Some("global!") {
+                    *writes.entry(ins.ops[0].raw()).or_default() += 1;
+                }
+            }
+        }
+        let once = |cell: &u64| writes.get(cell).copied().unwrap_or(0) <= 1;
+        self.rewritten = writes.iter().filter(|(_, n)| **n > 1).map(|(cell, _)| *cell).collect();
+        let mut binders: HashMap<crate::ast::DVar, Vec<u64>> = HashMap::default();
+        for (cell, t) in &self.globals {
+            if let Ty::Module { abs, .. } = c.arena.get(c.arena.resolve(*t)) {
+                for (_, w) in abs {
+                    binders.entry(*w).or_default().push(*cell);
+                }
+            }
+        }
+        self.binder_owners = binders
+            .into_iter()
+            .map(|(w, cells)| {
+                let owner = match cells[..] {
+                    [cell] if once(&cell) => Some(cell),
+                    _ => None,
+                };
+                (w, owner)
+            })
+            .collect();
+        let mut by_anchor: HashMap<crate::ast::DVar, Vec<u64>> = HashMap::default();
+        for (cell, t) in &self.globals {
+            if let Some(anchor) = own_anchor(c, *t) {
+                by_anchor.entry(anchor).or_default().push(*cell);
+            } else if let Some(a) = c.module_anchors.get(t)
+                && let Some(steps) = c.path_steps.get(&(a.anchor, a.path.clone()))
+                && once(cell)
+            {
+                self.path_roots.insert(*cell, (a.anchor, steps.clone()));
+            }
+        }
+        for (anchor, cells) in by_anchor {
+            if let [cell] = cells[..]
+                && once(&cell)
+            {
+                self.path_roots.insert(cell, (anchor, Vec::new()));
+            }
+        }
+        let mut owners: HashMap<crate::ast::DVar, usize> = HashMap::default();
+        for ws in c.anchored_vars.values() {
+            for w in ws {
+                *owners.entry(*w).or_default() += 1;
+            }
+        }
+        for (anchor, ws) in &c.anchored_vars {
+            for w in ws {
+                if let Some((steps, a)) = c.path_members.get(w)
+                    && owners.get(w) == Some(&1)
+                {
+                    self.path_vars.insert((*anchor, steps.clone(), *a), *w);
+                }
+            }
+        }
+    }
+}
+
+/// The anchor of the binding a module of type `t` is, if it is the
+/// binding's own (`Checker::name_module`), not a path's kept
+/// (`Checker::kept_here`, `(define p (with mid a))`).
+fn own_anchor(c: &Checker, t: TyId) -> Option<crate::ast::DVar> {
+    let a = c.module_anchors.get(&t)?;
+    (!c.path_steps.contains_key(&(a.anchor, a.path.clone()))).then_some(a.anchor)
+}
+
+/// Word `word`'s cells, each with its operands.
+fn cells_of(heap: &Heap, word: Value) -> Vec<Ins> {
+    let n = heap.bloblet_head(word).fields;
+    let mut out = Vec::new();
+    let mut k = WORD_CELL0;
+    while k <= n {
+        let cell = heap.bloblet_slot(word, k); // fields: the word's cells, walked by their operands
+        let (name, m) = if cell.is_fixnum() && (cell.as_fixnum() as usize) < PRIMITIVES {
+            let name = ROUTINES[cell.as_fixnum() as usize].0;
+            (Some(name), operands(name))
+        } else {
+            (None, 0)
+        };
+        let ops = (1..=m).map(|j| heap.bloblet_slot(word, k + j)).collect(); // fields: the cell's operands
+        out.push(Ins { at: k - WORD_CELL0, name, ops });
+        k += 1 + m;
+    }
+    out
 }
 
 /// `vsubr` type `t`, unfolded: `(vsubr e t r)` is `(subr e ((listof t
@@ -254,9 +377,9 @@ struct State {
     stack: Vec<V>,
     /// Closures made with a placeholder for a free value (a `letrec`'s, `#f`
     /// for a sibling not made yet): each closure's term, the free value,
-    /// and the type it must be given (by `field!`) before the closure is
-    /// used.
-    pending: Vec<(Term, usize, TyId)>,
+    /// the type it must be given (by `field!`) before the closure is used,
+    /// and the modules it must be shown to be (`free_claims`).
+    pending: Vec<(Term, usize, TyId, Vec<(usize, crate::ast::DVar)>)>,
     /// What is known of sizes here, as the checkers keep it
     /// (`crate::sizes::SizeFact`: `lin = 0` or `lin ≥ 0`): learned from the
     /// tests the ways here passed.
@@ -412,14 +535,14 @@ fn marker(op: &str) -> bool {
 
 /// Verify `word` against `cert`, one of its certificate's variants.
 fn verify_as(c: &mut Checker, heap: &Heap, certs: &Certs, word: Value, cert: &Cert) -> Outcome {
-    let mut v = Verifier { c, heap, certs, out: Outcome::default(), made: 0, effect: Effect::pure(), proving: Vec::new(), latent_sizes: Vec::new(), joined: Vec::new(), path_reads: Vec::new(), masking: Vec::new(), contributed: Vec::new(), gen_effects: Vec::new(), frames: Vec::new(), region_closures: Vec::new(), relations: Vec::new(), nats: Vec::new(), cell: None };
+    let mut v = Verifier { c, heap, certs, out: Outcome::default(), made: 0, effect: Effect::pure(), proving: Vec::new(), latent_sizes: Vec::new(), joined: Vec::new(), path_reads: Vec::new(), masking: Vec::new(), contributed: Vec::new(), gen_effects: Vec::new(), frames: Vec::new(), region_closures: Vec::new(), relations: Vec::new(), nats: Vec::new(), paths_from: Vec::new(), claimed: Vec::new(), unpacked: Vec::new(), stable: Vec::new(), witnesses: Vec::new(), made_of: Vec::new(), closures_made: Vec::new(), cell: None };
     v.word(word, cert);
     v.finish()
 }
 
 /// Verify `word` against its certificate in `certs`.
 pub fn verify(c: &mut Checker, heap: &Heap, certs: &Certs, word: Value) -> Outcome {
-    let mut v = Verifier { c, heap, certs, out: Outcome::default(), made: 0, effect: Effect::pure(), proving: Vec::new(), latent_sizes: Vec::new(), joined: Vec::new(), path_reads: Vec::new(), masking: Vec::new(), contributed: Vec::new(), gen_effects: Vec::new(), frames: Vec::new(), region_closures: Vec::new(), relations: Vec::new(), nats: Vec::new(), cell: None };
+    let mut v = Verifier { c, heap, certs, out: Outcome::default(), made: 0, effect: Effect::pure(), proving: Vec::new(), latent_sizes: Vec::new(), joined: Vec::new(), path_reads: Vec::new(), masking: Vec::new(), contributed: Vec::new(), gen_effects: Vec::new(), frames: Vec::new(), region_closures: Vec::new(), relations: Vec::new(), nats: Vec::new(), paths_from: Vec::new(), claimed: Vec::new(), unpacked: Vec::new(), stable: Vec::new(), witnesses: Vec::new(), made_of: Vec::new(), closures_made: Vec::new(), cell: None };
     match certs.words.get(&word.raw()) {
         // At each signature: the first that does not verify, else the
         // last, with what all of them discharged.
@@ -499,6 +622,37 @@ struct Verifier<'a> {
     /// The paths read (`(car x)`, …, from a value), each one's term, the
     /// regions it reads through, and the type it was read at.
     path_reads: Vec<(Term, Vec<crate::ast::Region>, TyId)>,
+    /// The values that are a module binding's, or a path's from one, whose
+    /// abstract types the checkers name by the path (`mid.a..t`): each
+    /// one's term, the binding's anchor, and the members from it. A
+    /// binding a global's (`Certs::path_roots`) or a parameter's
+    /// (`Verifier::word`), and a member read from one (`open_path`).
+    paths_from: Vec<(Term, crate::ast::DVar, Vec<Sym>)>,
+    /// The abstract types a parameter's or a free value's module type
+    /// binds, each the value whose module it names: that value, if one of
+    /// them binds it and no global's type does (`Certs::binder_owners`),
+    /// else `None`.
+    claimed: Vec<(crate::ast::DVar, Option<Term>)>,
+    /// A module's abstract type, bound by its type, as a member read from
+    /// a value not certified to be the module it names has it: a variable
+    /// made fresh for the value's term and the bound one, so two modules
+    /// of one type are of two (`Verifier::unpack`). Of a term not known
+    /// to be one value wherever read, fresh at each read.
+    unpacked: Vec<(Term, crate::ast::DVar, crate::ast::DVar)>,
+    /// The fields read whose terms are one value wherever read: of a
+    /// module, a product or a frozen bloblet, itself such a value.
+    stable: Vec<Term>,
+    /// The modules made here, each abstract type its type binds that its
+    /// values were checked at as it is, packed at no other witness: a
+    /// member read from it is at that very type (`unpack`). One packed at
+    /// another witness claims the type (`claimed`), alone.
+    witnesses: Vec<(Term, crate::ast::DVar)>,
+    /// The frozen data made here (`%make-frozen`), each with its values'
+    /// terms: a field read from one is that value (`canonical`).
+    made_of: Vec<(Term, Vec<Term>)>,
+    /// The closures made here, each with its word and the values it was
+    /// made over: what a prompt's thunk can reach (`prompt_delimits`).
+    closures_made: Vec<(Term, Value, Vec<V>)>,
     /// The masked expressions' cells (`Cert::masks`), as the walk finds
     /// what each is given and gives.
     masking: Vec<Masking>,
@@ -591,6 +745,12 @@ impl Verifier<'_> {
             s = self.c.arena.ty(Ty::Poly { binders, body });
             t = self.c.unfold(crate::check::PROCESS_INDEX, &args);
         }
+        // A dependent module type (`Ty::MemberSel`): each member's type a
+        // later one names the value's own member's there, as the checkers
+        // compare (`Checker::members_closed`).
+        if let Some((s2, t2)) = self.members_given(s, t) {
+            (s, t) = (s2, t2);
+        }
         // Two `poly`s over binders of the same kinds (a value checked
         // against the `poly` it is stored as): their bodies compared, the
         // second's binders renamed to the first's, as the checker checks a
@@ -605,7 +765,80 @@ impl Verifier<'_> {
                 _ => break,
             }
         }
-        Some(self.c.subtype(s, t))
+        if self.c.subtype(s, t) {
+            return Some(true);
+        }
+        // A module type with abstract types `s`'s does not have: `s`'s
+        // value packed at what it has there (`packed_at_witnesses`).
+        Some(self.packed_at_witnesses(s, t).is_some_and(|t2| self.c.subtype(s, t2)))
+    }
+
+    /// Module type `t` with each abstract type that module type `s` has
+    /// no type of that name for given what `s` has at its places
+    /// (`Checker::witnesses_matched`), no longer abstract: what `s`'s value
+    /// is of if it is of `t` at those witnesses, as an existential's value
+    /// is at any witness. None if none is found. As the checker's
+    /// `left_members_types` lets a type wanted say a member left out's
+    /// type abstractly (`dependent-moduleof.md`, §4.5).
+    fn packed_at_witnesses(&mut self, s: TyId, t: TyId) -> Option<TyId> {
+        let Ty::Module { abs, descs, vals } = self.c.arena.get(self.c.arena.resolve(t)).clone() else { return None };
+        let Ty::Module { abs: sa, descs: sd, .. } = self.c.arena.get(self.c.arena.resolve(s)).clone() else { return None };
+        let mut own = Vec::new();
+        for n in sa.iter().map(|(n, _)| *n).chain(sd.iter().map(|(n, _)| *n)) {
+            own.push(self.c.bare_name(n));
+        }
+        let mut vars = Vec::new();
+        for (n, w) in &abs {
+            if !own.contains(&self.c.bare_name(*n)) {
+                vars.push(*w);
+            }
+        }
+        let mut found = HashMap::default();
+        self.c.witnesses_matched(s, t, &vars, &mut found);
+        if found.is_empty() {
+            return None;
+        }
+        let map = self.witness_map(&found);
+        let abs = abs.into_iter().filter(|(_, w)| !found.contains_key(w)).collect();
+        let descs = descs.into_iter().map(|(n, x)| (n, self.c.subst(x, &map))).collect();
+        let vals = vals.into_iter().map(|(n, x)| (n, self.c.subst(x, &map))).collect();
+        Some(self.c.arena.ty(Ty::Module { abs, descs, vals }))
+    }
+
+    /// Each variable `found` gives a witness of, to it, a description of
+    /// its kind.
+    fn witness_map(&mut self, found: &HashMap<crate::ast::DVar, TyId>) -> HashMap<crate::ast::DVar, crate::ast::D> {
+        found.iter().map(|(w, x)| (*w, if self.c.arena.dvar_kind(*w) == crate::ast::Kind::Type { crate::ast::D::Type(*x) } else { crate::ast::D::Fun(*x) })).collect()
+    }
+
+    /// Module `layout`'s abstract types no witness is given of (`packs`),
+    /// where values `vals` are not within their fields `fields` as they
+    /// are: each a witness found where the values have one
+    /// (`witnesses_matched`), the type itself where one is the variable.
+    /// Sound at any: each value is then checked at its field, the
+    /// witnesses in their types' places.
+    fn packs_matched(&mut self, vals: &[V], fields: &[TyId], layout: TyId, packs: &mut HashMap<crate::ast::DVar, crate::ast::D>) {
+        let Ty::Module { abs, .. } = self.c.arena.get(self.c.arena.resolve(layout)).clone() else { return };
+        let missing: Vec<crate::ast::DVar> = abs.iter().map(|(_, w)| *w).filter(|w| !packs.contains_key(w)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut fit = true;
+        for (v, f) in vals.iter().zip(fields) {
+            let f = if packs.is_empty() { *f } else { self.c.subst(*f, packs) };
+            fit &= self.fits(v, f) != Some(false);
+        }
+        if fit {
+            return;
+        }
+        let mut found = HashMap::default();
+        for (v, f) in vals.iter().zip(fields) {
+            if let Some(vt) = v.ty {
+                self.c.witnesses_matched(vt, *f, &missing, &mut found);
+            }
+        }
+        found.retain(|w, x| !matches!(self.c.arena.get(self.c.arena.resolve(*x)), Ty::Var(v) if v == w));
+        packs.extend(self.witness_map(&found));
     }
 
     /// Whether literal `x` is of type `t`, by looking at it: a quote's
@@ -652,14 +885,23 @@ impl Verifier<'_> {
             Ty::AllOf(ms) => ms.iter().all(|m| self.inhabits(x, *m)),
             Ty::Pair(..) => self.inhabits(x, t),
             _ if t == self.c.int => x.is_fixnum(),
-            // `string`, by name: `(stringof const)` is made as one too.
-            Ty::Base(b) if Some(b) == self.c.arena.string_sym => self.heap.is_a(x, ObjType::String),
+            // `string`, by name: `(stringof const)` is made as one too; and
+            // `bytevector`, `(bytevectorof const)`.
+            Ty::Base(b) if self.c.arena.base_frozen(b) == Some(crate::check::STRINGOF_INDEX) => self.heap.is_a(x, ObjType::String),
+            Ty::Base(b) if self.c.arena.base_frozen(b) == Some(crate::check::BYTEVECTOROF_INDEX) => {
+                self.heap.is_a(x, ObjType::Bytevector)
+            }
+            // A view (`TODO.md` §310): a whole buffer or a slice of one.
+            Ty::Base(b) if self.c.arena.base_frozen(b) == Some(crate::check::STROF_INDEX) => self.heap.str_span(x).is_some(),
+            Ty::Base(b) if self.c.arena.base_frozen(b) == Some(crate::check::BYTESOF_INDEX) => self.heap.bytes_span(x).is_some(),
             // A scalar by its name: `f64` the flat names is the base type.
             Ty::Base(b) if self.c.interner.name(b) == "f64" => self.heap.is_a(x, ObjType::Flonum),
-            // A datum's vector and keyword, by their names: what a quote's
-            // constant holds.
+            // A datum's vector, keyword and `utf8`, by their names: what a
+            // quote's constant holds.
             Ty::Base(b) if self.c.interner.name(b) == "vector" => self.heap.is_a(x, ObjType::Vector),
             Ty::Base(b) if self.c.interner.name(b) == "keyword" => self.heap.is_keyword(x),
+            // UTF-8 text, `#utf8"…"`: frozen, a whole one or a slice.
+            Ty::Base(b) if self.c.interner.name(b) == "utf8" => self.heap.is_utf8(x),
             _ if t == self.c.bool_ => x.is_boolean(),
             _ if t == self.c.char_ => x.is_char(),
             _ if t == self.c.unit => self.symbol_named(x, "#u"),
@@ -722,22 +964,7 @@ impl Verifier<'_> {
     }
 
     fn decode(&mut self, word: Value) -> Vec<Ins> {
-        let n = self.heap.bloblet_head(word).fields;
-        let mut out = Vec::new();
-        let mut k = WORD_CELL0;
-        while k <= n {
-            let cell = self.heap.bloblet_slot(word, k); // fields: the word's cells, walked by their operands
-            let (name, m) = if cell.is_fixnum() && (cell.as_fixnum() as usize) < PRIMITIVES {
-                let name = ROUTINES[cell.as_fixnum() as usize].0;
-                (Some(name), operands(name))
-            } else {
-                (None, 0)
-            };
-            let ops = (1..=m).map(|j| self.heap.bloblet_slot(word, k + j)).collect(); // fields: the cell's operands
-            out.push(Ins { at: k - WORD_CELL0, name, ops });
-            k += 1 + m;
-        }
-        out
+        cells_of(self.heap, word)
     }
 
     fn word(&mut self, word: Value, cert: &Cert) {
@@ -778,6 +1005,51 @@ impl Verifier<'_> {
                 return;
             }
             slot_types[i] = inner;
+        }
+        // Each module parameter whose binding names its paths' types: a
+        // path from it is of those types, if they are in no type of the
+        // signature nor of a global, and so never leave this call of the
+        // word (`TODO.md` §307).
+        for (i, t) in bound.iter().enumerate() {
+            let Some(anchor) = own_anchor(self.c, *t) else { continue };
+            let vars: Vec<crate::ast::DVar> = self.certs.path_vars.iter().filter(|((x, ..), _)| *x == anchor).map(|(_, v)| *v).collect();
+            let outside = written.iter().chain(self.certs.globals.values()).copied().collect::<Vec<TyId>>();
+            if !vars.iter().any(|v| outside.iter().any(|t| self.c.mentions_var(*t, *v))) {
+                self.paths_from.push((Term::Slot(i), anchor, Vec::new()));
+            }
+        }
+        // The modules this word is given whose abstract types it names
+        // (TAL's unpack, `docs/research/typed-cellular-code.md`, §10): a
+        // parameter opened at entry (`Cert::inside`), each variable opened
+        // fresh, its own; a free value that the word's signature says is the
+        // module of a type it binds (`free_claims`), which whoever makes a
+        // closure of the word must show (`"closure"`). A member read from
+        // any other is opened as it is read (`unpack`).
+        for (i, opened) in cert.inside.iter().enumerate() {
+            let Some((_, vars)) = opened else { continue };
+            let Ty::Module { abs, .. } = self.c.arena.get(self.c.arena.resolve(slot_types[i])).clone() else { continue };
+            for (_, w) in abs.into_iter().filter(|(_, w)| vars.contains(w)) {
+                self.claim(w, Term::Slot(i));
+            }
+        }
+        for (j, w) in self.free_claims(cert) {
+            self.claim(w, Term::Free(j));
+        }
+        // A dependent procedure's module parameter, whose abstract type
+        // another type of the signature selects (`(select $k t)`): its own,
+        // which each caller gives as the argument's module has it.
+        let mut sels = Vec::new();
+        let mut seen = crate::ast::TySet::default();
+        for t in &written {
+            self.c.param_sels(*t, &mut seen, &mut sels);
+        }
+        for (k, path, a) in sels {
+            if let (true, Some(t)) = (path.is_empty(), given.get(&(k, Vec::new(), a)))
+                && let Ty::Var(w) = self.c.arena.get(self.c.arena.resolve(*t)).clone()
+                && matches!(slot_types.get(k).map(|x| self.c.arena.get(self.c.arena.resolve(*x)).clone()), Some(Ty::Module { abs, .. }) if abs.iter().any(|(_, x)| *x == w))
+            {
+                self.claim(w, Term::Slot(k));
+            }
         }
         let entry = State {
             stack: slot_types.iter().enumerate().map(|(i, t)| V::new(Term::Slot(i), Some(*t))).collect(),
@@ -840,7 +1112,11 @@ impl Verifier<'_> {
                     None => return,
                 },
             };
-            if self.generalize(cert, ins.at, &mut s, &at).is_err() || self.instances(cert, ins.at, &mut s, &at).is_err() || self.opens(cert, ins.at, &mut s, &at).is_err() {
+            let rest = match self.generalize(cert, ins.at, &mut s, &at) {
+                Ok(from) => from..usize::MAX,
+                Err(()) => return,
+            };
+            if self.instances(cert, ins.at, rest, &mut s, &at).is_err() || self.opens(cert, ins.at, &mut s, &at).is_err() {
                 return;
             }
             // The regions that open here, the outermost first.
@@ -972,6 +1248,53 @@ impl Verifier<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// Whether a prompt of tag `tag`, around `thunk`, delimits the
+    /// transfers of control to region `r` that the thunk does, as the
+    /// checker's `reaches_only` has it: the thunk a closure made here, and
+    /// nothing it can reach naming `r` but the tag, so that each transfer
+    /// to `r` it makes is to this prompt (a tag in `r` made inside it has
+    /// its own prompt there, or is an error). What it can reach: the values
+    /// it is made over; the globals its word reads, and the words' it makes
+    /// closures of (`globals_named`), a global the tag was read from apart
+    /// if written once, its one value; and the words' literals. Each by its
+    /// type, as a value made of them is, a procedure's naming what its
+    /// calls do.
+    fn prompt_delimits(&mut self, thunk: &V, tag: &V, r: crate::ast::Region) -> bool {
+        let Some((_, w, frees)) = self.closures_made.iter().find(|(t, _, _)| *t == thunk.term).cloned() else { return false };
+        let names_r = |me: &Self, t: Option<TyId>| {
+            t.is_none_or(|t| {
+                let mut rs = fixpt_hash::HashSet::default();
+                me.c.regions_in(t, &mut rs);
+                rs.contains(&r)
+            })
+        };
+        if frees.iter().any(|v| v.term != tag.term && names_r(self, v.ty)) {
+            return false;
+        }
+        let code = self.decode(w);
+        let mut words: fixpt_hash::HashSet<u64> = [w.raw()].into_iter().collect();
+        let mut globals = Vec::new();
+        self.globals_named(&code, &mut words, &mut globals);
+        for g in globals {
+            let the_tag = tag.term == Term::App("global", vec![Term::Lit(Value::from_raw(g))]) && !self.certs.rewritten.contains(&g);
+            if !the_tag && names_r(self, self.certs.globals.get(&g).copied()) {
+                return false;
+            }
+        }
+        let mut lits = Vec::new();
+        for word in words {
+            for ins in self.decode(Value::from_raw(word)) {
+                if ins.name == Some("lit") {
+                    lits.push(ins.ops[0]);
+                }
+            }
+        }
+        lits.into_iter().all(|x| {
+            let t = self.lit_type(x);
+            t.is_none() || !names_r(self, t)
+        })
     }
 
     /// At the cell `code[k]`, with state `s` there: each masked
@@ -1140,11 +1463,17 @@ impl Verifier<'_> {
     /// value each made, on top, generalized over its binders, where it was
     /// made purely (its effect nothing: a `plambda` body must be pure, so
     /// that nothing depends on the binders' instances); then those that
-    /// start there.
-    fn generalize(&mut self, cert: &Cert, at_cell: usize, s: &mut State, at: &str) -> Result<(), ()> {
-        let mut ends: Vec<&(usize, usize, Vec<(crate::ast::DVar, crate::ast::Kind)>)> = cert.gens.iter().filter(|(_, e, _)| *e == at_cell).collect();
-        ends.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
-        for (_, _, binders) in ends {
+    /// start there. The cell's instances (`instances`) in the order made,
+    /// each before the bodies that end after it (a value of a `poly` type
+    /// instantiated at the binders it is generalized over); those after
+    /// all are the caller's, from the index given back.
+    fn generalize(&mut self, cert: &Cert, at_cell: usize, s: &mut State, at: &str) -> Result<usize, ()> {
+        let mut ends: Vec<&(usize, usize, Vec<(crate::ast::DVar, crate::ast::Kind)>, usize)> = cert.gens.iter().filter(|(_, e, _, _)| *e == at_cell).collect();
+        ends.sort_by_key(|(start, _, _, mark)| (*mark, std::cmp::Reverse(*start)));
+        let mut from = 0;
+        for (_, _, binders, mark) in ends {
+            self.instances(cert, at_cell, from..*mark, s, at)?;
+            from = from.max(*mark);
             let Some(before) = self.gen_effects.pop() else {
                 self.out.failed.push(format!("{at}: a `plambda` body ends that did not start"));
                 return Err(());
@@ -1162,7 +1491,9 @@ impl Verifier<'_> {
                 self.out.failed.push(msg);
                 return Err(());
             }
-            self.effect = before;
+            // What the body did (its globals read, an `rlambda`'s
+            // allocation) done where the value is made.
+            self.effect = before.union(&self.effect);
             let Some(v) = s.stack.last_mut() else {
                 self.out.failed.push(format!("{at}: a `plambda` body that made no value"));
                 return Err(());
@@ -1182,10 +1513,10 @@ impl Verifier<'_> {
                 }
             }
         }
-        for _ in cert.gens.iter().filter(|(start, _, _)| *start == at_cell) {
+        for _ in cert.gens.iter().filter(|(start, _, _, _)| *start == at_cell) {
             self.gen_effects.push(std::mem::replace(&mut self.effect, Effect::pure()));
         }
-        Ok(())
+        Ok(from)
     }
 
     /// The `let` bindings opened before cell `at`: each slot's value of a
@@ -1207,21 +1538,38 @@ impl Verifier<'_> {
             let unnamed: HashMap<crate::ast::DVar, crate::ast::D> = vars.iter().map(|x| (*x, crate::ast::D::Size(Size::Finite))).collect();
             let unopened = self.c.subst(*opened, &unnamed);
             self.holds(&v, unopened, at);
+            // A module opened: each abstract type its type binds, among
+            // those made fresh here, this value's (`claimed`), its term one
+            // value wherever read.
+            let binds: Vec<crate::ast::DVar> = match self.c.arena.get(self.c.arena.resolve(*opened)) {
+                Ty::Module { abs, .. } => abs.iter().map(|(_, w)| *w).filter(|w| vars.contains(w)).collect(),
+                _ => Vec::new(),
+            };
+            let term = if binds.is_empty() || self.is_stable(&v.term) { v.term.clone() } else { self.fresh() };
             for w in s.stack.iter_mut().filter(|w| w.term == v.term) {
                 w.ty = Some(*opened);
                 w.made = Some(*opened);
+                w.term = term.clone();
+            }
+            for w in binds {
+                match self.claimed.iter_mut().find(|(x, _)| *x == w) {
+                    Some((_, owner)) => *owner = None,
+                    None => self.claimed.push((w, Some(term.clone()))),
+                }
             }
         }
         Ok(())
     }
 
-    /// The values instantiated before cell `at`, on top, in the order made:
-    /// `%inst`, every binder (outermost first, as checking found them);
-    /// `%proj`, the outermost level's, at its arguments.
-    fn instances(&mut self, cert: &Cert, at_cell: usize, s: &mut State, at: &str) -> Result<(), ()> {
+    /// The values instantiated before cell `at`, on top, in the order made,
+    /// of the cell's operations `within` (`generalize`): `%inst`, every
+    /// binder (outermost first, as checking found them); `%proj`, the
+    /// outermost level's, at its arguments.
+    fn instances(&mut self, cert: &Cert, at_cell: usize, within: std::ops::Range<usize>, s: &mut State, at: &str) -> Result<(), ()> {
+        let ops: Vec<(usize, String, Vec<crate::ast::D>)> = cert.ops.iter().enumerate().filter(|(i, (k, _, _))| *k == at_cell && within.contains(i)).map(|(_, o)| o.clone()).collect();
         // A trusted claim: the value on top taken at the type it names, an
         // assumption.
-        for (_, _, ds) in cert.ops.iter().filter(|(k, op, _)| *k == at_cell && op == "%trust") {
+        for (_, _, ds) in ops.iter().filter(|(_, op, _)| op == "%trust") {
             let ([crate::ast::D::Type(t)], Some(top)) = (&ds[..], s.stack.last_mut()) else {
                 self.out.failed.push(format!("{at}: a trusted claim of nothing"));
                 return Err(());
@@ -1231,7 +1579,7 @@ impl Verifier<'_> {
             let msg = format!("{at}: the scheduler's procedure at its form's type, {}", self.show(*t));
             self.out.assumed.push(msg);
         }
-        for (_, op, ds) in cert.ops.iter().filter(|(k, op, _)| *k == at_cell && (op == "%inst" || op == "%proj")) {
+        for (_, op, ds) in ops.iter().filter(|(_, op, _)| op == "%inst" || op == "%proj") {
             let Some(v) = s.stack.last().cloned() else {
                 self.out.failed.push(format!("{at}: an instance of nothing"));
                 return Err(());
@@ -1595,16 +1943,25 @@ impl Verifier<'_> {
 
     /// What `(select $k t)` stands for, given values of `types` by
     /// position: for each that is a module, its abstract types, by name.
-    fn selects(&mut self, types: &[TyId]) -> HashMap<(usize, fixpt_read::Sym), TyId> {
+    /// And of each path from a parameter's binding that its body read, by
+    /// the path, `(select (with $k m …) t)`: the variable the body has, as
+    /// the checker made it (`Checker::params_paths_back`).
+    fn selects(&mut self, types: &[TyId]) -> HashMap<crate::check::ParamKey, TyId> {
         let mut given = HashMap::default();
         for (k, t) in types.iter().enumerate() {
             if let Ty::Module { abs, descs, .. } = self.c.arena.get(self.c.arena.resolve(*t)).clone() {
                 for (a, w) in abs {
-                    given.insert((k, a), self.c.arena.ty(Ty::Var(w)));
+                    given.insert((k, Vec::new(), a), self.c.arena.ty(Ty::Var(w)));
                 }
                 // A type it names, transparently: that type.
                 for (a, d) in descs {
-                    given.entry((k, a)).or_insert(d);
+                    given.entry((k, Vec::new(), a)).or_insert(d);
+                }
+            }
+            let Some(anchor) = self.c.module_anchors.get(t).map(|a| a.anchor) else { continue };
+            for w in self.c.anchored_vars.get(&anchor).cloned().unwrap_or_default() {
+                if let Some((path, a)) = self.c.path_members.get(&w).cloned() {
+                    given.entry((k, path, a)).or_insert(self.c.arena.ty(Ty::Var(w)));
                 }
             }
         }
@@ -1938,6 +2295,11 @@ impl Verifier<'_> {
                     && self.c.interner.get(&self.heap.symbol_name(named)).is_some_and(|g| self.c.shared_globals.contains(&g));
                 let ty = if shared { ty.map(|t| self.c.strengthened(t)) } else { ty };
                 let term = Term::App("global", vec![Term::Lit(ops[0])]);
+                if let Some((anchor, steps)) = self.certs.path_roots.get(&ops[0].raw()).cloned()
+                    && !self.paths_from.iter().any(|(t, ..)| *t == term)
+                {
+                    self.paths_from.push((term.clone(), anchor, steps));
+                }
                 // A global known while compiling to hold a word's closure.
                 let ty = ty.or_else(|| {
                     let v = self.heap.bloblet_slot(ops[0], GLOBAL_VALUE);
@@ -1947,7 +2309,24 @@ impl Verifier<'_> {
             }
             "global!" => {
                 let v = self.pop(s, at)?;
+                // A global that keeps a path's types holds that path's module.
+                if let Some((anchor, steps)) = self.certs.path_roots.get(&ops[0].raw())
+                    && !steps.is_empty()
+                    && !self.paths_from.iter().any(|(t, a, p)| *t == v.term && a == anchor && p == steps)
+                {
+                    self.out.failed.push(format!("{at}: a global of a path's types written, not with that path's module"));
+                    return Err(());
+                }
                 match self.certs.globals.get(&ops[0].raw()).copied() {
+                    // A binding whose paths' types its type names, `e.base..t`:
+                    // each the type the value's member there has.
+                    Some(t) if let Some((anchor, steps)) = self.certs.path_roots.get(&ops[0].raw()).cloned()
+                        && steps.is_empty()
+                        && let Some(vt) = v.ty =>
+                    {
+                        let (vt, t) = self.witnessed(anchor, vt, t);
+                        self.holds(&V { ty: Some(vt), ..v.clone() }, t, at);
+                    }
                     Some(t) => self.holds(&v, t, at),
                     None => self.out.open.push(format!("{at}: a global of no known type written")),
                 }
@@ -2069,6 +2448,22 @@ impl Verifier<'_> {
                 let o = self.pop(s, at)?;
                 let ty = self.field_type(&o, k, at)?;
                 let term = Term::App("field", vec![Term::Lit(Value::fixnum(k as i64)), o.term.clone()]);
+                // A module's member read from a path: at the path's types.
+                let ty = match (self.member_path(&o, k), ty) {
+                    (Some((anchor, steps)), Some(t)) => {
+                        let t = self.open_path(anchor, &steps, t);
+                        if !self.paths_from.iter().any(|(p, ..)| *p == term) {
+                            self.paths_from.push((term.clone(), anchor, steps));
+                        }
+                        Some(t)
+                    }
+                    (_, ty) => ty,
+                };
+                let ty = ty.map(|t| self.unpack(&o, t));
+                let fixed = matches!(o.ty.map(|t| self.c.arena.get(self.c.arena.resolve(t)).clone()), Some(Ty::Module { .. } | Ty::Product(_) | Ty::Bloblet { frozen: true, .. }));
+                if fixed && self.is_stable(&o.term) && !self.stable.contains(&term) {
+                    self.stable.push(term.clone());
+                }
                 // A product's field, a path: nothing writes it.
                 let ty = match self.ty_of(&o) {
                     Some(Ty::Product(_)) => self.read_path(s, &o, &term, ty, None),
@@ -2117,16 +2512,19 @@ impl Verifier<'_> {
                     callee = Cert { variants: if kept.len() > 1 { kept } else { Vec::new() }, ..first };
                 }
                 let made = self.fresh();
+                let owed = self.free_claims(&callee);
                 for (j, (v, t)) in vals.iter().zip(&callee.frees).enumerate() {
                     // A placeholder, `#f` where it does not fit: the free
                     // value is owed, to be given before the closure is used.
                     if v.term == Term::Lit(Value::FALSE) && self.fits(v, *t) != Some(true) {
-                        s.pending.push((made.clone(), j, *t));
+                        s.pending.push((made.clone(), j, *t, owed.iter().filter(|(k, _)| *k == j).copied().collect()));
                     } else {
                         self.holds(v, *t, at);
+                        self.shown_free(v, j, &owed, at);
                     }
                 }
                 let ty = self.subr_of(&callee);
+                self.closures_made.push((made.clone(), w, vals));
                 self.push_made(s, ty, Some(made));
             }
             "call" | "tcall" | "tailcall" | "ttailcall" => {
@@ -2252,7 +2650,16 @@ impl Verifier<'_> {
                 // A dependent procedure's: each `(select $k t)` the abstract
                 // type of argument `k`'s module.
                 let arg_types: Vec<TyId> = args.iter().map(|a| a.ty.unwrap_or(self.c.void)).collect();
-                let given = self.selects(&arg_types);
+                let mut given = self.selects(&arg_types);
+                // Each abstract type the argument's own module type binds, as
+                // a member read from the argument has it (`unpack`): the
+                // callee takes its parameter for that type's module (`word`),
+                // so it is that type only of the module it names.
+                for ((k, path, _), t) in given.iter_mut() {
+                    if path.is_empty() && matches!(self.c.arena.get(self.c.arena.resolve(*t)), Ty::Var(_)) {
+                        *t = self.unpack(&args[*k], *t);
+                    }
+                }
                 let params: Vec<TyId> = params.iter().map(|p| self.c.instantiate_params(*p, &given)).collect();
                 let result = self.c.instantiate_params(result, &given);
                 for (a, p) in args.iter().zip(&params) {
@@ -2345,14 +2752,17 @@ impl Verifier<'_> {
                         // What the body does, within the tag's bound and its
                         // own transfers of control, as `synth_prompt` checks
                         // it; the prompt's effect, the body's and the
-                        // handler's (its own transfers kept: the checker
-                        // drops them only where nothing else reaches the
-                        // tag).
+                        // handler's, its own transfers dropped where nothing
+                        // but the tag reaches its region (`prompt_delimits`).
+                        let mut te = te;
                         if let Some((bound, r)) = &bound {
                             let own = Effect([crate::ast::Atom::Goto(*r), crate::ast::Atom::Comefrom(*r)].into_iter().collect());
                             let beyond = Effect(te.0.iter().copied().filter(|a| !self.c.effect_le(&Effect::atom(*a), bound) && !own.0.contains(a)).collect());
                             if !beyond.is_pure() {
                                 self.out.failed.push(format!("{at}: the prompt's body does {}, beyond its tag's {}", self.c.show_effect(&beyond), self.c.show_effect(bound)));
+                            }
+                            if self.prompt_delimits(&thunk, &tag, *r) {
+                                te = Effect(te.0.iter().copied().filter(|a| !own.0.contains(a)).collect());
                             }
                         }
                         self.effect = self.effect.union(&te).union(&he);
@@ -2419,9 +2829,10 @@ impl Verifier<'_> {
                 };
                 let k = k.as_fixnum() as usize;
                 // A closure's free value owed: given.
-                if let Some(i) = s.pending.iter().position(|(c, j, _)| *c == o.term && CLOSURE_FREE0 + *j == k) {
-                    let (_, _, t) = s.pending.remove(i);
+                if let Some(i) = s.pending.iter().position(|(c, j, ..)| *c == o.term && CLOSURE_FREE0 + *j == k) {
+                    let (_, j, t, owed) = s.pending.remove(i);
                     self.holds(&x, t, at);
+                    self.shown_free(&x, j, &owed, at);
                     return Ok(Some(s.clone()));
                 }
                 match self.ty_of(&o) {
@@ -2518,16 +2929,65 @@ impl Verifier<'_> {
                         }
                     },
                 };
+                // A dependent module type's, made: each member's type a later
+                // one names the value's own there (`members_given`).
+                // And made of values whose types tie a member's abstract type
+                // to another's type (an item over an earlier one, `base..t`):
+                // of those types, which each value is checked within its
+                // field's, so the tie is kept (`linked`).
+                let mut linked = None;
+                let (fields, own) = match self.c.arena.get(self.c.arena.resolve(layout)).clone() {
+                    Ty::Module { abs, descs, vals: ov } if ov.len() == vals.len() => {
+                        let given: Vec<(Sym, TyId)> = ov.iter().zip(&vals).map(|((n, f), v)| (*n, v.ty.unwrap_or(*f))).collect();
+                        let sv = self.c.arena.ty(Ty::Module { abs, descs, vals: given });
+                        if vals.iter().all(|v| v.ty.is_some()) && self.ties_members(sv) {
+                            linked = Some(sv);
+                        }
+                        match self.members_given(sv, layout) {
+                            Some((_, o)) => match self.c.arena.get(self.c.arena.resolve(o)).clone() {
+                                Ty::Module { vals: ov2, .. } => (ov2.iter().map(|(_, t)| *t).collect(), if layout == own { o } else { own }),
+                                _ => (fields, own),
+                            },
+                            None => (fields, own),
+                        }
+                    }
+                    _ => (fields, own),
+                };
                 // Each value at its field's type, its packed abstract types
                 // their witnesses.
-                let packs: HashMap<crate::ast::DVar, crate::ast::D> =
+                let mut packs: HashMap<crate::ast::DVar, crate::ast::D> =
                     cert.packs.iter().filter(|(k, _)| *k == here).flat_map(|(_, ps)| ps.iter().map(|(w, x)| (*w, crate::ast::D::Type(*x)))).collect();
+                self.packs_unpacked(&vals, layout, &mut packs);
+                self.packs_matched(&vals, &fields, layout, &mut packs);
                 for (v, f) in vals.iter().zip(&fields) {
                     let f = if packs.is_empty() { *f } else { self.c.subst(*f, &packs) };
                     self.holds(v, f, at);
                 }
+                let terms: Vec<Term> = vals.iter().map(|v| v.term.clone()).collect();
                 if layout == t {
-                    self.push_made(s, Some(t), None);
+                    self.push_made(s, Some(linked.unwrap_or(t)), None);
+                    self.made_of.push((s.stack.last().expect("pushed").term.clone(), terms));
+                    // Its abstract types, each at its witness: the packed
+                    // type, or, none packed, the very variable its values
+                    // were checked at.
+                    let made = s.stack.last().expect("pushed").term.clone();
+                    if let Ty::Module { abs, .. } = self.c.arena.get(self.c.arena.resolve(t)).clone() {
+                        for (_, w) in abs {
+                            let itself = match packs.get(&w) {
+                                None => true,
+                                Some(crate::ast::D::Type(x) | crate::ast::D::Fun(x)) => matches!(self.c.arena.get(self.c.arena.resolve(*x)), Ty::Var(v) if *v == w),
+                                Some(_) => false,
+                            };
+                            if itself {
+                                self.witnesses.push((made.clone(), w));
+                            } else {
+                                match self.claimed.iter_mut().find(|(x, _)| *x == w) {
+                                    Some((_, owner)) => *owner = None,
+                                    None => self.claimed.push((w, Some(made.clone()))),
+                                }
+                            }
+                        }
+                    }
                     return Ok(Some(s.clone()));
                 }
                 // Made as its own type (or the values picked), which must be
@@ -2535,10 +2995,11 @@ impl Verifier<'_> {
                 // packs an abstract type with the type the module gives it
                 // (`counter..t` for `t`).
                 if own != t {
-                    let made = V::new(Term::Made(0), Some(own));
+                    let made = V::new(Term::Made(0), Some(linked.unwrap_or(own)));
                     self.holds(&made, t, at);
                 }
                 self.push_made(s, Some(t), None);
+                self.made_of.push((s.stack.last().expect("pushed").term.clone(), terms));
             }
             "prim" | "cons" | "abort" | "callcc" | "callcomp" | "callone" | "withmark" | "withmark-tail" | "firstmark" | "currentmarks" | "marksof"
                 if cert.ops.iter().any(|(k, op, _)| *k == here && !marker(op)) =>
@@ -2727,11 +3188,13 @@ impl Verifier<'_> {
                             return Err(());
                         }
                         let made = self.fresh();
+                        let owed = self.free_claims(&callee);
                         for (j, (v, t)) in vals.iter().zip(&callee.frees).enumerate() {
                             if v.term == Term::Lit(Value::FALSE) && self.fits(v, *t) != Some(true) {
-                                s.pending.push((made.clone(), j, *t));
+                                s.pending.push((made.clone(), j, *t, owed.iter().filter(|(k, _)| *k == j).copied().collect()));
                             } else {
                                 self.holds(v, *t, at);
+                                self.shown_free(v, j, &owed, at);
                             }
                         }
                         let mut cert = callee.clone();
@@ -2890,6 +3353,387 @@ impl Verifier<'_> {
     fn forget_paths(&self, s: &mut State, eff: &Effect) {
         let reads = &self.path_reads;
         s.paths.retain(|(t, _)| reads.iter().find(|(p, ..)| p == t).is_some_and(|(_, regions, _)| !self.c.path_killed(regions, eff)));
+    }
+
+    /// Whether module type `t` has a member whose abstract type another
+    /// member's type mentions.
+    fn ties_members(&self, t: TyId) -> bool {
+        let Ty::Module { vals, .. } = self.c.arena.get(self.c.arena.resolve(t)) else { return false };
+        vals.iter().enumerate().any(|(k, (_, m))| match self.c.arena.get(self.c.arena.resolve(*m)) {
+            Ty::Module { abs, .. } => abs.iter().any(|(_, w)| vals.iter().enumerate().any(|(j, (_, y))| j != k && self.c.mentions_free_var(*y, *w))),
+            _ => false,
+        })
+    }
+
+    /// A value of module type `s` taken as of dependent module type `t`,
+    /// whose members' types name earlier members' (`(select base t)`,
+    /// `Ty::MemberSel`; or, closed, the earlier member's own abstract type's
+    /// variable, `Checker::members_closed`): `t` with each the type the
+    /// value's member of that name has, as its type says, and that member's
+    /// abstract type so taken as that, transparent, in `s`. None if `t`
+    /// names none.
+    fn members_given(&mut self, s: TyId, t: TyId) -> Option<(TyId, TyId)> {
+        let Ty::Module { abs: ta, descs: td, vals: tv } = self.c.arena.get(self.c.arena.resolve(t)).clone() else { return None };
+        let mut named = Vec::new();
+        let mut seen = crate::ast::TySet::default();
+        for (_, x) in &tv {
+            self.c.member_sels(*x, &mut seen, &mut named);
+        }
+        // Each member's abstract type another member's type mentions.
+        let mut closed: Vec<(usize, Sym, crate::ast::DVar)> = Vec::new();
+        for (k, (_, m)) in tv.iter().enumerate() {
+            if let Ty::Module { abs, .. } = self.c.arena.get(self.c.arena.resolve(*m)).clone() {
+                for (n, w) in abs {
+                    if tv.iter().enumerate().any(|(j, (_, y))| j != k && self.c.mentions_free_var(*y, w)) {
+                        closed.push((k, n, w));
+                    }
+                }
+            }
+        }
+        if named.is_empty() && closed.is_empty() {
+            return None;
+        }
+        let Ty::Module { abs, descs, vals: sv } = self.c.arena.get(self.c.arena.resolve(s)).clone() else { return None };
+        let mut shown: Vec<(Sym, Sym)> = Vec::new();
+        // The type the value's member `x` has as its `n`.
+        let mut given = |me: &mut Self, x: Sym, n: Sym| -> Option<TyId> {
+            let (_, m) = sv.iter().find(|(y, _)| *y == x)?;
+            let Ty::Module { abs: ma, descs: md, .. } = me.c.arena.get(me.c.arena.resolve(*m)).clone() else { return None };
+            match ma.iter().find(|(a, _)| *a == n) {
+                Some((_, w)) => {
+                    shown.push((x, n));
+                    Some(me.c.arena.ty(Ty::Var(*w)))
+                }
+                None => Some(md.iter().find(|(a, _)| *a == n)?.1),
+            }
+        };
+        let mut members: HashMap<(usize, Sym), TyId> = HashMap::default();
+        for (k, n) in named {
+            let x = tv.get(k)?.0;
+            members.insert((k, n), given(self, x, n)?);
+        }
+        let mut vars: Vec<(usize, crate::ast::DVar, TyId)> = Vec::new();
+        for (k, n, w) in closed {
+            vars.push((k, w, given(self, tv[k].0, n)?));
+        }
+        let mut out = Vec::with_capacity(sv.len());
+        for (y, m) in sv {
+            let m = match self.c.arena.get(self.c.arena.resolve(m)).clone() {
+                Ty::Module { abs: ma, descs: md, vals: mv } if shown.iter().any(|(x, _)| *x == y) => {
+                    let (kept, moved): (Vec<_>, Vec<_>) = ma.into_iter().partition(|(a, _)| !shown.contains(&(y, *a)));
+                    let mut md2: Vec<(Sym, TyId)> = moved.iter().map(|(a, w)| (*a, self.c.arena.ty(Ty::Var(*w)))).collect();
+                    md2.extend(md);
+                    self.c.arena.ty(Ty::Module { abs: kept, descs: md2, vals: mv })
+                }
+                _ => m,
+            };
+            out.push((y, m));
+        }
+        let s = self.c.arena.ty(Ty::Module { abs, descs, vals: out });
+        // In each other member, the closed variables the value's types.
+        let mut tv2 = Vec::with_capacity(tv.len());
+        for (j, (y, m)) in tv.iter().enumerate() {
+            let map: HashMap<crate::ast::DVar, crate::ast::D> = vars
+                .iter()
+                .filter(|(k, ..)| *k != j)
+                .map(|(_, w, g)| (*w, if self.c.arena.dvar_kind(*w) == crate::ast::Kind::Type { crate::ast::D::Type(*g) } else { crate::ast::D::Fun(*g) }))
+                .collect();
+            let m = if map.is_empty() { *m } else { self.c.subst(*m, &map) };
+            tv2.push((*y, self.c.instantiate_members(m, &members)));
+        }
+        let t = self.c.arena.ty(Ty::Module { abs: ta, descs: td, vals: tv2 });
+        Some((s, t))
+    }
+
+    /// A value of type `vt` written to the binding of `anchor`, of type `t`:
+    /// each of the binding's paths' types (`Certs::path_vars`) in `t` the
+    /// type the value's member at that path has, as its type says, and that
+    /// member's abstract type so taken as that, transparent, in `vt`. A
+    /// path's type is the type of the module the path reaches, which is the
+    /// value's member there (`TODO.md` §307).
+    fn witnessed(&mut self, anchor: crate::ast::DVar, vt: TyId, t: TyId) -> (TyId, TyId) {
+        let mut map: HashMap<crate::ast::DVar, crate::ast::D> = HashMap::default();
+        let vars: Vec<(Vec<Sym>, Sym, crate::ast::DVar)> = self.certs.path_vars.iter().filter(|((a, ..), _)| *a == anchor).map(|((_, p, n), v)| (p.clone(), *n, *v)).collect();
+        for (steps, n, var) in &vars {
+            let mut at = vt;
+            for x in steps {
+                let Ty::Module { vals, .. } = self.c.arena.get(self.c.arena.resolve(at)) else { break };
+                // The member the path names, or the one `restrict` keeps
+                // unnamed as it (`%hidden:base`, `Checker::val_fits_name`).
+                let Some((_, y)) = vals.iter().find(|(m, _)| self.c.val_fits_name(*m, *x)) else { break };
+                at = *y;
+            }
+            let Ty::Module { abs, descs, .. } = self.c.arena.get(self.c.arena.resolve(at)).clone() else { continue };
+            let found = abs.iter().find(|(a, _)| a == n).map(|(_, w)| self.c.arena.ty(Ty::Var(*w))).or_else(|| descs.iter().find(|(a, _)| a == n).map(|(_, d)| *d));
+            if let Some(d) = found {
+                let d = if self.c.arena.dvar_kind(*var) == crate::ast::Kind::Type { crate::ast::D::Type(d) } else { crate::ast::D::Fun(d) };
+                map.insert(*var, d);
+            }
+        }
+        if map.is_empty() {
+            return (vt, t);
+        }
+        let vt = self.transparent_at(anchor, &[], vt);
+        (vt, self.c.subst(t, &map))
+    }
+
+    /// Module type `t`, at the path `steps` from the binding of `anchor`:
+    /// each abstract type the binding names a path's type for given as
+    /// itself, transparent, and so each member's.
+    fn transparent_at(&mut self, anchor: crate::ast::DVar, steps: &[Sym], t: TyId) -> TyId {
+        let Ty::Module { abs, descs, vals } = self.c.arena.get(self.c.arena.resolve(t)).clone() else { return t };
+        let (mut kept, mut shown) = (Vec::new(), Vec::new());
+        for (a, w) in abs {
+            if self.certs.path_vars.contains_key(&(anchor, steps.to_vec(), a)) {
+                shown.push((a, self.c.arena.ty(Ty::Var(w))));
+            } else {
+                kept.push((a, w));
+            }
+        }
+        shown.extend(descs);
+        let mut out = Vec::with_capacity(vals.len());
+        for (x, z) in vals {
+            let mut deeper = steps.to_vec();
+            deeper.push(x);
+            out.push((x, self.transparent_at(anchor, &deeper, z)));
+        }
+        self.c.arena.ty(Ty::Module { abs: kept, descs: shown, vals: out })
+    }
+
+    /// Member type `t`, read from module `o`: each abstract type `o`'s type
+    /// binds that `t` names, a fresh variable unless `o` is certified to
+    /// be the module it names (`owns`). A module's type binds its
+    /// abstract types; two modules of one type, made by one maker, bind
+    /// the same variable, so a value of one is not of the other only as
+    /// each is opened apart, as a `let` opens one (`TODO.md` §307).
+    fn unpack(&mut self, o: &V, t: TyId) -> TyId {
+        let Some(Ty::Module { abs, .. }) = o.ty.map(|x| self.c.arena.get(self.c.arena.resolve(x)).clone()) else { return t };
+        let term = self.canonical(&o.term);
+        let mut map: HashMap<crate::ast::DVar, crate::ast::D> = HashMap::default();
+        for (a, w) in abs {
+            if !self.c.mentions_var(t, w) || self.owns(&term, w) {
+                continue;
+            }
+            if self.witnesses.iter().any(|(x, v)| *x == term && *v == w) {
+                continue;
+            }
+            // (Its term as read is one value wherever read, and so the value
+            // it was made of, the same.)
+            let stable = self.is_stable(&o.term);
+            let known = self.unpacked.iter().find(|(x, v, _)| stable && *x == term && *v == w).map(|(.., f)| *f);
+            let f = match known {
+                Some(f) => f,
+                None => {
+                    let kind = self.c.arena.dvar_kind(w);
+                    let f = self.c.arena.dvar_of(a, kind);
+                    if stable {
+                        self.unpacked.push((term.clone(), w, f));
+                    }
+                    f
+                }
+            };
+            let var = self.c.arena.ty(Ty::Var(f));
+            let d = if self.c.arena.dvar_kind(w) == crate::ast::Kind::Type { crate::ast::D::Type(var) } else { crate::ast::D::Fun(var) };
+            map.insert(w, d);
+        }
+        if map.is_empty() { t } else { self.c.subst(t, &map) }
+    }
+
+    /// The witnesses of a module made of values `vals`, at `layout`, its
+    /// abstract types packed (`packs`, the certificate's), where a value's
+    /// type has a module's abstract type as a member read had it
+    /// (`unpack`): each variable a read made for a module's type `w`, if
+    /// the values have one only, taken for `w` in each witness, and the
+    /// witness of `layout`'s own `w` if none is given. Two made for one,
+    /// two modules' types, are no one witness, and the values are then
+    /// not within their fields.
+    fn packs_unpacked(&mut self, vals: &[V], layout: TyId, packs: &mut HashMap<crate::ast::DVar, crate::ast::D>) {
+        let mut renames: Vec<(crate::ast::DVar, Option<crate::ast::DVar>)> = Vec::new();
+        for (_, w, f) in &self.unpacked {
+            if !vals.iter().any(|v| v.ty.is_some_and(|t| self.c.mentions_var(t, *f))) {
+                continue;
+            }
+            match renames.iter_mut().find(|(x, _)| x == w) {
+                Some((_, g)) if *g != Some(*f) => *g = None,
+                Some(_) => {}
+                None => renames.push((*w, Some(*f))),
+            }
+        }
+        let map: HashMap<crate::ast::DVar, crate::ast::D> = renames
+            .iter()
+            .filter_map(|(w, f)| {
+                let var = self.c.arena.ty(Ty::Var((*f)?));
+                Some((*w, if self.c.arena.dvar_kind(*w) == crate::ast::Kind::Type { crate::ast::D::Type(var) } else { crate::ast::D::Fun(var) }))
+            })
+            .collect();
+        if map.is_empty() {
+            return;
+        }
+        for d in packs.values_mut() {
+            if let crate::ast::D::Type(x) = d {
+                *x = self.c.subst(*x, &map);
+            }
+        }
+        if let Ty::Module { abs, .. } = self.c.arena.get(self.c.arena.resolve(layout)).clone() {
+            for (_, w) in abs {
+                if let (false, Some(d)) = (packs.contains_key(&w), map.get(&w)) {
+                    packs.insert(w, d.clone());
+                }
+            }
+        }
+    }
+
+    /// Whether value `term` is certified to be the module whose abstract
+    /// type `w` is: a global's cell its one owner (`Certs::binder_owners`),
+    /// or a parameter or a free value that alone binds it (`claimed`).
+    fn owns(&self, term: &Term, w: crate::ast::DVar) -> bool {
+        match term {
+            Term::App("global", g) => match &g[..] {
+                [Term::Lit(cell)] => self.certs.binder_owners.get(&w) == Some(&Some(cell.raw())) && !self.claimed.iter().any(|(x, _)| *x == w),
+                _ => false,
+            },
+            _ => self.claimed.iter().any(|(x, owner)| *x == w && owner.as_ref() == Some(term)),
+        }
+    }
+
+    /// Abstract type `w`, the module `term` is: that value's, unless
+    /// another claims it too.
+    fn claim(&mut self, w: crate::ast::DVar, term: Term) {
+        match self.claimed.iter_mut().find(|(x, _)| *x == w) {
+            Some((_, owner)) if owner.as_ref() == Some(&term) => {}
+            Some((_, owner)) => *owner = None,
+            None => self.claimed.push((w, Some(term))),
+        }
+    }
+
+    /// The abstract types a word's free values are certified to be the
+    /// modules of, each with the free value's number: of a free value's
+    /// module type, each it binds that no other parameter's or free
+    /// value's type binds, nor a global's (`Certs::binder_owners`), and
+    /// that another type of the signature names (a value of it, or a
+    /// procedure on it, given too). Of one that none names, each read is
+    /// as good opened (`unpack`), and nothing need be shown. Whoever makes
+    /// a closure of the word shows each (`"closure"`).
+    fn free_claims(&self, cert: &Cert) -> Vec<(usize, crate::ast::DVar)> {
+        let params: Vec<TyId> = cert.params.iter().enumerate().map(|(i, p)| cert.inside.get(i).and_then(|o| o.as_ref()).map_or(*p, |(t, _)| *t)).collect();
+        let sig: Vec<TyId> = params.iter().chain(&cert.frees).chain(cert.result.iter()).copied().collect();
+        let binds = |t: TyId, w: crate::ast::DVar| matches!(self.c.arena.get(self.c.arena.resolve(t)), Ty::Module { abs, .. } if abs.iter().any(|(_, x)| *x == w));
+        let mut out = Vec::new();
+        for (j, f) in cert.frees.iter().enumerate() {
+            let Ty::Module { abs, .. } = self.c.arena.get(self.c.arena.resolve(*f)).clone() else { continue };
+            let me = params.len() + j;
+            for (_, w) in abs {
+                let alone = sig.iter().enumerate().all(|(k, t)| k == me || !binds(*t, w));
+                let named = sig.iter().enumerate().any(|(k, t)| k != me && self.c.mentions_free_var(*t, w));
+                if alone && named && !self.certs.binder_owners.contains_key(&w) {
+                    out.push((j, w));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether value `v` is the module whose abstract type `w` is, as a
+    /// member read from it keeps `w` (`unpack`): certified so (`owns`), or
+    /// made here at `w` itself (`witnesses`).
+    fn keeps(&self, v: &V, w: crate::ast::DVar) -> bool {
+        let term = self.canonical(&v.term);
+        self.owns(&term, w) || self.witnesses.iter().any(|(x, y)| *x == term && *y == w)
+    }
+
+    /// Free value `j` of a closure being made, `v`, shown to be each module
+    /// the word's certificate claims it is (`free_claims`).
+    fn shown_free(&mut self, v: &V, j: usize, owed: &[(usize, crate::ast::DVar)], at: &str) {
+        for (_, w) in owed.iter().filter(|(k, _)| *k == j) {
+            if !self.keeps(v, *w) {
+                let name = self.c.interner.name(self.c.arena.dvar_name(*w)).to_string();
+                self.out.failed.push(format!("{at}: free value {j} is not shown to be the module whose abstract type `{name}` the word names"));
+            }
+        }
+    }
+
+    /// Value `term` as made: a field read from frozen data made here, the
+    /// value it was made of there (`made_of`).
+    fn canonical(&self, term: &Term) -> Term {
+        if let Term::App("field", f) = term
+            && let [Term::Lit(k), base] = &f[..]
+            && k.is_fixnum()
+        {
+            let base = self.canonical(base);
+            let at = (k.as_fixnum() as usize).checked_sub(2);
+            if let Some(v) = self.made_of.iter().find(|(m, _)| *m == base).and_then(|(_, vs)| at.and_then(|i| vs.get(i))) {
+                return self.canonical(v);
+            }
+            return Term::App("field", vec![Term::Lit(*k), base]);
+        }
+        term.clone()
+    }
+
+    /// Whether `term` is one value wherever it is read in this word.
+    fn is_stable(&self, term: &Term) -> bool {
+        match term {
+            Term::Slot(_) | Term::Free(_) | Term::Made(_) | Term::Lit(_) => true,
+            Term::App("global", g) => matches!(&g[..], [Term::Lit(cell)] if !self.certs.rewritten.contains(&cell.raw())),
+            t => self.stable.contains(t),
+        }
+    }
+
+    /// If `o` is a module binding's, or a path's from one (`paths_from`),
+    /// its anchor and the members from it to its field `k`.
+    fn member_path(&self, o: &V, k: usize) -> Option<(crate::ast::DVar, Vec<Sym>)> {
+        let (_, anchor, steps) = self.paths_from.iter().find(|(t, ..)| *t == o.term)?;
+        let Ty::Module { vals, .. } = self.c.arena.get(self.c.arena.resolve(o.ty?)) else { return None };
+        let (x, _) = vals.get(k.checked_sub(2)?)?;
+        let mut steps = steps.clone();
+        steps.push(*x);
+        Some((*anchor, steps))
+    }
+
+    /// Module type `t`, the module the path `steps` from the binding of
+    /// `anchor` reaches, as the checkers have it (`Checker::path_opened`):
+    /// each abstract type the path's variable, transparent, and so in its
+    /// values' types; each member a later one names (`Ty::MemberSel`) the
+    /// member's path's; and each member that is a module with a path's
+    /// types, opened so too. A path from one binding is one module, so its
+    /// types are one, wherever it is read (`TODO.md` §307).
+    fn open_path(&mut self, anchor: crate::ast::DVar, steps: &[Sym], t: TyId) -> TyId {
+        let Ty::Module { abs, descs, vals } = self.c.arena.get(self.c.arena.resolve(t)).clone() else { return t };
+        let mut map: HashMap<crate::ast::DVar, crate::ast::D> = HashMap::default();
+        let (mut kept, mut shown) = (Vec::new(), Vec::new());
+        for (a, w) in &abs {
+            match self.certs.path_vars.get(&(anchor, steps.to_vec(), *a)).copied() {
+                Some(v) => {
+                    let var = self.c.arena.ty(Ty::Var(v));
+                    let d = if self.c.arena.dvar_kind(*w) == crate::ast::Kind::Type { crate::ast::D::Type(var) } else { crate::ast::D::Fun(var) };
+                    map.insert(*w, d);
+                    shown.push((*a, var));
+                }
+                None => kept.push((*a, *w)),
+            }
+        }
+        let mut members: HashMap<(usize, Sym), TyId> = HashMap::default();
+        let mut deeper_of = Vec::new();
+        for (k, (x, _)) in vals.iter().enumerate() {
+            let mut deeper = steps.to_vec();
+            deeper.push(*x);
+            for ((an, st, n), v) in &self.certs.path_vars {
+                if *an == anchor && *st == deeper {
+                    members.insert((k, *n), self.c.arena.ty(Ty::Var(*v)));
+                }
+            }
+            deeper_of.push(deeper);
+        }
+        if map.is_empty() && members.is_empty() {
+            return t;
+        }
+        shown.extend(descs.iter().map(|(d, y)| (*d, self.c.subst(*y, &map))));
+        let mut out = Vec::with_capacity(vals.len());
+        for ((y, z), deeper) in vals.iter().zip(deeper_of) {
+            let z = self.c.subst(*z, &map);
+            let z = self.c.instantiate_members(z, &members);
+            out.push((*y, self.open_path(anchor, &deeper, z)));
+        }
+        self.c.arena.ty(Ty::Module { abs: kept, descs: shown, vals: out })
     }
 
     /// Path `term`, read from `base` (through region `own`, a pair's) at

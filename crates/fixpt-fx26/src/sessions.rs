@@ -124,6 +124,7 @@ pub fn op(rt: &mut Runtime, op: &str, a: &[Value]) -> Result<Value, String> {
     let on26 = |rt: &mut Runtime| crate::sessions26::takes(rt, a[0]);
     let out = match op {
         "lower" => lower(rt, base, a[1], a[2]),
+        "eval-loads" => Ok(crate::sessions26::eval_loads(rt, base, &text(rt, a[1]))),
         "commit-lower" => commit_lower(rt, base, a[1], a[2]),
         "check" if on26(rt) => crate::sessions26::check(rt, base, a[1], a[2]),
         "check" => check(rt, base, a[1], a[2]),
@@ -152,7 +153,7 @@ pub fn op(rt: &mut Runtime, op: &str, a: &[Value]) -> Result<Value, String> {
 }
 
 fn is_session(rt: &Runtime, s: Value) -> bool {
-    rt.heap.is_a(s, fixpt_heap::ObjType::Vector) && rt.heap.obj_len(s) == 4
+    rt.heap.is_a(s, fixpt_heap::ObjType::Vector) && rt.heap.obj_len(s) == 1 + fixpt_runtime::prim::SESSION_LOADS
 }
 
 pub(crate) fn sum(rt: &mut Runtime, tag: &str, v: Value) -> Value {
@@ -245,9 +246,13 @@ fn seeded<T>(rt: &mut Runtime, base: usize, parts: &Parts, mode: Mode, f: impl F
         rt.heap.obj_set(rt.heap.root_at(base), S_INDEX, Value::fixnum(i as i64));
         i
     };
+    // A path its code loads is from the session's directory.
+    let dir = fixpt_runtime::prim::session_dir(rt, rt.heap.root_at(base));
     Ok(SESSIONS.with(|ss| {
         let mut ss = ss.borrow_mut();
         let state = &mut ss[index];
+        state.checker.base_dir = dir;
+        state.checker.staged = true;
         let depth = bind_step_names(&mut state.checker, reps.as_ref());
         let out = f(rt, state);
         state.checker.dscope.truncate(depth);
@@ -319,6 +324,86 @@ fn tried<T>(rt: &mut Runtime, state: &mut State, w: &Wrapped, then: impl FnOnce(
     }
 }
 
+/// The modules of the files code `text` loads that the session has not
+/// made, made first, kept by its checker and lowered into its seeds, which
+/// the next code it runs begins with: so that the step after finds them
+/// made, every load of a path in the session one module, and a definition's
+/// type, found by a trial and written in its form, may name their types
+/// (`sessions26.rs`'s `make_loads`). Or the refusal.
+fn make_loads(rt: &mut Runtime, state: &mut State, text: &str) -> Result<(), Value> {
+    let mut loads: Vec<String> = Vec::new();
+    for l in crate::syn::loads_given(text, state.checker.base_dir.clone()) {
+        if l.here >= crate::syn::LOAD_BASE_STEP || state.checker.shared_loads.contains_key(&l.key) {
+            continue;
+        }
+        let input = l.key.starts_with("input:") && !crate::parse::takes_modules_at(std::path::Path::new(&l.key["input:".len()..]), &l.path);
+        let path = l.path.replace('\\', "\\\\").replace('"', "\\\"");
+        let load = format!("(let ((%loaded ({} \"{path}\"))) #u)", if input { "load-input" } else { "load-module" });
+        if !loads.contains(&load) {
+            loads.push(load);
+        }
+    }
+    if loads.is_empty() {
+        return Ok(());
+    }
+    let t = format!("(define %session-loads-{} (lambda () (begin {} #u)))", state.checker.shared_loads.len(), loads.join(" "));
+    let before = std::mem::take(&mut state.checker.hoisted);
+    let made = define(state, &t);
+    let hoisted = std::mem::replace(&mut state.checker.hoisted, before);
+    let (_, top) = made.map_err(|why| fixpt_runtime::prim::stage_failed(rt, "refused", &why, 0, 0))?;
+    for (h, _) in &hoisted {
+        let code = crate::session::lower_top(&state.checker, &mut state.globals, h);
+        state.seeds.extend(code);
+    }
+    let code = crate::session::lower_top(&state.checker, &mut state.globals, &top);
+    state.seeds.extend(code);
+    Ok(())
+}
+
+/// The name a step that defines syntax defines, if `code` is one:
+/// `(define-syntax name …)` or `(define-syntax-rec name …)`, the name; an
+/// `(import-with-syntax m …)`, the module's.
+pub(crate) fn syntax_name(rt: &Runtime, code: Value) -> Option<String> {
+    let items = rt.heap.list_to_vec(code)?;
+    let sym = |v: Value| rt.heap.is_a(v, fixpt_heap::ObjType::Symbol).then(|| rt.heap.symbol_name(v));
+    let head = sym(*items.first()?)?;
+    matches!(head.as_str(), "define-syntax" | "define-syntax-rec" | "import-with-syntax").then(|| sym(*items.get(1)?)).flatten()
+}
+
+/// The name and the path of a definition of a name by a load, if `form`
+/// (its text) is one: `(define m (load-module "path"))`, a type or not.
+pub(crate) fn load_definition(form: &str) -> Option<(String, String)> {
+    let mut interner = fixpt_read::Interner::default();
+    let read = fixpt_read::Reader::new(form, FileId(0), fixpt_read::SyntaxProfile::FX91, &mut interner).read_all().ok()?;
+    let items = read.first()?.as_proper_list()?;
+    let name = |x: &fixpt_read::Syntax| x.as_symbol().map(|s| interner.name(s).to_string());
+    let init = items.last()?.as_proper_list()?;
+    let ok = (items.len() == 3 || items.len() == 4) && name(&items[0])? == "define" && init.len() == 2 && name(&init[0])? == "load-module";
+    ok.then(|| Some((name(&items[1])?, init[1].as_str()?.to_string()))).flatten()
+}
+
+/// How many steps that define syntax have been made, each its form's
+/// global's number.
+static SYNTAX_STEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A step that defines syntax, `text`, as the definition its commit makes:
+/// the text, then a global of its own, `%syntax-N`, which the commit
+/// defines as any definition's does; reading the form defines the syntax
+/// (the session's macros, which every step after reads with).
+pub(crate) fn syntax_form(text: &str) -> String {
+    format!("{text}\n(define %syntax-{} #u)", syntax_number())
+}
+
+/// A number no syntax step's global has had (`syntax_form`).
+pub(crate) fn syntax_number() -> u64 {
+    SYNTAX_STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The part of a syntax step's form after its syntax (`syntax_form`).
+pub(crate) fn syntax_global(form: &str) -> &str {
+    form.rfind("\n(define %syntax-").map_or(form, |i| &form[i + 1..])
+}
+
 /// Whether `code` is a definition, `(define …)`.
 pub(crate) fn is_definition(rt: &Runtime, code: Value) -> bool {
     let head = if code.is_pair() { rt.heap.car(code) } else { Value::NULL };
@@ -336,11 +421,17 @@ fn lower(rt: &mut Runtime, base: usize, staged: Value, given: Value) -> Result<V
         return Ok(crate::stage::no_rep(rt));
     }
     let text = fixpt_runtime::print::write_value(&rt.heap, code);
+    if let Some(name) = syntax_name(rt, code) {
+        return syntax_pending(rt, base, &parts, &name, &text, Mode::Lowered);
+    }
     if is_definition(rt, code) {
         return check_define(rt, base, &parts, code, &text, Mode::Lowered);
     }
     let w = step_expression(&text);
     let made = seeded(rt, base, &parts, Mode::Lowered, |rt, state| {
+        if let Err(refused) = make_loads(rt, state, &text) {
+            return Err(refused);
+        }
         let made = tried(rt, state, &w, |c, g, top, _| crate::session::lower_top(c, g, &top));
         made.map(|c| {
             let mut code = std::mem::take(&mut state.seeds);
@@ -363,6 +454,9 @@ fn check(rt: &mut Runtime, base: usize, staged: Value, given: Value) -> Result<V
         return Ok(crate::stage::no_rep(rt));
     }
     let text = fixpt_runtime::print::write_value(&rt.heap, code);
+    if let Some(name) = syntax_name(rt, code) {
+        return syntax_pending(rt, base, &parts, &name, &text, Mode::Compiled);
+    }
     if is_definition(rt, code) {
         return check_define(rt, base, &parts, code, &text, Mode::Compiled);
     }
@@ -386,6 +480,16 @@ fn datum(rt: &mut Runtime, code: &Code) -> Value {
     let form = crate::sx::Sx::call("begin", code.0.iter().cloned());
     let d = sx_value(rt, &form);
     rt.heap.cons(d, Value::NULL)
+}
+
+/// A step that defines syntax, `text`, defining `name`, pending: its form
+/// read as its commit reads it, so that the syntax is the session's only
+/// once committed (`syntax_form`).
+fn syntax_pending(rt: &mut Runtime, base: usize, against: &Parts, name: &str, text: &str, mode: Mode) -> Result<Value, String> {
+    let generation = seeded(rt, base, against, mode, |_, state| state.generation)?;
+    let d = pending(rt, base, generation, name, "syntax", &syntax_form(text), None);
+    let d = sum(rt, "definition", d);
+    Ok(sum(rt, "ok", d))
 }
 
 /// A definition checked against the session at `base`: `code`, `(define
@@ -415,6 +519,11 @@ fn check_define(rt: &mut Runtime, base: usize, against: &Parts, code: Value, tex
     let whole = Wrapped::of(String::new(), text, "\n", text, 0);
     let ty_text = ty.map(|t| write(rt, t));
     let found = seeded(rt, base, against, mode, |rt, state| {
+        if mode == Mode::Lowered
+            && let Err(refused) = make_loads(rt, state, text)
+        {
+            return Err(refused);
+        }
         let ty = match &ty_text {
             Some(t) => t.clone(),
             None => match tried(rt, state, &whole, |c, _, top, _| match top {
@@ -665,6 +774,9 @@ fn eval_check(rt: &mut Runtime, base: usize, a: &[Value]) -> Result<Value, Strin
         Ok(_) => return Ok(failed(rt, "unread", "the code is not one whole expression")),
         Err(e) => return Ok(failed(rt, "unread", &e.message)),
     };
+    if let Some(name) = syntax_name(rt, code) {
+        return syntax_pending(rt, base, &parts, &name, &text, Mode::Evaluated);
+    }
     if is_definition(rt, code) {
         return check_define(rt, base, &parts, code, &text, Mode::Evaluated);
     }

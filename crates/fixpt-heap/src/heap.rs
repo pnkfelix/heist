@@ -35,6 +35,8 @@ mod splice;
 mod symref;
 pub use symref::SymbolRef;
 mod tables;
+mod utf8;
+mod views;
 mod young;
 
 use tables::{Place, Which};
@@ -1737,6 +1739,7 @@ impl Heap {
         read_head(self.mem.words(), self.bloblet_main(v))
     }
 
+    #[inline]
     pub fn bloblet_kind(&self, v: Value) -> u8 {
         self.bloblet_head(v).kind
     }
@@ -1898,6 +1901,13 @@ impl Heap {
             return Err(BlobletError::NoSuchByte(i));
         }
         Ok((self.word(self.ix(v) + i / 8) >> ((i % 8) * 8)) as u8)
+    }
+
+    /// The suffix of bloblet `v`, its bytes, lent in place (no copy, no
+    /// byte at a time): for reading text and bytes in bulk.
+    #[inline]
+    pub fn bloblet_suffix(&self, v: Value) -> &[u8] {
+        self.mem.bytes(self.ix(v) * 8, self.bloblet_head(v).bytes)
     }
 
     pub fn set_bloblet_byte(&mut self, v: Value, i: usize, b: u8) -> Result<(), BlobletError> {

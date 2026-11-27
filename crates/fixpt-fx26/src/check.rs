@@ -52,7 +52,7 @@ pub(crate) fn fixed_range(name: &str) -> Option<(i128, i128)> {
 /// A datum, what a reader reads: an atom, or a pair of datums, frozen and
 /// acyclic, or a vector or bytevector (TODO §51). The same text defines it
 /// in the checker written in FX-26 (`standard::standard_text`).
-pub const DATUM: &str = "(oneof int f64 char bool string symbol keyword nil (pairof datum datum acyclic) vector bytevector)";
+pub const DATUM: &str = "(oneof int f64 char bool string symbol keyword nil (pairof datum datum acyclic) vector bytevector utf8)";
 /// What an I/O primitive gives when it fails (`TODO.md` §84): its kind, one
 /// of a fixed few as `tagcase` can check, and the system's description. A
 /// value the program sees, not a failure of the run.
@@ -131,6 +131,8 @@ pub const SHAPES: &[(&str, &str)] = &[
     // A keyword, `#:name` (`docs/fx26.md`, "Keywords"): last, so that no
     // shape's number before it moved.
     ("keyword", "keyword?"),
+    // UTF-8 text, `utf8` (`TODO.md` §306): after it, for the same reason.
+    ("utf8", "utf8?"),
 ];
 /// A kind of key that has identity (Q5), generative type 3: `k`, a mutable
 /// object at `r`, which only the standard dictionaries (`pair-identity` and
@@ -231,6 +233,18 @@ pub const EFFECTBOUND: &str = "(effectbound (e effect +)) string";
 pub(crate) const EFFECTBOUND_INDEX: u32 = 20;
 pub const TYPEBOUND: &str = "(typebound (t type +)) string";
 pub(crate) const TYPEBOUND_INDEX: u32 = 21;
+/// Views into bytes and into a string (`TODO.md` §310, the user's),
+/// generative types 22 and 23: read only, at their region, `(read r)`;
+/// a whole buffer is one (`(bytevectorof r) <: (bytesof r)`, `(stringof r)
+/// <: (strof r)`, `VIEWS`), or a slice of one. `bytes` is `(bytesof
+/// const)` and `str` `(strof const)`, as `string` is `(stringof const)`.
+pub const BYTESOF: &str = "(bytesof (r region)) (arrayof u8 r)";
+pub(crate) const BYTESOF_INDEX: u32 = 22;
+pub const STROF: &str = "(strof (r region)) (arrayof char r)";
+pub(crate) const STROF_INDEX: u32 = 23;
+/// Each whole buffer's generative type and its view's: the one below the
+/// other, at the same arguments (`Checker::sub_rules`, `unify`).
+pub(crate) const VIEWS: [(u32, u32); 2] = [(BYTEVECTOROF_INDEX, BYTESOF_INDEX), (STRINGOF_INDEX, STROF_INDEX)];
 /// The scheduler of processes and `par`, a module file built in, which the
 /// forms `spawn`, `send`, `receive`, `par`, `icell-get` and `icell-put!`
 /// call through the hidden global of its load (`Checker::library_type`).
@@ -298,6 +312,16 @@ pub(crate) struct Anchor {
     pub(crate) anchor: DVar,
     pub(crate) path: String,
     pub(crate) slot: usize,
+}
+
+/// What a type printed has of the modules' descriptions in scope
+/// (`Checker::module_selects`): none, as no type is printed; wanted, not yet
+/// gathered, as no part of the type has been one a `select` could name; and
+/// gathered.
+pub(crate) enum PrintSelects {
+    Off,
+    Wanted,
+    Gathered(HashMap<u64, Vec<(String, TyId)>>),
 }
 
 pub struct Checker {
@@ -474,6 +498,13 @@ pub struct Checker {
     /// Of each anchor, those variables: bound as long as it, so held to
     /// its scope where it ends (`Checker::anchored`).
     pub(crate) anchored_vars: HashMap<DVar, Vec<DVar>>,
+    /// Of each path from a binding made, by its anchor and the path, its
+    /// members' names from the binding, `[m-base]` of `env.m-base`; and of
+    /// each of its variables, those and its type's name, `([m-base], t)`:
+    /// what a dependent procedure's type says of a parameter's, `(select
+    /// (with $k m-base) t)` (`Ty::ParamSel`).
+    pub(crate) path_steps: HashMap<(DVar, String), Vec<Sym>>,
+    pub(crate) path_members: HashMap<DVar, (Vec<Sym>, Sym)>,
     /// The description-function variables that are a module's abstract
     /// type constructors, whose representations no one outside can see:
     /// what is given to one is kept, cautiously, everywhere (`knot_in`).
@@ -542,7 +573,7 @@ pub struct Checker {
     /// While a type is printed: the descriptions of the modules bound in
     /// scope, each by its `select`, for a type of their structure to be
     /// named so (`Checker::module_selects`), by a shape key (`shape_key`).
-    pub(crate) print_selects: std::cell::RefCell<Option<HashMap<u64, Vec<(String, TyId)>>>>,
+    pub(crate) print_selects: std::cell::RefCell<PrintSelects>,
     /// The global whose definition's line is printed: its own module's
     /// descriptions are not named by its `select`.
     pub(crate) print_self: std::cell::Cell<Option<Sym>>,
@@ -558,7 +589,10 @@ pub struct Checker {
     pub(crate) select_map: HashMap<(Sym, Sym), TyId>,
     /// While a dependent procedure's parameters are given (`Checker::
     /// instantiate_params`): what each `(select $k t)` is; empty otherwise.
-    pub(crate) param_map: HashMap<(usize, Sym), TyId>,
+    pub(crate) param_map: HashMap<ParamKey, TyId>,
+    /// What each `(select x t)` of a `moduleof`'s earlier member is, by the
+    /// member's number, as `subst` puts it (`Checker::instantiate_members`).
+    pub(crate) member_map: HashMap<(usize, Sym), TyId>,
     /// The program's convention (set by [`Checker::with_convention`]):
     /// what a subroutine type that names none has, and what a convention
     /// nothing solves defaults to
@@ -567,8 +601,11 @@ pub struct Checker {
     /// What the branches being checked have learned about sizes
     /// (`crate::sizes`).
     pub(crate) size_facts: Vec<crate::sizes::SizeFact>,
-    /// How many fresh regions inference has made, for naming the next.
+    /// How many regions the top-level form being checked has made up, for
+    /// naming the next; and the definition it is, which names them
+    /// (`fresh_region_named`, TODO §305).
     pub(crate) fresh_regions: u32,
+    pub(crate) fresh_scope: Option<String>,
     /// How many entries of `env` are the initial environment's.
     pub(crate) standard_len: usize,
     /// The operator of the application being checked, past any `proj` or
@@ -621,6 +658,10 @@ pub struct Checker {
     pub(crate) with_depth: usize,
     /// Those globals: seen from a loaded file, which sees no other.
     pub(crate) shared_globals: HashSet<Sym>,
+    /// Whether the code checked is staged (`stage.rs`), the modules of the
+    /// files it loads made as it is staged: reading one, a value made
+    /// before the code and never changed, is not the code's effect.
+    pub(crate) staged: bool,
     /// The hidden globals' definitions made since the form being checked
     /// began, to run before it (`top_defining`; a driver calling `top`
     /// takes them).
@@ -678,7 +719,7 @@ pub struct Checker {
     /// The definitions checked so far, oldest first, each the latest of its
     /// names: what a redefinition finds the users of a name in
     /// (`Checker::top_defining`).
-    pub(crate) defs: Vec<crate::top::Definition>,
+    pub(crate) defs: crate::top::Defs,
     /// Whether a redefinition that makes a new global leaves the
     /// definitions that use the name as they are, out of date, instead of
     /// checking them again (`Checker::top_defining`): what the REPL asks
@@ -773,6 +814,13 @@ pub struct NodeFacts {
     /// types are under, a level for each `poly`, outermost first. With
     /// `record_types`.
     pub generalized: HashMap<ExpId, Vec<Vec<(DVar, Kind)>>>,
+    /// Each expression, not a `plambda` nor a `lambda`, checked against a
+    /// `poly` (`(the code base)`, `base` a global of a `poly` type): the
+    /// binders its value is generalized over, a level for each `poly`,
+    /// outermost first; its value instantiated at them inside
+    /// (`value_insts`). With `record_types`, for the verifier
+    /// (`Cert::gens`).
+    pub gen_values: HashMap<ExpId, Vec<Vec<(DVar, Kind)>>>,
     /// Each call of a polymorphic operator: what its binders were
     /// instantiated at, in order (`Checker::binders_of`), as checking found
     /// them. With `record_types`.
@@ -802,6 +850,17 @@ pub struct NodeFacts {
     /// length named, a module's abstract types), by its init: its type as
     /// bound, and the variables opened. With `record_types`.
     pub let_opened: HashMap<ExpId, (TyId, Vec<DVar>)>,
+    /// Each `with`'s member module opened as it is bound (`with_as`, as a
+    /// `let`'s is, `TODO.md` §308), by the `with`: its place among the
+    /// values the `with` binds (`with_vals`), its type as bound, and the
+    /// variables opened. With `record_types`.
+    pub with_opened: HashMap<ExpId, Vec<(usize, TyId, Vec<DVar>)>>,
+    /// Each top-level definition's global as it is bound, by its
+    /// expression: its type as the program's globals have it, a module's
+    /// abstract types named for that binding (`a..t`). A name defined again
+    /// at another type is a new global, of a type of its own, which its
+    /// cell is certified at, not the name's last. Always kept.
+    pub defined: HashMap<ExpId, TyId>,
     /// A module's abstract type's conversions, `up-t` and `down-t`, each
     /// the identity on the representation, by its lambda's body: the type
     /// it is bound at, from the representation to the abstract type or
@@ -1357,6 +1416,16 @@ impl Checker {
         // Last, so no type made before it moved.
         let sym = interner.intern("keyword");
         base.insert(sym, arena.ty(Ty::Base(sym)));
+        // UTF-8 text (`TODO.md` §306): frozen, its own layout.
+        let sym = interner.intern("utf8");
+        base.insert(sym, arena.ty(Ty::Base(sym)));
+        // Views (`TODO.md` §310): `bytes`, `(bytesof const)`, and `str`,
+        // `(strof const)`, as `string` is `(stringof const)`. Last, so no
+        // type made before them moved.
+        for name in ["bytes", "str"] {
+            let sym = interner.intern(name);
+            base.insert(sym, arena.ty(Ty::Base(sym)));
+        }
         let mut c = Checker {
             arena,
             interner,
@@ -1416,6 +1485,8 @@ impl Checker {
             module_anchors: HashMap::default(),
             module_paths: HashMap::default(),
             anchored_vars: HashMap::default(),
+            path_steps: HashMap::default(),
+            path_members: HashMap::default(),
             abstract_funs: HashSet::default(),
             effect_selects: Vec::new(),
             with_effect_fallback: HashMap::default(),
@@ -1432,15 +1503,17 @@ impl Checker {
             print_params: std::cell::RefCell::new(None),
             print_tys: std::cell::RefCell::new(Default::default()),
             print_aliases: std::cell::RefCell::new(None),
-            print_selects: std::cell::RefCell::new(None),
+            print_selects: std::cell::RefCell::new(PrintSelects::Off),
             print_self: std::cell::Cell::new(None),
             print_cycles: std::cell::RefCell::new(HashSet::default()),
             show_marks: std::cell::Cell::new(false),
             subst_keep: None,
             select_map: HashMap::default(),
             param_map: HashMap::default(),
+            member_map: HashMap::default(),
             conv_default: conv,
             fresh_regions: 0,
+            fresh_scope: None,
             standard_len: 0,
             operator_at: None,
             standard_dscope: 0,
@@ -1457,6 +1530,7 @@ impl Checker {
             run_items: 0,
             with_depth: 0,
             shared_globals: HashSet::default(),
+            staged: false,
             hoisted: Vec::new(),
             loaded: HashMap::default(),
             in_built_in: 0,
@@ -1472,7 +1546,7 @@ impl Checker {
             hazard_items: Vec::new(),
             masking: true,
             broken: HashMap::default(),
-            defs: Vec::new(),
+            defs: Default::default(),
             defer_reruns: false,
             syscalls: false,
             outdated: Vec::new(),
@@ -1511,8 +1585,13 @@ impl Checker {
         // generative type, in both checkers, whose insides nothing sees
         // (no `up-` or `down-`: a `vsubr` is called with its arguments, not
         // their list). `vlambda` makes one; `apply` calls one on a list.
-        c.arena.string_sym = Some(c.interner.intern("string"));
-        for decl in [VSUBR, FLATLAYOUT, FLATARRAYOF, IDENTITY, EQTABLE, BLOBREF, FLAT_ARRAYOF, FLAT_KEYED, BYTEVECTOROF, ESCAPE_TAG, ADDR, INBOX, PROCESS, EVENT, STRINGOF, SESSIONOF, PENDING, EFFECTREP, REGIONREP, TYPEREP, EFFECTBOUND, TYPEBOUND] {
+        c.arena.frozen_bases = vec![
+            (STRINGOF_INDEX, c.interner.intern("string")),
+            (BYTEVECTOROF_INDEX, c.interner.intern("bytevector")),
+            (BYTESOF_INDEX, c.interner.intern("bytes")),
+            (STROF_INDEX, c.interner.intern("str")),
+        ];
+        for decl in [VSUBR, FLATLAYOUT, FLATARRAYOF, IDENTITY, EQTABLE, BLOBREF, FLAT_ARRAYOF, FLAT_KEYED, BYTEVECTOROF, ESCAPE_TAG, ADDR, INBOX, PROCESS, EVENT, STRINGOF, SESSIONOF, PENDING, EFFECTREP, REGIONREP, TYPEREP, EFFECTBOUND, TYPEBOUND, BYTESOF, STROF] {
             c.syn(|c| {
                 let forms = c.read(decl).expect("reads");
                 c.define_generative(&forms[0], &forms[1]).unwrap_or_else(|e| panic!("`{decl}` is wrong: {e}"));
@@ -1706,6 +1785,7 @@ impl Checker {
                 "vector" => bit("vector"),
                 "bytevector" => bit("bytevector"),
                 "keyword" => bit("keyword"),
+                "utf8" => bit("utf8"),
                 _ => None,
             },
             Ty::Nat(_) => bit("int"),
@@ -2432,7 +2512,12 @@ impl Checker {
             Exp::Lambda { body: b, .. } => {
                 self.facts.generalized.insert(b, levels);
             }
-            _ => {}
+            _ => {
+                let at = self.facts.gen_values.entry(owner).or_default();
+                if !at.iter().any(|l| l[..] == binders[..]) {
+                    at.push(binders.to_vec());
+                }
+            }
         }
     }
 
@@ -3421,7 +3506,7 @@ impl Checker {
         if self.recursive.contains(&(s, t)) {
             e.0.insert(Atom::Spin);
         }
-        if self.globals_effects && self.env.rpos(s).is_some_and(|i| self.global_slots.contains(&i)) {
+        if self.globals_effects && !(self.staged && self.shared_globals.contains(&s)) && self.env.rpos(s).is_some_and(|i| self.global_slots.contains(&i)) {
             e.0.insert(Atom::Read(Region::Global(s)));
         }
         e
@@ -3891,7 +3976,7 @@ impl Checker {
             return;
         }
         match self.arena.get(t).clone() {
-            Ty::Base(_) | Ty::Nat(_) | Ty::Void | Ty::Nil | Ty::False | Ty::Var(_) | Ty::Select(..) | Ty::ParamSel(..) => {}
+            Ty::Base(_) | Ty::Nat(_) | Ty::Void | Ty::Nil | Ty::False | Ty::Var(_) | Ty::Select(..) | Ty::ParamSel(..) | Ty::MemberSel(..) => {}
             Ty::Link(None) => self.regions_open.set(true),
             Ty::Union(ms) | Ty::AllOf(ms) => {
                 for m in ms {
@@ -4695,7 +4780,8 @@ impl Checker {
         match (self.arena.get(f).clone(), self.arena.get(g).clone()) {
             (Ty::Var(x), Ty::Var(y)) => env.var(&env.a, x) == env.var(&env.b, y),
             // A dependent procedure's parameter's, or a `select` as written.
-            (Ty::ParamSel(k, x), Ty::ParamSel(j, y)) => k == j && x == y,
+            (Ty::ParamSel(k, p, x), Ty::ParamSel(j, q, y)) => k == j && p == q && x == y,
+            (Ty::MemberSel(k, _, x), Ty::MemberSel(j, _, y)) => k == j && x == y,
             (Ty::Select(m, x), Ty::Select(n, y)) => m == n && x == y,
             (Ty::Lam { params: pa, body: ba }, Ty::Lam { params: pb, body: bb }) => {
                 if pa.len() != pb.len() || pa.iter().zip(&pb).any(|((_, k), (_, l))| k != l) {
@@ -4868,12 +4954,21 @@ impl Checker {
     }
 
     /// `t`, `string`, as the `(stringof const)` it is, where `other` is a
-    /// `stringof`: so that the two are matched region by region.
+    /// `stringof`: so that the two are matched region by region; and
+    /// `bytevector`, `(bytevectorof const)`, `bytes` and `str` so
+    /// (`Arena::frozen_bases`). Where `other` is of the same family, a
+    /// whole buffer's type or its view's (`VIEWS`), as well, given or made
+    /// as a frozen base type too: `bytevector` against `bytes`, each named.
     pub(crate) fn string_as_named(&self, t: Ty, other: &Ty) -> Ty {
-        match (&t, other) {
-            (Ty::Base(s), Ty::Named { which: STRINGOF_INDEX, .. }) if Some(*s) == self.arena.string_sym => {
-                Ty::Named { which: STRINGOF_INDEX, args: vec![D::Region(Region::Frozen(None, false))] }
-            }
+        let Ty::Base(s) = &t else { return t };
+        let Some(g) = self.arena.base_frozen(*s) else { return t };
+        let h = match other {
+            Ty::Named { which, .. } => Some(*which),
+            Ty::Base(o) => self.arena.base_frozen(*o).filter(|h| *h != g),
+            _ => None,
+        };
+        match h {
+            Some(h) if h == g || views_related(g, h) => Ty::Named { which: g, args: vec![D::Region(Region::Frozen(None, false))] },
             _ => t,
         }
     }
@@ -5111,8 +5206,10 @@ impl Checker {
                 self.frozen_le(ra(r), rb(s)) && self.sub(x, y, env, st) && self.sub(tail, b, env, st)
             }
             // A generative type is related only to itself, argument by
-            // argument, as its variance says.
+            // argument, as its variance says; and a whole buffer's to its
+            // view's (`TODO.md` §310), at the same arguments, the view's.
             (Ty::Named { which: g, args: xa }, Ty::Named { which: h, args: xb }) if g == h => self.named_sub(g, xa, &xb, env, st),
+            (Ty::Named { which: g, args: xa }, Ty::Named { which: h, args: xb }) if VIEWS.contains(&(g, h)) => self.named_sub(h, xa, &xb, env, st),
             // A description function applied: the same function, given
             // the same descriptions (FX-91's congruence).
             (Ty::App { fun: f, args: xa }, Ty::App { fun: g, args: xb }) => {
@@ -5124,7 +5221,8 @@ impl Checker {
             (Ty::Module { abs: aa, descs: da, vals: va }, Ty::Module { abs: ab, descs: db, vals: vb }) => {
                 self.module_sub((a, b), (&aa, &da, &va), (&ab, &db, &vb), env, st)
             }
-            (Ty::ParamSel(k, x), Ty::ParamSel(j, y)) => k == j && x == y,
+            (Ty::ParamSel(k, p, x), Ty::ParamSel(j, q, y)) => k == j && p == q && x == y,
+            (Ty::MemberSel(k, _, x), Ty::MemberSel(j, _, y)) => k == j && x == y,
             // Two description functions (a module's transparent ones).
             (Ty::Lam { .. }, Ty::Lam { .. }) => self.fun_same(a, b, env, st),
             (Ty::Poly { binders: ba, body: xa }, Ty::Poly { binders: bb, body: xb }) => self.poly_sub((a, b), (&ba, xa), (&bb, xb), env, st),
@@ -5238,6 +5336,14 @@ impl Checker {
         }
     }
 
+    /// Whether value `a` of one module type is value `b` of another: the
+    /// same name, or `b` the one `restrict` keeps unnamed (`%hidden:a`), a
+    /// member a kept one's type names. Not the other way: a member kept
+    /// unnamed is named by no client.
+    pub(crate) fn val_fits_name(&self, a: Sym, b: Sym) -> bool {
+        a == b || self.interner.name(b).strip_prefix("%hidden:") == Some(self.interner.name(a))
+    }
+
     /// Module type `a` ≤ `b`: each abstract type of `b`'s an abstract type
     /// of `a`'s (paired as a `poly`'s binders are) or a transparent one
     /// (`b`'s abstract type is then what `a` says it is); each description
@@ -5246,9 +5352,21 @@ impl Checker {
     /// its values. Fewer values, or another order, `expect` makes by
     /// reshaping (`Checker::reshape`).
     fn module_sub(&mut self, (a, b): (TyId, TyId), (aa, da, va): ModuleView, (ab, db, vb): ModuleView, env: &BinderEnv, st: &mut SubState) -> bool {
-        if aa.iter().any(|(n, _)| db.iter().any(|(m, _)| m == n)) || va.len() != vb.len() || va.iter().zip(vb).any(|((n, _), (m, _))| n != m) {
+        if aa.iter().any(|(n, _)| db.iter().any(|(m, _)| m == n)) || va.len() != vb.len() || va.iter().zip(vb).any(|((n, _), (m, _))| !self.val_fits_name(*n, *m)) {
             return false;
         }
+        // A dependent module type's members naming earlier ones'
+        // (`Ty::MemberSel`): `a`'s by `a`'s own, and `b`'s by `a`'s, so that a
+        // later member is compared with the earlier ones `a`'s
+        // (`docs/research/dependent-moduleof.md`, §4.4).
+        let (va_closed, vb_closed);
+        let (va, vb): (&[(Sym, TyId)], &[(Sym, TyId)]) = if self.dependent_vals(va) || self.dependent_vals(vb) {
+            va_closed = self.members_closed(va);
+            vb_closed = self.members_closed_as(vb, &va_closed);
+            (&va_closed, &vb_closed)
+        } else {
+            (va, vb)
+        };
         // An abstract type a type restricted to other names keeps unnamed,
         // `%hidden:t` (`restrict`), is still `t`'s.
         let bare = |c: &mut Self, ps: &[(Sym, DVar)]| -> Vec<(Sym, DVar)> { ps.iter().map(|(n, v)| (c.bare_name(*n), *v)).collect() };
@@ -5375,7 +5493,8 @@ impl Checker {
         match ty {
             Ty::Base(_) | Ty::Void | Ty::Link(None) => return t,
             Ty::Select(m, n) => return self.select_map.get(&(m, n)).copied().unwrap_or(t),
-            Ty::ParamSel(k, n) => return self.param_map.get(&(k, n)).copied().unwrap_or(t),
+            Ty::ParamSel(k, p, n) => return self.param_map.get(&(k, p, n)).copied().unwrap_or(t),
+            Ty::MemberSel(k, _, n) => return self.member_map.get(&(k, n)).copied().unwrap_or(t),
             Ty::Var(v) => {
                 return match map.get(&v) {
                     Some(D::Type(x) | D::Fun(x)) => *x,
@@ -5482,6 +5601,7 @@ const FV_SELECT: u8 = 1;
 const FV_PARAM: u8 = 2;
 const FV_APP: u8 = 4;
 const FV_UNBOUND: u8 = 8;
+const FV_MEMBER: u8 = 16;
 
 impl Checker {
     /// Whether substituting `map` (and the selects and parameters given now)
@@ -5495,6 +5615,7 @@ impl Checker {
         flags & FV_APP == 0
             && (flags & FV_SELECT == 0 || self.select_map.is_empty())
             && (flags & FV_PARAM == 0 || self.param_map.is_empty())
+            && (flags & FV_MEMBER == 0 || self.member_map.is_empty())
             && vars.iter().all(|v| !map.contains_key(v))
     }
 
@@ -5544,6 +5665,7 @@ impl Checker {
             Ty::Link(_) => flags |= FV_UNBOUND,
             Ty::Select(..) => flags |= FV_SELECT,
             Ty::ParamSel(..) => flags |= FV_PARAM,
+            Ty::MemberSel(..) => flags |= FV_MEMBER,
             Ty::App { fun, args } => {
                 flags |= FV_APP;
                 tys.push(fun);
@@ -6415,6 +6537,9 @@ struct SubState {
 }
 
 type ModuleParts = (Vec<(Sym, TyId)>, Vec<(Sym, TyId)>);
+/// A dependent procedure's parameter's type, `(select (with $k m …) t)`
+/// (`Ty::ParamSel`): the parameter, the path of its members, and the type.
+pub(crate) type ParamKey = (usize, Vec<Sym>, Sym);
 type ModuleView<'a> = (&'a [(Sym, DVar)], &'a [(Sym, TyId)], &'a [(Sym, TyId)]);
 
 /// For each side of a subtype question, the `poly` binders in scope, each
@@ -6618,4 +6743,10 @@ pub(crate) fn components(refs: &[Vec<usize>]) -> Vec<Vec<usize>> {
         }
     }
     w.out
+}
+
+/// Whether generative types `g` and `h` are a whole buffer's and its
+/// view's, either way round (`VIEWS`).
+pub(crate) fn views_related(g: u32, h: u32) -> bool {
+    VIEWS.contains(&(g, h)) || VIEWS.contains(&(h, g))
 }

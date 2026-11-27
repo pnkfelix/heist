@@ -1,10 +1,16 @@
 //! Printing descriptions, in FX-87's notation.
 
 use crate::ast::{Atom, Effect, Region, Ty, TyId};
-use crate::check::Checker;
+use crate::check::{Checker, PrintSelects};
 use fixpt_hash::HashMap;
 
 impl Checker {
+    /// Module `m` as written, through its members `path`: `(with (with m a)
+    /// b)`; `m` itself if `path` is empty.
+    pub(crate) fn with_path(&self, m: &str, path: &[fixpt_read::Sym]) -> String {
+        path.iter().fold(m.to_string(), |out, x| format!("(with {out} {})", self.interner.name(*x)))
+    }
+
     /// A product's or sum's label as a type shows it: a keyword, `#:name`
     /// (`docs/fx26.md`, "Keywords"); a number, which no keyword is, bare
     /// (as `check-print.fx`'s `k-label-shown`).
@@ -435,7 +441,8 @@ impl Checker {
                 descs.len().hash(&mut h);
             }
             Ty::Select(m, n) => (name(*m), name(*n)).hash(&mut h),
-            Ty::ParamSel(k, n) => (k, name(*n)).hash(&mut h),
+            Ty::ParamSel(k, p, n) => (k, p.iter().map(|x| name(*x)).collect::<Vec<_>>(), name(*n)).hash(&mut h),
+            Ty::MemberSel(k, _, n) => (u8::MAX, k, name(*n)).hash(&mut h),
         }
         h.finish()
     }
@@ -444,11 +451,12 @@ impl Checker {
     /// in `t`'s minimal graph (`print_canon`), if `t` has a cycle and is
     /// the outermost type being printed.
     fn canonically(&self, t: TyId, show: impl FnOnce(&Self) -> String) -> String {
-        // The modules' descriptions in scope, gathered once for the type.
-        if self.print_selects.borrow().is_none() && self.print_for_fasl.borrow().is_none() {
-            *self.print_selects.borrow_mut() = Some(self.module_selects());
+        // The modules' descriptions in scope, wanted for the type: gathered
+        // once, at the first part of it one could name (`select_named`).
+        if matches!(*self.print_selects.borrow(), PrintSelects::Off) && self.print_for_fasl.borrow().is_none() {
+            *self.print_selects.borrow_mut() = PrintSelects::Wanted;
             let out = self.canonically(t, show);
-            *self.print_selects.borrow_mut() = None;
+            *self.print_selects.borrow_mut() = PrintSelects::Off;
             return out;
         }
         if self.print_canon.borrow().is_some() || self.print_shallow.get() {
@@ -609,8 +617,22 @@ impl Checker {
             return Some(self.interner.name(n).into());
         }
         // A module's description in scope, by its `select` (`module_selects`).
+        self.select_named(t)
+    }
+
+    /// The `select` of a module's description in scope that names `t`, the
+    /// descriptions gathered at the first such question of the type printed
+    /// (`PrintSelects::Wanted`). Printing changes neither the environment
+    /// nor a type's links, so they are those gathered at its start: but a
+    /// type with no part to name, `bool`, walks no scope.
+    fn select_named(&self, t: TyId) -> Option<std::borrow::Cow<'_, str>> {
+        if matches!(*self.print_selects.borrow(), PrintSelects::Wanted) {
+            let gathered = self.module_selects();
+            *self.print_selects.borrow_mut() = PrintSelects::Gathered(gathered);
+        }
         let selects = self.print_selects.borrow();
-        let found = selects.as_ref()?.get(&self.shape_key(t))?.iter().find(|(_, x)| self.same_ty(*x, t, &mut Vec::new()));
+        let PrintSelects::Gathered(selects) = &*selects else { return None };
+        let found = selects.get(&self.shape_key(t))?.iter().find(|(_, x)| self.same_ty(*x, t, &mut Vec::new()));
         found.map(|(s, _)| s.clone().into())
     }
 
@@ -739,11 +761,15 @@ impl Checker {
             // A call takes apart every one in the types its procedure's
             // type has, however deep (`dependent_args`): the outermost
             // procedure's parameter.
-            Ty::ParamSel(k, n) if self.print_for_fasl.borrow().is_some() => match self.print_params.borrow().as_ref().and_then(|ps| ps.get(k).cloned()) {
-                Some(p) => format!("(select {p} {})", self.interner.name(n)),
-                None => format!("(select %p.{} {})", k + 1, self.interner.name(n)),
+            // A member path's, `(select (with $k m …) t)`.
+            Ty::ParamSel(k, p, n) if self.print_for_fasl.borrow().is_some() => match self.print_params.borrow().as_ref().and_then(|ps| ps.get(k).cloned()) {
+                Some(m) => format!("(select {} {})", self.with_path(&m, &p), self.interner.name(n)),
+                None => format!("(select {} {})", self.with_path(&format!("%p.{}", k + 1), &p), self.interner.name(n)),
             },
-            Ty::ParamSel(k, n) => format!("(select ${} {})", k + 1, self.interner.name(n)),
+            Ty::ParamSel(k, p, n) => format!("(select {} {})", self.with_path(&format!("${}", k + 1), &p), self.interner.name(n)),
+            // An earlier member of the `moduleof` it is in, by its name, as
+            // it is written and read back (`Ty::MemberSel`).
+            Ty::MemberSel(_, x, n) => format!("(select {} {})", self.interner.name(x), self.interner.name(n)),
             Ty::Product(parts) | Ty::Sum(parts) => {
                 let head = if matches!(self.arena.get(t), Ty::Product(_)) { "productof" } else { "sumof" };
                 let ps: Vec<String> = parts.iter().map(|(l, x)| format!(" ({} {})", self.show_label(*l), self.show_ty_on(*x, path))).collect();
