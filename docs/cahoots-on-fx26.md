@@ -606,3 +606,16 @@ view.fx and frame.fx now take only `base` and `buffer`; xref.fx 4 (was
 
 frame.fx: 1,562 lines at the start of this, 1,316 now. All the lists:
 93 (eldoc.fx 7 to 5, eval.fx 7 to 5).
+
+**The key tables and the command descriptions, each a file**
+(2026-11-27, later): keymap.fx (104 lines, over `base`) holds the
+default keymap, paredit's keys and `paredit-on`, the prefixes, the keys
+files add (`define-key!`, `define-buffer-key!`) and `binding-name`;
+docs.fx (26 lines, no parameters) holds what each command does
+(`define-doc!`, `doc-of`). frame.fx dispatches a key by the name
+keymap.fx finds, and uses none of docs.fx; help.fx reads both. frame.fx
+is 1,222 lines. The cost: frame.fx takes keymap.fx, so every file that
+takes frame.fx passes `m-keymap` to type it, binding keys or not, and
+the files that describe commands take `m-docs`: all the lists, 93 to
+114. trim.py (the cut) now adds what a file needs as well as dropping
+what it does not, in `program`'s order.

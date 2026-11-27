@@ -20,8 +20,10 @@
 ;;; `pselect`; F4 says what that would take.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(hide (import m-keymap define-key! define-buffer-key!))
 (hide (import m-base spawn-actor tell tell! actor-state same reply-with string->rope rope-length
               rope-insert rope-substring rope-line-start rope-line-end rope-line-of
               rope-line-count base-name directory-of
@@ -30,10 +32,10 @@
               notify (type buffer)))
 
 (hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
-              new-window show-buffer split-showing read-string find-buffer find-file-buffer
-              unique-name buffer-made expand-file-name file-text goto-position go-to-place
-              define-command! define-key! define-buffer-key!
-              (type window windows buffer-infos frame)))
+ new-window show-buffer split-showing read-string find-buffer find-file-buffer
+ unique-name buffer-made expand-file-name file-text goto-position go-to-place
+ define-command! 
+ (type window windows buffer-infos frame)))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 

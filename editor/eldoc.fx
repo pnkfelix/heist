@@ -19,17 +19,20 @@
 ;;; cfa.fx set it): what the CFA found, else what s7st knows of the name.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-docs (load-moduleof "docs.fx") #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(hide (import m-docs define-doc!))
 (hide (import m-base tell! actor-state same reply-with rope->string rope-length rope-ref
               rope-substring (type actor msg cmd rope) (effect turn-eff)))
 (hide (import m-buffer (type references buffer)))
 
 (hide (import m-sexp scan-at skip-space sexp-end children (type sexp-spans)))
 (hide (import m-frame with-echo selected-window eldoc-said draw file-text symbol-char? symbol-at
-              find-definition fixpt-sources special-forms type-syntax define-command!
-              (type frame)))
+ find-definition fixpt-sources special-forms type-syntax define-command!
+ (type frame)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -233,4 +236,4 @@ the name at point, or else of the operator of the call around it."
       (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds)))))))
 
 (define-command! "eldoc-mode" (sum on-frame (eldoc-mode)))
-(m-frame::define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")
+(define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")

@@ -5,8 +5,9 @@
 ;;; (`find-definition`, `symbol-at`, the places visited) stay in frame.fx.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
 (hide (import m-base spawn-actor tell! actor-state reply-with rope->string base-name
  (type actor reply) (effect turn-eff)))
 (hide (import m-buffer analyze-text new-buffer reference-at (type links buffer)))

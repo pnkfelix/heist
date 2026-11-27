@@ -9,7 +9,9 @@
 ;;; frame puts the windows and the echo area together into a screen, which
 ;;; the painter, an actor of the display class, writes once per burst.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)))
+(hide (import m-keymap paredit-on prefixes binding-name define-key!))
 (hide (import m-base spawn-actor tell tell-latest tell! actor-state same
  reply-with empty-rope string->rope rope->string rope-length rope-insert
  rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
@@ -876,10 +878,6 @@ failed, told why, and the buffer left modified."
 `define-key!`), looked up after the built-in ones: how the editor is
 extended, as Emacs's is, by tables it consults each time."
 (define more-commands (ref (listof named acyclic) @ed) (new nil))
-(define more-keys (ref (listof (productof (keys string) (command string)) acyclic) @ed) (new nil))
-"Keys bound in buffers of one name only (*xref*'s RET), or of one kind
-(its `kind`, from its file: base.fx's `file-kind`), looked up first."
-(define buffer-keys (ref (listof (productof (buffer string) (keys string) (command string)) acyclic) @ed) (new nil))
 
 "What C-h k does with the keys it read (as `keys->string` writes them)
 and the name of their command (\"\": none): help.fx makes it show a
@@ -956,82 +954,10 @@ description; until then, the echo area says the name."
                          (found a (run-action fr f a))
                          (none u (draw (with-echo f (string-append "No command named " name)))))))))))
 
-"The global keymap: key sequences, as `keys->string` writes them, and the
-names of their commands."
-(define keymap (listof (productof (keys string) (command string)) acyclic)
-  (list (product (keys "C-f") (command "forward-char")) (product (keys "<right>") (command "forward-char"))
-        (product (keys "C-b") (command "backward-char")) (product (keys "<left>") (command "backward-char"))
-        (product (keys "C-n") (command "next-line")) (product (keys "<down>") (command "next-line"))
-        (product (keys "C-p") (command "previous-line")) (product (keys "<up>") (command "previous-line"))
-        (product (keys "C-a") (command "move-beginning-of-line")) (product (keys "<home>") (command "move-beginning-of-line"))
-        (product (keys "C-e") (command "move-end-of-line")) (product (keys "<end>") (command "move-end-of-line"))
-        (product (keys "M-f") (command "forward-word")) (product (keys "M-b") (command "backward-word"))
-        (product (keys "M-<") (command "beginning-of-buffer")) (product (keys "M->") (command "end-of-buffer"))
-        (product (keys "C-v") (command "scroll-up-command")) (product (keys "<next>") (command "scroll-up-command"))
-        (product (keys "M-v") (command "scroll-down-command")) (product (keys "<prior>") (command "scroll-down-command"))
-        (product (keys "DEL") (command "delete-backward-char"))
-        (product (keys "C-d") (command "delete-char")) (product (keys "<delete>") (command "delete-char"))
-        (product (keys "RET") (command "newline")) (product (keys "TAB") (command "indent-for-tab-command"))
-        (product (keys "C-SPC") (command "set-mark-command"))
-        (product (keys "C-x C-x") (command "exchange-point-and-mark"))
-        (product (keys "C-w") (command "kill-region")) (product (keys "M-w") (command "kill-ring-save"))
-        (product (keys "C-k") (command "kill-line")) (product (keys "C-y") (command "yank")) (product (keys "M-y") (command "yank-pop"))
-        (product (keys "C-_") (command "undo")) (product (keys "C-/") (command "undo"))
-        (product (keys "C-x u") (command "undo"))
-        (product (keys "C-g") (command "keyboard-quit"))
-        (product (keys "M-.") (command "xref-find-definitions")) (product (keys "M-,") (command "xref-go-back"))
-        (product (keys "M-n") (command "next-use")) (product (keys "M-p") (command "previous-use"))
-        (product (keys "C-s") (command "isearch-forward")) (product (keys "C-r") (command "isearch-backward"))
-        (product (keys "C-M-s") (command "isearch-forward-regexp")) (product (keys "C-M-r") (command "isearch-backward-regexp"))
-        (product (keys "C-x C-s") (command "save-buffer"))
-        (product (keys "C-x C-f") (command "find-file"))
-        (product (keys "C-x b") (command "switch-to-buffer"))
-        (product (keys "C-x C-b") (command "list-buffers"))
-        (product (keys "C-x 2") (command "split-window-below"))
-        (product (keys "C-x o") (command "other-window"))
-        (product (keys "C-x 1") (command "delete-other-windows"))
-        (product (keys "C-x 0") (command "delete-window"))
-        (product (keys "M-x") (command "execute-extended-command"))
-        (product (keys "C-x C-c") (command "save-buffers-kill-terminal"))
-        (product (keys "C-c !") (command "fail-on-purpose"))))
 
 "Paredit's keys, while M-x paredit-mode has it on."
-"Paredit's keys are on, in FX-26 and Scheme buffers (M-x paredit-mode;
-its commands are paredit.fx's)."
-(define paredit-on (ref bool @ed) (new #f))
-(hide (define paredit-keys (listof (productof (keys string) (command string)) acyclic)
-  (list (product (keys "(") (command "paredit-open-round"))
-        (product (keys ")") (command "paredit-close-round"))
-        (product (keys "\"") (command "paredit-doublequote"))
-        (product (keys "DEL") (command "paredit-backward-delete"))
-        (product (keys "C-d") (command "paredit-forward-delete"))
-        (product (keys "C-k") (command "paredit-kill")))))
 
-"The prefixes: key sequences that are the start of longer bindings."
-(define prefixes strings (list "C-x" "C-c" "M-g" "C-h" "ESC" "C-x ESC" "C-c ESC" "C-h ESC"))
 
-"The name of the command `ks` is bound to in buffer `buffer-name`, or \"\"."
-(define* binding-name (subr (maxeff (read @ed) spin) (keys string string) string)
-  (lambda (ks buffer-name kind)
-    (let ((s (keys->string ks)))
-      (letrec ((bound (subr spin ((listof (productof (keys string) (command string)) acyclic)) string)
-                 (lambda (m) (cond ((null? m) "")
-                                   ((string=? (extract (car m) keys) s) (extract (car m) command))
-                                   (else (bound (cdr m)))))))
-        (let ((n (loop local spin ((m (listof (productof (buffer string) (keys string) (command string)) acyclic) (get buffer-keys))) string
-                   (cond ((null? m) "")
-                         ((and (or (string=? (extract (car m) buffer) buffer-name)
-                                   (string=? (extract (car m) buffer) kind))
-                               (string=? (extract (car m) keys) s))
-                          (extract (car m) command))
-                         (else (local (cdr m)))))))
-          (cond ((not (string=? n "")) n)
-                ;; Paredit's keys, while it is on, in FX-26 and Scheme buffers.
-                ((and (get paredit-on) (or (string=? kind "<fx26>") (string=? kind "<scheme>"))
-                      (not (string=? (bound paredit-keys) "")))
-                 (bound paredit-keys))
-                ((not (string=? (bound keymap) "")) (bound keymap))
-                (else (bound (get more-keys)))))))))
 
 "What `ks` does: a command, more keys to come, or nothing."
 (define* binding (subr (maxeff (read @ed) spin) (keys string string) (sumof (command action) (prefix unit) (undefined unit)))
@@ -1244,34 +1170,14 @@ what it does."
                            (+ id 1) (extract f echo) (extract f prefix) (extract f mini))))
         (reply-with f2 (append (attach-to-buffer b name file #t) (extract made cmds)))))))
 
-(define-type command-doc (productof (name string) (doc string)))
-"What each command does, in a line or two, by its name: what help.fx
-shows (C-h a, C-h b), each file saying its own commands' (`define-doc!`)."
-(hide (define command-docs (ref (listof command-doc acyclic) @ed) (new nil)))
 
-(define* define-doc! (subr (maxeff (read @ed) (write @ed)) (string string) unit)
-  (lambda (name doc) (set command-docs (cons (product (name name) (doc doc)) (get command-docs)))))
 
-"What command `name` does, or \"\"."
-(define* doc-of (subr (maxeff (read @ed) spin) (string) string)
-  (lambda (name)
-    (loop go spin ((ds (listof command-doc acyclic) (get command-docs))) string
-      (cond ((null? ds) "")
-            ((string=? (extract (car ds) name) name) (extract (car ds) doc))
-            (else (go (cdr ds)))))))
 
 "A command added by name, for M-x and keys."
 (define* define-command! (subr (maxeff (read @ed) (write @ed)) (string action) unit)
   (lambda (name a) (set more-commands (cons (product (name name) (action a)) (get more-commands)))))
 
-"Keys bound to a command's name."
-(define* define-key! (subr (maxeff (read @ed) (write @ed)) (string string) unit)
-  (lambda (ks name) (set more-keys (cons (product (keys ks) (command name)) (get more-keys)))))
 
-"Keys bound in buffers named `buffer` only."
-(define* define-buffer-key! (subr (maxeff (read @ed) (write @ed)) (string string string) unit)
-  (lambda (buffer ks name)
-    (set buffer-keys (cons (product (buffer buffer) (keys ks) (command name)) (get buffer-keys)))))
 
 ;;; ------------------------------------------------------------ paredit mode, and wrapping (paredit.fx has the commands)
 

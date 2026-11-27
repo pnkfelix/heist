@@ -17,16 +17,20 @@
 ;;; adds their lines too.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-docs (load-moduleof "docs.fx") #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)))
+(hide (import m-keymap more-keys buffer-keys keymap define-key! define-buffer-key!))
+(hide (import m-docs define-doc! doc-of))
 (hide (import m-base words spawn-actor tell tell! actor-state reply-with string->rope
               (type actor reply strings) (effect turn-eff)))
 
-(hide (import m-frame define-doc! doc-of with-echo with-prefix selected-window draw read-completing read-string
-              find-buffer replace-text more-commands more-keys buffer-keys key-describer
-              commands command-named keymap define-command! define-key! define-buffer-key!
-              (type frame named)))
+(hide (import m-frame with-echo with-prefix selected-window draw read-completing read-string
+ find-buffer replace-text more-commands key-describer
+ commands command-named define-command! 
+ (type frame named)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).

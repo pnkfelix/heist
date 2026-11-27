@@ -22,22 +22,25 @@
 ;;; -- is read from the buffers sent, and else from the files.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-docs (load-moduleof "docs.fx") #:qualified)
                     (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
                     (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-frame) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame) #:qualified)
-                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-process m-eldoc) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-keymap m-frame) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-keymap m-docs m-sexp m-index m-frame) #:qualified)
+                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-keymap m-docs m-resolve m-syntax m-sexp m-index m-frame m-process m-eldoc) #:qualified)))
+(hide (import m-keymap define-key!))
 (hide (import m-base spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with rope->string scheme-name? fx26-file? directory-of
               (type actor msg cmd cmds strings ints) (effect cmd-eff)))
 (hide (import m-buffer subscribe (type snapshot buffer)))
 (hide (import m-syntax flow-attach))
 (hide (import m-frame same-actor? with-echo selected-window draw echo define-command!
-              define-key! (type buffer-infos frame frame-action)))
+ (type buffer-infos frame frame-action)))
 (hide (import m-calls buffer-texts place-line show-xref visit-position))
 (hide (import m-eldoc scheme-eldoc flow-eldoc eldoc-show))
 (hide (import m-scheme s7-notes-of s7-escape s7-fields s7-integer s7-nth-field s7-eldoc

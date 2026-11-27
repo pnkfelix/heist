@@ -28,9 +28,13 @@
 ;;; read.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-docs (load-moduleof "docs.fx") #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-view (load-moduleof "view.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(hide (import m-keymap define-key! define-buffer-key!))
+(hide (import m-docs define-doc!))
 (hide (import m-base tell tell! actor-state reply-with rope-length rope-ref rope-substring
               rope-line-start rope-line-of eager-start-fx26 eager-feed-string eager-feed
               eager-status eager-state-message eager-state-data (type actor msg reply cmds rope)
@@ -38,7 +42,7 @@
 (hide (import m-buffer insert-string notify (type buffer)))
 (hide (import m-view live-lay-out view-api (type lay-out-type)))
 (hide (import m-frame with-echo selected-window draw echo in-buffer read-string define-command!
-              define-key! define-buffer-key! (type windows frame frame-action)))
+ (type windows frame frame-action)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
@@ -423,7 +427,7 @@ while it runs (`redefine-live!`)."
 
 (define-command! "eval-defun-live" (sum on-frame (eval-defun-live)))
 (define-buffer-key! "<fx26>" "C-M-x" "eval-defun-live")
-(m-frame::define-doc! "eval-defun-live" "The definition around point made the running editor's, checked against its type: for view.fx's lay-out.")
+(define-doc! "eval-defun-live" "The definition around point made the running editor's, checked against its type: for view.fx's lay-out.")
 (define-command! "eval-expression" (sum on-frame (eval-expression)))
 (define-key! "M-:" "eval-expression")
-(m-frame::define-doc! "eval-expression" "An FX-26 form read in the minibuffer and run in the editor; its value in the echo area.")
+(define-doc! "eval-expression" "An FX-26 form read in the minibuffer and run in the editor; its value in the echo area.")

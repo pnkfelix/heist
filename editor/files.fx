@@ -24,9 +24,11 @@
 ;;;   M-g g, C-x C-c       a line gone to; the editor left, unsaved files asked of
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)))
+(hide (import m-keymap define-key! define-buffer-key!))
 (hide (import m-base file-kind empty-rope directory-of spawn-actor tell tell! actor-state reply-with string->rope rope-length rope-insert
               rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
               rope-line-count base-name (type actor reply cmds rope strings)
@@ -38,7 +40,7 @@
  other-window-or-split show-other-window read-completing read-string
  expand-file-name file-text listing-name-column 
  listing-of listing-text save-buffer-to
- define-command! define-key! define-buffer-key! 
+ define-command! 
  (type windows buffer-info buffer-infos frame frame-action file-facts)))
 (hide (import m-process run-command! run-in-buffer selected-directory))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))

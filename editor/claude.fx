@@ -29,12 +29,16 @@
 ;;; what it was before the turn's question.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-docs (load-moduleof "docs.fx") #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-view (load-moduleof "view.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
-                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-keymap m-docs m-sexp m-frame m-process) #:qualified)
+                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-keymap m-docs m-sexp m-view m-frame) #:qualified)))
+(hide (import m-keymap define-buffer-key!))
+(hide (import m-docs define-doc!))
 (hide (import m-base spawn-actor tell tell! actor-state reply-with string->rope rope->string
               rope-length rope-insert rope-delete rope-substring rope-line-start rope-line-end
               rope-line-of rope-line-count make-regexp regexp-search json-parse json-write
@@ -44,10 +48,10 @@
               (effect turn-eff cmd-eff)))
 (hide (import m-buffer set-wrap! attach-to-buffer new-buffer buffer-of with-text with-point say fold-case? notify
               (type buffer)))
-(hide (import m-frame define-doc! same-actor? frame-of with-echo selected-window draw echo in-buffer
-              show-other-window read-completing read-string find-buffer find-file-buffer
-              unique-name file-text listing-text command-named define-command!
-              define-buffer-key! (type windows buffer-infos frame)))
+(hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
+ show-other-window read-completing read-string find-buffer find-file-buffer
+ unique-name file-text listing-text command-named define-command!
+ (type windows buffer-infos frame)))
 (hide (import m-help sorted-command-names command-summary))
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))

@@ -1,5 +1,7 @@
 base.fx
 buffer.fx
+keymap.fx
+docs.fx
 resolve.fx
 syntax.fx
 sexp.fx

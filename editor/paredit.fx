@@ -5,13 +5,15 @@
 ;;; `paredit-on` (frame.fx, M-x paredit-mode).
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(hide (import m-keymap define-key!))
 (hide (import m-sexp sexp-motion forward-sexp backward-sexp up-list down-list kill-sexp
               paredit-open paredit-close paredit-doublequote paredit-backward-delete
               paredit-forward-delete paredit-kill slurp-forward barf-forward splice-sexp
               raise-sexp wrap-round indent-for-tab newline-and-indent))
-(hide (import m-frame define-command! define-key!))
+(hide (import m-frame define-command!))
 
 (define-command! "forward-sexp" (sum on-buffer (sexp-motion forward-sexp "No sexp after point")))
 (define-command! "backward-sexp" (sum on-buffer (sexp-motion backward-sexp "No sexp before point")))

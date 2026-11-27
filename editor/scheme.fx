@@ -27,13 +27,17 @@
 ;;; (`s7-poll!`). What it writes goes to *s7st*, if there is one.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-docs (load-moduleof "docs.fx") #:qualified)
                     (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
                     (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-keymap m-docs m-sexp m-index m-frame) #:qualified)))
+(hide (import m-keymap define-buffer-key!))
+(hide (import m-docs define-doc!))
 (hide (import m-base words spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with string->rope rope->string rope-length rope-insert rope-delete rope-ref
               rope-substring rope-line-start rope-line-of directory-of
@@ -41,9 +45,9 @@
 (hide (import m-buffer new-buffer buffer-of with-text with-point done say subscribe notify
               annotate (type text-faces definitions references annotation snapshot buffer)))
 (hide (import m-syntax merge-faces scheme-attach))
-(hide (import m-frame define-doc! with-echo selected-window draw echo in-buffer show-buffer and-then
-              find-buffer buffer-made scheme-no-definition define-command! define-buffer-key!
-              (type frame)))
+(hide (import m-frame with-echo selected-window draw echo in-buffer show-buffer and-then
+ find-buffer buffer-made scheme-no-definition define-command! 
+ (type frame)))
 (hide (import m-eldoc scheme-eldoc one-line name-start eldoc-show))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))

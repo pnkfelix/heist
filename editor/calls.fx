@@ -5,7 +5,9 @@
 ;;; CFA's (cfa.fx), which lists them here.
 (module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
+                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(hide (import m-keymap define-key! define-buffer-key!))
 (hide (import m-base text-of-file spawn-actor tell tell! actor-state reply-with string->rope rope->string
               rope-length rope-ref rope-substring rope-line-start rope-line-end rope-line-of
               fx26-file? base-name directory-of (type actor msg face strings) (effect turn-eff)))
@@ -13,9 +15,9 @@
               (type text-face text-faces)))
 
 (hide (import m-frame with-echo selected-window draw echo in-buffer show-buffer and-then
-              other-window-or-split find-buffer find-file-buffer unique-name buffer-made
-              file-text replace-text goto-position go-to-place define-command! define-key!
-              define-buffer-key! (type buffer-infos frame)))
+ other-window-or-split find-buffer find-file-buffer unique-name buffer-made
+ file-text replace-text goto-position go-to-place define-command! 
+ (type buffer-infos frame)))
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
