@@ -2,10 +2,10 @@
 ;;; shakedown's `(shakedown library)`. eval.fx gives libraries their
 ;;; environments; this is the part that is only about forms.
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-print (load-moduleof "print.fx" m-core))
-                    (m-syntax (load-moduleof "syntax.fx" m-core m-print))
-                    (m-numbers (load-moduleof "numbers.fx" m-core))
-                    (m-reader (load-moduleof "reader.fx" m-core m-numbers))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-print (load-moduleof "print.fx" m-core) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-core m-print) #:unqualified)
+                    (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)
+                    (m-reader (load-moduleof "reader.fx" m-core m-numbers) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

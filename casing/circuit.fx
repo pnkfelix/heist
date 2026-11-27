@@ -11,7 +11,7 @@
 ;;; Only what is asserted is encoded, and only once: each node gets a SAT
 ;;; variable the first time an assertion reaches it.
 
-(module-parameters ((m-sat (load-moduleof "../combo/sat.fx"))))
+(module-parameters ((m-sat (load-moduleof "../combo/sat.fx") #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

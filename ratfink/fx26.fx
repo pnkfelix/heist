@@ -21,11 +21,11 @@
 ;;;   - types, effects, module parameters, imports, docstrings: nothing.
 ;;; Expressions are compiled as written, with FX-26's own forms (eval.fx).
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-print (load-moduleof "print.fx" m-core))
-                    (m-syntax (load-moduleof "syntax.fx" m-core m-print))
-                    (m-numbers (load-moduleof "numbers.fx" m-core))
-                    (m-reader (load-moduleof "reader.fx" m-core m-numbers))
-                    (m-library (load-moduleof "library.fx" m-core m-print m-syntax m-numbers m-reader))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-print (load-moduleof "print.fx" m-core) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-core m-print) #:unqualified)
+                    (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)
+                    (m-reader (load-moduleof "reader.fx" m-core m-numbers) #:unqualified)
+                    (m-library (load-moduleof "library.fx" m-core m-print m-syntax m-numbers m-reader) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

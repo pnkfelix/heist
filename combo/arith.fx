@@ -18,8 +18,8 @@
 ;;; factor and k is rounded. Other comparisons are written with them:
 ;;; (< a b) is (not (>= a b)), (= a b) is (and (<= a b) (>= a b)).
 
-(module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))
-                    (m-term (load-moduleof "term.fx" m-sat m-rat))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified) (m-rat (load-moduleof "rat.fx") #:unqualified)
+                    (m-term (load-moduleof "term.fx" m-sat m-rat) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

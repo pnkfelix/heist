@@ -15,13 +15,13 @@
 ;;; learnt clauses stay. Literals given to terms stay too: the clauses that
 ;;; define them are unguarded, and hold at every level.
 
-(module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))
-                    (m-term (load-moduleof "term.fx" m-sat m-rat))
-                    (m-bv (load-moduleof "bv.fx" m-sat m-rat m-term))
-                    (m-arith (load-moduleof "arith.fx" m-sat m-rat m-term))
-                    (m-eval (load-moduleof "eval.fx" m-sat m-rat m-term))
-                    (m-simplex (load-moduleof "simplex.fx" m-sat m-rat))
-                    (m-blast (load-moduleof "blast.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified) (m-rat (load-moduleof "rat.fx") #:unqualified)
+                    (m-term (load-moduleof "term.fx" m-sat m-rat) #:unqualified)
+                    (m-bv (load-moduleof "bv.fx" m-sat m-rat m-term) #:unqualified)
+                    (m-arith (load-moduleof "arith.fx" m-sat m-rat m-term) #:unqualified)
+                    (m-eval (load-moduleof "eval.fx" m-sat m-rat m-term) #:unqualified)
+                    (m-simplex (load-moduleof "simplex.fx" m-sat m-rat) #:unqualified)
+                    (m-blast (load-moduleof "blast.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

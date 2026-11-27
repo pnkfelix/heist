@@ -14,14 +14,14 @@
 ;;; procedure). hashtable-keys and hashtable-entries list the keys oldest
 ;;; first, which need not be Larceny's order.
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
-                    (m-value (load-moduleof "value.fx" m-core m-term))
-                    (m-print (load-moduleof "print.fx" m-core))
-                    (m-syntax (load-moduleof "syntax.fx" m-core m-print))
-                    (m-numbers (load-moduleof "numbers.fx" m-core))
-                    (m-reader (load-moduleof "reader.fx" m-core m-numbers))
-                    (m-machine (load-moduleof "machine.fx" m-core m-term m-value))
-                    (m-prims (load-moduleof "prims.fx" m-core m-term m-value m-print m-syntax m-numbers m-reader m-machine))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-term (load-moduleof "term.fx" m-core) #:unqualified)
+                    (m-value (load-moduleof "value.fx" m-core m-term) #:unqualified)
+                    (m-print (load-moduleof "print.fx" m-core) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-core m-print) #:unqualified)
+                    (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)
+                    (m-reader (load-moduleof "reader.fx" m-core m-numbers) #:unqualified)
+                    (m-machine (load-moduleof "machine.fx" m-core m-term m-value) #:unqualified)
+                    (m-prims (load-moduleof "prims.fx" m-core m-term m-value m-print m-syntax m-numbers m-reader m-machine) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

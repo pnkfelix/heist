@@ -5,8 +5,8 @@
 ;;; Values are rationals: Bool 1 or 0, integers for Int and for bitvectors
 ;;; (unsigned, below 2^width), rationals for Real.
 
-(module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))
-                    (m-term (load-moduleof "term.fx" m-sat m-rat))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified) (m-rat (load-moduleof "rat.fx") #:unqualified)
+                    (m-term (load-moduleof "term.fx" m-sat m-rat) #:unqualified)))
 
 "The value a variable that nothing constrains takes, as z3 gives: false,
 or 0."

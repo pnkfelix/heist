@@ -17,18 +17,18 @@
 ;;;
 ;;; In a Scheme buffer, or *s7st*, `scheme-eldoc` says it (scheme.fx and
 ;;; cfa.fx set it): what the CFA found, else what s7st knows of the name.
-(module-parameters ((m-base (load-moduleof "base.fx"))
-                    (m-buffer (load-moduleof "buffer.fx" m-base))
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer))
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve))
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax))
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files))))
+(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
+                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).

@@ -3,14 +3,14 @@
 ;;;
 ;;; What a call can call (C-c e) and what calls a lambda (C-c r) are the
 ;;; CFA's (cfa.fx), which lists them here.
-(module-parameters ((m-base (load-moduleof "base.fx"))
-                    (m-buffer (load-moduleof "buffer.fx" m-base))
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer))
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve))
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax))
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))))
+(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)))
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 

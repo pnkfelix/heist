@@ -19,15 +19,15 @@
 ;;; Where lockpick.sld makes terms in an order, this makes them in it: the
 ;;; ids of combo's terms follow the order, and its search with them.
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
-                    (m-print (load-moduleof "print.fx" m-core))
-                    (m-numbers (load-moduleof "numbers.fx" m-core))
-                    (m-reader (load-moduleof "reader.fx" m-core m-numbers))
-                    (m-smt (load-moduleof "smt.fx" m-core m-term m-print m-numbers m-reader))
-                    (c-sat (load-moduleof "../combo/sat.fx") qualified)
-                    (c-rat (load-moduleof "../combo/rat.fx") qualified)
-                    (c-term (load-moduleof "../combo/term.fx" c-sat c-rat) qualified)
-                    (c-arith (load-moduleof "../combo/arith.fx" c-sat c-rat c-term) qualified)
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-term (load-moduleof "term.fx" m-core) #:unqualified)
+                    (m-print (load-moduleof "print.fx" m-core) #:unqualified)
+                    (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)
+                    (m-reader (load-moduleof "reader.fx" m-core m-numbers) #:unqualified)
+                    (m-smt (load-moduleof "smt.fx" m-core m-term m-print m-numbers m-reader) #:unqualified)
+                    (c-sat (load-moduleof "../combo/sat.fx") #:qualified)
+                    (c-rat (load-moduleof "../combo/rat.fx") #:qualified)
+                    (c-term (load-moduleof "../combo/term.fx" c-sat c-rat) #:qualified)
+                    (c-arith (load-moduleof "../combo/arith.fx" c-sat c-rat c-term) #:qualified)
                     (c-smt (load-moduleof "../combo/smt.fx" c-sat c-rat c-term
                                           (load-moduleof "../combo/bv.fx" c-sat c-rat c-term)
                                           c-arith
@@ -38,7 +38,7 @@
                                                          c-arith
                                                          (load-moduleof "../combo/eval.fx" c-sat c-rat c-term)
                                                          (load-moduleof "../combo/simplex.fx" c-sat c-rat)))
-                           qualified)))
+                           #:qualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

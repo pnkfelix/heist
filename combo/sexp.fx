@@ -10,7 +10,7 @@
 ;;; beyond the command it is reading: a client talking to the solver through
 ;;; a pipe waits for each answer. It does no I/O itself.
 
-(module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified) (m-rat (load-moduleof "rat.fx") #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

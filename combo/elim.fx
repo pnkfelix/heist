@@ -14,7 +14,7 @@
 ;;; lines: a resolvent is implied by unit propagation from the two clauses
 ;;; it comes from, and is added before they are deleted.
 
-(module-parameters ((m-sat (load-moduleof "sat.fx"))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

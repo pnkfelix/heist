@@ -18,15 +18,15 @@
 ;;; each running one (`poll-processes!`), every 50 ms while any runs, and
 ;;; tells its buffer what came. Fixpt cannot yet wait for a process in a
 ;;; `pselect`; F4 says what that would take.
-(module-parameters ((m-base (load-moduleof "base.fx"))
-                    (m-buffer (load-moduleof "buffer.fx" m-base))
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer))
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve))
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax))
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))))
+(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 

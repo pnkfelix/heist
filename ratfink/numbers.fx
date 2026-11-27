@@ -7,7 +7,7 @@
 ;;; 2.0) 2.0, (sqrt 4) 2, (sqrt 1/4) 1/2, (exp 0) 1.0, (expt 2 -1) 1/2,
 ;;; (expt 4 1/2) 2.0, (round 2.5) 2.0, (round 7/2) 4.
 
-(module-parameters ((m-core (load-moduleof "core.fx"))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified)))
 
 (hide (define kit-numbers (load-module "../kit/numbers.fx"))
       (import kit-numbers abs gcd integer-length exact-integer-sqrt))

@@ -8,7 +8,23 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at a0f2bfa2 (2026-11-26), pulled from GitHub (by way of
+- Fixpt `main` at 23af3a07 (2026-11-26), pulled from GitHub: a module
+  parameter is marked, `(m T #:qualified)` (not included: its names
+  reached as `m::name`, by `with` or `import`) or `(m T #:unqualified)`
+  (included, hidden, as every parameter was); one with no mark behaves
+  as `#:unqualified` but is warned of, a future version making it
+  qualified; the old symbol `qualified` refused. Heist had to change:
+  every module parameter marked as it behaved, 350 in 52 files
+  (`#:unqualified`; ratfink/solver-combo.fx's five `qualified`,
+  `#:qualified`); region, type and effect binders take no mark. The
+  repros under `docs/requests/` are left as written. `fixpt/` is Fixpt's
+  tree exactly. After `bin/heist-compile --force all` twice (nothing
+  stale or warned after), the tests but `conformance::`: 222 run, 219
+  pass, with dumps (16.7 s) and without (32.3 s), the same 3 failing as
+  before. ratfink on the 35 quixbugs programs of the last sample that
+  ended within 60 s: each report the same as on a0f2bfa2, byte for byte
+  (`bitcount` run alone: it takes 54 s, and four at a time passed 60).
+- Before: Fixpt `main` at a0f2bfa2 (2026-11-26), pulled from GitHub (by way of
   b18bd9b9 the same day; 60 commits since f2b2dc42). Answers to Heist:
   the native-code cache kept per heap (e5acbb77; Heist's F9 dropped,
   `fixpt-native-cache-across-heaps.md`); staged code loads files, each

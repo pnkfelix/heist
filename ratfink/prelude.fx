@@ -4,8 +4,8 @@
 ;;; equal?, which may give symbolic answers. The text is shakedown's, read
 ;;; as data (no places noted, as shakedown's are quoted data).
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-numbers (load-moduleof "numbers.fx" m-core))
-                    (m-reader (load-moduleof "reader.fx" m-core m-numbers))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)
+                    (m-reader (load-moduleof "reader.fx" m-core m-numbers) #:unqualified)))
 
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists map for-each filter))

@@ -17,16 +17,16 @@
 ;;;   M-x revert-buffer    the buffer's file read again
 ;;;   C-x d, M-x dired     a directory read, and its listing visited
 ;;;   C-x C-d              a directory's names (`ls -F`), shown in *Directory*
-(module-parameters ((m-base (load-moduleof "base.fx"))
-                    (m-buffer (load-moduleof "buffer.fx" m-base))
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer))
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve))
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax))
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))))
+(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 

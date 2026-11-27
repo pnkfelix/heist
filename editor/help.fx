@@ -14,17 +14,17 @@
 ;;; FX-26 keeps no docstrings at run time, so what a command does is said
 ;;; again here, a line for each (`define-doc!`); a file adding commands
 ;;; adds their lines too.
-(module-parameters ((m-base (load-moduleof "base.fx"))
-                    (m-buffer (load-moduleof "buffer.fx" m-base))
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer))
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve))
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax))
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp))
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index))
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view))
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame))
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls))
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process))))
+(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
+                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).

@@ -10,7 +10,7 @@
 ;;; characters, strings, booleans, symbols, with #!fold-case for
 ;;; include-ci).
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-numbers (load-moduleof "numbers.fx" m-core))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

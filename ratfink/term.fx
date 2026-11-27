@@ -12,7 +12,7 @@
 ;;; code builds terms in a `let`'s inits, in the order Twobit evaluates
 ;;; them, right to left -- since the solver is sent terms by their ids.
 
-(module-parameters ((m-core (load-moduleof "core.fx"))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

@@ -5,9 +5,9 @@
 ;;; (matrix.fx); and what the solver finds shown. docs/casing.md says what
 ;;; the language is and where it follows Alloy 6 (Pardinus) and where not.
 
-(module-parameters ((m-sat (load-moduleof "../combo/sat.fx"))
-                    (m-circuit (load-moduleof "circuit.fx" m-sat))
-                    (m-matrix (load-moduleof "matrix.fx" m-sat m-circuit))))
+(module-parameters ((m-sat (load-moduleof "../combo/sat.fx") #:unqualified)
+                    (m-circuit (load-moduleof "circuit.fx" m-sat) #:unqualified)
+                    (m-matrix (load-moduleof "matrix.fx" m-sat m-circuit) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

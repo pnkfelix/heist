@@ -11,7 +11,7 @@
 ;;; aliases are made and the forms transcribed. strip turns aliases back
 ;;; into the symbols they stand for, for quoted data and for showing forms.
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-print (load-moduleof "print.fx" m-core))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-print (load-moduleof "print.fx" m-core) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

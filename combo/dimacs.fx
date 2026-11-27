@@ -6,7 +6,7 @@
 ;;; Reading is of bytes already read (the caller does the I/O), into the
 ;;; clauses and assumptions in order; answers are text.
 
-(module-parameters ((m-sat (load-moduleof "sat.fx"))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

@@ -12,19 +12,19 @@
 ;;;   combo --serve                   a server, for a client such as the
 ;;;                                   editor: serve.fx says its requests
 
-(module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))
-                    (m-dimacs (load-moduleof "dimacs.fx" m-sat))
-                    (m-elim (load-moduleof "elim.fx" m-sat))
-                    (m-term (load-moduleof "term.fx" m-sat m-rat))
-                    (m-bv (load-moduleof "bv.fx" m-sat m-rat m-term))
-                    (m-arith (load-moduleof "arith.fx" m-sat m-rat m-term))
-                    (m-eval (load-moduleof "eval.fx" m-sat m-rat m-term))
-                    (m-simplex (load-moduleof "simplex.fx" m-sat m-rat))
-                    (m-blast (load-moduleof "blast.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex))
-                    (m-sexp (load-moduleof "sexp.fx" m-sat m-rat))
-                    (m-smt (load-moduleof "smt.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast))
-                    (m-smtlib (load-moduleof "smtlib.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt))
-                    (m-serve (load-moduleof "serve.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt m-smtlib))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified) (m-rat (load-moduleof "rat.fx") #:unqualified)
+                    (m-dimacs (load-moduleof "dimacs.fx" m-sat) #:unqualified)
+                    (m-elim (load-moduleof "elim.fx" m-sat) #:unqualified)
+                    (m-term (load-moduleof "term.fx" m-sat m-rat) #:unqualified)
+                    (m-bv (load-moduleof "bv.fx" m-sat m-rat m-term) #:unqualified)
+                    (m-arith (load-moduleof "arith.fx" m-sat m-rat m-term) #:unqualified)
+                    (m-eval (load-moduleof "eval.fx" m-sat m-rat m-term) #:unqualified)
+                    (m-simplex (load-moduleof "simplex.fx" m-sat m-rat) #:unqualified)
+                    (m-blast (load-moduleof "blast.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex) #:unqualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-sat m-rat) #:unqualified)
+                    (m-smt (load-moduleof "smt.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast) #:unqualified)
+                    (m-smtlib (load-moduleof "smtlib.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt) #:unqualified)
+                    (m-serve (load-moduleof "serve.fx" m-sat m-rat m-term m-bv m-arith m-eval m-simplex m-blast m-sexp m-smt m-smtlib) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

@@ -17,7 +17,7 @@
 ;;; can mutate them (it names set-car! or set-cdr!): then they are only put
 ;;; in unions, as vectors and records are.
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-term (load-moduleof "term.fx" m-core) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

@@ -10,8 +10,8 @@
 ;;; else to nothing known here (a standard name, or another file's). Types
 ;;; and values are looked up alike: FX-26 keeps them apart, but a name's
 ;;; binder is what M-. wants either way.
-(module-parameters ((m-base (load-moduleof "base.fx"))
-                    (m-buffer (load-moduleof "buffer.fx" m-base))))
+(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

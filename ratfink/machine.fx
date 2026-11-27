@@ -38,8 +38,8 @@
 ;;;     frames under it as well, and with one split in the rest of another
 ;;;     their sizes would double at each (a search of 24 splits did not end).
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
-                    (m-value (load-moduleof "value.fx" m-core m-term))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-term (load-moduleof "term.fx" m-core) #:unqualified)
+                    (m-value (load-moduleof "value.fx" m-core m-term) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

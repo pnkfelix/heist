@@ -12,8 +12,8 @@
 ;;; swapped or negated; shifts and rotations by constants become extract
 ;;; and concat; zero_extend and repeat become concat.
 
-(module-parameters ((m-sat (load-moduleof "sat.fx")) (m-rat (load-moduleof "rat.fx"))
-                    (m-term (load-moduleof "term.fx" m-sat m-rat))))
+(module-parameters ((m-sat (load-moduleof "sat.fx") #:unqualified) (m-rat (load-moduleof "rat.fx") #:unqualified)
+                    (m-term (load-moduleof "term.fx" m-sat m-rat) #:unqualified)))
 
 (define* term-width (subr cb-eff (int) int) (lambda (t) (term-sort t)))
 

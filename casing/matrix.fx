@@ -7,8 +7,8 @@
 ;;; circuit.fx) that says whether that tuple is in the relation. A matrix
 ;;; is not changed once made.
 
-(module-parameters ((m-sat (load-moduleof "../combo/sat.fx"))
-                    (m-circuit (load-moduleof "circuit.fx" m-sat))))
+(module-parameters ((m-sat (load-moduleof "../combo/sat.fx") #:unqualified)
+                    (m-circuit (load-moduleof "circuit.fx" m-sat) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

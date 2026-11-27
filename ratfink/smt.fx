@@ -21,10 +21,10 @@
 ;;; A solver, to check.fx, is a record of procedures (`solver`), so that
 ;;; the in-process one (combo, solver-combo.fx) is one too.
 
-(module-parameters ((m-core (load-moduleof "core.fx")) (m-term (load-moduleof "term.fx" m-core))
-                    (m-print (load-moduleof "print.fx" m-core))
-                    (m-numbers (load-moduleof "numbers.fx" m-core))
-                    (m-reader (load-moduleof "reader.fx" m-core m-numbers))))
+(module-parameters ((m-core (load-moduleof "core.fx") #:unqualified) (m-term (load-moduleof "term.fx" m-core) #:unqualified)
+                    (m-print (load-moduleof "print.fx" m-core) #:unqualified)
+                    (m-numbers (load-moduleof "numbers.fx" m-core) #:unqualified)
+                    (m-reader (load-moduleof "reader.fx" m-core m-numbers) #:unqualified)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
