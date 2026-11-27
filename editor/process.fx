@@ -18,15 +18,23 @@
 ;;; each running one (`poll-processes!`), every 50 ms while any runs, and
 ;;; tells its buffer what came. Fixpt cannot yet wait for a process in a
 ;;; `pselect`; F4 says what that would take.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)))
+(hide (import m-base spawn-actor tell tell! actor-state same reply-with string->rope rope-length
+              rope-insert rope-substring rope-line-start rope-line-end rope-line-of
+              rope-line-count base-name directory-of
+              (type actor msg reply cmds rope strings ints) (effect turn-eff cmd-eff)))
+(hide (import m-buffer new-buffer buffer-of with-text with-point with-marks done say unsubscribe
+              notify (type buffer)))
+
+(hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
+              new-window show-buffer split-showing read-string find-buffer find-file-buffer
+              unique-name buffer-made expand-file-name file-text goto-position go-to-place
+              define-command! define-key! define-buffer-key!
+              (type window windows buffer-infos frame)))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
@@ -398,7 +406,7 @@ which is started, and shown in another window, if it runs nothing."
   (let* ((st (actor-state (extract (selected-window f) buffer)))
          (t (extract st text))
          (p (extract st point))
-         (a (backward-sexp t p)))
+         (a (m-sexp::backward-sexp t p)))
     (if (< a 0)
         (draw (with-echo f "No sexp before point"))
         (let* ((s (rope-substring t a p))

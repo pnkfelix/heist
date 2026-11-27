@@ -6,6 +6,7 @@ sexp.fx
 index.fx
 view.fx
 frame.fx
+xref.fx
 calls.fx
 process.fx
 files.fx

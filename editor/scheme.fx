@@ -25,19 +25,29 @@
 ;;; the editor. s7st/main.fx says its requests and answers, a line each;
 ;;; the main loop looks for its answers every 50 ms while one is awaited
 ;;; (`s7-poll!`). What it writes goes to *s7st*, if there is one.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-view m-frame m-process m-help) #:qualified)))
+(hide (import m-base words spawn-actor set-class! idle tell tell-latest tell! actor-state same
+              reply-with string->rope rope->string rope-length rope-insert rope-delete rope-ref
+              rope-substring rope-line-start rope-line-of directory-of
+              (type actor msg reply cmd cmds rope strings ints) (effect turn-eff cmd-eff)))
+(hide (import m-buffer new-buffer buffer-of with-text with-point done say subscribe notify
+              annotate (type text-faces definitions references annotation snapshot buffer)))
+(hide (import m-syntax merge-faces scheme-attach))
+(hide (import m-frame with-echo selected-window draw echo in-buffer show-buffer and-then
+              find-buffer buffer-made scheme-no-definition define-command! define-buffer-key!
+              (type frame)))
+(hide (import m-help define-doc!))
+(hide (import m-eldoc scheme-eldoc one-line name-start eldoc-show))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
@@ -368,7 +378,7 @@ asked something not yet answered."
 (define* s7-stop! (subr cmd-eff () unit)
   (lambda ()
     (let ((s (get s7-server)))
-      (if (null? s) #u (begin (process-close-input (car s)) (process-signal (car s) 1) (abandon-process! (car s))
+      (if (null? s) #u (begin (process-close-input (car s)) (process-signal (car s) 1) (m-process::abandon-process! (car s))
                          (set s7-server nil))))))
 
 "Text `text` (of `file`, \"\" if none) sent to run for `client`, relative
@@ -399,7 +409,7 @@ s7st started."
   (tagcase (find-buffer (extract f buffers) "*s7st*")
     (found info (show-buffer fr f (extract info actor)))
     (none u
-      (reply-with f (list (let ((dir (selected-directory f))) (lambda () (set s7-repl-directory dir)))
+      (reply-with f (list (let ((dir (m-process::selected-directory f))) (lambda () (set s7-repl-directory dir)))
                           (lambda ()
                             (let* ((text (string-append s7-banner s7-prompt))
                                    (n (string-length text))
@@ -567,14 +577,14 @@ before its line that begins with `(`; -1 if none."
 (define-command! "s7st-next-input" (sum on-buffer (s7-history-step -1)))
 (define-command! "s7st-eval-last-sexp"
   (sum on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
-                                      (let ((a (backward-sexp t p)))
+                                      (let ((a (m-sexp::backward-sexp t p)))
                                         (if (< a 0) (sum none "No sexp before point")
                                             (sum text (product (text (rope-substring t a p)) (file "")))))))))
 (define-command! "s7st-eval-defun"
   (sum on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
                                       (let ((a (s7-defun-start t p)))
                                         (if (< a 0) (sum none "No top-level form here")
-                                            (let ((e (forward-sexp t a)))
+                                            (let ((e (m-sexp::forward-sexp t a)))
                                               (if (< e 0) (sum none "The form here is not closed")
                                                   (sum text (product (text (rope-substring t a e)) (file "")))))))))))
 (define-command! "s7st-eval-buffer"

@@ -13,9 +13,16 @@
 ;;; The whole text is read again each time: about 150 ns a character, 9 ms
 ;;; for a 60 KB file. Reading only the list an edit is in is cahoots' next
 ;;; step, and this one's.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)))
+(hide (import m-base spawn-actor set-class! idle tell tell-latest tell! actor-state same
+              reply-with rope->string scheme-name? fx26-file? eager-start-fx26 eager-feed-string
+              eager-feed eager-status eager-state-syntax eager-context eager-state-message
+              eager-state-position (type actor msg cmds face strings syn state)
+              (effect reader-eff)))
+(hide (import m-buffer add-buffer-attacher! set-text-analyzer! subscribe annotate
+              (type text-faces definition definitions links annotation snapshot buffer)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -241,14 +248,14 @@ end."
                  ((incomplete) (max 0 (open-start (eager-context st))))
                  (else -1)))
            (tree (reverse (extract found faces)))
-           (links (import-links (eager-state-syntax st)))
+           (links (m-resolve::import-links (eager-state-syntax st)))
            (marked (if (< at 0) tree
                        (merge-faces tree (list (product (start at) (end (+ at 1)) (face 'error)))))))
       (product (revision rev) (faces (merge-faces (lexical-faces s) marked))
                ;; The names imported count as definitions too: M-. from another
                ;; file lands on the import, and goes on from there.
                (definitions (append-definitions (reverse (extract found definitions)) links))
-               (references (resolve-text (eager-state-syntax st)))
+               (references (m-resolve::resolve-text (eager-state-syntax st)))
                (links links)
                (problem problem) (problem-at at))))))
 
@@ -266,7 +273,7 @@ memory for next time."
                (memory (product (text s) (checkpoints (reverse (extract read checkpoints)))))))))
 
 "Text `s`, of revision `rev`, read whole, and what it is."
-(define* analyze (subr (maxeff reader-eff spin) (string int) annotation)
+(define* analyze (subr (maxeff reader-eff spin (read @globals)) (string int) annotation)
   (lambda (s rev) (extract (analyze-incremental s rev no-memory) annotation)))
 
 (define-type syntax-state (productof (buffer (actor buffer)) (revision int) (memory (ref memory @ed))))
@@ -296,14 +303,14 @@ unless it is of the revision read last."
 its file's name."
 (define flow-attach (ref (listof (subr (maxeff (alloc @ed) (read @globals) spin) ((actor buffer) string) cmds) acyclic) @ed) (new nil))
 "For an FX-26 or a Scheme file's buffer, what `flow-attach` gives."
-(define* attach-flow (subr (maxeff (alloc @ed) (read @ed) spin) ((actor buffer) string) cmds)
+(define* attach-flow (subr (maxeff (alloc @ed) (read @ed) (read @globals) spin) ((actor buffer) string) cmds)
   (lambda (b file)
     (if (and (pair? (get flow-attach)) (or (fx26-file? file) (scheme-name? file))) ((car (get flow-attach)) b file) nil)))
 
 "For an FX-26 buffer, a syntax actor, and the commands that make it idle
 and subscribe it; for a Scheme one, what `scheme-attach` gives; for
 another, none."
-(define* attach-syntax (subr (maxeff (alloc @ed) (read @ed) spin) ((actor buffer) string) cmds)
+(define* attach-syntax (subr (maxeff (alloc @ed) (read @ed) (read @globals) spin) ((actor buffer) string) cmds)
   (lambda (b name)
     (if (and (string=? (extract (actor-state b) kind) "<scheme>") (pair? (get scheme-attach)))
         ((car (get scheme-attach)) b name)
@@ -313,3 +320,11 @@ another, none."
           (list (lambda () (set-class! sx idle))
                 (tell b (subscribe -1 (lambda ((s snapshot)) (tell-latest sx "snapshot" (syntax-snapshot s)))))))
         nil))))
+
+;; The syntax actor and the flow analysis's, for each buffer of a file shown
+;; (buffer.fx's `attach-to-buffer`).
+(add-buffer-attacher! (lambda ((b (actor buffer)) (name string) (file string) (new bool))
+                        (append (attach-syntax b name) (attach-flow b file))))
+
+;; The index's analysis of a file's text (buffer.fx's `analyze-text`).
+(set-text-analyzer! analyze)

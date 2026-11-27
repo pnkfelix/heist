@@ -20,20 +20,30 @@
 ;;; ms while one is awaited (`cfa-poll!`). A file's world -- what is
 ;;; analysed with it: its directory's `.fx` files, or the Scheme file alone
 ;;; -- is read from the buffers sent, and else from the files.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help) #:unqualified)
-                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-view m-frame m-process m-help) #:qualified)
+                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-process m-help m-eldoc) #:qualified)))
+(hide (import m-base spawn-actor set-class! idle tell tell-latest tell! actor-state same
+              reply-with rope->string scheme-name? fx26-file? directory-of
+              (type actor msg cmd cmds strings ints) (effect cmd-eff)))
+(hide (import m-buffer subscribe (type snapshot buffer)))
+(hide (import m-syntax flow-attach))
+(hide (import m-frame same-actor? with-echo selected-window draw echo define-command!
+              define-key! (type buffer-infos frame frame-action)))
+(hide (import m-calls buffer-texts place-line show-xref visit-position))
+(hide (import m-eldoc scheme-eldoc flow-eldoc eldoc-show))
+(hide (import m-scheme s7-notes-of s7-escape s7-fields s7-integer s7-nth-field s7-eldoc
+              (type s7-note)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -304,7 +314,7 @@ something not yet answered."
   (lambda ()
     (let ((s (get cfa-server)))
       (unless (null? s)
-        (process-close-input (car s)) (process-signal (car s) 1) (abandon-process! (car s))
+        (process-close-input (car s)) (process-signal (car s) 1) (m-process::abandon-process! (car s))
    (set cfa-server nil)))))
 
 ;;; ------------------------------------------------------------ buffers

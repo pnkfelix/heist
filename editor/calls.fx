@@ -3,14 +3,21 @@
 ;;;
 ;;; What a call can call (C-c e) and what calls a lambda (C-c r) are the
 ;;; CFA's (cfa.fx), which lists them here.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)))
+(hide (import m-base text-of-file spawn-actor tell tell! actor-state reply-with string->rope rope->string
+              rope-length rope-ref rope-substring rope-line-start rope-line-end rope-line-of
+              fx26-file? base-name directory-of (type actor msg face strings) (effect turn-eff)))
+(hide (import m-buffer new-buffer with-marks done binder-at uses-of show-uses
+              (type text-face text-faces)))
+
+(hide (import m-frame with-echo selected-window draw echo in-buffer show-buffer and-then
+              other-window-or-split find-buffer find-file-buffer unique-name buffer-made
+              file-text replace-text goto-position go-to-place define-command! define-key!
+              define-buffer-key! (type buffer-infos frame)))
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
@@ -144,10 +151,6 @@ another window (Yank's *Uses*)."
 (define-buffer-key! "*xref*" "q" "quit-window")
 
 ;;; ------------------------------------------------------------ the type at point (C-c t)
-
-"The words of `s`: what is between its spaces, none empty."
-(define* words (subr spin (string) strings)
-  (lambda (s) (remove (lambda ((w string)) (string=? w "")) (string-split s #\space))))
 
 "The files of the program `file` is part of, in order: those its
 directory's `program` file lists (one a line), if it has one, and `file`

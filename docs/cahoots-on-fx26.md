@@ -490,3 +490,75 @@ Tests: `ui::second-buffer-of-a-name.fx`, `ui::write-file-kind`
 - **The settings kept by name.** `set-wrap!` and the mode-line notes
   (view.fx) are still keyed by the buffer's name, so a new buffer that
   takes a killed one's name gets its settings.
+
+## Every module parameter qualified (2026-11-27)
+
+Fixpt 23af3a07 marks a module parameter `#:qualified` (its names reached
+as `m::name`, by `with` or `import`) or `#:unqualified` (included, as
+all were). Every editor file's parameters are `#:qualified` now, so
+where each name a file uses comes from is in its text: a module used
+for a few calls is written `m-sexp::forward-sexp` at each; one used more
+is named once, `(hide (import m-frame echo draw … (type frame)))`, after
+the `module-parameters`. A parameter whose names a file uses none of is
+there only for a later one's `load-moduleof` (main.fx has eight).
+
+How it was done, for the other programs' turn: each module's names from
+`fixpt check --module FILE` (its `moduleof`); a file's uses of them by
+its code's symbols; then every imported name dropped that the file
+compiles without (labels, tags and locals spelt like a name: `found`,
+`state`, `running`). Macros needed no change: the files using another's
+already `import-with-syntax` them, which takes a qualified parameter.
+Not yet: combo, ratfink and casing are `#:unqualified`; M-. and the CFA
+still resolve names by spelling, not by these imports.
+
+**Each file's parameters cut to what it needs.** Qualified, a parameter
+a file uses none of shows. Each file's list is now what it uses, plus
+what typing those needs (each `load-moduleof`'s arguments, the cut lists
+of the files below), and editor.fx gives each file that list; it still
+makes every module, in the same order, so what one does as it is made
+(its commands) is done as before. sexp.fx took `m-resolve` and
+`m-syntax` and used neither; so view.fx, which uses only
+`m-sexp::paren-match` of the three, now takes `base`, `buffer` and
+`sexp` (6 before; `m-index` it never needed). frame.fx keeps its 7 (it
+uses `syntax`, `index` and `view`), and so the files after it keep
+nearly all theirs, each one fewer: process.fx and files.fx lose
+`calls`, help.fx and every file after it `files`; index.fx loses
+`sexp`.
+
+**Then the hubs made to need less.** frame.fx took `syntax` and `index`
+only for M-. and for attaching analyses to a buffer; index.fx took
+`syntax` only to analyse the files it indexes. Now:
+
+- M-.'s four definitions (`find-definition-at-point`, `visit-definition`,
+  `module-file`, `land`) are xref.fx, after frame.fx, which registers
+  `xref-find-definitions` by `define-command!`; M-, and what M-. shares
+  with eldoc stay in frame.fx (six of its helpers now exported).
+- A buffer's analyses are attached through buffer.fx's
+  `attach-to-buffer`: attachers that syntax.fx (syntax actor, flow) and
+  index.fx (a new buffer's directory) add as they are made; `new` false
+  (C-x C-w to a new kind, Claude's `open_file`) indexes nothing, as
+  before.
+- The index analyses a file by buffer.fx's `analyze-text`, which
+  syntax.fx sets to its `analyze`. (A `define*` used as a value as its
+  module is made must say what globals it reads: `analyze`,
+  `attach-flow` and `attach-syntax` now say `(read @globals)`.)
+- `text-of-file` (index.fx) and `words` (calls.fx), general helpers, are
+  in base.fx.
+
+| file | before | after |
+| --- | --- | --- |
+| index.fx | 4 | 2 |
+| frame.fx | 7 | 4 |
+| calls.fx | 8 | 5 |
+| process.fx | 8 | 5 |
+| files.fx | 9 | 6 |
+| help.fx | 10 | 6 |
+| eldoc.fx | 11 | 8 |
+| eval.fx | 11 | 7 |
+| claude.fx | 12 | 8 |
+| scheme.fx, cfa.fx, main.fx | 12, 13, 16 | 11, 13, 16 |
+
+All the lists: 132 parameters, now 110 (xref.fx's 8 among them). Not
+done: `paren-match` moved below sexp.fx, which would take `sexp` off
+view.fx and so off every file after it; it needs sexp.fx's scanner
+moved with it.

@@ -17,16 +17,26 @@
 ;;;   M-x revert-buffer    the buffer's file read again
 ;;;   C-x d, M-x dired     a directory read, and its listing visited
 ;;;   C-x C-d              a directory's names (`ls -F`), shown in *Directory*
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)))
+(hide (import m-base tell tell! actor-state reply-with string->rope rope-length rope-insert
+              rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
+              rope-line-count base-name (type actor reply cmds rope strings)
+              (effect turn-eff cmd-eff)))
+(hide (import m-buffer buffer-of with-text with-point done goto-line notify all-modified
+              (type buffer command)))
+
+(hide (import m-frame with-echo selected-window draw echo in-buffer show-buffer and-then
+              other-window-or-split show-other-window read-completing read-string
+              expand-file-name file-text simplify-directory listing-name-column listing-name
+              listing-of listing-text visit-file list-buffers list-buffers-saving save-buffer-to
+              define-command! define-key! define-buffer-key! kill-buffer-info
+              (type buffer-info buffer-infos frame frame-action file-facts)))
+(hide (import m-process run-command! run-in-buffer selected-directory))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 

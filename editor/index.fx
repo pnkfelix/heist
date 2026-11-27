@@ -5,11 +5,11 @@
 ;;; in it, and reads them one a turn -- each read a command after its turn,
 ;;; by Fixpt's own reader, as the syntax actor reads a buffer -- so keys
 ;;; are read between files. M-. looks in the buffers first, then here.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+(hide (import m-base text-of-file tell tell! actor-state same reply-with fx26-file? directory-of
+              (type actor msg cmds strings) (effect turn-eff)))
+(hide (import m-buffer add-buffer-attacher! analyze-text (type buffer definitions links annotation)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member?))
 
@@ -24,12 +24,6 @@ cannot be in a union."
 (hide (define* index-of (subr pure (index-state strings strings (listof indexed acyclic)) index-state)
   (lambda (st dirs pending files)
     (product (directories dirs) (pending pending) (files files)))))
-
-(define* text-of-file (subr (maxeff (io fs-read) spin) (string) string)
-  (lambda (f)
-    (tagcase (read-file f)
-      (data d (tagcase (bytes->utf8 d) (text u (utf8->string u)) (else y "")))
-      (else y ""))))
 
 "Message for the index: the file read, and its definitions; then the next."
 (hide (define* index-entry (subr pure ((actor index-state) string annotation) (msg index-state))
@@ -50,7 +44,7 @@ cannot be in a union."
               (reply-with (index-of st (extract st directories) (cdr p) (extract st files))
                           (list (lambda ()
                                   (begin
-                                    (tell! ix (index-entry ix file (analyze (text-of-file file) 0)))
+                                    (tell! ix (index-entry ix file (analyze-text (text-of-file file))))
                                     (tell! ix (index-next ix)))))))))))))
 
 "Message for the index: these files to read too."
@@ -115,3 +109,7 @@ file and there is an index."
       (if (and (pair? ixs) (fx26-file? file) (not (string=? dir "")))
           (list (tell (car ixs) (index-directory (car ixs) dir)))
           nil))))
+
+;; A new buffer's directory indexed (buffer.fx's `attach-to-buffer`).
+(add-buffer-attacher! (lambda ((b (actor buffer)) (name string) (file string) (new bool))
+                        (if new (index-directory-of file) nil)))

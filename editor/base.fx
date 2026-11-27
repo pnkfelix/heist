@@ -9,6 +9,10 @@
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
+(hide (define kit-lists (load-module "../kit/lists.fx"))
+      (import kit-lists remove))
+(hide (define kit-strings (load-module "../kit/strings.fx"))
+      (import kit-strings string-split))
 
 ;; What Fixpt's own reader does to its regions: it keeps its state there,
 ;; and leaves a form it cannot read by an escape.
@@ -74,6 +78,17 @@ may be another's with `<2>` after it."
             ((scheme-name? file) "<scheme>")
             ((fx26-file? file) "<fx26>")
             (else "")))))
+
+"The text of file `f`, as UTF-8; \"\" if it cannot be read or is not UTF-8."
+(define* text-of-file (subr (maxeff (io fs-read) spin) (string) string)
+  (lambda (f)
+    (tagcase (read-file f)
+      (data d (tagcase (bytes->utf8 d) (text u (utf8->string u)) (else y "")))
+      (else y ""))))
+
+"The words of `s`: what is between its spaces, none empty."
+(define* words (subr spin (string) strings)
+  (lambda (s) (remove (lambda ((w string)) (string=? w "")) (string-split s #\space))))
 
 "The last part of a file name, after its last `/`."
 (define* base-name (subr spin (string) string)

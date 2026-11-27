@@ -26,18 +26,21 @@
 ;;; nothing. Not yet: stopping a form that does not end (C-g is read
 ;;; between turns), and anything of the editor's state for user code to
 ;;; read.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)))
+(hide (import m-base tell tell! actor-state reply-with rope-length rope-ref rope-substring
+              rope-line-start rope-line-of eager-start-fx26 eager-feed-string eager-feed
+              eager-status eager-state-message eager-state-data (type actor msg reply cmds rope)
+              (effect reader-eff turn-eff cmd-eff)))
+(hide (import m-buffer insert-string notify (type buffer)))
+(hide (import m-view live-lay-out view-api (type lay-out-type)))
+(hide (import m-frame with-echo selected-window draw echo in-buffer read-string define-command!
+              define-key! define-buffer-key! (type windows frame frame-action)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
@@ -408,7 +411,7 @@ while it runs (`redefine-live!`)."
   (let* ((st (actor-state (extract (selected-window f) buffer)))
          (t (extract st text))
          (a (defun-start t (extract st point)))
-         (e (if (< a 0) -1 (forward-sexp t a))))
+         (e (if (< a 0) -1 (m-sexp::forward-sexp t a))))
     (cond ((< a 0) (draw (with-echo f "No top-level form here")))
           ((< e 0) (draw (with-echo f "The form here is not closed")))
           (else
@@ -422,7 +425,7 @@ while it runs (`redefine-live!`)."
 
 (define-command! "eval-defun-live" (sum on-frame (eval-defun-live)))
 (define-buffer-key! "<fx26>" "C-M-x" "eval-defun-live")
-(define-doc! "eval-defun-live" "The definition around point made the running editor's, checked against its type: for view.fx's lay-out.")
+(m-help::define-doc! "eval-defun-live" "The definition around point made the running editor's, checked against its type: for view.fx's lay-out.")
 (define-command! "eval-expression" (sum on-frame (eval-expression)))
 (define-key! "M-:" "eval-expression")
-(define-doc! "eval-expression" "An FX-26 form read in the minibuffer and run in the editor; its value in the echo area.")
+(m-help::define-doc! "eval-expression" "An FX-26 form read in the minibuffer and run in the editor; its value in the echo area.")

@@ -27,19 +27,28 @@
 ;;; the JSON the API gave (json.fx), and sent back as it came, thinking
 ;;; blocks too. A turn that fails is forgotten: the conversation is again
 ;;; what it was before the turn's question.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)
-                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)
+                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help) #:qualified)))
+(hide (import m-base spawn-actor tell tell! actor-state reply-with string->rope rope->string
+              rope-length rope-insert rope-delete rope-substring rope-line-start rope-line-end
+              rope-line-of rope-line-count make-regexp regexp-search json-parse json-write
+              json-ref json-ref-string json-ref-int json-elements json-str json-int json-bool
+              json-array json-object json-field base-name
+              (type actor msg reply cmds rope regexp json jsons strings ints)
+              (effect turn-eff cmd-eff)))
+(hide (import m-buffer attach-to-buffer new-buffer buffer-of with-text with-point say fold-case? notify
+              (type buffer)))
+(hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
+              show-other-window read-completing read-string find-buffer find-file-buffer
+              unique-name file-text listing-text command-named define-command!
+              define-buffer-key! (type windows buffer-infos frame)))
+(hide (import m-help define-doc! sorted-command-names command-summary))
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
@@ -223,7 +232,7 @@ has cost since the editor began."
 (hide (define* update-mode! (subr cmd-eff () unit)
   (lambda ()
     (begin
-      (set-mode-note! "*claude*"
+      (m-view::set-mode-note! "*claude*"
                       ;; Most wanted first: a narrow window cuts the end off.
                       (string-append "  " (model-words! (get model)) " " (get effort)
                                      (if (get busy) " | waiting" "")
@@ -456,8 +465,8 @@ and shown in another window, the selected one staying selected."
       (let* ((f2 (frame-of f (extract f windows) (extract f selected)
                            (append (extract f buffers) (list (product (name name) (file file) (actor b))))
                            (extract f next-id) (extract f echo) (extract f prefix) (extract f mini)))
-             (r (display-buffer fr f2 b)))
-        (reply-with (extract r state) (append (attach-syntax b name) (append (attach-flow b file) (extract r cmds)))))))))
+             (r (m-process::display-buffer fr f2 b)))
+        (reply-with (extract r state) (append (attach-to-buffer b name file #f) (extract r cmds))))))))
 
 "open_file: a file visited in a buffer, shown in another window; or the
 buffer that visits it, shown."
@@ -465,7 +474,7 @@ buffer that visits it, shown."
   (lambda (fr f input)
     (let ((file (json-ref-string input "path")))
       (tagcase (find-file-buffer (extract f buffers) file)
-        (found info (let ((r (display-buffer fr f (extract info actor))))
+        (found info (let ((r (m-process::display-buffer fr f (extract info actor))))
                       (product (frame (extract r state)) (cmds (extract r cmds))
                                (text (string-append "It is buffer " (extract info name) ", shown")) (error #f))))
         (none u
@@ -525,7 +534,7 @@ buffer that visits it, shown."
         (cond ((string=? name "read_file") (let ((r (read-file-tool input))) (once (extract r text) (extract r error))))
               ((string=? name "list_directory") (let ((r (list-directory-tool input))) (once (extract r text) (extract r error))))
               ((string=? name "eval_fx26")
-               (eval-text-reporting! fr (json-ref-string input "form")
+               (m-eval::eval-text-reporting! fr (json-ref-string input "form")
                                      (lambda ((s string) (e bool)) (list (lambda () (once s e))))))
               (else
                (tell! fr (lambda ((f frame))
@@ -764,7 +773,7 @@ failure is the tool's result."
 (define* claude-stop! (subr cmd-eff () unit)
   (lambda ()
     (let ((r (get request)))
-      (unless (null? r) (process-signal (car r) 15) (abandon-process! (car r)) (set request nil)))))
+      (unless (null? r) (process-signal (car r) 15) (m-process::abandon-process! (car r)) (set request nil)))))
 
 ;;; ------------------------------------------------------------ commands
 
@@ -842,7 +851,7 @@ stopped after this one."
                         (list (lambda ()
                                 (let ((q (get request)) (w (get tool-waiting)))
                                   (cond ((pair? q)
-                                         (begin (process-signal (car q) 15) (abandon-process! (car q)) (set request nil)
+                                         (begin (process-signal (car q) 15) (m-process::abandon-process! (car q)) (set request nil)
                                                 (turn-failed! "Given up")))
                                         ((get busy)
                                          (begin (set cancelled #t)
@@ -873,7 +882,7 @@ it can read it."
                                                       (tell! fr (echo (string-append "Claude's model: " (model-words! s)))))))))))
 
 ;; Its long lines wrapped: an answer's paragraph is one line.
-(set-wrap! "*claude*" #t)
+(m-view::set-wrap! "*claude*" #t)
 (define-command! "claude" (sum on-frame (claude)))
 (define-command! "claude-ask" (sum on-frame (claude-ask)))
 (define-command! "claude-send" (sum on-buffer (claude-send)))

@@ -7,12 +7,14 @@
 ;;; to lay out again when its window changes size. What it shows -- rows,
 ;;; a mode line, and where the cursor is -- it reports through a closure
 ;;; the frame gave it, so it need not know the frame.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)))
+(hide (import m-base spawn-actor same reply-with rope-length rope-substring rope-line-start
+              rope-line-end rope-line-of rope-line-count make-row blank-row
+              (type actor msg reply cmd cmds rope row rows spans) (effect turn-eff)))
+(hide (import m-buffer (type text-face text-faces snapshot)))
+(hide (import m-sexp paren-match))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

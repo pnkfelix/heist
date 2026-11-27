@@ -17,18 +17,22 @@
 ;;;
 ;;; In a Scheme buffer, or *s7st*, `scheme-eldoc` says it (scheme.fx and
 ;;; cfa.fx set it): what the CFA found, else what s7st knows of the name.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)))
+(hide (import m-base tell! actor-state same reply-with rope->string rope-length rope-ref
+              rope-substring (type actor msg cmd rope) (effect turn-eff)))
+(hide (import m-buffer (type references buffer)))
+
+(hide (import m-sexp scan-at skip-space sexp-end children (type sexp-spans)))
+(hide (import m-frame with-echo selected-window eldoc-said draw file-text symbol-char? symbol-at
+              find-definition fixpt-sources special-forms type-syntax define-command!
+              (type frame)))
 (hide (import-with-syntax m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -145,7 +149,7 @@ a standard name's type."
                      (found pl (let ((d (declared-type (extract (actor-state (extract pl buffer)) text) (extract pl point))))
                                  (if (string=? d "") (sum none #u) (sum said (string-append name d)))))
                      (none u
-                       (tagcase (index-lookup name)
+                       (tagcase (m-index::index-lookup name)
                          (found hit (if (string=? (extract hit link) "")
                                         (sum in-file (product (file (extract hit file)) (at (extract hit at)) (name name)))
                                         (sum none #u)))
@@ -232,4 +236,4 @@ the name at point, or else of the operator of the call around it."
       (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds)))))))
 
 (define-command! "eldoc-mode" (sum on-frame (eldoc-mode)))
-(define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")
+(m-help::define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")

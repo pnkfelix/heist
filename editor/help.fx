@@ -14,17 +14,19 @@
 ;;; FX-26 keeps no docstrings at run time, so what a command does is said
 ;;; again here, a line for each (`define-doc!`); a file adding commands
 ;;; adds their lines too.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)))
+(hide (import m-base words spawn-actor tell tell! actor-state reply-with string->rope
+              (type actor reply strings) (effect turn-eff)))
+
+(hide (import m-frame with-echo with-prefix selected-window draw read-completing read-string
+              find-buffer replace-text more-commands more-keys buffer-keys key-describer
+              commands command-named keymap define-command! define-key! define-buffer-key!
+              (type frame named)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -85,10 +87,10 @@ made, or its text replaced."
   (lambda (fr f name text)
     (let ((t (string->rope text)))
       (tagcase (find-buffer (extract f buffers) name)
-        (found info (let ((r (display-buffer fr f (extract info actor))))
+        (found info (let ((r (m-process::display-buffer fr f (extract info actor))))
                       (reply-with (extract r state) (cons (tell (extract info actor) (replace-text t)) (extract r cmds)))))
-        (none u (let ((b (spawn-actor name (new-buffer name "" t))))
-                  (reply-with f (list (lambda () (tell! fr (buffer-made-elsewhere fr name b))))))))))))
+        (none u (let ((b (spawn-actor name (m-buffer::new-buffer name "" t))))
+                  (reply-with f (list (lambda () (tell! fr (m-process::buffer-made-elsewhere fr name b))))))))))))
 
 "What *Help* says of command `name` after its first line: its keys, and
 what it does."

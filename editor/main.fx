@@ -13,23 +13,25 @@
 ;;; `bin/heist-edit --report-idle [FILE]`, as tests/drive.py runs it, says
 ;;; when the editor has settled (`report-idle!`), so that what drives it
 ;;; need not guess by waiting.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view) #:unqualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame) #:unqualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls) #:unqualified)
-                    (m-files (load-moduleof "files.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process) #:unqualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files) #:unqualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help) #:unqualified)
-                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc) #:unqualified)
-                    (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eldoc m-scheme) #:unqualified)
-                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help) #:unqualified)
-                    (m-claude (load-moduleof "claude.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-files m-help m-eval) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
+                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-sexp m-view) #:qualified)
+                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-view m-frame m-process) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-view m-frame m-process m-help) #:qualified)
+                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-process m-help m-eldoc) #:qualified)
+                    (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-view m-frame m-calls m-process m-help m-eldoc m-scheme) #:qualified)
+                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help) #:qualified)
+                    (m-claude (load-moduleof "claude.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help m-eval) #:qualified)))
+(hide (import m-base abort-activity! key=? read-key spawn-actor set-class! idle display start!
+              tell! activity-running? run-turns! turns-waiting? on-turn-failure! empty-rope
+              no-screen base-name (type actor keys strings) (effect cmd-eff)))
 
 "Whether the last wait for a key ended for a process's news, not for the
 time: a news is not the quiet that eldoc waits for, nor the half second
@@ -48,7 +50,7 @@ one already there), or a process has news first (`news-came`)."
                      (tagcase r
                        (byte u (begin (set bytes-read (+ 1 (get bytes-read))) (u8->int u)))
                        ;; The input ended (or failed): the editor ends.
-                       (else y (begin (set running #f) #f)))))))
+                       (else y (begin (set m-frame::running #f) #f)))))))
       (if (<= timeout 0)
           (if (stdin-ready?) (of (read-byte)) (the (oneof false int) #f))
           (pselect ((read-byte) r (of r))
@@ -65,18 +67,18 @@ and those waiting."
 (hide (define current-key (ref int @ed) (new -1)))
 
 "Send the frame the next key waiting, if the last is done."
-(hide (define* pump-keys! (subr cmd-eff ((actor frame)) unit)
+(hide (define* pump-keys! (subr cmd-eff ((actor m-frame::frame)) unit)
   (lambda (fr)
     (let ((ks (get pending-keys)))
       (if (or (null? ks) (and (>= (get current-key) 0) (activity-running? (get current-key))))
           #u
           (begin (set pending-keys (cdr ks))
-            (set eldoc-due #t)
-            (set current-key (start! fr (key-typed fr (car ks))))))))))
+            (set m-eldoc::eldoc-due #t)
+            (set current-key (start! fr (m-frame::key-typed fr (car ks))))))))))
 
 "Read the keys typed, waiting up to `timeout` ms for the first, into the
 queue; C-g at once. Whether any came."
-(hide (define* send-keys! (subr (maxeff cmd-eff (io stdin) (io clock)) ((actor frame) int) bool)
+(hide (define* send-keys! (subr (maxeff cmd-eff (io stdin) (io clock)) ((actor m-frame::frame) int) bool)
   (lambda (fr timeout)
     (let ((k (read-key next-byte timeout)))
       (typecase k
@@ -110,40 +112,40 @@ read, as `ESC ] 7777 ; idle ; N BEL`, which a terminal ignores. What a
 process such as *shell*'s writes it cannot know is coming."
 (hide (define* report-idle! (subr cmd-eff (bool) unit)
   (lambda (awaited)
-    (if (or (not (get report-idle)) (get idle-reported) awaited (get eldoc-due)
+    (if (or (not (get report-idle)) (get idle-reported) awaited (get m-eldoc::eldoc-due)
             (and (>= (get current-key) 0) (activity-running? (get current-key))))
         #u
         (begin (set idle-reported #t)
           (write-out (string-append "\x1b;]7777;idle;" (int->string (get bytes-read)) "\x07;"))
           #u)))))
 
-(define* run-loop (subr (maxeff cmd-eff (io stdin) (io clock) (io terminal)) ((actor frame) int int) unit)
+(define* run-loop (subr (maxeff cmd-eff (io stdin) (io clock) (io terminal)) ((actor m-frame::frame) int int) unit)
   (lambda (fr rows columns)
     (begin
       ;; What the processes said, taken: else it is news still.
-      (poll-processes!)
-      (let* ((s7 (s7-poll!))
-             (claude (claude-poll!))
-             (awaited (or (cfa-poll!) (or s7 claude))))
+      (m-process::poll-processes!)
+      (let* ((s7 (m-scheme::s7-poll!))
+             (claude (m-claude::claude-poll!))
+             (awaited (or (m-cfa::cfa-poll!) (or s7 claude))))
         (begin
           (pump-keys! fr)
           (run-turns! 100)
-          (cond ((not (get running)) #u)
+          (cond ((not (get m-frame::running)) #u)
                 ((or (turns-waiting?) (pair? (get pending-keys)))
                  (begin (set idle-reported #f) (send-keys! fr 0) (run-loop fr rows columns)))
                 ;; A key, or a process's news, awaited; after a key, eldoc's
                 ;; turn when 100 ms pass with no other. Whether an answer is
                 ;; awaited asked again: the turns may have asked for one.
-                ((begin (report-idle! (or awaited (s7-awaited?) (cfa-awaited?) (claude-awaited?))) (send-keys! fr (if (get eldoc-due) 100 500)))
+                ((begin (report-idle! (or awaited (m-scheme::s7-awaited?) (m-cfa::cfa-awaited?) (m-claude::claude-awaited?))) (send-keys! fr (if (get m-eldoc::eldoc-due) 100 500)))
                  (begin (set idle-reported #f) (run-loop fr rows columns)))
                 ((get news-came) (begin (set news-came #f) (set idle-reported #f) (run-loop fr rows columns)))
-                ((not (get running)) #u)
-                ((get eldoc-due) (begin (set eldoc-due #f) (set idle-reported #f) (tell! fr (eldoc-now fr)) (run-loop fr rows columns)))
+                ((not (get m-frame::running)) #u)
+                ((get m-eldoc::eldoc-due) (begin (set m-eldoc::eldoc-due #f) (set idle-reported #f) (tell! fr (m-eldoc::eldoc-now fr)) (run-loop fr rows columns)))
                 (else
                  (let ((now (terminal-dimensions)))
                    (if (and (= (extract now rows) rows) (= (extract now columns) columns))
                        (run-loop fr rows columns)
-                       (begin (tell! fr (resized (extract now rows) (extract now columns)))
+                       (begin (tell! fr (m-frame::resized (extract now rows) (extract now columns)))
                          (set idle-reported #f)
                          (run-loop fr (extract now rows) (extract now columns))))))))))))
 
@@ -154,34 +156,34 @@ process such as *shell*'s writes it cannot know is coming."
            (as (if idle? (cdr as0) as0))
            (file (if (pair? as) (car as) ""))
            (name (if (string=? file "") "*scratch*" (base-name file)))
-           (got (if (string=? file "") (product (text empty-rope) (found #t)) (file-text file)))
+           (got (if (string=? file "") (product (text empty-rope) (found #t)) (m-frame::file-text file)))
            (sz (terminal-dimensions))
            (h (extract sz rows))
            (w (extract sz columns))
            (painter (spawn-actor "painter" no-screen))
-           (messages (spawn-actor "*Messages*" (new-buffer "*Messages*" "" empty-rope)))
-           (b (spawn-actor name (new-buffer name file (extract got text))))
+           (messages (spawn-actor "*Messages*" (m-buffer::new-buffer "*Messages*" "" empty-rope)))
+           (b (spawn-actor name (m-buffer::new-buffer name file (extract got text))))
            (fr (spawn-actor "frame"
-                            (product (height h) (width w) (windows (the windows nil)) (selected 0)
-                                     (buffers (the buffer-infos (list (product (name "*Messages*") (file "") (actor messages))))) (next-id 1) (echo "")
-                                     (prefix (the keys nil)) (mini no-mini) (painter painter)))))
+                            (product (height h) (width w) (windows (the m-frame::windows nil)) (selected 0)
+                                     (buffers (the m-frame::buffer-infos (list (product (name "*Messages*") (file "") (actor messages))))) (next-id 1) (echo "")
+                                     (prefix (the keys nil)) (mini m-frame::no-mini) (painter painter)))))
       (begin
         (set report-idle idle?)
         (set-class! painter display)
-        (set messages-buffer (list messages))
+        (set m-frame::messages-buffer (list messages))
         (let ((ix (spawn-actor "index" (product (directories (the strings nil)) (pending (the strings nil))
-                                                (files (the (listof indexed acyclic) nil))))))
-          (begin (set-class! ix idle) (set the-index (list ix))))
-        (on-turn-failure! (lambda ((who string) (why string)) (begin (tell! fr (echo (string-append who ": " why))) (claude-turn-failed! who why))))
+                                                (files (the (listof m-index::indexed acyclic) nil))))))
+          (begin (set-class! ix idle) (set m-index::the-index (list ix))))
+        (on-turn-failure! (lambda ((who string) (why string)) (begin (tell! fr (m-frame::echo (string-append who ": " why))) (m-claude::claude-turn-failed! who why))))
         (terminal-raw)
         (write-out "\x1b;[?1049h")
-        (tell! fr (first-window fr name file b))
-        (if (extract got found) #u (tell! fr (echo "(New file)")))
+        (tell! fr (m-frame::first-window fr name file b))
+        (if (extract got found) #u (tell! fr (m-frame::echo "(New file)")))
         (run-loop fr h w)
-        (signal-processes! 1)
-        (s7-stop!)
-        (cfa-stop!)
-        (claude-stop!)
+        (m-process::signal-processes! 1)
+        (m-scheme::s7-stop!)
+        (m-cfa::cfa-stop!)
+        (m-claude::claude-stop!)
         (write-out "\x1b;[?1049l")
         (terminal-restore)
         0))))

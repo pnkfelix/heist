@@ -6,7 +6,11 @@
 ;;; which share most of themselves with the text it has. A command is code
 ;;; run in a turn of the buffer's: a procedure from the buffer to the
 ;;; buffer after it, what to do, and a message for the echo area.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)))
+(hide (import m-base same reply-with rope->string rope-length rope-insert rope-delete rope-ref
+              rope-substring rope-line-start rope-line-end rope-line-of rope-line-count
+              make-regexp regexp-search regexp-fold-case? file-kind base-name
+              (type actor msg cmd cmds rope face strings) (effect turn-eff reader-eff)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -42,6 +46,15 @@ the `import`, and the file (as `load-module` names it)."
              (references references) (links links) (problem string) (problem-at int)))
 (hide (define no-annotation annotation
   (product (revision -1) (faces nil) (definitions nil) (references nil) (links nil) (problem "") (problem-at -1))))
+"How a file's text is analysed for what it defines and links to, for the
+index (index.fx), which keeps those of the files around: syntax.fx's
+`analyze`, which it sets as it is made, so that the index needs no
+syntax of its own. The empty annotation until then."
+(define text-analyzer (ref (listof (subr (maxeff reader-eff spin (read @globals)) (string int) annotation) acyclic) @ed) (new nil))
+(define* set-text-analyzer! (subr (maxeff (read @ed) (write @ed)) ((subr (maxeff reader-eff spin (read @globals)) (string int) annotation)) unit)
+  (lambda (a) (set text-analyzer (list a))))
+(define* analyze-text (subr (maxeff reader-eff spin (read @ed) (read @globals)) (string) annotation)
+  (lambda (t) (if (null? (get text-analyzer)) no-annotation ((car (get text-analyzer)) t 0))))
 
 "What a buffer's subscribers (its views) are sent after each command."
 (define-type snapshot
@@ -91,6 +104,21 @@ buffer of arguments `x ...`, which runs `body` with `b` the buffer."
   (syntax-rules
     ((_ (name (x t) ...) (b) body)
      (define* name (subr pure (t ...) (msg buffer)) (lambda (x ...) (lambda ((b buffer)) body))))))
+
+"What a buffer of a file is given as it is shown first (`new` true: read,
+or a listing made) or as its file becomes another kind (`new` false: C-x
+C-w of a.txt as a.fx): each attacher's commands, in the order they were
+added. syntax.fx adds its syntax actor and the flow analysis's, index.fx
+the indexing of a new buffer's directory, as each is made, so that
+frame.fx, which shows buffers, needs neither."
+(define buffer-attachers (ref (listof (subr turn-eff ((actor buffer) string string bool) cmds) acyclic) @ed) (new nil))
+(define* add-buffer-attacher! (subr (maxeff (read @ed) (write @ed)) ((subr turn-eff ((actor buffer) string string bool) cmds)) unit)
+  (lambda (a) (set buffer-attachers (append (get buffer-attachers) (list a)))))
+"For buffer `b`, named `name`, of file `file`: what the attachers give."
+(define* attach-to-buffer (subr turn-eff ((actor buffer) string string bool) cmds)
+  (lambda (b name file new)
+    (loop go turn-eff ((as (listof (subr turn-eff ((actor buffer) string string bool) cmds) acyclic) (get buffer-attachers))) cmds
+      (if (null? as) nil (append ((car as) b name file new) (go (cdr as)))))))
 
 (define* new-buffer (subr pure (string string rope) buffer)
   (lambda (name file text)

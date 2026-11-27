@@ -8,13 +8,29 @@
 ;;; turn. Each window has a view; each view reports what it shows, and the
 ;;; frame puts the windows and the echo area together into a screen, which
 ;;; the painter, an actor of the display class, writes once per burst.
-(module-parameters ((m-base (load-moduleof "base.fx") #:unqualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:unqualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:unqualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:unqualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer m-resolve m-syntax) #:unqualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer m-resolve m-syntax m-sexp) #:unqualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index) #:unqualified)))
+(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
+                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
+                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
+                    (m-view (load-moduleof "view.fx" m-base m-buffer m-sexp) #:qualified)))
+(hide (import m-base spawn-actor set-class! display tell tell-latest tell! actor-state same
+              reply-with empty-rope string->rope rope->string rope-length rope-insert
+              rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
+              rope-line-count key->string keys->string key=? meta-key make-row face-row
+              blank-row make-screen screen-update file-kind base-name directory-of
+              (type actor msg reply cmd cmds rope key keys rows screen strings)
+              (effect turn-eff)))
+(hide (import m-buffer attach-to-buffer new-buffer buffer-of with-point done self-insert delete-backward
+ delete-forward move-by line-start line-end buffer-start buffer-end move-lines
+ move-word kill-word open-line goto-line set-visited-file set-mark
+ exchange-point-and-mark kill-region copy-region kill-line yank yank-pop undo
+ keyboard-quit fail-on-purpose isearch-begin isearch-key-in isearch-exit
+ show-uses next-mark subscribe unsubscribe notify marked-saved
+ (type definitions snapshot buffer command search-key search-report)))
+(hide (import m-sexp sexp-motion forward-sexp backward-sexp up-list down-list kill-sexp
+              paredit-on paredit-open paredit-close paredit-doublequote paredit-backward-delete
+              paredit-forward-delete paredit-kill slurp-forward barf-forward splice-sexp
+              raise-sexp wrap-round indent-for-tab newline-and-indent))
+(hide (import m-view set-wrap! wraps? view-snapshot view-resize make-view (type reporter view)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -473,7 +489,7 @@ known by name and shown in the selected window."
                            (extract f next-id) (extract f echo) (extract f prefix) (extract f mini)))
              (r (show-buffer fr f2 b)))
         (reply-with (extract r state)
-                    (append (attach-syntax b name) (append (attach-flow b file) (append (index-directory-of file) (extract r cmds)))))))))
+                    (append (attach-to-buffer b name file #t) (extract r cmds)))))))
 
 "File name `name` as typed in the minibuffer, resolved against `dir` (a
 buffer's directory) unless it is absolute, as Emacs's default-directory
@@ -804,42 +820,18 @@ and point there."
 
 "The file a `load-module` in `from` names as `f`: a built-in one in Fixpt's
 sources, another beside `from`."
-(hide (define* linked-file (subr spin (string string) string)
+(define* linked-file (subr spin (string string) string)
   (lambda (from f)
     (if (and (> (string-length f) 5) (string=? (substring f 0 5) "fx26:"))
         (string-append fixpt-sources (substring f 5 (string-length f)))
-        (string-append (directory-of from) f)))))
+        (string-append (directory-of from) f))))
 
-(hide (define* definition-in (subr spin (definitions string) int)
+(define* definition-in (subr spin (definitions string) int)
   (lambda (ds name)
     (cond ((null? ds) -1)
           ((string=? (extract (car ds) name) name) (extract (car ds) start))
-          (else (definition-in (cdr ds) name))))))
+          (else (definition-in (cdr ds) name)))))
 
-"Visit `file` at the definition of `name` there (its start if there is
-none): in the buffer that visits it, or, read and analysed in a command,
-in a new one."
-(hide (define* visit-definition (subr turn-eff ((actor frame) frame string string) (reply frame))
-  (lambda (fr f file name)
-    (tagcase (find-file-buffer (extract f buffers) file)
-      (found info
-        (let ((st (actor-state (extract info actor))))
-          (go-to-place fr f (product (buffer (extract info actor))
-                                     (point (max 0 (definition-in (extract (extract st annotation) definitions) name)))))))
-      (none u
-        (let ((bname (unique-name (extract f buffers) (base-name file))))
-          (reply-with f
-                      (list (lambda ()
-                              (let* ((got (file-text file))
-                                     (at (if (extract got found)
-                                             (definition-in (extract (analyze (rope->string (extract got text)) 0) definitions) name)
-                                             -1))
-                                     (b (spawn-actor bname (new-buffer bname file (extract got text)))))
-                                (begin
-                                  (tell! fr (buffer-made fr bname file b))
-                                  (tell! b (in-buffer fr (goto-position (max 0 at))))
-                                  (if (extract got found) #u
-                                      (tell! fr (echo (string-append "No file " file)))))))))))))))
 
 "FX-26's special forms: what the checker reads itself, as expressions,
 definitions and declarations, not procedures (Fixpt's parse.rs, the heads
@@ -900,7 +892,7 @@ form or type syntax of FX-26: its production in Fixpt's grammar
 fx26.md's tables, else its entry in Fixpt's table of them (standard.rs,
 where the checker learns their types), visited, and its type said. Else
 that no definition was found. M-, comes back to `from`."
-(hide (define* say-standard (subr pure ((actor frame) string place) cmd)
+(define* say-standard (subr pure ((actor frame) string place) cmd)
   (lambda (fr name from)
     (lambda ()
       (let ((kind (cond ((member? name special-forms string=?) "a special form")
@@ -929,32 +921,20 @@ that no definition was found. M-, comes back to `from`."
                     ((>= (extract std at) 0)
                      (begin (tell! fr (visited-at fr std-file (extract std at) (extract std text) from))
                             (tell! fr (echo (string-append name " is built in to FX-26: " type)))))
-                    (else (tell! fr (echo (string-append "No definition of " name " found"))))))))))))
+                    (else (tell! fr (echo (string-append "No definition of " name " found")))))))))))
 
-"Go to place `pl`; or, if a name imported from a file is there, on to its
-definition in that file."
-(hide (define* land (subr turn-eff ((actor frame) frame place) (reply frame))
-  (lambda (fr f pl)
-    (let* ((st (actor-state (extract pl buffer)))
-           (lk (loop go spin ((ls links (extract (extract st annotation) links))) string
-                 (cond ((null? ls) "")
-                       ((= (extract (car ls) start) (extract pl point)) (extract (car ls) file))
-                       (else (go (cdr ls)))))))
-      (if (string=? lk "")
-          (go-to-place fr f pl)
-          (visit-definition fr f (linked-file (extract st file) lk) (symbol-at (extract st text) (+ 1 (extract pl point)))))))))
 
 "What M-. says of a name a Scheme buffer defines nowhere (scheme.fx sets
 it: what s7st knows of it)."
 (define scheme-no-definition (ref (listof (subr pure ((actor frame) string) cmd) acyclic) @ed) (new nil))
 
 "Where the symbol point is in or just after starts, in `t`."
-(hide (define* symbol-start (subr spin (rope int) int)
-  (lambda (t p) (if (and (> p 0) (symbol-char? (rope-ref t (- p 1)))) (symbol-start t (- p 1)) p))))
+(define* symbol-start (subr spin (rope int) int)
+  (lambda (t p) (if (and (> p 0) (symbol-char? (rope-ref t (- p 1)))) (symbol-start t (- p 1)) p)))
 
 "The string literal point is in, on its line, in `t`: its text, or \"\"
 if point is in none."
-(hide (define* string-at (subr spin (rope int) string)
+(define* string-at (subr spin (rope int) string)
   (lambda (t p)
     (let* ((i (rope-line-of t p))
            (ls (rope-line-start t i))
@@ -970,85 +950,19 @@ if point is in none."
                      ((>= j at) (if (> at open) (substring line (+ open 1) j) ""))
                      (else (go (+ j 1) -1))))
               ((and (< open 0) (char=? (string-ref line j) #\;)) "")
-              (else (go (+ j 1) open))))))))
+              (else (go (+ j 1) open)))))))
 
 "Whether string `s` names a file M-. may visit: an FX-26, Scheme or
 Markdown file, or one of Fixpt's (`fx26:`)."
-(hide (define* file-name? (subr spin (string) bool)
+(define* file-name? (subr spin (string) bool)
   (lambda (s)
     (let ((n (string-length s))
           (ends (lambda ((x string)) (and (>= (string-length s) (string-length x))
                                           (string=? (substring s (- (string-length s) (string-length x)) (string-length s)) x)))))
       (and (> n 0) (not (char-in? #\space s))
-           (or (ends ".fx") (ends ".scm") (ends ".sld") (ends ".md") (string-prefix? "fx26:" s)))))))
+           (or (ends ".fx") (ends ".scm") (ends ".sld") (ends ".md") (string-prefix? "fx26:" s))))))
 
-"The file the module named `m` is loaded from, as a link of a buffer's or
-of the index says it (resolve.fx's `import-links`), resolved from the
-file that names it; \"\" if none says. This buffer first."
-(hide (define* module-file (subr turn-eff (frame (actor buffer) string) string)
-  (lambda (f current m)
-    (let ((in (lambda ((b (actor buffer)))
-                (let ((st (actor-state b)))
-                  (loop go spin ((ls links (extract (extract st annotation) links))) string
-                    (cond ((null? ls) "")
-                          ((string=? (extract (car ls) name) m) (linked-file (extract st file) (extract (car ls) file)))
-                          (else (go (cdr ls)))))))))
-      (let ((here (in current)))
-        (if (not (string=? here "")) here
-            (let ((other (loop go turn-eff ((bs buffer-infos (extract f buffers))) string
-                           (if (null? bs) ""
-                               (let ((x (in (extract (car bs) actor)))) (if (string=? x "") (go (cdr bs)) x))))))
-              (if (not (string=? other "")) other
-                  (tagcase (index-lookup m)
-                    (found hit (if (string=? (extract hit link) "") "" (linked-file (extract hit file) (extract hit link))))
-                    (none u ""))))))))))
 
-"M-.: the definition of the name at point. A file named in a string (a
-`load-module`'s), visited. In `m::x`, `x` in the file module `m` is loaded
-from, or, point in `m`, that file. Else the name's binder in this text, if
-it is here; else a definition in a buffer, else in the index; through an
-`import`, or a module's name, on to the file it comes from; else a
-standard name's documentation (`say-standard`)."
-(hide (define-frame-command (find-definition-at-point) (fr f)
-  (let* ((current (extract (selected-window f) buffer))
-         (st (actor-state current))
-         (name (symbol-at (extract st text) (extract st point)))
-         (bound (tagcase (reference-at st) (found r (extract r binder-start)) (none u -1)))
-         (from (lambda ((r (reply frame)))
-                 ;; Where M-. was from, kept for M-,.
-                 (reply-with (extract r state)
-                             (cons (lambda () (set places (cons (product (buffer current) (point (extract st point)))
-                                                                (get places))))
-                                   (extract r cmds))))))
-    (cond
-      ((file-name? (string-at (extract st text) (extract st point)))
-       (let ((file (linked-file (extract st file) (string-at (extract st text) (extract st point)))))
-         (from (visit-definition fr f file ""))))
-      ((string=? name "") (draw (with-echo f "No name at point")))
-      ((>= (string-search name "::" 0) 0)
-       (let* ((k (string-search name "::" 0))
-              (in-module (<= (- (extract st point) (symbol-start (extract st text) (extract st point))) k))
-              (m (substring name 0 k))
-              (x (substring name (+ k 2) (string-length name)))
-              (file (module-file f current m)))
-         (cond ((string=? file "") (draw (with-echo f (string-append "No file found for module " m))))
-               (in-module (from (visit-definition fr f file "")))
-               (else (from (visit-definition fr f file x))))))
-      ((>= bound 0) (from (land fr f (product (buffer current) (point bound)))))
-      (else
-       (tagcase (find-definition f current name)
-         (found pl (from (land fr f pl)))
-         (none u
-           (tagcase (index-lookup name)
-             (found hit
-               (from (visit-definition fr f
-                                       (if (string=? (extract hit link) "")
-                                           (extract hit file)
-                                           (linked-file (extract hit file) (extract hit link)))
-                                       name)))
-             (none u2 (reply-with f (list (if (and (string=? (extract st kind) "<scheme>") (pair? (get scheme-no-definition)))
-                                              ((car (get scheme-no-definition)) fr name)
-                                              (say-standard fr name (product (buffer current) (point (extract st point))))))))))))))))
 
 "M-,: back to where the last M-. was from."
 (hide (define-frame-command (pop-definition) (fr f)
@@ -1166,7 +1080,6 @@ description; until then, the echo area says the name."
             (frame-command "isearch-backward" (isearch #f #f))
             (frame-command "isearch-forward-regexp" (isearch #t #t))
             (frame-command "isearch-backward-regexp" (isearch #f #t))
-            (frame-command "xref-find-definitions" (find-definition-at-point))
             (frame-command "xref-go-back" (pop-definition))
             (buffer-command "xref-mark-references" (show-uses))
             (buffer-command "next-use" (next-mark 1))
@@ -1481,7 +1394,7 @@ what it does."
              (f2 (frame-of f (list (extract made window)) id
                            (cons (product (name name) (file file) (actor b)) (extract f buffers))
                            (+ id 1) (extract f echo) (extract f prefix) (extract f mini))))
-        (reply-with f2 (append (attach-syntax b name) (append (attach-flow b file) (append (index-directory-of file) (extract made cmds)))))))))
+        (reply-with f2 (append (attach-to-buffer b name file #t) (extract made cmds)))))))
 
 "A command added by name, for M-x and keys."
 (define* define-command! (subr (maxeff (read @ed) (write @ed)) (string action) unit)
@@ -1589,8 +1502,7 @@ its kind the new file's."
                                           (string=? (file-kind file) ""))
                                       nil
                                       (list (tell b (lambda ((st buffer))
-                                                      (reply-with st (append (attach-syntax b (base-name file))
-                                                                             (attach-flow b file)))))))))))))))
+                                                      (reply-with st (attach-to-buffer b (base-name file) file #f))))))))))))))
 
 "A buffer killed: no longer listed, and the windows that showed it
 showing another, or *scratch* made anew."
