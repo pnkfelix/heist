@@ -105,6 +105,7 @@ span covers are in the default face."
       ((type) "0;36")
       ((use) "0;4")
       ((binder) "0;1;4")
+      ((variable-name) "0;33")
       ((paren) "0;1;7")
       (else "0")))))
 

@@ -1,0 +1,2 @@
+(define f (lambda (x y)\n  (let ((z x)) (+ y z))))\n(define g (lambda (o)\n  (tagcase o (#:ok v v) (else w 0))))\n
+\x06

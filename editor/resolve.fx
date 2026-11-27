@@ -13,13 +13,13 @@
 (module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
 (hide (import m-lower m-base m-buffer))
 (hide (import m-base (type syn)))
-(hide (import m-buffer (type binder binders references links)))
+(hide (import m-buffer (type binder binders reference references links)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
-      (import kit-lists member? find last))
+      (import kit-lists member? find last list-sort))
 
 
 (define-type syns-a (listof syn acyclic))
@@ -117,6 +117,15 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
 (hide (define* items-binders (subr spin ((listof syn acyclic) binders) binders)
   (lambda (xs acc) (if (null? xs) acc (items-binders (cdr xs) (defined-binders (car xs) acc))))))
 
+;; The binders `new` has that `old` has not (those a scope binds, in front),
+;; each a reference to itself onto `acc`: a binding site, which syntax.fx
+;; colours, and which is no use of its binder (buffer.fx's `uses-of`).
+(hide (define* introduced (subr spin (binders binders references) references)
+  (lambda (new old acc)
+    (loop go spin ((l binders new) (k int (- (length new) (length old))) (acc references acc)) references
+      (if (or (<= k 0) (null? l)) acc
+          (let-fields (car l) ((start #:start) (end #:end))
+            (go (cdr l) (- k 1) (cons (product (#:start start) (#:end end) (#:binder-start start) (#:binder-end end)) acc))))))))
 ;; The walk: forms `xs` in environment `env` (locals, innermost first,
 ;; then the definitions in scope), references found onto `acc`, newest
 ;; first.
@@ -151,18 +160,18 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
         ((string=? head "lambda")
          (if (pair? rest)
              (let ((ps (items-of (car rest))))
-               (resolve-all (cdr rest) (params-binders ps env) (resolve-param-types ps env acc)))
+               (let ((inner (params-binders ps env))) (resolve-all (cdr rest) inner (introduced inner env (resolve-param-types ps env acc)))))
              acc))
         ((string=? head "vlambda")
-         (if (pair? rest) (resolve-all (cdr rest) (param-binder (car rest) env) acc) acc))
+         (if (pair? rest) (let ((inner (param-binder (car rest) env))) (resolve-all (cdr rest) inner (introduced inner env acc))) acc))
         ;; `(plambda ((t kind) …) body)`: type binders.
         ((string=? head "plambda")
-         (if (pair? rest) (resolve-all (cdr rest) (params-binders (items-of (car rest)) env) acc) acc))
+         (if (pair? rest) (let ((inner (params-binders (items-of (car rest)) env))) (resolve-all (cdr rest) inner (introduced inner env acc))) acc))
         ;; `(let ((x e) …) body …)`: each `e` outside; the body inside.
         ((string=? head "let")
          (if (pair? rest)
              (let ((bs (items-of (car rest))))
-               (resolve-all (cdr rest) (bindings-binders bs env) (resolve-binding-values bs env acc)))
+               (let ((inner (bindings-binders bs env))) (resolve-all (cdr rest) inner (introduced inner env (resolve-binding-values bs env acc)))))
              acc))
         ;; `(let* …)`: each binding sees those before it.
         ((string=? head "let*")
@@ -170,18 +179,18 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
              (loop go spin ((bs (listof syn acyclic) (items-of (car rest))) (env binders env) (acc references acc)) references
                (if (null? bs)
                    (resolve-all (cdr rest) env acc)
-                   (go (cdr bs) (bindings-binders (the syns-a (list (car bs))) env)
-                       (resolve-binding-values (the syns-a (list (car bs))) env acc))))
+                   (let ((inner (bindings-binders (the syns-a (list (car bs))) env)))
+                     (go (cdr bs) inner (introduced inner env (resolve-binding-values (the syns-a (list (car bs))) env acc))))))
              acc))
         ;; `(letrec ((x T e) …) body …)`: every name in scope everywhere.
         ((string=? head "letrec")
          (if (pair? rest)
              (let* ((bs (items-of (car rest))) (inner (bindings-binders bs env)))
-               (resolve-all (cdr rest) inner (resolve-binding-values bs inner acc)))
+               (resolve-all (cdr rest) inner (resolve-binding-values bs inner (introduced inner env acc))))
              acc))
         ;; `(letregion r body …)` and its kin: the region named.
         ((member? head (list "letregion" "letrena" "letreap" "letfreeze") string=?)
-         (if (pair? rest) (resolve-all (cdr rest) (param-binder (car rest) env) acc) acc))
+         (if (pair? rest) (let ((inner (param-binder (car rest) env))) (resolve-all (cdr rest) inner (introduced inner env acc))) acc))
         ;; `(tagcase e (tag x body) (tag (x y) body) (else y body))`.
         ((string=? head "tagcase")
          (if (pair? rest)
@@ -193,7 +202,7 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
                                (let ((names (tagcase (car (cdr is))
                                               (#:lst (ns d a b xpn) (params-binders ns env))
                                               (else y (binder-of (car (cdr is)) env)))))
-                                 (resolve-all (cdr (cdr is)) names acc))
+                                 (resolve-all (cdr (cdr is)) names (introduced names env acc)))
                                acc)))))
              acc))
         ;; `(typecase e (shape x body) … (else x body))`.
@@ -204,7 +213,7 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
                    (let ((is (items-of (car as))))
                      (arms (cdr as)
                            (if (and (pair? is) (pair? (cdr is)))
-                               (resolve-all (cdr (cdr is)) (binder-of (car (cdr is)) env) acc)
+                               (let ((inner (binder-of (car (cdr is)) env))) (resolve-all (cdr (cdr is)) inner (introduced inner env acc)))
                                acc)))))
              acc))
         ;; `(case key ((datum …) e …) … (else e …))`: the data are not uses.
@@ -231,12 +240,12 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
         ((member? head (list "define-frame-command" "define-buffer-command" "define-buffer-msg") string=?)
          (if (and (pair? rest) (pair? (cdr rest)))
              (let ((xs (let ((is (items-of (car rest)))) (if (pair? is) (cdr is) nil))))
-               (resolve-all (cdr (cdr rest)) (params-binders (items-of (car (cdr rest))) (params-binders xs env))
-                            (resolve-param-types xs env acc)))
+               (let ((inner (params-binders (items-of (car (cdr rest))) (params-binders xs env))))
+                 (resolve-all (cdr (cdr rest)) inner (introduced inner env (resolve-param-types xs env acc)))))
              acc))
         ;; `(frame-lambda (fr f) body)` (frame.fx's macro).
         ((string=? head "frame-lambda")
-         (if (pair? rest) (resolve-all (cdr rest) (params-binders (items-of (car rest)) env) acc) acc))
+         (if (pair? rest) (let ((inner (params-binders (items-of (car rest)) env))) (resolve-all (cdr rest) inner (introduced inner env acc))) acc))
         ;; `(define-updater name (f …))` (kit/records.fx): field names, not uses.
         ((string=? head "define-updater") acc)
         ;; A definition: its name is a binder, not a use; the rest is walked.
@@ -274,8 +283,10 @@ its binder (-1 if not in the text). The text's definitions are in scope
 everywhere in it."
 (define* resolve-text (subr spin ((listof syn acyclic)) references)
   (lambda (xs)
-    (loop rev pure ((l references (resolve-all xs (items-binders xs nil) nil)) (acc references nil)) references
-      (if (null? l) acc (rev (cdr l) (cons (car l) acc))))))
+    ;; In the text's order: a scope's binders are found after what it
+    ;; reads first (a parameter's type), so sorted, by where each starts.
+    (the references (list-sort (lambda ((a reference) (b reference)) (< (extract a #:start) (extract b #:start)))
+                               (resolve-all xs (items-binders xs nil) nil)))))
 
 "The file a module expression loads: the string of the first
 `(load-module \"f\")`, `(load-moduleof \"f\" …)` or `(load-input \"f\")`

@@ -13,7 +13,7 @@
 f: (subr pure (int) int)                |
 cursor 2,15
  kkkkkkk f  tttt                        |
-   kkkkkk                               |
+   kkkkkk  v                            |
  kkkkkk f                               |
                                         |
                                         |
@@ -39,7 +39,7 @@ mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 f: (subr pure (int) int)                |
 cursor 2,17
  kkkkkkk f  tttt                        |
-   kkkkkk                               |
+   kkkkkk  v                            |
  kkkkkk f                               |
                                         |
                                         |
@@ -65,7 +65,7 @@ mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 car: (poly ((r region)) (poly ((t1 type)|
 cursor 1,22
  kkkkkkk f  tttt                        |
-   kkkkkk                               |
+   kkkkkk  v                            |
  kkkkkk f                               |
                                         |
                                         |
@@ -91,7 +91,7 @@ mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 +: (subr pure (int int) int)            |
 cursor 1,17
  kkkkkkk f  tttt                        |
-   kkkkkk                               |
+   kkkkkk  v                            |
  kkkkkk f                               |
                                         |
                                         |
@@ -117,7 +117,7 @@ mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 Wrote TMP/a.fx|
 cursor 1,17
  kkkkkkk f  tttt                        |
-   kkkkkk                               |
+   kkkkkk  v                            |
  kkkkkk f                               |
                                         |
                                         |

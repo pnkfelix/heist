@@ -11,8 +11,8 @@
 ---- a.fx   L2                          |
 Nothing calls unused (of the .fx files i|
 cursor 1,9
- kkkkkk fff  kkkkkk                     |
- kkkkkk ffffff  kkkkkk                  |
+ kkkkkk fff  kkkkkk  v                  |
+ kkkkkk ffffff  kkkkkk  v               |
                                         |
                                         |
                                         |

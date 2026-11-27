@@ -22,7 +22,7 @@
               eager-state-position (type actor msg cmds face strings syn state)
               (effect reader-eff)))
 (hide (import m-buffer add-buffer-attacher! set-text-analyzer! subscribe annotate
-              (type text-faces definition definitions links annotation snapshot buffer)))
+              (type references text-faces definition definitions links annotation snapshot buffer)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -345,13 +345,21 @@ end."
                  (else -1)))
            (tree (reverse (extract found #:faces)))
            (links (m-resolve::import-links (eager-state-syntax st)))
+           (refs (m-resolve::resolve-text (eager-state-syntax st)))
+           ;; A binding site, a name a scope binds (resolve.fx's references to
+           ;; themselves), coloured apart from the uses of it.
+           (bound (loop go spin ((rs references refs)) text-faces
+                    (cond ((null? rs) nil)
+                          ((and (>= (extract (car rs) #:binder-start) 0) (= (extract (car rs) #:start) (extract (car rs) #:binder-start)))
+                           (cons (product (#:start (extract (car rs) #:start)) (#:end (extract (car rs) #:end)) (#:face 'variable-name)) (go (cdr rs))))
+                          (else (go (cdr rs))))))
            (marked (if (< at 0) tree
                        (merge-faces tree (list (product (#:start at) (#:end (+ at 1)) (#:face 'error)))))))
-      (product (#:revision rev) (#:faces (merge-faces (lexical-faces s) marked))
+      (product (#:revision rev) (#:faces (merge-faces (lexical-faces s) (merge-faces marked bound)))
                ;; The names imported count as definitions too: M-. from another
                ;; file lands on the import, and goes on from there.
                (#:definitions (append-definitions (reverse (extract found #:definitions)) links))
-               (#:references (m-resolve::resolve-text (eager-state-syntax st)))
+               (#:references refs)
                (#:links links)
                (#:problem problem) (#:problem-at at))))))
 

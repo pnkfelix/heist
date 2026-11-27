@@ -19,7 +19,7 @@
     (let ((a (analyze sample 7)))
       (begin
         (expect "faces"
-                "comment:; a comment keyword:define* function-name:f type:subr keyword:lambda string:\"s;\" keyword:define-type function-name:t error:( "
+                "comment:; a comment keyword:define* function-name:f type:subr keyword:lambda variable-name:x string:\"s;\" keyword:define-type function-name:t error:( "
                 (show-face sample (extract a #:faces)))
         (expect "definitions" "f t " (show-defs (extract a #:definitions)))
         (expect "problem" "a form is not closed" (extract a #:problem))))))

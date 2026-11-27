@@ -11,9 +11,9 @@
 ---- a.fx   L1                          |
 calls inc | dec                         |
 cursor 0,29
- kkkkkk fffff  kkkkkk                   |
- kkkkkk fff  kkkkkk                     |
- kkkkkk fff  kkkkkk                     |
+ kkkkkk fffff  kkkkkk  v v              |
+ kkkkkk fff  kkkkkk  v                  |
+ kkkkkk fff  kkkkkk  v                  |
  kkkkkk f                               |
  kkkkkk f                               |
                                         |

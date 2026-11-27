@@ -699,7 +699,8 @@ definition's name, a parameter). Its start, or -1."
                (go (subr spin (references) text-faces)
                  (lambda (rs)
                    (cond ((null? rs) nil)
-                         ((= (extract (car rs) #:binder-start) start)
+                         ;; Each use, not the binder's own reference (resolve.fx's `introduced`).
+                         ((and (= (extract (car rs) #:binder-start) start) (not (= (extract (car rs) #:start) start)))
                           (cons (product (#:start (extract (car rs) #:start)) (#:end (extract (car rs) #:end)) (#:face 'use))
                                 (go (cdr rs))))
                          (else (go (cdr rs)))))))

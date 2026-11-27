@@ -12,8 +12,8 @@
 od?: (->* (int) bool)                   |
 cursor 2,3
  kkkkkkkkkk                             |
-   ffff                                 |
-   fff  ttt              kkkkkk      kk |
+   ffff                           v     |
+   fff  ttt              kkkkkk  v   kk |
  kkkkkk f                               |
                                         |
                                         |

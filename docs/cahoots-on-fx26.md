@@ -671,3 +671,16 @@ a macro the file defines (`define-syntax`) or imports (an
 `import-with-syntax` of a whole module (no `(only …)`), whose macros are
 another file's to say. Test: `ui::macro-faces.fx`.
 
+**Binding sites coloured apart from uses** (2026-11-27): a name a scope
+binds -- a `lambda`'s, `let`'s, `letrec`'s or `let*`'s, a `tagcase` or
+`typecase` arm's, a `letregion`'s, and the macros resolve.fx knows
+(`define-frame-command`, `frame-lambda`, `define-buffer-command`,
+`define-buffer-msg`) -- has its own face, `variable-name` (yellow, as
+Emacs's `font-lock-variable-name-face`), its uses none. resolve.fx
+records each scope's binders as references to themselves (`introduced`),
+sorted into the text's order; syntax.fx colours those; buffer.fx's
+`uses-of` (M-?) counts them as no use. `binder` and `use`, bold and
+underlined, stay M-?'s marks. Not yet: a macro resolve.fx does not know
+(kit's `loop`, `let-fields`, a file's own), whose signature says its
+binders (`x @ bvar`). Test: `ui::binder-faces.fx`.
+

@@ -1,0 +1,25 @@
+(define f (lambda (x y)                 |
+  (let ((z x)) (+ y z))))               |
+(define g (lambda (o)                   |
+  (tagcase o (#:ok v v) (else w 0))))   |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L1                          |
+                                        |
+cursor 0,1
+ kkkkkk f  kkkkkk  v v                  |
+   kkk   v                              |
+ kkkkkk f  kkkkkk  v                    |
+   kkkkkkk    ssss v     kkkk v         |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |
