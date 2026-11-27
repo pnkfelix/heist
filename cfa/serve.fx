@@ -70,9 +70,13 @@ its place and whether it escaped; each call, its place, the lambdas it can
 call, and whether it may call code not known."
 (define-type cf-lambda-found (productof (place cf-place) (escaped bool)))
 (define-type cf-call-found (productof (place cf-place) (callees ints) (unknown bool)))
+"A reference's (or binder's) values: the lambdas among them, whether code
+not known may be one, and the rest, said."
+(define-type cf-ref-found (productof (place cf-place) (lambdas ints) (unknown bool) (others string)))
 (define-type cf-world-notes
   (productof (key string) (files (listof cf-file-notes-of acyclic)) (contexts (listof cf-file-notes-of acyclic))
-             (lambdas (arrayof cf-lambda-found @cf)) (calls (listof cf-call-found acyclic))))
+             (lambdas (arrayof cf-lambda-found @cf)) (calls (listof cf-call-found acyclic))
+             (refs (listof cf-ref-found acyclic))))
 "A request waiting for its world: `notes`, `callees` or `callers`, and
 the name at its position (`cf-name-at`)."
 (define-type cf-request-of (productof (kind string) (key string) (path string) (pos int) (at cf-name-here)))
@@ -314,6 +318,21 @@ code not known; marked \"2\", with `l`'s name."
                                           (if (null? l) nil
                                               (append (cf-place-fields (extract (array-ref (extract w lambdas) (car l)) place)) (go (cdr l))))))))
              (else y (cf-answer "callees" (list (extract r key) path "0" "0")))))))
+        ((string=? kind "values")
+         ;; The innermost reference or binder around `pos`: what reaches it.
+         (let ((best (iterate go spin ((l (listof cf-ref-found acyclic) (extract w refs)) (best (sumof (none unit) (ref cf-ref-found)) (sum none #u))) (sumof (none unit) (ref cf-ref-found))
+                       (cond ((null? l) best)
+                             ((and (cf-place-holds? (extract (car l) place) path pos)
+                                   (tagcase best (ref b (< (cf-place-size (extract (car l) place)) (cf-place-size (extract b place)))) (else y #t)))
+                              (go (cdr l) (sum ref (car l))))
+                             (else (go (cdr l) best))))))
+           (tagcase best
+             (ref f (cf-answer "values"
+                               (append (list (extract r key) path "1" (extract (extract f place) name) (cf-flag (extract f unknown)) (extract f others))
+                                       (iterate go (maxeff spin (read @cf)) ((l ints (extract f lambdas))) strings
+                                         (if (null? l) nil
+                                             (append (cf-place-fields (extract (array-ref (extract w lambdas) (car l)) place)) (go (cdr l))))))))
+             (else y (cf-answer "values" (list (extract r key) path "0" "" "0" ""))))))
         ((string=? kind "callers")
          ;; The lambda the name at `pos` names, else the innermost lambda
          ;; around `pos`.
@@ -402,6 +421,23 @@ code not known; marked \"2\", with `l`'s name."
                 (cons (product (place (cf-span-place (extract (car cs) span) "")) (callees ls) (unknown (vals-has? ops cf-unknown)))
                       acc)))))))
 
+"The world just analysed's references that some value reaches: each its
+place, the lambdas among the values (each once), whether code not known
+may be one, and the others, said."
+(define* cf-refs-found (subr cf-eff () (listof cf-ref-found acyclic))
+  (lambda ()
+    (iterate go cf-eff ((rs (listof ref-info acyclic) (get cf-refs)) (i int (- (length (get cf-refs)) 1)) (acc (listof cf-ref-found acyclic) nil)) (listof cf-ref-found acyclic)
+      (if (null? rs) acc
+          (let ((vs (table-ref (get cf-ref-vals) i nil)))
+            (if (null? vs) (go (cdr rs) (- i 1) acc)
+                (let ((ls (delete-duplicates (map (lambda ((v int)) (closure-lambda (quotient v 4))) (filter closure-val? vs)) =))
+                      (rest (filter (lambda ((v int)) (not (or (closure-val? v) (= v cf-unknown)))) vs)))
+                  (go (cdr rs) (- i 1)
+                      (cons (product (place (cf-span-place (extract (car rs) span) (extract (car rs) name)))
+                                     (lambdas ls) (unknown (vals-has? vs cf-unknown))
+                                     (others (if (null? rest) "" (cf-say rest))))
+                            acc)))))))))
+
 "A slice of the analysis that runs; if it is done, its world's notes kept,
 and the requests waiting on them answered."
 (define* cf-slice! (subr (maxeff cf-eff (io stdout)) () unit)
@@ -418,7 +454,8 @@ and the requests waiting on them answered."
                                                                (let ((n (cf-file-context-notes (cf-file (car ps)))))
                                                                  (cons (product (path (car ps)) (notes n)) (go (cdr ps)))))))
                                                (lambdas (cf-lambdas-found))
-                                               (calls (cf-calls-found)))
+                                               (calls (cf-calls-found))
+                                               (refs (cf-refs-found)))
                                       (get cf-analysed)))
                (set cf-job-now (sum none #u))
                (cf-answer-pending!)))
@@ -448,7 +485,7 @@ and the requests waiting on them answered."
              (set cf-dataset (iterate go spin ((l (listof cf-text acyclic) (get cf-dataset))) (listof cf-text acyclic)
                                (cond ((null? l) nil) ((string=? (extract (car l) path) p) (go (cdr l))) (else (cons (car l) (go (cdr l)))))))
              (cf-invalidate-path! p))))
-        ((or (string=? word "notes") (string=? word "callees") (string=? word "callers") (string=? word "contexts"))
+        ((or (string=? word "notes") (string=? word "callees") (string=? word "callers") (string=? word "contexts") (string=? word "values"))
          (begin (set cf-pending (append (get cf-pending)
                                         (list (product (kind word) (key (field 0)) (path (field 1)) (pos (cf-decimal (field 2)))
                                                        (at (if (or (string=? word "callees") (string=? word "callers"))

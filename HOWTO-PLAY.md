@@ -73,7 +73,9 @@ Things to try once you are in:
 - **Ask who calls whom.** On a call, `C-c e` lists the procedures it may
   reach. On a definition's name, `C-c e` lists what its body's calls may
   reach. On a procedure's name or inside it, `C-c r` lists its callers.
-  That is the CFA answering.
+  On a variable, `C-c v` lists the lambdas that can reach it. That is
+  the CFA answering. Code inside a macro use (other than kit's `loop`,
+  `iterate`, `when`, `unless`) is not analysed: it says "code not known".
 - **Run Scheme.** `M-x run-s7st` opens a Scheme REPL in a buffer. In a
   `.scm` file, `C-M-x` runs the definition the cursor is in.
 - **Run FX-26 inside the editor.** `M-:`, then type a form. It runs in the editor's own process.

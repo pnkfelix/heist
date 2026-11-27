@@ -1,0 +1,23 @@
+macros.fx:190-191: n: ?
+macros.fx:196-197: n: ?
+macros.fx:223-226: inc: inc
+macros.fx:240-241: calls ?
+macros.fx:269-270: k: int
+macros.fx:278-280: calls count/λ
+macros.fx:288-289: i: int
+macros.fx:309-310: i: int
+macros.fx:311-312: k: int
+macros.fx:315-317: calls count/λ
+macros.fx:321-322: i: int
+macros.fx:327-328: i: int
+macros.fx:344-349: calls count
+macros.fx:382-386: hook: hook
+macros.fx:396-397: h: ?
+macros.fx:400-401: calls ?
+macros.fx:433-436: api: module
+macros.fx:601-607: calls ?
+macros.fx:608-611: inc: inc
+macros.fx:626-632: calls ?
+macros.fx:642-643: y: ?
+macros.fx:645-646: y: ?
+[exit 0]

@@ -1,7 +1,11 @@
+flow.fx:183-184: f: inc
+flow.fx:185-186: x: int
 flow.fx:189-190: calls inc
 flow.fx:192-193: calls inc
 flow.fx:194-195: x: int
+flow.fx:221-222: n: int
 flow.fx:227-228: n: int
+flow.fx:255-256: n: int
 flow.fx:261-262: n: int
 flow.fx:269-274: calls twice
 flow.fx:275-278: inc: inc
@@ -13,6 +17,7 @@ flow.fx:361-368: calls inc
 flow.fx:366-367: r: ref
 flow.fx:391-394: dbl: dbl
 flow.fx:405-406: calls dbl
+flow.fx:444-445: k: int
 flow.fx:448-449: k: int
 flow.fx:462-465: esc: esc
 [exit 0]

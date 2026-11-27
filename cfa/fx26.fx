@@ -29,7 +29,23 @@ where code not known may; and those whose result holds their arguments'
 elements."
 (define fx-higher-order strings
   (list "call-with-composable-continuation" "call-with-oneshot-continuation"
-        "abort-current-continuation" "with-mark" "cwcc" "%vlambda"))
+        "abort-current-continuation" "with-mark" "cwcc" "%vlambda"
+        ;; Kept for code not known to call: a session's module (staged
+        ;; code, M-: in the editor), staged code, processes and what is
+        ;; sent them, and what is stored where the model does not follow
+        ;; (arrays, eqtables, icells). Found by the standard types
+        ;; (`,apropos` at the REPL): a parameter of procedure, module,
+        ;; session or process type, or of any type.
+        "make-session" "%stage" "stage" "%session-check" "%session-eval-check" "%session-eval-make"
+        "%processes:spawn-process" "%processes:spawn-monitored" "%processes:par2" "%processes:race2"
+        "%processes:attempt1" "%processes:attempt-within1" "%processes:send"
+        "%processes:icell-put!" "icell-put!" "%sched" "seal-code" "native-procedure" "stay-cellular"
+        "array-set!" "make-array" "list->array" "rmake-array" "flatarray-set!" "make-flatarray" "eqtable-set!"))
+"Standard procedures whose result is what was stored where the model does
+not follow it: anything."
+(define fx-unknown-result strings
+  (list "array-ref" "flatarray-ref" "array->list" "eqtable-ref" "icell-get" "%processes:icell-get"
+        "%processes:receive"))
 (define fx-passing strings (list "reverse" "append" "datum-list"))
 
 (define cf-fx26 cf-lang
@@ -38,6 +54,7 @@ elements."
                     (cond ((string=? n "apply") (m-apply))
                           ((member? n fx-higher-order string=?) (m-data #t (list "unknown")))
                           ((member? n fx-passing string=?) (m-pass))
+                          ((member? n fx-unknown-result string=?) (m-data #f (list "unknown")))
                           (else (m-data #f nil)))))))
 
 "Text `text` read: its forms (as far as they read)."
@@ -48,6 +65,17 @@ elements."
 
 "Each module file's type binders' names, in order, by the file's number."
 (define fx-binder-names (ref (listof (productof (file int) (names strings)) acyclic) @cf) (new nil))
+"The world's macros, but kit's four the core reads itself (`loop`,
+`iterate`, `when`, `unless`): those its files define (`define-syntax`) or
+import (`import-with-syntax`). A use of one is not expanded: what is in it
+escapes, and it is code not known (`fx-in-macro`)."
+(define fx-macros (ref strings @cf) (new nil))
+"How many macro uses the form read is in: a name defined nowhere is then
+code not known, not a standard value."
+(define fx-in-macro (ref int @cf) (new 0))
+(define fx-kit-forms strings (list "loop" "iterate" "when" "unless"))
+"The top-level macro uses: each its file and where it starts."
+(define fx-top-macro-uses (ref (listof (productof (file int) (start int)) acyclic) @cf) (new nil))
 (define* get-file-binders (subr (maxeff spin (read @cf)) (int) strings)
   (lambda (file) (iterate go spin ((l (listof (productof (file int) (names strings)) acyclic) (get fx-binder-names))) strings
                    (cond ((null? l) nil) ((= (extract (car l) file) file) (extract (car l) names)) (else (go (cdr l)))))))
@@ -73,6 +101,9 @@ elements."
       (dotted (i t d a b xpn) (product (file file) (start a) (end b)))
       (vec (i d a b xpn) (product (file file) (start a) (end b))))))
 "A parameter's name: `x`, or `(x type)`'s `x`."
+"A parameter's or binding's name, as syntax: `x` of `x`, `(x t)` or `(x v)`."
+(define* fx-binder-syn (subr spin (syn) syn)
+  (lambda (p) (let ((is (fx-items p))) (if (pair? is) (car is) p))))
 (define* fx-param-name (subr spin (syn) string)
   (lambda (p) (let ((is (fx-items p))) (if (pair? is) (fx-sym (car is)) (fx-sym p)))))
 "The kind of a literal."
@@ -201,6 +232,18 @@ as `(with m x)` is; any other name itself."
       (cond ((< i 1) n)
             ((and (char=? (string-ref n i) #\:) (char=? (string-ref n (+ i 1)) #\:)) (substring n (+ i 2) (string-length n)))
             (else (go (- i 1)))))))
+"The name a top-level macro use `x` likely defines: its first argument's
+first symbol (`(define-frame-command (with-window-lines …) …)`); \"\" if
+none."
+(define* fx-macro-defines (subr spin (syn) string)
+  (lambda (x)
+    (let ((is (fx-items x)))
+      (if (or (null? is) (null? (cdr is))) ""
+          (iterate go spin ((a syn (car (cdr is))) (k int 4)) string
+            (let ((n (fx-sym a)))
+              (cond ((not (string=? n "")) n)
+                    ((or (= k 0) (null? (fx-items a))) "")
+                    (else (go (car (fx-items a)) (- k 1))))))))))
 (define-rec
   ;; Form `x` of file `file`, in scope `env`, as core.
   (fx-core (subr fx-eff (int syn scope) core)
@@ -211,6 +254,9 @@ as `(with m x)` is; any other name itself."
             (cond ((string=? n "") (k-const (cf-kind (fx-literal-kind x))))
                   ((>= (scope-var env n) 0) (cf-ref (scope-var env n) n (fx-span file x)))
                   ((cf-global-defined? n) (cf-ref (cf-global-var n) n (fx-span file x)))
+                  ;; In a macro use: a name the use binds, or code not known.
+                  ((> (get fx-in-macro) 0)
+                   (let ((v (cf-new-var))) (k-seq (list (k-bind v (k-escape nil)) (cf-ref v n (fx-span file x))))))
                   ;; Defined nowhere in the world: a standard value.
                   (else (k-prim n)))))
         (lst (items d a b xpn)
@@ -365,9 +411,60 @@ as `(with m x)` is; any other name itself."
                                (cons (cf-ref (cf-global-var (fx-file-binder-key file n)) n (fx-span file b)) (go (cdr bs))))))
                        nil)))
           ((or (string=? head "define-type") (string=? head "define-effect")
-               (string=? head "define-generative") (string=? head "import"))
+               (string=? head "define-generative") (string=? head "import")
+               (string=? head "define-syntax") (string=? head "import-with-syntax"))
            (k-none nil))
-          ((or (string=? head "module") (string=? head "hide")) (fx-body file rest env))
+          ;; kit's `(loop go eff ((x t i) ...) r body ...)`: a named let.
+          ((and (or (string=? head "loop") (string=? head "iterate")) (pair? rest) (pair? (cdr rest)) (pair? (cdr (cdr rest)))
+                (pair? (cdr (cdr (cdr rest)))))
+           (let* ((go (car rest)) (bs (fx-items (car (cdr (cdr rest)))))
+                  (v (cf-new-var))
+                  (env1 (cons (product (name (fx-sym go)) (var v)) env))
+                  (lam (fx-lambda file x "" bs (cdr (cdr (cdr (cdr rest)))) env1))
+                  (inits (iterate go fx-eff ((l (listof syn acyclic) bs)) cores
+                           (if (null? l) nil
+                               (let ((is (fx-items (car l))))
+                                 (cons (if (and (pair? is) (pair? (cdr is)) (pair? (cdr (cdr is)))) (fx-core file (car (cdr (cdr is))) env1) (k-none nil))
+                                       (go (cdr l))))))))
+             (k-seq (list (k-bind v lam)
+                          (k-app (cf-add-call (product (span (fx-span file x)) (operator (fx-span file go))))
+                                 (cf-ref v (fx-sym go) (fx-span file go)) inits)))))
+          ;; kit's `(when c e ...)` and `(unless c e ...)`.
+          ((and (or (string=? head "when") (string=? head "unless")) (pair? rest))
+           (k-seq (list (fx-core file (car rest) env) (k-alt (list (fx-body file (cdr rest) env) (k-none nil))))))
+          ;; Another macro's use, not expanded: code not known, given what
+          ;; is in it; at the top level, what it defines (`fx-declare!`).
+          ((member? head (get fx-macros) string=?)
+           (begin
+             (set fx-in-macro (+ (get fx-in-macro) 1))
+             (let ((inside (fx-all file rest env)))
+               (begin
+                 (set fx-in-macro (- (get fx-in-macro) 1))
+                 (let ((n (fx-macro-defines x)))
+                   (if (and (not (string=? n "")) (cf-global-defined? n)
+                            (let ((at (extract (fx-span file x) start)))
+                              (iterate top spin ((l (listof (productof (file int) (start int)) acyclic) (get fx-top-macro-uses))) bool
+                                (and (pair? l) (or (and (= (extract (car l) file) file) (= (extract (car l) start) at)) (top (cdr l)))))))
+                       (k-bind (cf-global-var n) (k-escape inside))
+                       (k-escape inside)))))))
+          ;; A module: its items run, then a record of what it defines, so
+          ;; that what is given the module (`make-session`) is given them.
+          ((string=? head "module")
+           (k-seq (list (fx-body file rest env)
+                        (k-alloc (site "module" "")
+                                 (iterate go fx-eff ((l (listof syn acyclic) rest)) (listof field-init acyclic)
+                                   (if (null? l) nil
+                                       (let* ((is (fx-items (car l)))
+                                              (h (if (pair? is) (fx-sym (car is)) ""))
+                                              (n (if (and (or (string=? h "define") (string=? h "define*")) (pair? (cdr is)))
+                                                     (fx-binder-syn (car (cdr is)))
+                                                     (car l))))
+                                         (if (or (string=? (fx-sym n) "") (not (cf-global-defined? (fx-sym n))))
+                                             (go (cdr l))
+                                             (cons (product (label (fx-sym n))
+                                                            (value (cf-ref (cf-global-var (fx-sym n)) (fx-sym n) (fx-span file n))))
+                                                   (go (cdr l)))))))))))
+          ((string=? head "hide") (fx-body file rest env))
           ;; `(with m x)`: x, by name.
           ((string=? head "with") (fx-body file (if (pair? rest) (cdr rest) nil) env))
           (else
@@ -406,16 +503,24 @@ as `(with m x)` is; any other name itself."
                             (if (null? l) nil
                                 (let ((is (fx-items (car l))))
                                   (append (if (and (pair? is) (pair? (cdr is))) (fx-type-refs file (car (cdr is)) env) nil) (go (cdr l)))))))
+                   ;; Each parameter a reference where it binds, as
+                   ;; `plambda`'s binders: what reaches it, said there.
+                   (binders (iterate go fx-eff ((l (listof syn acyclic) params) (vs ints (reverse vs))) cores
+                              (if (or (null? l) (null? vs)) nil
+                                  (let ((n (fx-binder-syn (car l))))
+                                    (if (string=? (fx-sym n) "") (go (cdr l) (cdr vs))
+                                        (cons (cf-ref (car vs) (fx-sym n) (fx-span file n)) (go (cdr l) (cdr vs))))))))
                    (b (fx-body file body env)))
               (k-lam (cf-add-lambda (product (span (fx-span file x)) (name (if (string=? name "") (cf-anonymous) name))
                                              (params (reverse vs)) (rest -1)
-                                             (body (if (null? types) b (k-seq (list (k-none types) b))))))))
+                                             (body (k-seq (list (k-none (append binders types)) b)))))))
             (let ((v (cf-new-var)))
               (bind (cdr ps) (cons (product (name (fx-param-name (car ps))) (var v)) env) (cons v vs)))))))
   ;; `let`: values outside; `let*`: each sees those before; `letrec`: all see all.
   (fx-let (subr fx-eff (int string (listof syn acyclic) (listof syn acyclic) scope) core)
     (lambda (file kind bs body env)
-      (let* ((names (iterate go spin ((bs (listof syn acyclic) bs)) strings
+      (let* ((bs-syn bs)
+             (names (iterate go spin ((bs (listof syn acyclic) bs)) strings
                       (if (null? bs) nil (cons (fx-param-name (car bs)) (go (cdr bs))))))
              (vars (iterate go fx-eff ((ns strings names)) ints
                      (if (null? ns) nil (cons (cf-new-var) (go (cdr ns))))))
@@ -432,8 +537,15 @@ as `(with m x)` is; any other name itself."
                                 (b (k-bind (car vs) value)))
                            (cons b (binds (cdr bs) (cdr ns) (cdr vs)
                                           (if (string=? kind "let*") (cons (product (name (car ns)) (var (car vs))) scope) scope))))))))
-          (let* ((bs (binds bs names vars env)) (b (fx-body file body inner)))
-            (k-seq (append bs (list b))))))))
+          (let* ((bs (binds bs names vars env))
+                 ;; Each name a reference where it binds, after the values.
+                 (here (iterate go fx-eff ((l (listof syn acyclic) bs-syn) (vs ints vars)) cores
+                         (if (or (null? l) (null? vs)) nil
+                             (let ((n (fx-binder-syn (car l))))
+                               (if (string=? (fx-sym n) "") (go (cdr l) (cdr vs))
+                                   (cons (cf-ref (car vs) (fx-sym n) (fx-span file n)) (go (cdr l) (cdr vs))))))))
+                 (b (fx-body file body inner)))
+            (k-seq (append bs (list (k-none here) b))))))))
   (fx-tagcase (subr fx-eff (int syn (listof syn acyclic) scope) core)
     (lambda (file subject arms env)
       (let ((s (fx-core file subject env)))
@@ -458,6 +570,23 @@ as `(with m x)` is; any other name itself."
                               (cons a (go (cdr as))))
                             (go (cdr as)))))))))))
 
+"The macros forms `xs` define or import, in `module` and `hide` too, but
+kit's four: added to `fx-macros`."
+(define* fx-find-macros! (subr (maxeff fx-eff spin) ((listof syn acyclic)) unit)
+  (lambda (xs)
+    (iterate go (maxeff fx-eff spin) ((l (listof syn acyclic) xs)) unit
+      (unless (null? l)
+        (let* ((is (fx-items (car l))) (head (if (pair? is) (fx-sym (car is)) ""))
+               (add (lambda ((n string)) (unless (or (string=? n "") (member? n fx-kit-forms string=?) (member? n (get fx-macros) string=?))
+                                           (set fx-macros (cons n (get fx-macros)))))))
+          (begin
+            (cond ((and (string=? head "define-syntax") (pair? (cdr is))) (add (fx-sym (car (cdr is)))))
+                  ((and (string=? head "import-with-syntax") (pair? (cdr is)))
+                   (iterate names (maxeff fx-eff spin) ((ns (listof syn acyclic) (cdr (cdr is)))) unit
+                     (unless (null? ns) (add (fx-sym (car ns))) (names (cdr ns)))))
+                  ((or (string=? head "module") (string=? head "hide")) (fx-find-macros! (cdr is)))
+                  (else #u))
+            (go (cdr l))))))))
 "The names forms `xs` define at their top level (in `module` and `hide`
 too): each a global."
 (define* fx-declare! (subr fx-eff (int (listof syn acyclic)) unit)
@@ -478,6 +607,12 @@ too): each a global."
                      (let ((v (fx-items (car vs))))
                        (begin (when (pair? v) (cf-global-var (fx-sym (car v))) #u) (go (cdr vs)))))))
                 ((or (string=? head "module") (string=? head "hide")) (fx-declare! file (cdr is)))
+                ;; A macro's use: the name it likely defines (`fx-macro-defines`).
+                ((member? head (get fx-macros) string=?)
+                 (let ((n (fx-macro-defines (car xs))))
+                   (begin
+                     (set fx-top-macro-uses (cons (product (file file) (start (extract (fx-span file (car xs)) start))) (get fx-top-macro-uses)))
+                     (unless (string=? n "") (cf-global-var n) #u))))
                 ((and (string=? head "module-parameters") (pair? (cdr is)))
                  (let ((names (iterate go spin ((bs (listof syn acyclic) (fx-kind-binders (fx-items (car (cdr is)))))) strings
                                 (if (null? bs) nil (cons (fx-sym (car (fx-items (car bs)))) (go (cdr bs)))))))
@@ -504,6 +639,11 @@ top levels, a core each, in order."
         (set cf-file-texts texts)
         (set cf-null-kind "null")
         (set fx-binder-names nil)
+        (set fx-macros nil)
+        (set fx-top-macro-uses nil)
+        (set fx-in-macro 0)
+        (iterate find (maxeff fx-eff spin) ((l (listof (listof syn acyclic) acyclic) forms)) unit
+          (unless (null? l) (fx-find-macros! (car l)) (find (cdr l))))
         (iterate declare fx-eff ((ps strings paths) (l (listof (listof syn acyclic) acyclic) forms)) unit
           (unless (null? l) (fx-declare! (cf-file (car ps)) (car l)) (declare (cdr ps) (cdr l))))
         (cf-globals-declared!)

@@ -224,6 +224,23 @@ start, end and name."
                                                                   "Lambdas the call can call" (if unknown " (and code not known)" "") ":\n"
                                                                   (cfa-xref-lines ps (extract q texts)))))))))
            (none u #u)))
+        ((string=? word "values")
+         (tagcase (cfa-take-query! key)
+           (found q
+             (let* ((fr (extract q frame)) (name (s7-nth-field fields 3))
+                    (unknown (string=? (s7-nth-field fields 4) "1")) (others (s7-nth-field fields 5))
+                    (ps (cfa-places fields 6))
+                    (rest (string-append (if (string=? others "") "" others)
+                                         (if (and unknown (not (string=? others ""))) " | " "")
+                                         (if unknown "code not known" ""))))
+               (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "No variable at point that a value reaches")))
+                     ((null? ps) (tell! fr (echo (string-append name ": " rest))))
+                     (else (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                                                                  "Lambdas that can reach " name
+                                                                  (if (string=? rest "") "" (string-append " (also: " rest ")"))
+                                                                  ":\n"
+                                                                  (cfa-xref-lines ps (extract q texts)))))))))
+           (none u #u)))
         ((string=? word "contexts")
          (tagcase (cfa-take-query! key)
            (found q (let ((t (s7-nth-field fields 2)) (fr (extract q frame)))
@@ -361,7 +378,8 @@ frame, the buffer, its file, revision and point, and the buffers' texts."
                         (tell! fr (echo "The CFA is analysing..."))
                         (cfa-tell-askers!)))))))))
 
-"C-c e and C-c r: query `word` of the server at point, its answer listed."
+"C-c e, C-c r, C-c d and C-c v: query `word` of the server at point, its answer
+listed."
 (hide (define* cfa-query-at-point (subr pure (string) frame-action)
   (lambda (word)
     (with-cfa (lambda ((fr (actor frame)) (b (actor buffer)) (file string) (rev int) (p int) (texts cfa-texts))
@@ -375,7 +393,9 @@ frame, the buffer, its file, revision and point, and the buffers' texts."
 (define-command! "cfa-callees" (sum on-frame (cfa-query-at-point "callees")))
 (define-command! "cfa-callers" (sum on-frame (cfa-query-at-point "callers")))
 (define-command! "cfa-contexts" (sum on-frame (cfa-query-at-point "contexts")))
+(define-command! "cfa-values" (sum on-frame (cfa-query-at-point "values")))
 (define-key! "C-c f" "cfa-at-point")
 (define-key! "C-c e" "cfa-callees")
 (define-key! "C-c r" "cfa-callers")
 (define-key! "C-c d" "cfa-contexts")
+(define-key! "C-c v" "cfa-values")

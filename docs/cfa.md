@@ -82,6 +82,12 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
      `Nothing calls NAME (of the .fx files in DIR)` instead of showing
      an empty list: the world is the directory's files (serve.fx,
      `cf-world-files`), and the message says so.
+   - C-c v (`cfa-values`, the server's `values`): what reaches the
+     variable at point, a use or where it is bound: the lambdas, listed
+     in *xref* with their places; the other values and `code not known`
+     in the header, or alone in the echo area. A lambda's parameters
+     and a `let`'s names are references where they bind, as a
+     `plambda`'s binders were, so each also has a note for C-c f.
    - Eldoc shows a note where an FX-26 text declares no type. In a Scheme
      buffer, notes come in place of s7st's, unless a note only says a
      name holds its own procedure.
@@ -101,6 +107,33 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
    - A call's note says its callees' declared effects, with each binder
      said by what reaches it (`calls make-box; effect (alloc @ed)`).
    - Not seen: instantiations the checker infers with no `proj`.
+   - A `(module …)` is a record of what it defines, so what is given
+     the module is given its definitions: `(make-session api)` lets
+     `api`'s procedures escape, and their parameters are `?`.
+2a. **Macros** (FX-26), not expanded: Fixpt's expander cannot yet be
+   used by a program (docs/requests/fixpt-expand.md).
+   - kit's `loop` and `iterate` are read as named lets, `when` and
+     `unless` as one-armed `if`s.
+   - Any other macro the world defines (`define-syntax`) or imports
+     (`import-with-syntax`): a use is code not known. What is in it
+     escapes, its value is `?`, and a name in it that is defined nowhere
+     is a variable holding `?` (so C-c v on `make` in
+     `define-frame-command`'s body says `make: code not known`, and C-c
+     e on `(make …)` says code not known, not "no lambda"). A top-level
+     use is taken to define its first argument's first symbol
+     (`(define-frame-command (with-window-lines …) …)` defines
+     `with-window-lines`), holding `?`: calls of it reach code not
+     known, and lambdas given it escape.
+   - Before this, a macro use was read as a call of a standard
+     procedure that keeps nothing: C-c e said a call reached no lambda
+     when it reached any.
+   - Standard procedures that keep or call what they are given, found
+     from their types at the REPL, let it escape (`fx-higher-order`):
+     `make-session`, staging, processes, arrays, eqtables and icells;
+     what is read back from an array, eqtable or icell is `?`. Not yet:
+     kit's procedures (outside an editor/ world) are still taken as
+     keeping nothing.
+   - The editor's 26 files: 0.77 s for `bin/cfa --stats editor/*.fx`.
 3. **Yank's lessons not yet taken:**
    - per-definition numbering and warm continuation after an edit;
    - a set holding unknown dropping its data;

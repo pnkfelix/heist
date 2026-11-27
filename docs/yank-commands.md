@@ -407,7 +407,7 @@ These commands have no Yank counterpart:
   - `paredit-splice-sexp` `M-s`, `paredit-raise-sexp` `M-r`,
     `paredit-wrap-round` `M-(`.
 - **The CFA:** `cfa-at-point` `C-c f`, `cfa-callees` `C-c e`,
-  `cfa-callers` `C-c r`, `cfa-contexts` `C-c d`.
+  `cfa-callers` `C-c r`, `cfa-contexts` `C-c d`, `cfa-values` `C-c v`.
 - **FX-26's checker:** `type-at-point` `C-c t`, and `eldoc-mode`, which
   shows types as point moves.
 - **Uses of a name:** `next-use` `M-n` and `previous-use` `M-p`, which

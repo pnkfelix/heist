@@ -6,6 +6,7 @@ regions.fx:261-277: calls fresh
 regions.fx:267-272: fresh: fresh
 regions.fx:307-308: t: int | string
 regions.fx:316-317: r: @ed | @fl
+regions.fx:337-338: x: int | string
 regions.fx:339-340: t: int | string
 regions.fx:356-357: t: int | string
 regions.fx:358-359: r: @ed | @fl
@@ -17,6 +18,7 @@ regions.fx:429-436: pair-of: pair-of
 regions.fx:627-628: r: @ed
 regions.fx:671-690: calls make-box; effect (alloc @ed)
 regions.fx:677-685: make-box: make-box
+regions.fx:757-758: b: ref
 regions.fx:765-766: b: ref
 regions.fx:783-788: calls bump!; effect (write @sc)
 [exit 0]
