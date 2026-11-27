@@ -207,7 +207,16 @@ start, end and name."
          (tagcase (cfa-take-query! key)
            (found q
              (let ((fr (extract q frame)) (unknown (string=? (s7-nth-field fields 3) "1")) (ps (cfa-places fields 4)))
-               (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "No call at point")))
+               (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "No call or procedure at point")))
+                     ;; "2": a definition's name: what the calls in its body reach.
+                     ((string=? (s7-nth-field fields 2) "2")
+                      (let ((name (s7-nth-field fields 4)) (ps (cfa-places fields 5)))
+                        (if (and (null? ps) (not unknown))
+                            (tell! fr (echo (string-append "The calls in " name " reach no lambda of the program (primitives only?)")))
+                            (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                                                                   "Lambdas the calls in " name " can call"
+                                                                   (if unknown " (and code not known)" "") ":\n"
+                                                                   (cfa-xref-lines ps (extract q texts))))))))
                      ((and (pair? ps) (null? (cdr ps)) (not unknown))
                       (tell! fr (visit-position fr (extract (car ps) file) (extract (car ps) start))))
                      ((and (null? ps) (not unknown)) (tell! fr (echo "This call reaches no lambda of the program (a primitive?)")))
@@ -232,7 +241,7 @@ start, end and name."
          (tagcase (cfa-take-query! key)
            (found q
              (let ((fr (extract q frame)))
-               (if (string=? (s7-nth-field fields 2) "0") (tell! fr (echo "Not in a lambda"))
+               (if (string=? (s7-nth-field fields 2) "0") (tell! fr (echo "Not on a procedure's name or in a lambda"))
                    (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
                                                           "Calls that can call " (s7-nth-field fields 3)
                                                           (if (string=? (s7-nth-field fields 4) "1") " (it escapes: code not known may too)" "")

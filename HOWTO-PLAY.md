@@ -71,7 +71,9 @@ Things to try once you are in:
   procedure, it opens fx26.md's table row for it (or Fixpt's table of
   built-ins) and shows its type.
 - **Ask who calls whom.** On a call, `C-c e` lists the procedures it may
-  reach, and `C-c r` lists the callers. That is the CFA answering.
+  reach. On a definition's name, `C-c e` lists what its body's calls may
+  reach. On a procedure's name or inside it, `C-c r` lists its callers.
+  That is the CFA answering.
 - **Run Scheme.** `M-x run-s7st` opens a Scheme REPL in a buffer. In a
   `.scm` file, `C-M-x` runs the definition the cursor is in.
 - **Run FX-26 inside the editor.** `M-:`, then type a form. It runs in the editor's own process.

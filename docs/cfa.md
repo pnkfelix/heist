@@ -68,6 +68,16 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
    - C-c f says the note at point. C-c e lists what the call at point can
      call, and C-c r what can call the lambda point is in; both are the
      server's `callees` and `callers` queries.
+   - On a name, both work by the lambda it names (the definition of
+     that name in the same file first, the nearest after the name;
+     `cf-lambda-named`, serve.fx). C-c r on `inc`, as defined or as
+     used, lists the calls that can call `inc`'s lambda. C-c e on a
+     definition's name (`(define foo`, `(define* foo`, `(define (foo`),
+     or where no call surrounds point, lists every lambda a call in that
+     lambda's body can call (an answer marked `2`). The request carries
+     the name at point, read from the server's copy of the text when
+     the request arrives. Not yet: a local binding that shadows a
+     global's name is taken for the global.
    - Eldoc shows a note where an FX-26 text declares no type. In a Scheme
      buffer, notes come in place of s7st's, unless a note only says a
      name holds its own procedure.
