@@ -87,7 +87,15 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
      in *xref* with their places; the other values and `code not known`
      in the header, or alone in the echo area. A lambda's parameters
      and a `let`'s names are references where they bind, as a
-     `plambda`'s binders were, so each also has a note for C-c f.
+     `plambda`'s binders were, so each also has a note for C-c f; so is
+     each name a `define`, `define*` or `define-rec` defines, after its
+     value (2026-11-27).
+   - The sums that can reach it too (2026-11-27): each sum made, by
+     `sum` or a keyword at a list's head, is a site with its tag and
+     place, and C-c v lists them after the lambdas, "Sums that can reach
+     NAME, where each is made", each line its tag (`#:none`) and its
+     place's line. The server names a sum's place `#:tag`; it is no
+     longer among the other values said in words.
    - Eldoc shows a note where an FX-26 text declares no type. In a Scheme
      buffer, notes come in place of s7st's, unless a note only says a
      name holds its own procedure.

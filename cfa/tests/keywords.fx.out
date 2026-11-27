@@ -1,14 +1,23 @@
+keywords.fx:167-168: d: (dot)
+keywords.fx:186-187: c: (circle)
+keywords.fx:210-211: r: (rect)
+keywords.fx:234-238: area: area
 keywords.fx:248-249: s: (circle) | (rect)
 keywords.fx:262-263: s: (circle) | (rect)
 keywords.fx:304-305: n: int
 keywords.fx:306-307: n: int
 keywords.fx:332-333: w: int
 keywords.fx:334-335: h: int
+keywords.fx:349-351: a1: int
 keywords.fx:353-357: calls area
 keywords.fx:358-359: r: (rect)
+keywords.fx:370-372: a2: int
 keywords.fx:374-378: calls area
 keywords.fx:379-380: c: (circle)
+keywords.fx:391-395: pick: pick
 keywords.fx:405-406: b: bool
 keywords.fx:412-413: b: bool
+keywords.fx:446-447: p: (circle) | (dot)
 keywords.fx:449-453: calls pick
+keywords.fx:467-468: t: tuple
 [exit 0]

@@ -241,16 +241,28 @@ start, end and name."
              (let* ((fr (extract q #:frame)) (name (s7-nth-field fields 3))
                     (unknown (string=? (s7-nth-field fields 4) "1")) (others (s7-nth-field fields 5))
                     (ps (cfa-places fields 6))
+                    ;; A sum's place is named by its tag, `#:none`; a lambda's by its name.
+                    (sum? (lambda ((p cfa-place)) (let ((n (extract p #:name))) (and (>= (string-length n) 2) (string=? (substring n 0 2) "#:")))))
+                    (lams (loop go spin ((l (listof cfa-place acyclic) ps)) (listof cfa-place acyclic)
+                            (cond ((null? l) nil) ((sum? (car l)) (go (cdr l))) (else (cons (car l) (go (cdr l)))))))
+                    (sums (loop go spin ((l (listof cfa-place acyclic) ps)) (listof cfa-place acyclic)
+                            (cond ((null? l) nil) ((sum? (car l)) (cons (car l) (go (cdr l)))) (else (go (cdr l))))))
                     (rest (string-append (if (string=? others "") "" others)
                                          (if (and unknown (not (string=? others ""))) " | " "")
                                          (if unknown "code not known" ""))))
                (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "No variable at point that a value reaches")))
                      ((null? ps) (tell! fr (echo (string-append name ": " rest))))
                      (else (tell! fr (show-xref fr (string-append "In " (extract q #:dir) "\n"
-                                                                  "Lambdas that can reach " name
-                                                                  (if (string=? rest "") "" (string-append " (also: " rest ")"))
-                                                                  ":\n"
-                                                                  (cfa-xref-lines ps (extract q #:texts)))))))))
+                                                                  (if (null? lams) ""
+                                                                      (string-append "Lambdas that can reach " name
+                                                                                     (if (string=? rest "") "" (string-append " (also: " rest ")"))
+                                                                                     ":\n"
+                                                                                     (cfa-xref-lines lams (extract q #:texts))))
+                                                                  (if (null? sums) ""
+                                                                      (string-append "Sums that can reach " name
+                                                                                     (if (or (pair? lams) (string=? rest "")) "" (string-append " (also: " rest ")"))
+                                                                                     ", where each is made:\n"
+                                                                                     (cfa-xref-lines sums (extract q #:texts)))))))))))
            (#:none u #u)))
         ((string=? word "contexts")
          (tagcase (cfa-take-query! key)

@@ -1,0 +1,3 @@
+(define pick (lambda (b) (if b (#:some 1) (#:none))))\n(define p (pick #t))\n
+\x0e\x06\x06\x06\x06\x06\x06\x06\x06
+\x03v

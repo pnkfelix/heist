@@ -70,9 +70,10 @@ its place and whether it escaped; each call, its place, the lambdas it can
 call, and whether it may call code not known."
 (define-type cf-lambda-found (productof (#:place cf-place) (#:escaped bool)))
 (define-type cf-call-found (productof (#:place cf-place) (#:callees ints) (#:unknown bool)))
-"A reference's (or binder's) values: the lambdas among them, whether code
-not known may be one, and the rest, said."
-(define-type cf-ref-found (productof (#:place cf-place) (#:lambdas ints) (#:unknown bool) (#:others string)))
+"A reference's (or binder's) values: the lambdas among them, the sums
+(where each is made, named by its tag, `#:none`), whether code not known
+may be one, and the rest, said."
+(define-type cf-ref-found (productof (#:place cf-place) (#:lambdas ints) (#:sums (listof cf-place acyclic)) (#:unknown bool) (#:others string)))
 (define-type cf-world-notes
   (productof (#:key string) (#:files (listof cf-file-notes-of acyclic)) (#:contexts (listof cf-file-notes-of acyclic))
              (#:lambdas (arrayof cf-lambda-found @cf)) (#:calls (listof cf-call-found acyclic))
@@ -331,7 +332,10 @@ code not known; marked \"2\", with `l`'s name."
                                (append (list (extract r #:key) path "1" (extract (extract f #:place) #:name) (cf-flag (extract f #:unknown)) (extract f #:others))
                                        (iterate go (maxeff spin (read @cf)) ((l ints (extract f #:lambdas))) strings
                                          (if (null? l) nil
-                                             (append (cf-place-fields (extract (array-ref (extract w #:lambdas) (car l)) #:place)) (go (cdr l))))))))
+                                             (append (cf-place-fields (extract (array-ref (extract w #:lambdas) (car l)) #:place)) (go (cdr l)))))
+                                       ;; Then the sums, each named `#:tag`.
+                                       (iterate go spin ((l (listof cf-place acyclic) (extract f #:sums))) strings
+                                         (if (null? l) nil (append (cf-place-fields (car l)) (go (cdr l))))))))
              (else y (cf-answer "values" (list (extract r #:key) path "0" "" "0" ""))))))
         ((string=? kind "callers")
          ;; The lambda the name at `pos` names, else the innermost lambda
@@ -430,11 +434,22 @@ may be one, and the others, said."
       (if (null? rs) acc
           (let ((vs (table-ref (get cf-ref-vals) i nil)))
             (if (null? vs) (go (cdr rs) (- i 1) acc)
-                (let ((ls (delete-duplicates (map (lambda ((v int)) (closure-lambda (quotient v 4))) (filter closure-val? vs)) =))
-                      (rest (filter (lambda ((v int)) (not (or (closure-val? v) (= v cf-unknown)))) vs)))
+                (let* ((ls (delete-duplicates (map (lambda ((v int)) (closure-lambda (quotient v 4))) (filter closure-val? vs)) =))
+                       (sum-site? (lambda ((v int)) (and (site-val? v) (string=? (extract (site-info-of (quotient v 4)) #:kind) "sum"))))
+                       ;; Each sum made, once a place: its site's span, named `#:tag`.
+                       (sums (iterate s cf-eff ((l vals (filter sum-site? vs)) (acc (listof cf-place acyclic) nil)) (listof cf-place acyclic)
+                               (if (null? l) (reverse acc)
+                                   (let* ((info (site-info-of (quotient (car l) 4)))
+                                          (pl (cf-span-place (extract info #:span) (string-append "#:" (extract info #:tag)))))
+                                     (s (cdr l) (if (iterate has spin ((a (listof cf-place acyclic) acc)) bool
+                                                      (and (pair? a) (or (and (string=? (extract (car a) #:path) (extract pl #:path))
+                                                                              (= (extract (car a) #:start) (extract pl #:start)))
+                                                                         (has (cdr a)))))
+                                                    acc (cons pl acc)))))))
+                       (rest (filter (lambda ((v int)) (not (or (closure-val? v) (= v cf-unknown) (sum-site? v)))) vs)))
                   (go (cdr rs) (- i 1)
                       (cons (product (#:place (cf-span-place (extract (car rs) #:span) (extract (car rs) #:name)))
-                                     (#:lambdas ls) (#:unknown (vals-has? vs cf-unknown))
+                                     (#:lambdas ls) (#:sums sums) (#:unknown (vals-has? vs cf-unknown))
                                      (#:others (if (null? rest) "" (cf-say rest))))
                             acc)))))))))
 

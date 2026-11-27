@@ -400,8 +400,11 @@ none."
                       (refs (if typed (fx-type-refs file (car (cdr rest)) env) nil))
                       (value (begin (when (null? env) (set cf-definition name)) (fx-named file value-syn name env)))
                       (kept (when typed (fx-keep-effect! file (car (cdr rest)) value env))))
-                 (if (null? refs) (k-bind (cf-global-var name) value)
-                     (k-seq (list (k-none refs) (k-bind (cf-global-var name) value)))))
+                 ;; The name a reference where it is defined, after its value
+                 ;; is bound, so that what reaches the global is said there.
+                 (k-seq (list (k-none refs) (k-bind (cf-global-var name) value)
+                              (k-none (if (string=? name "") nil
+                                          (list (cf-ref (cf-global-var name) name (fx-span file (car rest)))))))))
                (k-none nil)))
           ((string=? head "define-rec")
            (k-seq (iterate go fx-eff ((bs (listof syn acyclic) rest)) cores
@@ -411,7 +414,8 @@ none."
                               (let ((b (k-bind (cf-global-var (fx-sym (car is)))
                                                (begin (when (null? env) (set cf-definition (fx-sym (car is))))
                                                  (fx-named file (car (cdr (cdr is))) (fx-sym (car is)) env)))))
-                                (cons b (go (cdr bs))))
+                                (cons b (cons (k-none (list (cf-ref (cf-global-var (fx-sym (car is))) (fx-sym (car is)) (fx-span file (car is)))))
+                                              (go (cdr bs)))))
                               (go (cdr bs))))))))
           ;; `(define-datatype t (tag T …) …)`: each tag a global constructor.
           ((string=? head "define-datatype")

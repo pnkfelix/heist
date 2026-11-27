@@ -1,3 +1,5 @@
+paths.fx:106-107: m: module
+paths.fx:124-127: inc: inc
 paths.fx:124-127: inc: inc
 paths.fx:137-138: n: int
 paths.fx:143-144: n: int
