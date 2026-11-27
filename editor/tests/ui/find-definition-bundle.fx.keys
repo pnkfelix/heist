@@ -1,0 +1,6 @@
+(module-parameters ((m-ab (load-moduleof "ab.fx") #:qualified)))\n(hide (import m-ab m-b))\n(define y (m-b::wrap 1))\n
+#file ab.fx (module-parameters ())\n(define m-a ((load-module "aa.fx")))\n(define m-b ((load-module "bb.fx") m-a))
+#file aa.fx (define x 1)
+#file bb.fx (module-parameters ((m-a (load-moduleof "aa.fx") #:qualified)))\n\n(define wrap (lambda (n) n))
+\x0e\x0e\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06
+\x1b.

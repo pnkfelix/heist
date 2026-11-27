@@ -68,15 +68,31 @@ file that names it; \"\" if none says. This buffer first."
                     (cond ((null? ls) "")
                           ((string=? (extract (car ls) #:name) m) (linked-file file (extract (car ls) #:file)))
                           (else (go (cdr ls))))))))))
-      (let ((here (in current)))
-        (if (not (string=? here "")) here
-            (let ((other (loop go turn-eff ((bs buffer-infos (extract f #:buffers))) string
-                           (if (null? bs) ""
-                               (let ((x (in (extract (car bs) #:actor)))) (if (string=? x "") (go (cdr bs)) x))))))
-              (if (not (string=? other "")) other
-                  (tagcase (m-index::index-lookup m)
-                    (#:found hit (let-fields hit ((link #:link) (file #:file)) (if (string=? link "") "" (linked-file file link))))
-                    (#:none u ""))))))))))
+      (let* ((found
+              (let ((here (in current)))
+                (if (not (string=? here "")) here
+                    (let ((other (loop go turn-eff ((bs buffer-infos (extract f #:buffers))) string
+                                   (if (null? bs) ""
+                                       (let ((x (in (extract (car bs) #:actor)))) (if (string=? x "") (go (cdr bs)) x))))))
+                      (if (not (string=? other "")) other
+                          (tagcase (m-index::index-lookup m)
+                            (#:found hit (let-fields hit ((link #:link) (file #:file)) (if (string=? link "") "" (linked-file file link))))
+                            (#:none u "")))))))
+             ;; The links of `file`: a buffer's that visits it, else the index's.
+             (links-of (lambda ((file string))
+                         (tagcase (find-file-buffer (extract f #:buffers) file)
+                           (#:found info (extract (extract (actor-state (extract info #:actor)) #:annotation) #:links))
+                           (#:none u (m-index::index-links-of file))))))
+        ;; A module a file imports from a bundle (`(hide (import m-mid m-frame))`)
+        ;; is linked to the bundle; the bundle's own link of the name
+        ;; (`(define m-frame ((load-module "frame.fx") …))`) goes on to its file.
+        (loop chase turn-eff ((file string found) (hops int 3)) string
+          (if (or (string=? file "") (= hops 0)) file
+              (let ((next (loop go spin ((ls links (links-of file))) string
+                            (cond ((null? ls) "")
+                                  ((string=? (extract (car ls) #:name) m) (linked-file file (extract (car ls) #:file)))
+                                  (else (go (cdr ls)))))))
+                (if (or (string=? next "") (string=? next file)) file (chase next (- hops 1)))))))))))
 
 "M-.: the definition of the name at point. A file named in a string (a
 `load-module`'s), visited. In `m::x`, `x` in the file module `m` is loaded

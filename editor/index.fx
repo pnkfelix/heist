@@ -8,7 +8,7 @@
 (module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
 (hide (import m-lower m-base m-buffer))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
-      (import-with-syntax kit-macros (only let-fields)))
+      (import-with-syntax kit-macros (only loop let-fields)))
 (hide (import m-base text-of-file tell tell! actor-state same reply-with fx26-file? directory-of
               (type actor msg cmds strings) (effect turn-eff)))
 (hide (import m-buffer add-buffer-attacher! analyze-text (type buffer definitions links annotation)))
@@ -102,6 +102,17 @@ name imported there comes from (\"\" if it is not imported)."
                                                      (#:link (link-at (extract (car fs) #:links) at))))
                                  (files (cdr fs))))))))
             (files (extract (actor-state (car ixs)) #:files)))))))
+
+"The links of file `file` as the index has them, or none if it has not
+read it (xref.fx's `module-file`, following a module through a bundle)."
+(define* index-links-of (subr turn-eff (string) links)
+  (lambda (file)
+    (let ((ixs (get the-index)))
+      (if (null? ixs) nil
+          (loop go spin ((fs (listof indexed acyclic) (extract (actor-state (car ixs)) #:files))) links
+            (cond ((null? fs) nil)
+                  ((string=? (extract (car fs) #:file) file) (extract (car fs) #:links))
+                  (else (go (cdr fs)))))))))
 
 "A command: the index told the directory of `file`, if it is an FX-26
 file and there is an index."

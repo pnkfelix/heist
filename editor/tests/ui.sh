@@ -3,8 +3,9 @@
 # is a scenario -- its first line the file's text (\n for newlines), the
 # rest the keys, one argument of drive.py a line -- and ui/NAME.screen
 # what the screen must show at the end.
-# A scenario's second line may be `#cols N`: its screen N columns wide, not
-# 40; or `#faces`: each cell's face shown too, as for an FX-26 file's.
+# After it may come `#cols N` (its screen N columns wide, not 40), `#faces`
+# (each cell's face shown too, as for an FX-26 file's) and `#file NAME TEXT`
+# (another file in the scenario's directory).
 # A listing's times and permission bits, which differ from run to run
 # (the clock, the umask), are shown as `YYYY-MM-DD hh:mm` and `.........`.
 #   ui.sh [NAME …]             those scenarios; all if none named
@@ -27,10 +28,19 @@ for k in "$@"; do
   printf 'second file\nhere\n' > "$tmp/$name/b.txt"
   # Keys: one drive.py argument per line (in a function, whose own
   # arguments they are, so the scenarios' list stays the script's).
-  cols=$(sed -n '2s/^#cols \([0-9]*\)$/\1/p' "$k"); skip=2
-  [ -n "$cols" ] && skip=3 || cols=40
-  # Or `#faces`: its faces shown, whatever its file.
-  if [ "$(sed -n 2p "$k")" = "#faces" ]; then faces=--faces; skip=3; fi
+  # Lines after the first, before the keys: `#cols N`; `#faces` (its faces
+  # shown, whatever its file); `#file NAME TEXT`, another file in the
+  # scenario's directory (\n for newlines). In any order.
+  cols=40; skip=2
+  while :; do
+    line=$(sed -n "${skip}p" "$k")
+    case "$line" in
+      "#cols "*) cols=${line#\#cols }; skip=$((skip+1));;
+      "#faces") faces=--faces; skip=$((skip+1));;
+      "#file "*) rest=${line#\#file }; fname=${rest%% *}; printf '%s\n' "${rest#* }" | sed 's/\\n/\n/g' > "$tmp/$name/$fname"; skip=$((skip+1));;
+      *) break;;
+    esac
+  done
   keys() { set --
     while IFS= read -r line; do set -- "$@" "$line"; done <<KEYS
 $(tail -n +$skip "$k")

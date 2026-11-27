@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""editor-module-lists [--check]: the editor's module lists made from what each file uses.
+
+The editor is made in layers of bundles (editor/lower.fx, mid.fx, upper.fx, in editor/program's
+order; docs/cahoots-on-fx26.md, "The editor in layers of bundles"). From each file's uses -- its
+`(hide (import m-x ...))` lines, `m-x::name` paths and `import-with-syntax`s -- this writes:
+
+  - each file's module-parameters: one bundle for each layer below its own that it needs (and the
+    bundles that bundle is over), then the modules of its own layer it needs, each typed over the
+    same lists of its own;
+  - the members it takes from each bundle, `(hide (import m-lower m-base m-buffer))`;
+  - each bundle's definitions, `(define m-x ((load-module "x.fx") ...))`;
+  - editor.fx: the bundles, then main.
+
+What a file needs is what it uses, and what typing those needs. With --check, it writes nothing
+and exits 1 if anything would change. Run from Heist's top or editor/."""
+import os, re, sys
+here = os.path.dirname(os.path.abspath(__file__)); ed = os.path.join(here, '..', 'editor')
+check = '--check' in sys.argv
+rd = lambda f: open(os.path.join(ed, f + '.fx')).read()
+order = [l.strip()[:-3] for l in open(os.path.join(ed, 'program')) if l.strip()]
+bundles = [f for f in order if f in ('lower', 'mid', 'upper')]
+members = {}                      # bundle -> the modules it makes, in order
+for b in bundles:
+    members[b] = re.findall(r'^\(define m-([a-z0-9-]+) \(\(load-module "\1\.fx"\)', rd(b), re.M)
+layer = {}
+for i, b in enumerate(bundles):
+    for m in members[b]: layer[m] = i
+top = [f for f in order if f not in layer and f not in bundles and f != 'editor']
+for m in top: layer[m] = len(bundles)
+def uses(f):
+    s = rd(f)
+    u = set(re.findall(r'\(hide \(import m-([a-z0-9-]+)', s)) | set(re.findall(r'm-([a-z0-9-]+)::', s))
+    u |= set(re.findall(r'import-with-syntax m-([a-z0-9-]+)', s))
+    for b, ms in re.findall(r'\(hide \(import m-(lower|mid|upper) ([^()]*)\)\)', s):
+        u |= set(x[2:] for x in ms.split())
+    return (u - set(bundles)) & set(layer)
+need = {}                         # module -> what it needs, closed
+for f in order:
+    if f not in layer: continue
+    n = set(uses(f)); grew = True
+    while grew:
+        grew = False
+        for m in list(n):
+            for d in need.get(m, ()):
+                if d not in n: n.add(d); grew = True
+    need[f] = [m for m in order if m in n]
+def bundles_of(f):
+    k = layer[f]; js = set(layer[m] for m in need[f] if layer[m] < k)
+    out = set()
+    for j in js: out |= set(range(j + 1))
+    return [bundles[j] for j in sorted(out)]
+def args(f):
+    return bundles_of(f) + [m for m in need[f] if layer[m] == layer[f]]
+def typed(m):
+    if m in bundles:
+        j = bundles.index(m)
+        return '(m-%s (load-moduleof "%s.fx"%s) #:qualified)' % (m, m, ''.join(' m-' + b for b in bundles[:j]))
+    return '(m-%s (load-moduleof "%s.fx"%s) #:qualified)' % (m, m, ''.join(' m-' + a for a in args(m)))
+def span(s, start):
+    d = 0
+    for i in range(start, len(s)):
+        if s[i] == '(': d += 1
+        elif s[i] == ')':
+            d -= 1
+            if d == 0: return i + 1
+changes = []
+def write(f, new):
+    p = os.path.join(ed, f + '.fx')
+    if open(p).read() != new:
+        changes.append(f)
+        if not check: open(p, 'w').write(new)
+for f in order:
+    if f not in layer or f == 'base': continue
+    s = rd(f)
+    if '(module-parameters' not in s: continue
+    ps = [typed(b) for b in bundles_of(f)] + [typed(m) for m in need[f] if layer[m] == layer[f]]
+    mp = ('(module-parameters (' + ('\n' + ' ' * 20).join(ps) + '))') if ps else '(module-parameters ())'
+    a = s.index('(module-parameters'); b = span(s, a)
+    rest = s[b:]
+    # the member imports right after it, made again
+    rest = re.sub(r'^(\n\(hide \(import m-(lower|mid|upper) [^()]*\)\))+', '', rest)
+    u = uses(f); imps = []
+    for bn in bundles_of(f):
+        mem = [m for m in members[bn] if m in u]
+        if mem: imps.append('(hide (import m-%s %s))' % (bn, ' '.join('m-' + m for m in mem)))
+    write(f, s[:a] + mp + ''.join('\n' + i for i in imps) + rest)
+for i, b in enumerate(bundles):
+    s = rd(b)
+    a = s.index('(module-parameters'); e = span(s, a)
+    head = s[:a] + ('(module-parameters (' + ('\n' + ' ' * 20).join(typed(x) for x in bundles[:i]) + '))' if i else '(module-parameters ())')
+    body = ''.join('\n(define m-%s ((load-module "%s.fx")%s))' % (m, m, ''.join(' m-' + x for x in (need[m] if i == 0 else args(m)))) for m in members[b])
+    write(b, head + body + '\n')
+e = rd('editor'); hd = e[:e.index('(define ')]
+e2 = hd + ''.join('(define m-%s ((load-module "%s.fx")%s))\n' % (b, b, ''.join(' m-' + x for x in bundles[:i])) for i, b in enumerate(bundles))
+for m in top:
+    e2 += '(define m-%s ((load-module "%s.fx")%s))\n' % (m, m, ''.join(' m-' + a for a in args(m)))
+e2 += '(define main m-main::main)\n'
+write('editor', e2)
+total = sum(len(args(f)) for f in order if f in layer and f != 'base')
+print(('would change: ' if check else 'changed: ') + (' '.join(changes) or 'nothing') + '; parameters over the files: %d' % total)
+sys.exit(1 if check and changes else 0)

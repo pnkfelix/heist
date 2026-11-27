@@ -638,8 +638,15 @@ takes three parameters (18 before); all the lists, 112 entries to 43.
 The tests' prelude (editor/tests/run.sh) makes the bundles up to the
 last file a test needs and names and includes each member, `(define
 m-base m-lower::m-base) (include m-base)` (a top-level `include` takes a
-bound name, not a path). Not yet: M-. on `m-frame::x` in a file over a
-bundle reaches the bundle's `(define m-frame …)` first, the file a
-second M-. away; trim.py and the other list tools of this session know
-one flat chain, not layers.
+bound name, not a path).
+
+M-. on `m-frame::x` follows the module through the bundle: the file's own
+link of `m-frame` is its import from `m-mid`, to mid.fx, whose link of
+the same name, `(define m-frame ((load-module "frame.fx") …))`, goes on
+to frame.fx; `module-file` (xref.fx) follows a name so for up to three
+files, by a buffer's links or the index's (`index-links-of`). Test:
+`ui::find-definition-bundle.fx`, whose files the scenario's `#file`
+lines make (ui.sh). The lists are made by `bin/editor-module-lists`
+from each file's uses, layers and all (`--check` to see whether they
+are as it would make them).
 
