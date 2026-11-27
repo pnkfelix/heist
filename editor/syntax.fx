@@ -49,7 +49,8 @@
 
 
 
-"Comments and strings, found by scanning: sorted, not overlapping."
+"Comments, strings and keywords (`#:name`, shown as the literal it is,
+with a string's face), found by scanning: sorted, not overlapping."
 (hide (define* lexical-faces (subr spin (string) text-faces)
   (lambda (s)
     (let ((n (string-length s)))
@@ -61,6 +62,9 @@
                          ((char=? (string-ref s i) #\\) (string-end (+ i 2)))
                          ((char=? (string-ref s i) #\") (+ i 1))
                          (else (string-end (+ i 1))))))
+               (delimiter? (subr pure (char) bool) (lambda (c) (or (char-whitespace? c) (char=? c #\() (char=? c #\)) (char=? c #\") (char=? c #\;))))
+               (atom-end (subr spin (int) int)          ; just after a token
+                 (lambda (i) (if (or (>= i n) (delimiter? (string-ref s i))) i (atom-end (+ i 1)))))
                (go (subr spin (int text-faces) text-faces)
                  (lambda (i acc)
                    (if (>= i n)
@@ -71,6 +75,12 @@
                                   (go j (cons (product (#:start i) (#:end j) (#:face 'comment)) acc))))
                                ((char=? c #\")
                                 (let ((j (string-end (+ i 1))))
+                                  (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
+                               ;; A keyword, `#:name`, where a token starts: a literal.
+                               ((and (char=? c #\#) (< (+ i 2) n) (char=? (string-ref s (+ i 1)) #\:)
+                                     (not (delimiter? (string-ref s (+ i 2))))
+                                     (or (= i 0) (delimiter? (string-ref s (- i 1)))))
+                                (let ((j (atom-end (+ i 2))))
                                   (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
                                ;; A character literal: #\; and #\" are not a comment or a string.
                                ((and (char=? c #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))

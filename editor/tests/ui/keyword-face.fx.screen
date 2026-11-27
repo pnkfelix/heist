@@ -1,0 +1,25 @@
+(define x (sum #:ok "s"))               |
+(extract p #:car-x)                     |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+---- a.fx   L1                          |
+                                        |
+cursor 0,1
+ kkkkkk f  kkk ssss sss                 |
+ kkkkkkk   sssssss                      |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+                                        |
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+                                        |

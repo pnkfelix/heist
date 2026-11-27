@@ -650,3 +650,8 @@ lines make (ui.sh). The lists are made by `bin/editor-module-lists`
 from each file's uses, layers and all (`--check` to see whether they
 are as it would make them).
 
+**Keywords coloured as literals** (2026-11-27): a keyword, `#:name`
+where a token starts, has a string's face, as the literal it is
+(syntax.fx's `lexical-faces`, beside strings and comments). Test:
+`ui::keyword-face.fx`.
+

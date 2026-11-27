@@ -1,0 +1,2 @@
+(define x (sum #:ok "s"))\n(extract p #:car-x)\n
+\x06
