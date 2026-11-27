@@ -1,6 +1,7 @@
-;;; help.fx: the editor describing itself, from its tables of commands
-;;; and keys (`commands`, `more-commands`, `keymap`, `more-keys`,
-;;; `buffer-keys`) and of what each command does (`command-docs`).
+;;; help.fx: the editor describing itself, from frame.fx's tables of
+;;; commands and keys (`commands`, `more-commands`, `keymap`, `more-keys`,
+;;; `buffer-keys`) and of what each command does (`command-docs`, which
+;;; each file adds to by `define-doc!`).
 ;;;
 ;;;   M-x apropos, C-h a    the commands whose names have each word typed,
 ;;;                         their keys, and what they do, in *Apropos*
@@ -22,7 +23,7 @@
 (hide (import m-base words spawn-actor tell tell! actor-state reply-with string->rope
               (type actor reply strings) (effect turn-eff)))
 
-(hide (import m-frame with-echo with-prefix selected-window draw read-completing read-string
+(hide (import m-frame define-doc! doc-of with-echo with-prefix selected-window draw read-completing read-string
               find-buffer replace-text more-commands more-keys buffer-keys key-describer
               commands command-named keymap define-command! define-key! define-buffer-key!
               (type frame named)))
@@ -35,21 +36,6 @@
       (import kit-lists every list-sort))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-join))
-
-(define-type command-doc (productof (name string) (doc string)))
-"What each command does, in a line or two, by its name."
-(hide (define command-docs (ref (listof command-doc acyclic) @ed) (new nil)))
-
-(define* define-doc! (subr (maxeff (read @ed) (write @ed)) (string string) unit)
-  (lambda (name doc) (set command-docs (cons (product (name name) (doc doc)) (get command-docs)))))
-
-"What command `name` does, or \"\"."
-(hide (define* doc-of (subr (maxeff (read @ed) spin) (string) string)
-  (lambda (name)
-    (loop go spin ((ds (listof command-doc acyclic) (get command-docs))) string
-      (cond ((null? ds) "")
-            ((string=? (extract (car ds) name) name) (extract (car ds) doc))
-            (else (go (cdr ds))))))))
 
 "Every command's name."
 (hide (define command-names (->* () strings)

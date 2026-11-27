@@ -34,7 +34,7 @@
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
-                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help) #:qualified)))
+                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)))
 (hide (import m-base spawn-actor tell tell! actor-state reply-with string->rope rope->string
               rope-length rope-insert rope-delete rope-substring rope-line-start rope-line-end
               rope-line-of rope-line-count make-regexp regexp-search json-parse json-write
@@ -44,11 +44,11 @@
               (effect turn-eff cmd-eff)))
 (hide (import m-buffer set-wrap! attach-to-buffer new-buffer buffer-of with-text with-point say fold-case? notify
               (type buffer)))
-(hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
+(hide (import m-frame define-doc! same-actor? frame-of with-echo selected-window draw echo in-buffer
               show-other-window read-completing read-string find-buffer find-file-buffer
               unique-name file-text listing-text command-named define-command!
               define-buffer-key! (type windows buffer-infos frame)))
-(hide (import m-help define-doc! sorted-command-names command-summary))
+(hide (import m-help sorted-command-names command-summary))
 (hide (import-with-syntax m-buffer (only define-buffer-command)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
 

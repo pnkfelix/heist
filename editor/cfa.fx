@@ -29,9 +29,8 @@
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
                     (m-calls (load-moduleof "calls.fx" m-base m-buffer m-frame) #:qualified)
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame m-process m-help) #:qualified)
-                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-process m-help m-eldoc) #:qualified)))
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame) #:qualified)
+                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-process m-eldoc) #:qualified)))
 (hide (import m-base spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with rope->string scheme-name? fx26-file? directory-of
               (type actor msg cmd cmds strings ints) (effect cmd-eff)))

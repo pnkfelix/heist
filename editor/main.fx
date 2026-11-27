@@ -24,10 +24,10 @@
                     (m-calls (load-moduleof "calls.fx" m-base m-buffer m-frame) #:qualified)
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
                     (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame m-process m-help) #:qualified)
-                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-process m-help m-eldoc) #:qualified)
-                    (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-calls m-process m-help m-eldoc m-scheme) #:qualified)
-                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame) #:qualified)
+                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-process m-eldoc) #:qualified)
+                    (m-cfa (load-moduleof "cfa.fx" m-base m-buffer m-resolve m-syntax m-sexp m-index m-frame m-calls m-process m-eldoc m-scheme) #:qualified)
+                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-sexp m-view m-frame) #:qualified)
                     (m-claude (load-moduleof "claude.fx" m-base m-buffer m-sexp m-view m-frame m-process m-help m-eval) #:qualified)))
 (hide (import m-base abort-activity! key=? read-key spawn-actor set-class! idle display start!
               tell! activity-running? run-turns! turns-waiting? on-turn-failure! empty-rope

@@ -33,8 +33,7 @@
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
                     (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
                     (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame m-process m-help) #:qualified)))
+                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-sexp m-index m-frame) #:qualified)))
 (hide (import m-base words spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with string->rope rope->string rope-length rope-insert rope-delete rope-ref
               rope-substring rope-line-start rope-line-of directory-of
@@ -42,10 +41,9 @@
 (hide (import m-buffer new-buffer buffer-of with-text with-point done say subscribe notify
               annotate (type text-faces definitions references annotation snapshot buffer)))
 (hide (import m-syntax merge-faces scheme-attach))
-(hide (import m-frame with-echo selected-window draw echo in-buffer show-buffer and-then
+(hide (import m-frame define-doc! with-echo selected-window draw echo in-buffer show-buffer and-then
               find-buffer buffer-made scheme-no-definition define-command! define-buffer-key!
               (type frame)))
-(hide (import m-help define-doc!))
 (hide (import m-eldoc scheme-eldoc one-line name-start eldoc-show))
 (hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))

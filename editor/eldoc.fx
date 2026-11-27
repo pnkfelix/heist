@@ -21,9 +21,7 @@
                     (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
                     (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
                     (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-sexp m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-sexp m-frame m-process) #:qualified)))
+                    (m-frame (load-moduleof "frame.fx" m-base m-buffer) #:qualified)))
 (hide (import m-base tell! actor-state same reply-with rope->string rope-length rope-ref
               rope-substring (type actor msg cmd rope) (effect turn-eff)))
 (hide (import m-buffer (type references buffer)))
@@ -235,4 +233,4 @@ the name at point, or else of the operator of the call around it."
       (reply-with (extract r state) (cons (lambda () (set eldoc-on on)) (extract r cmds)))))))
 
 (define-command! "eldoc-mode" (sum on-frame (eldoc-mode)))
-(m-help::define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")
+(m-frame::define-doc! "eldoc-mode" "Eldoc off, or on: the type of what is at point, said as point moves.")

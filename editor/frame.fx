@@ -13,13 +13,13 @@
 (hide (import m-base spawn-actor tell tell-latest tell! actor-state same
  reply-with empty-rope string->rope rope->string rope-length rope-insert
  rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
- rope-line-count key->string keys->string key=? meta-key make-row face-row
- blank-row make-screen screen-update file-kind base-name directory-of
+ key->string keys->string key=? meta-key make-row face-row
+ blank-row make-screen screen-update base-name directory-of
  (type actor msg reply cmd cmds rope key keys rows screen strings)
  (effect turn-eff)))
 (hide (import m-buffer make-window-view set-wrap! wraps? attach-to-buffer new-buffer buffer-of with-point done self-insert delete-backward
  delete-forward move-by line-start line-end buffer-start buffer-end move-lines
- move-word kill-word open-line goto-line set-visited-file set-mark
+ move-word kill-word open-line set-mark
  exchange-point-and-mark kill-region copy-region kill-line yank yank-pop undo
  keyboard-quit fail-on-purpose isearch-begin isearch-key-in isearch-exit
  show-uses next-mark subscribe unsubscribe notify marked-saved
@@ -502,24 +502,6 @@ fx26-for-yank.md, R7.)"
                 (else y (product (text empty-rope) (found #t)))))
       (else y (product (text empty-rope) (found #f))))))
 
-"Directory `dir` (ending in `/`) with `..` and `.` steps taken out."
-(define* simplify-directory (subr spin (string) string)
-  (lambda (dir)
-    (letrec ((parts (subr spin (int int strings) strings)
-                    ;; The names between slashes, from `i`, the current from `start`, last first.
-                    (lambda (i start acc)
-                      (cond ((>= i (string-length dir)) acc)
-                            ((char=? (string-ref dir i) #\/)
-                             (let ((p (substring dir start i)))
-                               (parts (+ i 1) (+ i 1)
-                                      (cond ((or (string=? p "") (string=? p ".")) acc)
-                                            ((and (string=? p "..") (pair? acc) (not (string=? (car acc) ".."))) (cdr acc))
-                                            (else (cons p acc))))))
-                            (else (parts (+ i 1) start acc)))))
-             (join (subr spin (strings string) string)
-                   (lambda (l s) (if (null? l) s (join (cdr l) (string-append (car l) "/" s))))))
-      (string-append (if (and (> (string-length dir) 0) (char=? (string-ref dir 0) #\/)) "/" "")
-                     (join (parts 0 0 nil) "")))))
 
 "A listing (dired's, Yank's): its directory's path; then a line a name,
 `../` first, each `M mode size time name`: a mark in column 0 (`*`
@@ -582,20 +564,6 @@ no time zone. (Howard Hinnant's `civil_from_days`.)"
         (failed e (string-append (char->string mark) " " (pad-left "" (- listing-name-column 2)) name
                                  "  (" (extract e detail) ")")))))))
 
-"The name on listing line `s`, if it has one: without a directory's `/`
-or a link's ` -> target`."
-(define* listing-name (subr spin (string) (sumof (none unit) (some string)))
-  (lambda (s)
-    (let ((n (string-length s)))
-      (if (<= n listing-name-column)
-          (sum none #u)
-          (let* ((rest (substring s listing-name-column n))
-                 (arrow (if (char=? (string-ref s 2) #\l) (string-search rest " -> " 0) -1))
-                 (name (if (>= arrow 0) (substring rest 0 arrow) rest))
-                 (m (string-length name)))
-            (cond ((string=? name "../") (sum some ".."))
-                  ((and (> m 1) (char=? (string-ref name (- m 1)) #\/)) (sum some (substring name 0 (- m 1))))
-                  (else (sum some name))))))))
 
 "The listing of directory `dir` (ending in `/`): marks kept on the names
 `marks` gives them; and the line `at` is on, its first file's if it is
@@ -626,68 +594,8 @@ not there."
 (define* listing-text (subr (maxeff (io fs-read) (read @pf) (alloc @pf) spin) (string) string)
   (lambda (dir) (extract (listing-of dir nil "") text)))
 
-"Visit `file`: the buffer that visits it, shown; else, in a command, the
-file read into a new buffer -- or, if it is a directory, its listing."
-(define* visit-file (subr turn-eff ((actor frame) frame string) (reply frame))
-  (lambda (fr f file)
-    (tagcase (find-file-buffer (extract f buffers) file)
-      (found info (show-buffer fr f (extract info actor)))
-      (none u
-        (tagcase (find-file-buffer (extract f buffers) (string-append file "/"))
-          (found info (show-buffer fr f (extract info actor)))
-          (none u2
-            (reply-with f
-                        (list (lambda ()
-                                (if (tagcase (the (sumof (names (listof string @pf)) (failed io-error)) (list-dir file))
-                                      (names ns #t) (failed e #f))
-                                    (let* ((dir (simplify-directory (string-append file "/")))
-                                           (name (string-append (base-name (substring dir 0 (- (string-length dir) 1))) "/"))
-                                           (t (string->rope (listing-text dir)))
-                                           ;; Point at the first name after `../`.
-                                           (b (spawn-actor name (with-point (new-buffer name dir t)
-                                                                            (min (rope-line-end t (min 2 (- (rope-line-count t) 1)))
-                                                                                 (+ listing-name-column (rope-line-start t (min 2 (- (rope-line-count t) 1)))))))))
-                                      (tell! fr (buffer-made fr name dir b)))
-                                    (let* ((name (unique-name (extract f buffers) (base-name file)))
-                                           (got (file-text file))
-                                           (b (spawn-actor name (new-buffer name file (extract got text)))))
-                                      (begin
-                                        (tell! fr (buffer-made fr name file b))
-                                        (if (extract got found) #u (tell! fr (echo "(New file)")))))))))))))))
 
-(define-frame-command (find-file) (fr f)
-  (let ((dir (let ((b (selected-window f)))
-               (loop dir-of spin ((bs buffer-infos (extract f buffers))) string
-                 (cond ((null? bs) "")
-                       ((same-actor? (extract (car bs) actor) (extract b buffer))
-                        (directory-of (extract (car bs) file)))
-                       (else (dir-of (cdr bs))))))))
-    (read-completing f "Find file: " dir (sum files #u)
-                 (lambda ((fr (actor frame)) (f frame) (typed string))
-                   (let* ((file (expand-file-name typed dir))
-                          (n (string-length file)))
-                     ;; A directory's name with or without its last `/`.
-                     (visit-file fr f (if (and (> n 1) (char=? (string-ref file (- n 1)) #\/))
-                                          (substring file 0 (- n 1))
-                                          file)))))))
 
-(define-frame-command (switch-to-buffer) (fr f)
-  (let* ((current (extract (selected-window f) buffer))
-         (other (loop go spin ((bs buffer-infos (extract f buffers))) string
-                  (cond ((null? bs) "")
-                        ((same-actor? (extract (car bs) actor) current) (go (cdr bs)))
-                        (else (extract (car bs) name))))))
-    (read-completing f (string-append "Switch to buffer" (if (string=? other "") "" (string-append " (default " other ")")) ": ")
-                 ""
-                 (sum names (loop go spin ((bs buffer-infos (extract f buffers))) strings
-                              (if (null? bs) nil (cons (extract (car bs) name) (go (cdr bs))))))
-                 (lambda ((fr (actor frame)) (f frame) (name string))
-                   (let ((name (if (string=? name "") other name)))
-                     (tagcase (find-buffer (extract f buffers) name)
-                       (found info (show-buffer fr f (extract info actor)))
-                       (none u
-                         (let ((b (spawn-actor name (new-buffer name "" empty-rope))))
-                           (reply-with f (list (lambda () (tell! fr (buffer-made fr name "" b)))))))))))))
 
 "Message for a buffer: its text replaced, as one change."
 (define* replace-text (subr pure (rope) (msg buffer))
@@ -696,57 +604,8 @@ file read into a new buffer -- or, if it is a directory, its listing."
       (let ((b2 (buffer-of b t 0 -1 (+ 1 (extract b revision)) #f (extract b undo) (extract b subscribers))))
         (reply-with b2 (notify b2))))))
 
-"*Buffer List*: each buffer's name, whether modified, and its file."
-(define* list-buffers (subr (maxeff (read @globals) spin) () frame-action) (lambda () (list-buffers-saving nil)))
 
-"*Buffer List*, with the buffers `saving` (being saved now, by x in it)
-shown as not modified."
-(define-frame-command (list-buffers-saving (saving (listof (actor buffer) acyclic))) (fr f)
-  (let* ((lines (loop go turn-eff ((bs buffer-infos (extract f buffers))) strings
-                  (if (null? bs)
-                      nil
-                      (let* ((info (car bs))
-                             (st (actor-state (extract info actor)))
-                             (name (extract info name)))
-                        (cons (string-append (if (and (extract st modified)
-                                                      (not (member? (extract info actor) saving same-actor?)))
-                                                 " * " "   ")
-                                             name
-                                             (if (< (string-length name) 24)
-                                                 (substring "                        " 0 (- 24 (string-length name)))
-                                                 " ")
-                                             (let ((size (int->string (rope-length (extract st text)))))
-                                               (string-append size (if (< (string-length size) 8)
-                                                                       (substring "        " 0 (- 8 (string-length size)))
-                                                                       " ")))
-                                             (extract info file) "\n")
-                              (go (cdr bs)))))))
-         (text (string->rope (apply string-append (the strings (cons " M Name                    Size    File\n" lines)))))
-         (name "*Buffer List*"))
-    (tagcase (find-buffer (extract f buffers) name)
-      (found info (reply-with f (list (tell (extract info actor) (replace-text text))
-                                      (tell fr (lambda ((f frame)) (show-buffer fr f (extract info actor)))))))
-      (none u (let ((b (spawn-actor name (new-buffer name "" text))))
-                (reply-with f (list (lambda () (tell! fr (buffer-made fr name "" b))))))))))
 
-"C-x C-c: the editor ended -- after asking, if a buffer visiting a file
-has changes not saved."
-(hide (define-frame-command (save-buffers-kill-editor) (fr f)
-  (let ((unsaved (loop go turn-eff ((bs buffer-infos (extract f buffers))) strings
-                   (cond ((null? bs) nil)
-                         ((and (not (string=? (extract (car bs) file) ""))
-                               (extract (actor-state (extract (car bs) actor)) modified))
-                          (cons (extract (car bs) name) (go (cdr bs))))
-                         (else (go (cdr bs)))))))
-    (if (null? unsaved)
-        (reply-with f (list (lambda () (set running #f))))
-        (read-string f (string-append "Modified buffers exist (" (car unsaved)
-                                      (if (pair? (cdr unsaved)) ", …" "") "); exit anyway? (yes or no) ")
-                     ""
-                     (lambda ((fr (actor frame)) (f frame) (answer string))
-                       (if (string=? answer "yes")
-                           (reply-with f (list (lambda () (set running #f))))
-                           (draw (with-echo f "")))))))))
 
 ;;; ------------------------------------------------------------ definitions
 
@@ -1074,15 +933,11 @@ description; until then, the echo area says the name."
             (buffer-command "xref-mark-references" (show-uses))
             (buffer-command "next-use" (next-mark 1))
             (buffer-command "previous-use" (next-mark -1))
-            (frame-command "find-file" (find-file))
-            (frame-command "switch-to-buffer" (switch-to-buffer))
-            (frame-command "list-buffers" (list-buffers))
             (frame-command "split-window-below" (split-window))
             (frame-command "other-window" (other-window))
             (frame-command "delete-other-windows" (delete-other-windows))
             (frame-command "delete-window" (delete-window))
-            (frame-command "execute-extended-command" (execute-extended-command))
-            (frame-command "save-buffers-kill-terminal" (save-buffers-kill-editor)))))
+            (frame-command "execute-extended-command" (execute-extended-command)))))
 
   (command-named (->* (string) (sumof (none unit) (found action)))
     (lambda (name)
@@ -1389,6 +1244,22 @@ what it does."
                            (+ id 1) (extract f echo) (extract f prefix) (extract f mini))))
         (reply-with f2 (append (attach-to-buffer b name file #t) (extract made cmds)))))))
 
+(define-type command-doc (productof (name string) (doc string)))
+"What each command does, in a line or two, by its name: what help.fx
+shows (C-h a, C-h b), each file saying its own commands' (`define-doc!`)."
+(hide (define command-docs (ref (listof command-doc acyclic) @ed) (new nil)))
+
+(define* define-doc! (subr (maxeff (read @ed) (write @ed)) (string string) unit)
+  (lambda (name doc) (set command-docs (cons (product (name name) (doc doc)) (get command-docs)))))
+
+"What command `name` does, or \"\"."
+(define* doc-of (subr (maxeff (read @ed) spin) (string) string)
+  (lambda (name)
+    (loop go spin ((ds (listof command-doc acyclic) (get command-docs))) string
+      (cond ((null? ds) "")
+            ((string=? (extract (car ds) name) name) (extract (car ds) doc))
+            (else (go (cdr ds)))))))
+
 "A command added by name, for M-x and keys."
 (define* define-command! (subr (maxeff (read @ed) (write @ed)) (string action) unit)
   (lambda (name a) (set more-commands (cons (product (name name) (action a)) (get more-commands)))))
@@ -1427,100 +1298,14 @@ wrapped onto the rows below, or cut at the window's edge again."
 
 ;;; ------------------------------------------------------------ lines, files, buffers
 
-"The number `s` writes in decimal, or -1 (FX-26 has no string->int yet:
-Fixpt's TODO §75)."
-(hide (define* digits-value (subr spin (string) int)
-  (lambda (s)
-    (letrec ((go (subr spin (int int) int)
-               (lambda (i acc)
-                 (cond ((>= i (string-length s)) acc)
-                       ((char-numeric? (string-ref s i)) (go (+ i 1) (+ (* 10 acc) (- (char->integer (string-ref s i)) 48))))
-                       (else -1)))))
-      (if (= (string-length s) 0) -1 (go 0 0))))))
 
-(hide (define-frame-command (goto-line-command) (fr f)
-  (read-string f "Goto line: " ""
-               (lambda ((fr (actor frame)) (f frame) (s string))
-                 (let ((n (digits-value s)))
-                   (if (< n 1)
-                       (draw (with-echo f "Not a line number"))
-                       (reply-with f (list (tell (extract (selected-window f) buffer) (in-buffer fr (goto-line n)))))))))))
 
-"C-x C-w: the buffer written to another file, which it visits from then on,
-its kind the new file's."
-(hide (define-frame-command (write-file-command) (fr f)
-  (let ((b (extract (selected-window f) buffer)))
-    (read-completing f "Write file: " (directory-of (extract (actor-state b) file)) (sum files #u)
-                 (lambda ((fr (actor frame)) (f frame) (typed string))
-                   (let ((file (expand-file-name typed (directory-of (extract (actor-state b) file)))))
-                     (reply-with (frame-of f (extract f windows) (extract f selected)
-                                           (loop go spin ((bs buffer-infos (extract f buffers))) buffer-infos
-                                             (cond ((null? bs) nil)
-                                                   ((same-actor? (extract (car bs) actor) b)
-                                                    (cons (product (name (base-name file)) (file file) (actor b)) (cdr bs)))
-                                                   (else (cons (car bs) (go (cdr bs))))))
-                                           (extract f next-id) (extract f echo) (extract f prefix) (extract f mini))
-                                 (append
-                                  (list (tell b (in-buffer fr (set-visited-file file)))
-                                        (tell b (save-buffer-to fr b)))
-                                  ;; Of a kind it was not (a.txt written as a.fx): its
-                                  ;; analyses attached, once its kind is the new one.
-                                  (if (or (string=? (file-kind file) (extract (actor-state b) kind))
-                                          (string=? (file-kind file) ""))
-                                      nil
-                                      (list (tell b (lambda ((st buffer))
-                                                      (reply-with st (attach-to-buffer b (base-name file) file #f))))))))))))))
 
-"A buffer killed: no longer listed, and the windows that showed it
-showing another, or *scratch* made anew."
-(define* kill-buffer-info (subr turn-eff ((actor frame) frame buffer-info) (reply frame))
-  (lambda (fr f info)
-    (let ((name (extract info name)))
-      (let* ((gone (extract info actor))
-             (rest (loop go spin ((bs buffer-infos (extract f buffers))) buffer-infos
-                     (cond ((null? bs) nil)
-                           ((same-actor? (extract (car bs) actor) gone) (go (cdr bs)))
-                           (else (cons (car bs) (go (cdr bs)))))))
-             (f2 (frame-of f (extract f windows) (extract f selected) rest (extract f next-id)
-                           (string-append "Killed " name) (extract f prefix) (extract f mini))))
-        (if (null? rest)
-            ;; The last: *scratch* made, then shown where it was.
-            (let ((b (spawn-actor "*scratch*" (new-buffer "*scratch*" "" empty-rope))))
-              (reply-with f2 (list (lambda () (tell! fr (buffer-made fr "*scratch*" "" b))))))
-            ;; Each window that showed it shows the first other buffer.
-            (let ((other (extract (car rest) actor)))
-              (loop swap turn-eff ((f frame f2) (ws windows (extract f2 windows))) (reply frame)
-                (cond ((null? ws) (draw f))
-                      ((same-actor? (extract (car ws) buffer) gone)
-                       (let* ((sel (frame-of f (extract f windows) (extract (car ws) id) (extract f buffers)
-                                             (extract f next-id) (extract f echo) (extract f prefix) (extract f mini)))
-                              (r (show-buffer fr sel other))
-                              (back (frame-of (extract r state) (extract (extract r state) windows)
-                                              (if (= (extract (car ws) id) (extract f selected))
-                                                  (extract (extract r state) selected) (extract f selected))
-                                              (extract f buffers) (extract (extract r state) next-id)
-                                              (extract f echo) (extract f prefix) (extract f mini)))
-                              (more (swap back (cdr ws))))
-                         (reply-with (extract more state) (append (extract r cmds) (extract more cmds)))))
-                      (else (swap f (cdr ws)))))))))))
 
-"C-x k: a buffer killed (the selected one, by default): no longer listed,
-and the windows that show it showing another, or *scratch* made anew."
-(hide (define-frame-command (kill-buffer-command) (fr f)
-  (let ((current (extract (actor-state (extract (selected-window f) buffer)) name)))
-    (read-string f (string-append "Kill buffer (default " current "): ") ""
-                 (lambda ((fr (actor frame)) (f frame) (name string))
-                   (let ((name (if (string=? name "") current name)))
-                     (tagcase (find-buffer (extract f buffers) name)
-                       (none u (draw (with-echo f (string-append "No buffer named " name))))
-                       (found info (kill-buffer-info fr f info)))))))))
 
 (define-command! "kill-word" (sum on-buffer (kill-word 1)))
 (define-command! "backward-kill-word" (sum on-buffer (kill-word -1)))
 (define-command! "open-line" (sum on-buffer (open-line)))
-(define-command! "goto-line" (sum on-frame (goto-line-command)))
-(define-command! "write-file" (sum on-frame (write-file-command)))
-(define-command! "kill-buffer" (sum on-frame (kill-buffer-command)))
 (define-command! "quit-window" (sum on-frame (quit-window)))
 (define-key! "M-d" "kill-word")
 (define-key! "M-DEL" "backward-kill-word")

@@ -585,3 +585,24 @@ view.fx and frame.fx now take only `base` and `buffer`; xref.fx 4 (was
 8), calls.fx 3. All the lists: 99, paredit.fx's 4 among them. What keeps
 `sexp` in the lists after frame.fx is process.fx's own use of
 `backward-sexp`.
+
+**frame.fx made the frame and its tables** (2026-11-27, later):
+
+- What each command does (`command-docs`, `define-doc!`, `doc-of`) is
+  frame.fx's, beside the commands and keys it describes; help.fx reads
+  it and adds the most to it. eldoc.fx, eval.fx and scheme.fx, which
+  took help.fx only to add to it, no longer do.
+- The commands on files and buffers are files.fx's, after its dired:
+  find-file (with `visit-file`), switch-to-buffer, list-buffers,
+  write-file, kill-buffer, goto-line, save-buffers-kill-terminal, 13
+  definitions and 237 lines, registered by `define-command!` (four were
+  in frame.fx's own table). Kept in frame.fx, since files before
+  files.fx use them: the directory listing's text (`listing-text`,
+  claude.fx's `list_directory`), `expand-file-name`, `split-showing`,
+  `replace-text`, and the minibuffer and buffer-list procedures.
+- In a module, an expression run as it is made (a `define-command!`)
+  sees only what is defined before it: the moved definitions are before
+  files.fx's first.
+
+frame.fx: 1,562 lines at the start of this, 1,316 now. All the lists:
+93 (eldoc.fx 7 to 5, eval.fx 7 to 5).
