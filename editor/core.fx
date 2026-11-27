@@ -37,21 +37,21 @@ loop, and nothing another could see."
 (define-type cmd (subr cmd-eff () unit))
 (define-type cmds (listof cmd acyclic))
 "A turn's outcome: the actor's next state, and what to do."
-(define-type (reply (s type)) (productof (state s) (cmds cmds)))
+(define-type (reply (s type)) (productof (#:state s) (#:cmds cmds)))
 "A message to an actor of state `s`."
 (define-type (msg (s type)) (subr turn-eff (s) (reply s)))
 "A message in a mailbox, with its key -- a message told with a key
 (`tell-latest`) takes the place of any waiting with that key; \"\" for none
 -- and its activity (-1 for none)."
-(define-type (envelope (s type)) (productof (key string) (msg (msg s)) (activity int)))
+(define-type (envelope (s type)) (productof (#:key string) (#:msg (msg s)) (#:activity int)))
 (define-type (msgs (s type)) (listof (envelope s) acyclic))
 "An actor: its name, its state, its mailbox (a queue: `in` newest first,
 `out` oldest first), whether it is in the run queue, and its scheduling
 class (`interactive`, `display`, `idle`)."
 (define-type (actor (s type))
-  (productof (name string) (state (ref s ed))
-             (in (ref (msgs s) ed)) (out (ref (msgs s) ed)) (queued (ref bool ed))
-             (class (ref int ed))))
+  (productof (#:name string) (#:state (ref s ed))
+             (#:in (ref (msgs s) ed)) (#:out (ref (msgs s) ed)) (#:queued (ref bool ed))
+             (#:class (ref int ed))))
 
 "Scheduling classes. Interactive actors (the frame, buffers) run first;
 display actors (views) only when no interactive one waits, so a burst of
@@ -78,7 +78,7 @@ keys is laid out once, at its end; idle actors only when neither waits."
   ;; for its showing). Each running one's number, and how many of its
   ;; messages wait or run; it is done at none. Those given up, their
   ;; messages dropped.
-  (define-type running-activity (productof (id int) (count (ref int ed))))
+  (define-type running-activity (productof (#:id int) (#:count (ref int ed))))
   (define activities (ref (listof running-activity acyclic) ed) (new nil))
   (define given-up (ref (listof int acyclic) ed) (new nil))
   (define now-activity (ref int ed) (new -1))
@@ -88,7 +88,7 @@ keys is laid out once, at its end; idle actors only when neither waits."
     (lambda (id)
       (loop go (maxeff (read ed) spin) ((l (listof running-activity acyclic) (get activities))) (listof running-activity acyclic)
         (cond ((null? l) nil)
-              ((= (extract (car l) id) id) (list (car l)))
+              ((= (extract (car l) #:id) id) (list (car l)))
               (else (go (cdr l)))))))
 
   (define given-up? (subr (maxeff (read ed) spin) (int) bool)
@@ -101,7 +101,7 @@ keys is laid out once, at its end; idle actors only when neither waits."
       (set activities
            (loop go (maxeff (read ed) spin) ((l (listof running-activity acyclic) (get activities))) (listof running-activity acyclic)
              (cond ((null? l) nil)
-                   ((= (extract (car l) id) id) (cdr l))
+                   ((= (extract (car l) #:id) id) (cdr l))
                    (else (cons (car l) (go (cdr l)))))))))
 
   ;; One more, or one fewer (`n`), of activity `id`'s messages; at none, it
@@ -110,7 +110,7 @@ keys is laid out once, at its end; idle actors only when neither waits."
     (lambda (id n)
       (let ((a (activity-of id)))
         (unless (null? a)
-          (let ((c (extract (car a) count)))
+          (let ((c (extract (car a) #:count)))
             (begin (set c (+ (get c) n))
               (if (<= (get c) 0) (forget-activity! id) #u)))))))
 
@@ -149,7 +149,7 @@ keys is laid out once, at its end; idle actors only when neither waits."
       (lambda (k es)
         (loop go spin ((es (msgs s) es)) (msgs s)
           (cond ((null? es) nil)
-                ((string=? (extract (car es) key) k) (go (cdr es)))
+                ((string=? (extract (car es) #:key) k) (go (cdr es)))
                 (else (cons (car es) (go (cdr es))))))))))
 
 "Each failing turn is told to `handler`: the actor's name, and the failure."
@@ -161,27 +161,27 @@ It takes messages at once, and runs once the scheduler gets to them."
 (define spawn-actor (poly ((s type)) (subr (alloc ed) (string s) (actor s)))
   (plambda ((s type))
     (lambda (name init)
-      (product (name name) (state (new init)) (in (new nil)) (out (new nil)) (queued (new #f))
-               (class (new interactive))))))
+      (product (#:name name) (#:state (new init)) (#:in (new nil)) (#:out (new nil)) (#:queued (new #f))
+               (#:class (new interactive))))))
 
 "`a`'s scheduling class from now on."
 (define set-class! (poly ((s type)) (subr (write ed) ((actor s) int) unit))
-  (plambda ((s type)) (lambda (a c) (set (extract a class) c))))
+  (plambda ((s type)) (lambda (a c) (set (extract a #:class) c))))
 
 (define actor-name (poly ((s type)) (subr pure ((actor s)) string))
-  (plambda ((s type)) (lambda (a) (extract a name))))
+  (plambda ((s type)) (lambda (a) (extract a #:name))))
 
 "The actor's state, as of its last turn."
 (define actor-state (poly ((s type)) (subr (read ed) ((actor s)) s))
-  (plambda ((s type)) (lambda (a) (get (extract a state)))))
+  (plambda ((s type)) (lambda (a) (get (extract a #:state)))))
 
 "The reply of a turn that changes nothing and does nothing."
 (define same (poly ((s type)) (subr pure (s) (reply s)))
-  (plambda ((s type)) (lambda (st) (product (state st) (cmds nil)))))
+  (plambda ((s type)) (lambda (st) (product (#:state st) (#:cmds nil)))))
 
 "The reply of a turn: the next state, and what to do."
 (define reply-with (poly ((s type)) (subr pure (s cmds) (reply s)))
-  (plambda ((s type)) (lambda (st cs) (product (state st) (cmds cs)))))
+  (plambda ((s type)) (lambda (st cs) (product (#:state st) (#:cmds cs)))))
 
 (define-rec
   ;; Envelope `e` put in `a`'s mailbox (any waiting with its key taken
@@ -189,68 +189,68 @@ It takes messages at once, and runs once the scheduler gets to them."
   (deliver! (poly ((s type)) (subr cmd-eff ((actor s) (envelope s)) unit))
     (plambda ((s type))
       (lambda (a e)
-        (let ((k (extract e key)) (act (extract e activity)))
+        (let ((k (extract e #:key)) (act (extract e #:activity)))
           (if (and (>= act 0) (given-up? act))
               #u                                    ; given up: dropped
               (begin
                 (if (>= act 0) (activity-add! act 1) #u)
                 (unless (string=? k "")
-                  (set (extract a in) ((proj without-key s) k (get (extract a in))))
-             (set (extract a out) ((proj without-key s) k (get (extract a out)))))
-                (set (extract a in) (cons e (get (extract a in))))
-                (unless (get (extract a queued))
-                  (set (extract a queued) #t)
-             (enqueue! (get (extract a class)) (lambda () ((proj run-one s) a))))))))))
+                  (set (extract a #:in) ((proj without-key s) k (get (extract a #:in))))
+             (set (extract a #:out) ((proj without-key s) k (get (extract a #:out)))))
+                (set (extract a #:in) (cons e (get (extract a #:in))))
+                (unless (get (extract a #:queued))
+                  (set (extract a #:queued) #t)
+             (enqueue! (get (extract a #:class)) (lambda () ((proj run-one s) a))))))))))
   ;; One turn of `a`: its oldest message, under `attempt`, its activity the
   ;; one what it sends belongs to.
   (run-one (poly ((s type)) (subr cmd-eff ((actor s)) unit))
     (plambda ((s type))
       (lambda (a)
         (begin
-          (if (null? (get (extract a out)))
-              (begin (set (extract a out) (reverse (get (extract a in)))) (set (extract a in) nil))
+          (if (null? (get (extract a #:out)))
+              (begin (set (extract a #:out) (reverse (get (extract a #:in)))) (set (extract a #:in) nil))
               #u)
-          (let ((o (get (extract a out))))
+          (let ((o (get (extract a #:out))))
             (if (null? o)
-                (set (extract a queued) #f)
-                (let* ((m (extract (car o) msg))
-                       (act (extract (car o) activity))
+                (set (extract a #:queued) #f)
+                (let* ((m (extract (car o) #:msg))
+                       (act (extract (car o) #:activity))
                        (skip (and (>= act 0) (given-up? act)))
-                       (st (get (extract a state)))
+                       (st (get (extract a #:state)))
                        (outcome (if skip
-                                    (the (sumof (ok (reply s)) (lost string)) (sum ok (product (state st) (cmds nil))))
-                                    (attempt (the (sumof (ok (reply s)) (lost string)) (sum ok (m st)))
-                                      (lambda ((why string)) (the (sumof (ok (reply s)) (lost string)) (sum lost why))))))
+                                    (the (sumof (#:ok (reply s)) (#:lost string)) (sum #:ok (product (#:state st) (#:cmds nil))))
+                                    (attempt (the (sumof (#:ok (reply s)) (#:lost string)) (sum #:ok (m st)))
+                                      (lambda ((why string)) (the (sumof (#:ok (reply s)) (#:lost string)) (sum #:lost why))))))
                        (outer (get now-activity)))
                   (begin
-                    (set (extract a out) (cdr o))
+                    (set (extract a #:out) (cdr o))
                     (set turn-count (+ (get turn-count) 1))
                     (set now-activity act)
                     (tagcase outcome
-                      (ok r (begin (set (extract a state) (extract r state))
-                              (run-cmds (extract r cmds))))
-                      (lost why ((get failed) (extract a name) why)))
+                      (#:ok r (begin (set (extract a #:state) (extract r #:state))
+                              (run-cmds (extract r #:cmds))))
+                      (#:lost why ((get failed) (extract a #:name) why)))
                     (set now-activity outer)
                     ;; This message of its activity done with (a failed one too).
                     (if (>= act 0) (activity-add! act -1) #u)
                     ;; Its turn again later, if it has more mail.
-                    (if (and (null? (get (extract a in))) (null? (get (extract a out))))
-                        (set (extract a queued) #f)
-                        (enqueue! (get (extract a class)) (lambda () ((proj run-one s) a)))))))))))))
+                    (if (and (null? (get (extract a #:in))) (null? (get (extract a #:out))))
+                        (set (extract a #:queued) #f)
+                        (enqueue! (get (extract a #:class)) (lambda () ((proj run-one s) a)))))))))))))
 
 "A command: send `m` to `a`, once the turn that returns it ends well."
 (define tell (poly ((s type)) (subr pure ((actor s) (msg s)) cmd))
-  (plambda ((s type)) (lambda (a m) (lambda () ((proj deliver! s) a (product (key "") (msg m) (activity (get now-activity))))))))
+  (plambda ((s type)) (lambda (a m) (lambda () ((proj deliver! s) a (product (#:key "") (#:msg m) (#:activity (get now-activity))))))))
 
 "A command: send `m` to `a`, in place of any message waiting there that
 was told with key `k` -- for what only the latest of matters (a snapshot)."
 (define tell-latest (poly ((s type)) (subr pure ((actor s) string (msg s)) cmd))
-  (plambda ((s type)) (lambda (a k m) (lambda () ((proj deliver! s) a (product (key k) (msg m) (activity -1)))))))
+  (plambda ((s type)) (lambda (a k m) (lambda () ((proj deliver! s) a (product (#:key k) (#:msg m) (#:activity -1)))))))
 
 "Send `m` to `a` now, from outside any turn (the terminal's keys, say),
 or from a command, as part of its turn's activity."
 (define tell! (poly ((s type)) (subr cmd-eff ((actor s) (msg s)) unit))
-  (plambda ((s type)) (lambda (a m) ((proj deliver! s) a (product (key "") (msg m) (activity (get now-activity)))))))
+  (plambda ((s type)) (lambda (a m) ((proj deliver! s) a (product (#:key "") (#:msg m) (#:activity (get now-activity)))))))
 
 "Send `m` to `a` as a new activity, from outside any turn: its number."
 (define start! (poly ((s type)) (subr cmd-eff ((actor s) (msg s)) int))
@@ -259,8 +259,8 @@ or from a command, as part of its turn's activity."
       (let ((id (get next-activity)))
         (begin
           (set next-activity (+ id 1))
-          (set activities (cons (product (id id) (count (new 0))) (get activities)))
-          ((proj deliver! s) a (product (key "") (msg m) (activity id)))
+          (set activities (cons (product (#:id id) (#:count (new 0))) (get activities)))
+          ((proj deliver! s) a (product (#:key "") (#:msg m) (#:activity id)))
           id)))))
 
 "Whether activity `id` has messages waiting or running."

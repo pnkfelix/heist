@@ -27,7 +27,7 @@
       (import kit-strings string-concatenate))
 
 (hide (define make-port (subr rf-st (symbol string rf-slots) rf-value)
-  (lambda (kind text cell) (sum port (product (kind kind) (text text) (cell cell))))))
+  (lambda (kind text cell) (sum #:port (product (#:kind kind) (#:text text) (#:cell cell))))))
 (hide (define new-cell2 (subr rf-st (rf-value rf-value) rf-slots)
   (lambda (a b) (let ((c (the rf-slots (make-array 2 a)))) (begin (array-set! c 1 b) c)))))
 (define console rf-value (make-port 'console "" (new-cell2 rf-nil rf-true)))
@@ -36,17 +36,17 @@
 (hide (define output-port (subr rf-st () rf-value)
   (lambda () (make-port 'output "" (note-allocation! (new-cell2 rf-nil rf-true))))))
 (hide (define port-of (subr rf-st (rf-value) rf-port)
-  (lambda (v) (tagcase v (port p p) (else x (product (kind 'none) (text "") (cell no-slots)))))))
+  (lambda (v) (tagcase v (#:port p p) (else x (product (#:kind 'none) (#:text "") (#:cell no-slots)))))))
 (hide (define port-kind-is? (subr rf-st (rf-value symbols) bool)
-  (lambda (v kinds) (tagcase v (port p (symbols-member? (extract p kind) kinds)) (else x #f)))))
+  (lambda (v kinds) (tagcase v (#:port p (symbols-member? (extract p #:kind) kinds)) (else x #f)))))
 
 "Whether v is concrete through and through, so Larceny can write it."
 (define concrete? (subr rf-st (rf-value) bool)
   (lambda (v)
     (tagcase v
-      (term t #f) (union u #f) (choice c #f) (closure c #f) (prim p #f) (unspec u #f) (multiple m #f) (inst i #f)
-      (pair p (and (concrete? (array-ref p 0)) (concrete? (array-ref p 1))))
-      (vec a (letrec ((loop (subr rf-st (int) bool) (lambda (i) (or (= i (array-length a)) (and (concrete? (array-ref a i)) (loop (+ i 1)))))))
+      (#:term t #f) (#:union u #f) (#:choice c #f) (#:closure c #f) (#:prim p #f) (#:unspec u #f) (#:multiple m #f) (#:inst i #f)
+      (#:pair p (and (concrete? (array-ref p 0)) (concrete? (array-ref p 1))))
+      (#:vec a (letrec ((loop (subr rf-st (int) bool) (lambda (i) (or (= i (array-length a)) (and (concrete? (array-ref a i)) (loop (+ i 1)))))))
                (loop 0)))
       (else x #t))))
 
@@ -58,7 +58,7 @@
         (show v))))
 
 "The text of a file, or none."
-(hide (define whole-file (subr rf-eff (string) (sumof (none unit) (some string))) (lambda (f) (file-text f))))
+(hide (define whole-file (subr rf-eff (string) (sumof (#:none unit) (#:some string))) (lambda (f) (file-text f))))
 
 "The primitives, newest first; apply-value applies a procedure value."
 (define port-primitives (subr rf-st (applier) prim-entries)
@@ -69,7 +69,7 @@
           (current-output (the rf-slots (make-array 1 console))))
       (letrec ((define! (subr rf-st (symbol arity prim-body) unit)
                  (lambda (name arity proc)
-                   (set prims (cons (product (name name) (value (make-checked-prim name arity proc))) (get prims)))))
+                   (set prims (cons (product (#:name name) (#:value (make-checked-prim name arity proc))) (get prims)))))
                ;; (k ctx port) for the port argument (args' nth, or the
                ;; current one of current), of one of the kinds and open.
                (with-port (subr rf-eff (rf-ctx rf-value rf-vals int rf-slots symbols (subr rf-eff (rf-ctx rf-value) rf-value)) rf-value)
@@ -82,22 +82,22 @@
                                    (fail! ctx 'error (describe-call src (if (symbols-member? 'input kinds)
                                                                             "argument is not an input port"
                                                                             "argument is not an output port"))))
-                               (if (rf-true? (array-ref (extract (port-of p) cell) 1)) #u
+                               (if (rf-true? (array-ref (extract (port-of p) #:cell) 1)) #u
                                    (fail! ctx 'error (describe-call src "the port is closed")))
                                (k ctx p)))))))
                ;; The position of input port p, which must be concrete.
                (position (subr rf-eff (rf-ctx rf-value rf-value) int)
                  (lambda (ctx src p)
-                   (let ((i (array-ref (extract (port-of p) cell) 0)))
+                   (let ((i (array-ref (extract (port-of p) #:cell) 0)))
                      (begin (if (rf-exact-integer? i) #u (fail! ctx 'unsupported (describe-call src "reading a port at a symbolic position")))
                             (rf-int-of i)))))
-               (advance! (subr rf-st (rf-value int) unit) (lambda (p i) (store! (extract (port-of p) cell) 0 (rf-int i))))
+               (advance! (subr rf-st (rf-value int) unit) (lambda (p i) (store! (extract (port-of p) #:cell) 0 (rf-int i))))
                (emit! (subr rf-eff (rf-value string) rf-value)
                  (lambda (p text)
                    (begin
-                     (if (eq? (extract (port-of p) kind) 'console)
-                         (tagcase (write-out text) (done u #u) (failed e #u))
-                         (store! (extract (port-of p) cell) 0 (rf-cons (rf-str text) (array-ref (extract (port-of p) cell) 0))))
+                     (if (eq? (extract (port-of p) #:kind) 'console)
+                         (tagcase (write-out text) (#:done u #u) (#:failed e #u))
+                         (store! (extract (port-of p) #:cell) 0 (rf-cons (rf-str text) (array-ref (extract (port-of p) #:cell) 0))))
                      rf-unspecified)))
                ;; (k ctx text) for each string a string argument can be.
                (text-of (subr rf-eff (rf-ctx rf-value rf-value string (subr rf-eff (rf-ctx string) rf-value)) rf-value)
@@ -112,8 +112,8 @@
                    (text-of ctx src name "a file name"
                             (lambda ((ctx rf-ctx) (file string))
                               (tagcase (whole-file file)
-                                (some text (k ctx text))
-                                (none u (begin (fail! ctx 'error (describe-call src (string-append "no such file: " file))) rf-unspecified)))))))
+                                (#:some text (k ctx text))
+                                (#:none u (begin (fail! ctx 'error (describe-call src (string-append "no such file: " file))) rf-unspecified)))))))
                ;; (thunk) with cell (a current port) holding p.
                (with-current (subr rf-eff (rf-slots rf-value (subr rf-eff () rf-value)) rf-value)
                  (lambda (cell p thunk)
@@ -126,10 +126,10 @@
                  (lambda (ctx src args advance?)
                    (with-port ctx src args 0 current-input (list 'input)
                               (lambda ((ctx rf-ctx) (p rf-value))
-                                (let ((i (position ctx src p)) (text (extract (port-of p) text)))
+                                (let ((i (position ctx src p)) (text (extract (port-of p) #:text)))
                                   (if (>= i (string-length text)) rf-eof
                                       (begin (if advance? (advance! p (+ i 1)) #u)
-                                             (sum char (string-ref text i)))))))))
+                                             (sum #:char (string-ref text i)))))))))
                ;; (name x [port]) writing (render x).
                (writer (subr rf-st (symbol bool bool) unit)
                  (lambda (name display? char-only?)
@@ -143,7 +143,7 @@
                                         (if (and char-only? (not (rf-char? v)))
                                             (fail! ctx 'error (describe-call src "argument is of the wrong type"))
                                             #u)
-                                        (if (and (eq? (extract (port-of p) kind) 'output) (not (concrete? v)))
+                                        (if (and (eq? (extract (port-of p) #:kind) 'output) (not (concrete? v)))
                                             (fail! ctx 'unsupported (describe-call src "a symbolic value written to a string port"))
                                             #u)
                                         (emit! p (render v display?))))))))))
@@ -156,13 +156,13 @@
                                (let ((p (car ps)))
                                  (begin
                                    (if (port-kind-is? p kinds) #u (fail! ctx 'error (describe-call src "argument is not a port")))
-                                   (if (eq? (extract (port-of p) kind) 'console) #u (store! (extract (port-of p) cell) 1 rf-false))
+                                   (if (eq? (extract (port-of p) #:kind) 'console) #u (store! (extract (port-of p) #:cell) 1 rf-false))
                                    rf-unspecified))))))))
                (predicate (subr rf-st (symbol (subr rf-st (rf-value) bool)) unit)
                  (lambda (name p)
                    (define! name (exactly 1)
                      (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
-                       (merge-members (map (lambda ((m rf-member)) (member (extract m g) (rf-bool (p (extract m v)))))
+                       (merge-members (map (lambda ((m rf-member)) (member (extract m #:g) (rf-bool (p (extract m #:v)))))
                                            (guarded-members rf-true (car args)))))))))
         (begin
           ;;; Input
@@ -192,7 +192,7 @@
             (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals))
               (with-port ctx src args 0 current-input (list 'input)
                          (lambda ((ctx rf-ctx) (p rf-value))
-                           (let* ((i (position ctx src p)) (text (extract (port-of p) text)) (n (string-length text)))
+                           (let* ((i (position ctx src p)) (text (extract (port-of p) #:text)) (n (string-length text)))
                              (if (>= i n) rf-eof
                                  (letrec ((loop (subr rf-eff (int) rf-value)
                                             (lambda (j)
@@ -207,7 +207,7 @@
                   (if (rf-exact-integer? k) #u (fail! ctx 'unsupported (describe-call src "a symbolic count")))
                   (with-port ctx src args 1 current-input (list 'input)
                              (lambda ((ctx rf-ctx) (p rf-value))
-                               (let* ((i (position ctx src p)) (text (extract (port-of p) text))
+                               (let* ((i (position ctx src p)) (text (extract (port-of p) #:text))
                                       (j (min (string-length text) (+ i (rf-int-of k)))))
                                  (if (and (= i j) (> (rf-int-of k) 0)) rf-eof
                                      (begin (advance! p j) (rf-str (substring text i j)))))))))))
@@ -221,7 +221,7 @@
                         (begin
                           (if (port-kind-is? p (list 'output)) #u (fail! ctx 'error (describe-call src "argument is not a string output port")))
                           ;; After joins, the list may be a union, in its tail and its elements.
-                          (spine ctx src (array-ref (extract (port-of p) cell) 0)
+                          (spine ctx src (array-ref (extract (port-of p) #:cell) 0)
                                  (lambda ((ctx rf-ctx) (strings rf-vals))
                                    (lift ctx strings
                                          (lambda ((ctx rf-ctx) (ss rf-vals))
@@ -261,7 +261,7 @@
                         (lambda ((ctx rf-ctx) (ps rf-vals))
                           (begin
                             (if (and (port-kind-is? (car ps) (list 'input 'output)))
-                                (store! (extract (port-of (car ps)) cell) 1 rf-false)
+                                (store! (extract (port-of (car ps)) #:cell) 1 rf-false)
                                 #u)
                             rf-unspecified)))
                   r))))
@@ -270,8 +270,8 @@
           (predicate 'output-port? (lambda ((v rf-value)) (port-kind-is? v (list 'output 'console))))
           (predicate 'textual-port? (lambda ((v rf-value)) (port-kind-is? v (list 'input 'output 'console))))
           (predicate 'binary-port? (lambda ((v rf-value)) #f))
-          (predicate 'input-port-open? (lambda ((v rf-value)) (and (port-kind-is? v (list 'input)) (rf-true? (array-ref (extract (port-of v) cell) 1)))))
-          (predicate 'output-port-open? (lambda ((v rf-value)) (and (port-kind-is? v (list 'output 'console)) (rf-true? (array-ref (extract (port-of v) cell) 1)))))
+          (predicate 'input-port-open? (lambda ((v rf-value)) (and (port-kind-is? v (list 'input)) (rf-true? (array-ref (extract (port-of v) #:cell) 1)))))
+          (predicate 'output-port-open? (lambda ((v rf-value)) (and (port-kind-is? v (list 'output 'console)) (rf-true? (array-ref (extract (port-of v) #:cell) 1)))))
           (predicate 'eof-object? rf-eof?)
           (define! 'eof-object (exactly 0) (lambda ((ctx rf-ctx) (src rf-value) (args rf-vals)) rf-eof))
           (get prims))))))

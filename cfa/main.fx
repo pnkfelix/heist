@@ -50,15 +50,15 @@ contexts see different things (`--contexts`)."
         (unless (null? ps)
           (letrec ((say (subr (maxeff cf-eff (io stdout)) (cf-notes) unit)
                      (lambda (ns) (unless (null? ns)
-                                    (cf-say-line (string-append (car ps) ":" (int->string (extract (car ns) start)) "-"
-                                                                 (int->string (extract (car ns) end)) ": " (extract (car ns) text)))
+                                    (cf-say-line (string-append (car ps) ":" (int->string (extract (car ns) #:start)) "-"
+                                                                 (int->string (extract (car ns) #:end)) ": " (extract (car ns) #:text)))
                                (say (cdr ns))))))
             (say (cf-file-notes (cf-file (car ps))))
             (when (get cf-contexts)
               (say (iterate mark spin ((l cf-notes (cf-file-context-notes (cf-file (car ps))))) cf-notes
                      (if (null? l) nil
-                         (cons (product (start (extract (car l) start)) (end (extract (car l) end))
-                                        (text (string-append "by context: " (extract (car l) text))))
+                         (cons (product (#:start (extract (car l) #:start)) (#:end (extract (car l) #:end))
+                                        (#:text (string-append "by context: " (extract (car l) #:text))))
                                (mark (cdr l))))))))
           (files (cdr ps))))))))
 
@@ -99,9 +99,9 @@ contexts see different things (`--contexts`)."
                 ;; the files' notes are said.
                 (let* ((ws (sc-world-files sc (map cf-text-of-file sc)))
                        (ps (iterate go spin ((l (listof sc-world-file acyclic) ws)) strings
-                             (if (null? l) nil (cons (extract (car l) path) (go (cdr l))))))
+                             (if (null? l) nil (cons (extract (car l) #:path) (go (cdr l))))))
                        (ts (iterate go spin ((l (listof sc-world-file acyclic) ws)) strings
-                             (if (null? l) nil (cons (extract (car l) text) (go (cdr l)))))))
+                             (if (null? l) nil (cons (extract (car l) #:text) (go (cdr l)))))))
                   (cf-run-world cf-scheme (sc-world ps ts) sc m))
                 (cf-say-line (string-append "cfa: s7st: " why)))))
         0)))))

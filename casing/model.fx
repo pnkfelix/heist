@@ -70,32 +70,32 @@ state, and the region it changes in (\"\" if none); whether it is
 totally ordered (`#:ordered`, Alloy's `util/ordering`); its facts
 (`#:fact F`: of each atom `this` of it, in every state); whether it is an
 `enum`'s (its parts its values, ordered as written)."
-(define-type sig-info (productof (name string) (parent string) (subset bool) (abstract bool) (mult string) (var bool) (region string)
-                                 (ordered bool) (facts datums) (enum bool)))
+(define-type sig-info (productof (#:name string) (#:parent string) (#:subset bool) (#:abstract bool) (#:mult string) (#:var bool) (#:region string)
+                                 (#:ordered bool) (#:facts datums) (#:enum bool)))
 "A field of `owner`: the columns after the owner's (expressions, sig
 names most often), the multiplicity of the last, whether it changes, and
 the region it changes in (\"\" if none)."
-(define-type field-info (productof (name string) (owner string) (cols datums) (mult string) (var bool) (region string) (apart bool)))
+(define-type field-info (productof (#:name string) (#:owner string) (#:cols datums) (#:mult string) (#:var bool) (#:region string) (#:apart bool)))
 "A predicate, function or event: its declarations `((x T) …)`, its body;
 an event's relations and regions (`@r`) it writes (the rest are unchanged)."
-(define-type def-info (productof (name string) (params datums) (body datum) (fun bool) (event bool) (writes strings)))
-(define-type named (productof (name string) (body datum)))
+(define-type def-info (productof (#:name string) (#:params datums) (#:body datum) (#:fun bool) (#:event bool) (#:writes strings)))
+(define-type named (productof (#:name string) (#:body datum)))
 (define-type model
-  (productof (sigs (listof sig-info acyclic)) (fields (listof field-info acyclic)) (facts datums)
-             (defs (listof def-info acyclic)) (asserts (listof named acyclic)) (commands datums)))
+  (productof (#:sigs (listof sig-info acyclic)) (#:fields (listof field-info acyclic)) (#:facts datums)
+             (#:defs (listof def-info acyclic)) (#:asserts (listof named acyclic)) (#:commands datums)))
 
-(hide (define empty-model model (product (sigs nil) (fields nil) (facts nil) (defs nil) (asserts nil) (commands nil))))
+(hide (define empty-model model (product (#:sigs nil) (#:fields nil) (#:facts nil) (#:defs nil) (#:asserts nil) (#:commands nil))))
 
 "A field's type `T` or `(-> T U …)`: the multiplicity of its last column
 when none is said (`one`, or `set` for an arrow, as in Alloy) and its
 columns."
-(hide (define field-type (subr ro (datum) (productof (mult string) (cols datums)))
+(hide (define field-type (subr ro (datum) (productof (#:mult string) (#:cols datums)))
   (lambda (t)
-    (cond ((string=? (head t) "->") (product (mult "set") (cols (cdr (items t)))))
+    (cond ((string=? (head t) "->") (product (#:mult "set") (#:cols (cdr (items t)))))
           ((and (mult-name? (head t)) (= (len t) 2))
            (error (string-append "casing: a field's multiplicity is an option: write #:" (head t))))
           ((string=? (head t) "col") (error (string-append "casing: a col is an arrow's operand: " (shown t))))
-          (else (product (mult "one") (cols (list t))))))))
+          (else (product (#:mult "one") (#:cols (list t))))))))
 
 "An arrow's operand's multiplicity, `(col X #:m)` (Alloy's `X m -> …`), or
 \"\" if it says none. `X`'s columns are one group: a multiplicity on an
@@ -151,29 +151,29 @@ one follows; `#:disj` that the names are disjoint relations (Alloy's
 `disj f, g: T`), as the names of a quantifier's declaration are;
 `#:apart` that distinct owners' values are disjoint (Alloy's `f: disj
 T`). The fields, and the sig facts `#:disj` gives."
-(define-type fields-read (productof (fields (listof field-info acyclic)) (facts datums)))
+(define-type fields-read (productof (#:fields (listof field-info acyclic)) (#:facts datums)))
 (hide (define read-field (subr ro (string datum) fields-read)
   (lambda (owner d)
-    (letrec ((names (subr ro (datums strings) (productof (names strings) (rest datums)))
+    (letrec ((names (subr ro (datums strings) (productof (#:names strings) (#:rest datums)))
                ;; names, up to the type: the last item before the options
                (lambda (l acc)
                  (cond ((null? l) (error (string-append "casing: a field without a type: " (shown d))))
-                       ((or (null? (cdr l)) (keyword? (car (cdr l)))) (product (names (reverse acc)) (rest l)))
+                       ((or (null? (cdr l)) (keyword? (car (cdr l)))) (product (#:names (reverse acc)) (#:rest l)))
                        (else (names (cdr l) (cons (let ((n (name-of (car l))))
                                                     (if (option-word? n) (error (string-append "casing: an option is a keyword: write #:" n)) n))
                                                   acc)))))))
-      (let* ((nr (names (items d) nil)) (ns (extract nr names)))
+      (let* ((nr (names (items d) nil)) (ns (extract nr #:names)))
         (if (null? ns) (error (string-append "casing: a field without a name: " (shown d))) #u)
-        (let ((t (field-type (car (extract nr rest)))))
+        (let ((t (field-type (car (extract nr #:rest)))))
           (letrec ((go (subr ro (datums string bool bool string bool bool) fields-read)
                      (lambda (os mult said var region disj apart)
                        (if (null? os)
-                           (product (fields (iterate each ro ((l strings ns)) (listof field-info acyclic)
+                           (product (#:fields (iterate each ro ((l strings ns)) (listof field-info acyclic)
                                               (if (null? l) nil
-                                                  (cons (product (name (car l)) (owner owner) (cols (extract t cols)) (mult mult)
-                                                                 (var var) (region region) (apart apart))
+                                                  (cons (product (#:name (car l)) (#:owner owner) (#:cols (extract t #:cols)) (#:mult mult)
+                                                                 (#:var var) (#:region region) (#:apart apart))
                                                         (each (cdr l))))))
-                                    (facts (if (not disj) nil
+                                    (#:facts (if (not disj) nil
                                                (if (null? (cdr ns))
                                                    (error (string-append "casing: #:disj makes several fields disjoint; for owners' values apart, write #:apart: " (car ns)))
                                                    ;; each owner's: (no (inter (join this f) (join this g)))
@@ -196,17 +196,17 @@ T`). The fields, and the sig facts `#:disj` gives."
                                    ((string=? k "disj") (go (cdr os) mult said var region #t apart))
                                    ((string=? k "apart") (go (cdr os) mult said var region disj #t))
                                    (else (error (string-append "casing: what is this in field " (string-append (car ns) (string-append "? " (shown (car os)))))))))))))
-            (go (cdr (extract nr rest)) (extract t mult) #f #f "" #f #f))))))))
+            (go (cdr (extract nr #:rest)) (extract t #:mult) #f #f "" #f #f))))))))
 
 "A predicate's, function's or event's options before its body: an
 event's `#:writes x` or `#:writes (x …)`, each `x` a relation or a
 region `@r`."
-(hide (define def-options (subr ro (bool datums) (productof (writes strings) (body datums)))
+(hide (define def-options (subr ro (bool datums) (productof (#:writes strings) (#:body datums)))
   (lambda (event xs)
     (letrec ((names (subr ro (datums) strings) (lambda (l) (if (null? l) nil (cons (name-of (car l)) (names (cdr l))))))
-             (go (subr ro (datums strings) (productof (writes strings) (body datums)))
+             (go (subr ro (datums strings) (productof (#:writes strings) (#:body datums)))
                (lambda (l ws)
-                 (cond ((null? l) (product (writes ws) (body nil)))
+                 (cond ((null? l) (product (#:writes ws) (#:body nil)))
                        ((and event (keyword? (car l)) (string=? (option-name (car l)) "writes") (pair? (cdr l)))
                         (let ((v (car (cdr l))))
                           (go (cdr (cdr l)) (append ws (if (pair? v) (names (items v)) (list (name-of v)))))))
@@ -215,13 +215,13 @@ region `@r`."
                        ((and event (string=? (head (car l)) "writes"))
                         (error "casing: an option is a keyword: write #:writes"))
                        ((keyword? (car l)) (error (string-append "casing: what option is this? " (shown (car l)))))
-                       (else (product (writes ws) (body l)))))))
+                       (else (product (#:writes ws) (#:body l)))))))
       (go xs nil)))))
 
 "A declaration, `(x y T #:m #:disj)`: its names; its type, an expression;
 its multiplicity, if said (\"\" if not: `one` for a set, `set` for a
 relation, as in Alloy); whether its names are bound to disjoint values."
-(define-type decl (productof (names strings) (type datum) (mult string) (disj bool)))
+(define-type decl (productof (#:names strings) (#:type datum) (#:mult string) (#:disj bool)))
 (hide (define read-decl (subr ro (datum) decl)
   (lambda (d)
     (letrec ((go (subr ro (datums strings) decl)
@@ -230,25 +230,25 @@ relation, as in Alloy); whether its names are bound to disjoint values."
                  (cond ((null? l) (error (string-append "casing: a declaration without a type: " (shown d))))
                        ((or (null? (cdr l)) (keyword? (car (cdr l))))
                         (if (null? acc) (error (string-append "casing: a declaration without names: " (shown d)))
-                            (options (cdr l) (product (names (reverse acc)) (type (car l)) (mult "") (disj #f)))))
+                            (options (cdr l) (product (#:names (reverse acc)) (#:type (car l)) (#:mult "") (#:disj #f)))))
                        (else (go (cdr l) (cons (name-of (car l)) acc))))))
              (options (subr ro (datums decl) decl)
                (lambda (l dc)
                  (if (null? l) dc
                      (let ((k (option-name (car l))))
                        (cond ((mult-name? k)
-                              (if (string=? (extract dc mult) "")
-                                  (options (cdr l) (product (names (extract dc names)) (type (extract dc type)) (mult k) (disj (extract dc disj))))
+                              (if (string=? (extract dc #:mult) "")
+                                  (options (cdr l) (product (#:names (extract dc #:names)) (#:type (extract dc #:type)) (#:mult k) (#:disj (extract dc #:disj))))
                                   (error (string-append "casing: two multiplicities in " (shown d)))))
                              ((string=? k "disj")
-                              (options (cdr l) (product (names (extract dc names)) (type (extract dc type)) (mult (extract dc mult)) (disj #t))))
+                              (options (cdr l) (product (#:names (extract dc #:names)) (#:type (extract dc #:type)) (#:mult (extract dc #:mult)) (#:disj #t))))
                              (else (error (string-append "casing: what is this in a declaration? " (shown (car l)))))))))))
       (go (items d) nil)))))
 (hide (define read-decls (subr ro (datums) (listof decl acyclic))
   (lambda (ds) (if (null? ds) nil (cons (read-decl (car ds)) (read-decls (cdr ds)))))))
 "The names declarations declare, in order."
 (hide (define decl-names (subr ro ((listof decl acyclic)) strings)
-  (lambda (ds) (if (null? ds) nil (append (extract (car ds) names) (decl-names (cdr ds)))))))
+  (lambda (ds) (if (null? ds) nil (append (extract (car ds) #:names) (decl-names (cdr ds)))))))
 
 "A conjunction of a body's forms."
 (hide (define conj (subr ro (datums) datum)
@@ -264,10 +264,10 @@ relation, as in Alloy); whether its names are bound to disjoint values."
            (letrec ((go (subr ro (datums string bool bool string bool string bool datums (listof field-info acyclic)) model)
                       (lambda (os parent subset abstract mult var region ordered sfs fs)
                         (if (null? os)
-                            (model-but m (sigs (cons (product (name name) (parent parent) (subset subset) (abstract abstract)
-                                                              (mult mult) (var var) (region region) (ordered ordered) (facts (reverse sfs)) (enum #f))
-                                                     (extract m sigs)))
-                                         (fields (append fs (extract m fields))))
+                            (model-but m (sigs (cons (product (#:name name) (#:parent parent) (#:subset subset) (#:abstract abstract)
+                                                              (#:mult mult) (#:var var) (#:region region) (#:ordered ordered) (#:facts (reverse sfs)) (#:enum #f))
+                                                     (extract m #:sigs)))
+                                         (fields (append fs (extract m #:fields))))
                             (let* ((o (car os)) (k (option-name o)))
                               (cond
                                 ((string=? k "abstract") (go (cdr os) parent subset #t mult var region ordered sfs fs))
@@ -286,8 +286,8 @@ relation, as in Alloy); whether its names are bound to disjoint values."
                                      (error (string-append "casing: a fact of what? " name))))
                                 ((string=? k "ordered") (go (cdr os) parent subset abstract mult var region #t sfs fs))
                                 ((pair? o) (let ((r (read-field name o)))
-                                             (go (cdr os) parent subset abstract mult var region ordered (append (reverse (extract r facts)) sfs)
-                                                 (append (reverse (extract r fields)) fs))))
+                                             (go (cdr os) parent subset abstract mult var region ordered (append (reverse (extract r #:facts)) sfs)
+                                                 (append (reverse (extract r #:fields)) fs))))
                                 (else (error (string-append "casing: what is this in a sig? " (shown o))))))))))
              (go (cdr xs) "" #f #f "set" #f "" #f nil nil))))
         ;; (enum E v …): Alloy's enum, an abstract sig of one part for each
@@ -297,29 +297,29 @@ relation, as in Alloy); whether its names are bound to disjoint values."
            (if (null? vs) (error (string-append "casing: an enum of no values: " name))
                (model-but m (sigs (append (letrec ((go (subr ro (datums) (listof sig-info acyclic))
                                                          (lambda (l) (if (null? l) nil
-                                                                         (cons (product (name (name-of (car l))) (parent name) (subset #f) (abstract #f) (mult "one") (var #f)
-                                                                                        (region "") (ordered #f) (facts nil) (enum #f))
+                                                                         (cons (product (#:name (name-of (car l))) (#:parent name) (#:subset #f) (#:abstract #f) (#:mult "one") (#:var #f)
+                                                                                        (#:region "") (#:ordered #f) (#:facts nil) (#:enum #f))
                                                                                (go (cdr l)))))))
                                             (reverse (go vs)))
-                                          (cons (product (name name) (parent "") (subset #f) (abstract #t) (mult "set") (var #f) (region "") (ordered #t)
-                                                         (facts nil) (enum #t))
-                                                (extract m sigs))))))))
+                                          (cons (product (#:name name) (#:parent "") (#:subset #f) (#:abstract #t) (#:mult "set") (#:var #f) (#:region "") (#:ordered #t)
+                                                         (#:facts nil) (#:enum #t))
+                                                (extract m #:sigs))))))))
         ;; (open util/relation), (open util/graph S): a library's definitions
         ((string=? h "open") (open-library m xs))
         ((string=? h "fact")
          (let ((body (if (and (pair? xs) (symbol? (car xs)) (pair? (cdr xs))) (cdr xs) xs)))
-           (model-but m (facts (cons (conj body) (extract m facts))))))
+           (model-but m (facts (cons (conj body) (extract m #:facts))))))
         ((or (string=? h "pred") (string=? h "fun") (string=? h "event"))
          (let* ((sig (car xs)) (name (name-of (car sig))) (params (cdr (items sig)))
                 (event (string=? h "event"))
-                (o (def-options event (cdr xs))) (body (extract o body)))
-           (model-but m (defs (cons (product (name name) (params params) (body (if (string=? h "fun") (car body) (conj body)))
-                                             (fun (string=? h "fun")) (event event) (writes (extract o writes)))
-                                    (extract m defs))))))
+                (o (def-options event (cdr xs))) (body (extract o #:body)))
+           (model-but m (defs (cons (product (#:name name) (#:params params) (#:body (if (string=? h "fun") (car body) (conj body)))
+                                             (#:fun (string=? h "fun")) (#:event event) (#:writes (extract o #:writes)))
+                                    (extract m #:defs))))))
         ((string=? h "assert")
-         (model-but m (asserts (cons (product (name (name-of (car xs))) (body (conj (cdr xs)))) (extract m asserts)))))
+         (model-but m (asserts (cons (product (#:name (name-of (car xs))) (#:body (conj (cdr xs)))) (extract m #:asserts)))))
         ((or (string=? h "run") (string=? h "check"))
-         (model-but m (commands (cons d (extract m commands)))))
+         (model-but m (commands (cons d (extract m #:commands)))))
         (else (error (string-append "casing: not a form of a model: " (shown d)))))))))
 
 "A model of forms, in order."
@@ -328,7 +328,7 @@ relation, as in Alloy); whether its names are bound to disjoint values."
     (letrec ((go (subr ro (datums model) model) (lambda (l m) (if (null? l) m (go (cdr l) (add-form m (car l)))))))
       (let ((m (go ds empty-model)))
         (with-ordering
-         (model-but m (sigs (reverse (extract m sigs))) (fields (reverse (extract m fields))) (facts (reverse (extract m facts))) (commands (reverse (extract m commands)))))))))
+         (model-but m (sigs (reverse (extract m #:sigs))) (fields (reverse (extract m #:fields))) (facts (reverse (extract m #:facts))) (commands (reverse (extract m #:commands)))))))))
 
 ;;; ------------------------------------------------------------ libraries
 
@@ -378,7 +378,7 @@ opens it `as rel`."
   (lambda (d subst)
     (cond ((symbol? d)
            (iterate go ro ((l (listof named acyclic) subst)) datum
-             (cond ((null? l) d) ((string=? (extract (car l) name) (symbol->string d)) (extract (car l) body)) (else (go (cdr l))))))
+             (cond ((null? l) d) ((string=? (extract (car l) #:name) (symbol->string d)) (extract (car l) #:body)) (else (go (cdr l))))))
           ((pair? d) (the datum (cons (substituted (car d) subst) (substituted (cdr d) subst))))
           (else d)))))
 
@@ -389,13 +389,13 @@ opens it `as rel`."
     (letrec ((renames (subr ro (datums) (listof named acyclic))       ; each definition's name, prefixed
                (lambda (l) (if (null? l) subst
                                (let ((nm (name-of (car (items (nth (car l) 1))))))
-                                 (cons (product (name nm) (body (sym (string-append prefix nm)))) (renames (cdr l)))))))
+                                 (cons (product (#:name nm) (#:body (sym (string-append prefix nm)))) (renames (cdr l)))))))
              (defs (subr ro (datums (listof named acyclic) (listof def-info acyclic)) (listof def-info acyclic))
                (lambda (l sub acc)
                  (if (null? l) acc
                      (defs (cdr l) sub
-                           (append acc (extract (add-form empty-model (substituted (car l) sub)) defs)))))))
-      (model-but m (defs (defs lib (if (string=? prefix "") subst (renames lib)) (extract m defs))))))))
+                           (append acc (extract (add-form empty-model (substituted (car l) sub)) #:defs)))))))
+      (model-but m (defs (defs lib (if (string=? prefix "") subst (renames lib)) (extract m #:defs))))))))
 
 "(open util/relation [#:as a]), (open util/graph S [#:as a]): the
 library's definitions, named `a/name` if `#:as a`."
@@ -409,7 +409,7 @@ library's definitions, named `a/name` if `#:as a`."
                        (else (go (cdr l))))))
            (args (iterate go ro ((l datums rest)) datums
                    (cond ((null? l) nil) ((keyword? (car l)) nil) (else (cons (car l) (go (cdr l)))))))
-           (opened? (lambda ((nm string)) (tagcase (find-def m (string-append as nm)) (some f #t) (none u #f)))))
+           (opened? (lambda ((nm string)) (tagcase (find-def m (string-append as nm)) (#:some f #t) (#:none u #f)))))
       (cond ((string=? lib "util/relation")
              (if (opened? "dom") (error "casing: util/relation is open already; open it again #:as another name")
                  (with-library m (items relation-defs) as nil)))
@@ -417,17 +417,17 @@ library's definitions, named `a/name` if `#:as a`."
              (cond ((not (= (list-length args) 1)) (error "casing: (open util/graph S): a graph of which sig?"))
                    ((opened? "dag") (error "casing: util/graph is open already; open it again #:as another name"))
                    (else
-                    (let ((m2 (if (tagcase (find-def m "relation/dom") (some f #t) (none u #f)) m
+                    (let ((m2 (if (tagcase (find-def m "relation/dom") (#:some f #t) (#:none u #f)) m
                                   (with-library m (items relation-defs) "relation/" nil))))
-                      (with-library m2 (items graph-defs) as (list (product (name "node") (body (car args)))))))))
+                      (with-library m2 (items graph-defs) as (list (product (#:name "node") (#:body (car args)))))))))
             (else (error (string-append "casing: no library " (string-append lib "; casing has util/relation and util/graph (and #:ordered for util/ordering)")))))))))
 
 ;;; ------------------------------------------------------------ util/ordering
 
 "The sigs a model orders."
 (hide (define ordered-sigs (subr ro (model) (listof sig-info acyclic))
-  (lambda (m) (iterate go ro ((l (listof sig-info acyclic) (extract m sigs))) (listof sig-info acyclic)
-                (cond ((null? l) nil) ((extract (car l) ordered) (cons (car l) (go (cdr l)))) (else (go (cdr l))))))))
+  (lambda (m) (iterate go ro ((l (listof sig-info acyclic) (extract m #:sigs))) (listof sig-info acyclic)
+                (cond ((null? l) nil) ((extract (car l) #:ordered) (cons (car l) (go (cdr l)))) (else (go (cdr l))))))))
 
 "Alloy's `util/ordering`, for every ordered sig at once (their atoms are
 apart, each being top-level): `next`, a relation, each ordered sig's
@@ -457,17 +457,17 @@ does: no `one` part of it has an atom of its own."
   (lambda (m o)
     (letrec ((under? (subr ro (string string) bool)        ; whether sig a is a part of sig b, or below one
                (lambda (a b) (tagcase (find-sig m a)
-                               (none u #f)
-                               (some g (and (not (extract g subset)) (not (string=? (extract g parent) ""))
-                                            (or (string=? (extract g parent) b) (under? (extract g parent) b)))))))
+                               (#:none u #f)
+                               (#:some g (and (not (extract g #:subset)) (not (string=? (extract g #:parent) ""))
+                                            (or (string=? (extract g #:parent) b) (under? (extract g #:parent) b)))))))
              (any (subr ro (string (listof sig-info acyclic)) bool)
-               (lambda (a os) (and (pair? os) (or (under? a (extract (car os) name)) (any a (cdr os))))))
+               (lambda (a os) (and (pair? os) (or (under? a (extract (car os) #:name)) (any a (cdr os))))))
              (go (subr ro ((listof sig-info acyclic)) bool)
                (lambda (l) (or (null? l)
-                               (and (not (and (string=? (extract (car l) mult) "one") (not (extract (car l) subset))
-                                              (any (extract (car l) name) (list o))))
+                               (and (not (and (string=? (extract (car l) #:mult) "one") (not (extract (car l) #:subset))
+                                              (any (extract (car l) #:name) (list o))))
                                     (go (cdr l)))))))
-      (or (extract o enum) (go (extract m sigs)))))))
+      (or (extract o #:enum) (go (extract m #:sigs)))))))
 
 "`m` with its ordering, if it orders any sig: the relation `next`, the
 module's definitions, and, unless the order is fixed, the facts that
@@ -478,69 +478,69 @@ make `next` a total order of each ordered sig."
       (if (null? os) m
           (letrec ((check (subr ro ((listof sig-info acyclic)) bool)
                      (lambda (l) (or (null? l)
-                                     (cond ((not (string=? (extract (car l) parent) ""))
-                                            (error (string-append "casing: an ordered sig is top-level: " (extract (car l) name))))
-                                           ((extract (car l) var)
-                                            (error (string-append "casing: an ordered sig does not change: " (extract (car l) name))))
+                                     (cond ((not (string=? (extract (car l) #:parent) ""))
+                                            (error (string-append "casing: an ordered sig is top-level: " (extract (car l) #:name))))
+                                           ((extract (car l) #:var)
+                                            (error (string-append "casing: an ordered sig does not change: " (extract (car l) #:name))))
                                            (else (check (cdr l)))))))
                    (field? (subr ro ((listof field-info acyclic)) bool)
-                     (lambda (l) (and (pair? l) (or (string=? (extract (car l) name) "next") (field? (cdr l))))))
+                     (lambda (l) (and (pair? l) (or (string=? (extract (car l) #:name) "next") (field? (cdr l))))))
                    (defs (subr ro (datums (listof def-info acyclic)) (listof def-info acyclic))
                      (lambda (l acc)
                        (if (null? l) acc
                            (let ((nm (name-of (car (items (nth (car l) 1))))))
                              (defs (cdr l) (tagcase (find-def m nm)
-                                             (some f acc)
-                                             (none u (extract (add-form (product (sigs nil) (fields nil) (facts nil) (defs acc) (asserts nil) (commands nil))
+                                             (#:some f acc)
+                                             (#:none u (extract (add-form (product (#:sigs nil) (#:fields nil) (#:facts nil) (#:defs acc) (#:asserts nil) (#:commands nil))
                                                                         (car l))
-                                                              defs))))))))
+                                                              #:defs))))))))
                    (orders (subr ro ((listof sig-info acyclic)) datums)
                      ;; each ordered sig whose order is not fixed: next within it, from its first through all
                      (lambda (l)
                        (if (null? l) nil
-                           (let ((s (sym (extract (car l) name))))
+                           (let ((s (sym (extract (car l) #:name))))
                             (if (order-fixed? m (car l)) (orders (cdr l))
                              (append (list (the datum (list (sym "in") (list (sym "join") s (sym "next")) s))
                                            (the datum (list (sym "lone") (list (sym "first") s)))
                                            (the datum (list (sym "in") s (list (sym "join") (list (sym "first") s) (list (sym "*") (sym "next"))))))
                                      (orders (cdr l)))))))))
-            (if (and (check os) (not (field? (extract m fields))))
-                (model-but m (fields (append (extract m fields)
-                                             (list (product (name "next") (owner "") (cols (list (sym "univ") (sym "univ"))) (mult "set") (var #f) (region "") (apart #f)))))
+            (if (and (check os) (not (field? (extract m #:fields))))
+                (model-but m (fields (append (extract m #:fields)
+                                             (list (product (#:name "next") (#:owner "") (#:cols (list (sym "univ") (sym "univ"))) (#:mult "set") (#:var #f) (#:region "") (#:apart #f)))))
                              (facts (let ((fs (orders os)))
-                                      (if (null? fs) (extract m facts)
-                                          (append (extract m facts)
+                                      (if (null? fs) (extract m #:facts)
+                                          (append (extract m #:facts)
                                                   (append (list (the datum '(all ((b univ)) (and (lone (join b next)) (lone (join next b)))))
                                                                 (the datum '(no (inter (^ next) iden))))
                                                           fs)))))
-                             (defs (defs (items ordering-defs) (extract m defs))))
+                             (defs (defs (items ordering-defs) (extract m #:defs))))
                 (error "casing: a model that orders a sig has no field named next"))))))))
 
 
-(hide (define find-sig (subr ro (model string) (sumof (none unit) (some sig-info)))
-  (lambda (m n) (iterate go ro ((l (listof sig-info acyclic) (extract m sigs))) (sumof (none unit) (some sig-info))
-                  (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) n) (sum some (car l))) (else (go (cdr l))))))))
-(hide (define find-def (subr ro (model string) (sumof (none unit) (some def-info)))
-  (lambda (m n) (iterate go ro ((l (listof def-info acyclic) (extract m defs))) (sumof (none unit) (some def-info))
-                  (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) n) (sum some (car l))) (else (go (cdr l))))))))
+(hide (define find-sig (subr ro (model string) (sumof (#:none unit) (#:some sig-info)))
+  (lambda (m n) (iterate go ro ((l (listof sig-info acyclic) (extract m #:sigs))) (sumof (#:none unit) (#:some sig-info))
+                  (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) n) (sum #:some (car l))) (else (go (cdr l))))))))
+(hide (define find-def (subr ro (model string) (sumof (#:none unit) (#:some def-info)))
+  (lambda (m n) (iterate go ro ((l (listof def-info acyclic) (extract m #:defs))) (sumof (#:none unit) (#:some def-info))
+                  (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) n) (sum #:some (car l))) (else (go (cdr l))))))))
 (hide (define any-var? (subr ro (model) bool)
-  (lambda (m) (or (iterate go ro ((l (listof sig-info acyclic) (extract m sigs))) bool
-                    (and (pair? l) (or (extract (car l) var) (go (cdr l)))))
-                  (iterate go ro ((l (listof field-info acyclic) (extract m fields))) bool
-                    (and (pair? l) (or (extract (car l) var) (go (cdr l)))))))))
+  (lambda (m) (or (iterate go ro ((l (listof sig-info acyclic) (extract m #:sigs))) bool
+                    (and (pair? l) (or (extract (car l) #:var) (go (cdr l)))))
+                  (iterate go ro ((l (listof field-info acyclic) (extract m #:fields))) bool
+                    (and (pair? l) (or (extract (car l) #:var) (go (cdr l)))))))))
 "The names of the relations that change."
 (hide (define var-names (subr ro (model) strings)
-  (lambda (m) (append (iterate go ro ((l (listof sig-info acyclic) (extract m sigs))) strings
-                        (cond ((null? l) nil) ((extract (car l) var) (cons (extract (car l) name) (go (cdr l)))) (else (go (cdr l)))))
-                      (iterate go ro ((l (listof field-info acyclic) (extract m fields))) strings
-                        (cond ((null? l) nil) ((extract (car l) var) (cons (extract (car l) name) (go (cdr l)))) (else (go (cdr l)))))))))
+  (lambda (m) (append (iterate go ro ((l (listof sig-info acyclic) (extract m #:sigs))) strings
+                        (cond ((null? l) nil) ((extract (car l) #:var) (cons (extract (car l) #:name) (go (cdr l)))) (else (go (cdr l)))))
+                      (iterate go ro ((l (listof field-info acyclic) (extract m #:fields))) strings
+                        (cond ((null? l) nil) ((extract (car l) #:var) (cons (extract (car l) #:name) (go (cdr l)))) (else (go (cdr l)))))))))
 
 "The names of the relations that change in region `r`."
 (hide (define region-names (subr ro (model string) strings)
-  (lambda (m r) (append (iterate go ro ((l (listof sig-info acyclic) (extract m sigs))) strings
-                          (cond ((null? l) nil) ((string=? (extract (car l) region) r) (cons (extract (car l) name) (go (cdr l)))) (else (go (cdr l)))))
-                        (iterate go ro ((l (listof field-info acyclic) (extract m fields))) strings
-                          (cond ((null? l) nil) ((string=? (extract (car l) region) r) (cons (extract (car l) name) (go (cdr l)))) (else (go (cdr l)))))))))
+  (lambda (m r) (append (iterate go ro ((l (listof sig-info acyclic) (extract m #:sigs))) strings
+                          (cond ((null? l) nil) ((string=? (extract (car l) #:region) r) (cons (extract (car l) #:name) (go (cdr l)))) (else (go (cdr l)))))
+                        (iterate go ro ((l (listof field-info acyclic) (extract m #:fields))) strings
+                          (cond ((null? l) nil) ((string=? (extract (car l) #:region) r) (cons (extract (car l) #:name) (go (cdr l)))) (else (go (cdr l)))))))))
 "The relations an event's `writes` names: a relation that changes names
 itself, and a region `@r` every relation that changes in it."
 (define written (subr ro (model strings) strings)
@@ -557,12 +557,12 @@ itself, and a region `@r` every relation that changes in it."
 
 "A command's scope: the default, each sig's (and whether exactly), and
 the steps of a trace, at least and at most."
-(define-type scope-entry (productof (name string) (count int) (exact bool)))
-(define-type scope (productof (default int) (sigs (listof scope-entry acyclic)) (min-steps int) (max-steps int)))
+(define-type scope-entry (productof (#:name string) (#:count int) (#:exact bool)))
+(define-type scope (productof (#:default int) (#:sigs (listof scope-entry acyclic)) (#:min-steps int) (#:max-steps int)))
 
 (hide (define read-scope (subr ro (model datums) scope)
   (lambda (m specs)
-    (iterate go ro ((l datums specs) (s scope (product (default 3) (sigs nil) (min-steps 1) (max-steps (if (any-var? m) 10 1))))) scope
+    (iterate go ro ((l datums specs) (s scope (product (#:default 3) (#:sigs nil) (#:min-steps 1) (#:max-steps (if (any-var? m) 10 1))))) scope
       (if (null? l) s
           (let ((d (car l)) (rest (cdr l)))
             (cond ((datum-int? d) (go rest (scope-but s (default d))))
@@ -574,26 +574,26 @@ the steps of a trace, at least and at most."
                   ((string=? (head d) "exactly")
                    (let ((c (nth d 2)))
                      (if (datum-int? c)
-                         (go rest (scope-but s (sigs (cons (product (name (name-of (nth d 1))) (count c) (exact #t)) (extract s sigs)))))
+                         (go rest (scope-but s (sigs (cons (product (#:name (name-of (nth d 1))) (#:count c) (#:exact #t)) (extract s #:sigs)))))
                          (error "casing: (exactly SIG N)"))))
                   ((and (pair? d) (symbol? (car d)))
                    (let ((c (nth d 1)))
                      (if (datum-int? c)
-                         (go rest (scope-but s (sigs (cons (product (name (name-of (car d))) (count c) (exact #f)) (extract s sigs)))))
+                         (go rest (scope-but s (sigs (cons (product (#:name (name-of (car d))) (#:count c) (#:exact #f)) (extract s #:sigs)))))
                          (error "casing: (SIG N)"))))
                   (else (error (string-append "casing: not a scope: " (shown d)))))))))))
 
-(hide (define scope-of (subr ro (scope string) (sumof (none unit) (some scope-entry)))
-  (lambda (s n) (iterate go ro ((l (listof scope-entry acyclic) (extract s sigs))) (sumof (none unit) (some scope-entry))
-                  (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) n) (sum some (car l))) (else (go (cdr l))))))))
+(hide (define scope-of (subr ro (scope string) (sumof (#:none unit) (#:some scope-entry)))
+  (lambda (s n) (iterate go ro ((l (listof scope-entry acyclic) (extract s #:sigs))) (sumof (#:none unit) (#:some scope-entry))
+                  (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) n) (sum #:some (car l))) (else (go (cdr l))))))))
 
 "A sig's atoms: those it may have (upper), those it must (lower)."
-(define-type sig-bound (productof (name string) (lower ints) (upper ints)))
-(define-type universe (productof (names strings) (bounds (listof sig-bound acyclic)) (facts datums)))
+(define-type sig-bound (productof (#:name string) (#:lower ints) (#:upper ints)))
+(define-type universe (productof (#:names strings) (#:bounds (listof sig-bound acyclic)) (#:facts datums)))
 
-(hide (define bound-of (subr ro (universe string) (sumof (none unit) (some sig-bound)))
-  (lambda (u n) (iterate go ro ((l (listof sig-bound acyclic) (extract u bounds))) (sumof (none unit) (some sig-bound))
-                  (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) n) (sum some (car l))) (else (go (cdr l))))))))
+(hide (define bound-of (subr ro (universe string) (sumof (#:none unit) (#:some sig-bound)))
+  (lambda (u n) (iterate go ro ((l (listof sig-bound acyclic) (extract u #:bounds))) (sumof (#:none unit) (#:some sig-bound))
+                  (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) n) (sum #:some (car l))) (else (go (cdr l))))))))
 (hide (define ints-minus (subr ro (ints ints) ints)
   (lambda (a b) (cond ((null? a) nil) ((iterate in? ro ((l ints b)) bool (and (pair? l) (or (= (car l) (car a)) (in? (cdr l)))))
                        (ints-minus (cdr a) b))
@@ -607,57 +607,57 @@ not say: a scope smaller than the atoms a sig may have."
 (hide (define make-universe (subr ro (model scope) universe)
   (lambda (m s)
     (letrec ((count-for (subr ro (sig-info) int)
-               (lambda (g) (cond ((or (string=? (extract g mult) "one") (string=? (extract g mult) "lone")) 1)
-                                 ((extract g enum) (list-length (children (extract g name) (extract m sigs))))
-                                 (else (tagcase (scope-of s (extract g name)) (none u (extract s default)) (some e (extract e count)))))))
+               (lambda (g) (cond ((or (string=? (extract g #:mult) "one") (string=? (extract g #:mult) "lone")) 1)
+                                 ((extract g #:enum) (list-length (children (extract g #:name) (extract m #:sigs))))
+                                 (else (tagcase (scope-of s (extract g #:name)) (#:none u (extract s #:default)) (#:some e (extract e #:count)))))))
              (exact? (subr ro (sig-info) bool)
                ;; a top-level sig that is one, or ordered (Alloy's util/ordering[exactly elem]), or said exactly
-               (lambda (g) (or (and (or (string=? (extract g mult) "one") (extract g ordered)) (string=? (extract g parent) ""))
-                               (tagcase (scope-of s (extract g name)) (none u #f) (some e (and (extract e exact) (string=? (extract g parent) "")))))))
+               (lambda (g) (or (and (or (string=? (extract g #:mult) "one") (extract g #:ordered)) (string=? (extract g #:parent) ""))
+                               (tagcase (scope-of s (extract g #:name)) (#:none u #f) (#:some e (and (extract e #:exact) (string=? (extract g #:parent) "")))))))
              (children (subr ro (string (listof sig-info acyclic)) (listof sig-info acyclic))
-               (lambda (p l) (cond ((null? l) nil) ((string=? (extract (car l) parent) p) (cons (car l) (children p (cdr l)))) (else (children p (cdr l))))))
+               (lambda (p l) (cond ((null? l) nil) ((string=? (extract (car l) #:parent) p) (cons (car l) (children p (cdr l)))) (else (children p (cdr l))))))
              ;; a sig's children placed in atoms `avail`, and theirs
              (place (subr ro (sig-info ints strings (listof sig-bound acyclic) datums) universe)
                (lambda (p avail names bounds facts)
                  (letrec ((ones (subr ro ((listof sig-info acyclic) ints strings (listof sig-bound acyclic) datums) universe)
                             ;; `one` parts first, an atom each, named after them
                             (lambda (cs avail names bounds facts)
-                              (cond ((null? cs) (rest (children (extract p name) (extract m sigs)) avail names bounds facts))
-                                    ((and (string=? (extract (car cs) mult) "one") (not (extract (car cs) subset)) (pair? avail))
+                              (cond ((null? cs) (rest (children (extract p #:name) (extract m #:sigs)) avail names bounds facts))
+                                    ((and (string=? (extract (car cs) #:mult) "one") (not (extract (car cs) #:subset)) (pair? avail))
                                      (let* ((a (car avail)) (g (car cs))
-                                            (names (set-name names a (string-append (extract g name) "$0"))))
-                                       (let ((u (place g (list a) names (cons (product (name (extract g name)) (lower (list a)) (upper (list a))) bounds) facts)))
-                                         (ones (cdr cs) (cdr avail) (extract u names) (extract u bounds) (extract u facts)))))
+                                            (names (set-name names a (string-append (extract g #:name) "$0"))))
+                                       (let ((u (place g (list a) names (cons (product (#:name (extract g #:name)) (#:lower (list a)) (#:upper (list a))) bounds) facts)))
+                                         (ones (cdr cs) (cdr avail) (extract u #:names) (extract u #:bounds) (extract u #:facts)))))
                                     (else (ones (cdr cs) avail names bounds facts)))))
                           (rest (subr ro ((listof sig-info acyclic) ints strings (listof sig-bound acyclic) datums) universe)
                             (lambda (cs avail names bounds facts)
-                              (cond ((null? cs) (product (names names) (bounds bounds) (facts facts)))
-                                    ((and (string=? (extract (car cs) mult) "one") (not (extract (car cs) subset))) (rest (cdr cs) avail names bounds facts))
+                              (cond ((null? cs) (product (#:names names) (#:bounds bounds) (#:facts facts)))
+                                    ((and (string=? (extract (car cs) #:mult) "one") (not (extract (car cs) #:subset))) (rest (cdr cs) avail names bounds facts))
                                     (else
                                      (let* ((g (car cs))
-                                            (up (if (extract g subset)
-                                                    (tagcase (bound-of (product (names names) (bounds bounds) (facts facts)) (extract g parent)) (none u avail) (some b (extract b upper)))
+                                            (up (if (extract g #:subset)
+                                                    (tagcase (bound-of (product (#:names names) (#:bounds bounds) (#:facts facts)) (extract g #:parent)) (#:none u avail) (#:some b (extract b #:upper)))
                                                     avail))
-                                            (facts (tagcase (scope-of s (extract g name))
-                                                     (none u facts)
-                                                     (some e (cons (the datum (list (sym (if (extract e exact) "=" "<=")) (list (sym "size") (sym (extract g name))) (extract e count))) facts))))
-                                            (u (place g up names (cons (product (name (extract g name)) (lower nil) (upper up)) bounds) facts)))
-                                       (rest (cdr cs) avail (extract u names) (extract u bounds) (extract u facts)))))))
+                                            (facts (tagcase (scope-of s (extract g #:name))
+                                                     (#:none u facts)
+                                                     (#:some e (cons (the datum (list (sym (if (extract e #:exact) "=" "<=")) (list (sym "size") (sym (extract g #:name))) (extract e #:count))) facts))))
+                                            (u (place g up names (cons (product (#:name (extract g #:name)) (#:lower nil) (#:upper up)) bounds) facts)))
+                                       (rest (cdr cs) avail (extract u #:names) (extract u #:bounds) (extract u #:facts)))))))
                           (set-name (subr ro (strings int string) strings)
                             (lambda (l i x) (cond ((null? l) nil) ((= i 0) (cons x (cdr l))) (else (cons (car l) (set-name (cdr l) (- i 1) x)))))))
-                   (ones (children (extract p name) (extract m sigs)) (ints-minus avail nil) names bounds facts))))
+                   (ones (children (extract p #:name) (extract m #:sigs)) (ints-minus avail nil) names bounds facts))))
              (tops (subr ro ((listof sig-info acyclic) strings (listof sig-bound acyclic) datums) universe)
                (lambda (l names bounds facts)
-                 (cond ((null? l) (product (names names) (bounds bounds) (facts facts)))
-                       ((not (string=? (extract (car l) parent) "")) (tops (cdr l) names bounds facts))
+                 (cond ((null? l) (product (#:names names) (#:bounds bounds) (#:facts facts)))
+                       ((not (string=? (extract (car l) #:parent) "")) (tops (cdr l) names bounds facts))
                        (else
                         (let* ((g (car l)) (k (count-for g)) (base (list-length names))
                                (atoms (range base (+ base k)))
                                (names (append names (iterate nm ro ((i int 0)) strings
-                                                      (if (>= i k) nil (cons (string-append (extract g name) (string-append "$" (int->string i))) (nm (+ i 1)))))))
-                               (u (place g atoms names (cons (product (name (extract g name)) (lower (if (exact? g) atoms nil)) (upper atoms)) bounds) facts)))
-                          (tops (cdr l) (extract u names) (extract u bounds) (extract u facts))))))))
-      (tops (extract m sigs) nil nil nil)))))
+                                                      (if (>= i k) nil (cons (string-append (extract g #:name) (string-append "$" (int->string i))) (nm (+ i 1)))))))
+                               (u (place g atoms names (cons (product (#:name (extract g #:name)) (#:lower (if (exact? g) atoms nil)) (#:upper atoms)) bounds) facts)))
+                          (tops (cdr l) (extract u #:names) (extract u #:bounds) (extract u #:facts))))))))
+      (tops (extract m #:sigs) nil nil nil)))))
 
 "`u` with Int's atoms, of bitwidth `bw`, after the sigs': -2^(bw-1) up to
 2^(bw-1)-1, each named by its value; Int bound to them all. Alloy's univ
@@ -665,33 +665,33 @@ always has them; casing's only when a model mentions Int (or its scope
 does), as a relation's matrix has a cell for each tuple of atoms."
 (hide (define with-int-atoms (subr ro (universe int) universe)
   (lambda (u bw)
-    (let* ((base (list-length (extract u names))) (k (power 2 bw)) (lo (- 0 (quotient k 2))) (atoms (range base (+ base k))))
-      (product (names (append (extract u names)
+    (let* ((base (list-length (extract u #:names))) (k (power 2 bw)) (lo (- 0 (quotient k 2))) (atoms (range base (+ base k))))
+      (product (#:names (append (extract u #:names)
                               (iterate go ro ((l ints (range lo (+ lo k)))) strings
                                 (if (null? l) nil (cons (int->string (car l)) (go (cdr l)))))))
-               (bounds (cons (product (name "Int") (lower atoms) (upper atoms)) (extract u bounds)))
-               (facts (extract u facts)))))))
+               (#:bounds (cons (product (#:name "Int") (#:lower atoms) (#:upper atoms)) (extract u #:bounds)))
+               (#:facts (extract u #:facts)))))))
 
 "Whether a model mentions the name `n`: in its declarations, facts,
 definitions or assertions."
 (hide (define model-mentions? (subr ro (model string) bool)
   (lambda (m n)
     (letrec ((any (subr ro (datums) bool) (lambda (l) (and (pair? l) (or (mentions? (car l) n) (any (cdr l)))))))
-      (or (iterate go ro ((l (listof sig-info acyclic) (extract m sigs))) bool
-            (and (pair? l) (or (any (extract (car l) facts)) (go (cdr l)))))
-          (iterate go ro ((l (listof field-info acyclic) (extract m fields))) bool
-            (and (pair? l) (or (any (extract (car l) cols)) (go (cdr l)))))
-          (any (extract m facts))
-          (iterate go ro ((l (listof def-info acyclic) (extract m defs))) bool
-            (and (pair? l) (or (any (extract (car l) params)) (mentions? (extract (car l) body) n) (go (cdr l)))))
-          (iterate go ro ((l (listof named acyclic) (extract m asserts))) bool
-            (and (pair? l) (or (mentions? (extract (car l) body) n) (go (cdr l))))))))))
+      (or (iterate go ro ((l (listof sig-info acyclic) (extract m #:sigs))) bool
+            (and (pair? l) (or (any (extract (car l) #:facts)) (go (cdr l)))))
+          (iterate go ro ((l (listof field-info acyclic) (extract m #:fields))) bool
+            (and (pair? l) (or (any (extract (car l) #:cols)) (go (cdr l)))))
+          (any (extract m #:facts))
+          (iterate go ro ((l (listof def-info acyclic) (extract m #:defs))) bool
+            (and (pair? l) (or (any (extract (car l) #:params)) (mentions? (extract (car l) #:body) n) (go (cdr l)))))
+          (iterate go ro ((l (listof named acyclic) (extract m #:asserts))) bool
+            (and (pair? l) (or (mentions? (extract (car l) #:body) n) (go (cdr l))))))))))
 
 ;;; ------------------------------------------------------------ translation
 
 "A relation of the problem: its matrix in each state (one, if it does
 not change)."
-(define-type rel (productof (name string) (arity int) (var bool) (mats (arrayof matrix @cb))))
+(define-type rel (productof (#:name string) (#:arity int) (#:var bool) (#:mats (arrayof matrix @cb))))
 "A problem: its circuit, atoms, states, unrolls of the loop, the loop's
 inputs (one each state it may go back to), relations, model and atoms'
 names. Formulas are evaluated at positions of the trace, p = j·k + s:
@@ -708,48 +708,48 @@ Whether the formula is at the top of what is asserted: not under a
 universal, a temporal operator, or `one`/`lone`, so translated once; the
 sets an existential there is skolemized to are its witnesses, shown with
 what is found (as Alloy shows its skolems, `$x`)."
-(define-type witness (productof (name string) (val matrix)))
-(define-type ctx (productof (c circuit) (n int) (k int) (u int) (loops ivec) (rels (listof rel acyclic)) (model model) (universe universe)
-                           (pol int) (bw int) (ibase int) (top bool) (witnesses (arrayof (listof witness acyclic) @cb))))
+(define-type witness (productof (#:name string) (#:val matrix)))
+(define-type ctx (productof (#:c circuit) (#:n int) (#:k int) (#:u int) (#:loops ivec) (#:rels (listof rel acyclic)) (#:model model) (#:universe universe)
+                           (#:pol int) (#:bw int) (#:ibase int) (#:top bool) (#:witnesses (arrayof (listof witness acyclic) @cb))))
 (hide (define ctx-with (subr ro (ctx int bool) ctx)
   (lambda (x p top)
-    (if (and (= p (extract x pol)) (eq? top (extract x top))) x
+    (if (and (= p (extract x #:pol)) (eq? top (extract x #:top))) x
         (ctx-but x (pol p) (top top))))))
-(hide (define with-pol (subr ro (ctx int) ctx) (lambda (x p) (ctx-with x p (extract x top)))))
+(hide (define with-pol (subr ro (ctx int) ctx) (lambda (x p) (ctx-with x p (extract x #:top)))))
 "`x` below the top."
-(define inner (subr ro (ctx) ctx) (lambda (x) (ctx-with x (extract x pol) #f)))
+(define inner (subr ro (ctx) ctx) (lambda (x) (ctx-with x (extract x #:pol) #f)))
 (hide (define temporal-ops strings
   (list "after" "then" "always" "eventually" "until" "releases" "before" "once" "historically" "since" "triggered")))
 "`x` with its polarity reversed, and neither."
-(define flipped (subr ro (ctx) ctx) (lambda (x) (with-pol x (- 0 (extract x pol)))))
+(define flipped (subr ro (ctx) ctx) (lambda (x) (with-pol x (- 0 (extract x #:pol)))))
 (hide (define neutral (subr ro (ctx) ctx) (lambda (x) (with-pol x 0))))
 
 "What a name is bound to: a value now, or an expression evaluated where
 it is used (a predicate's argument, a `let`'s), in its own scope."
-(define-type binding (productof (name string) (now bool) (val matrix) (code datum) (scope env)))
+(define-type binding (productof (#:name string) (#:now bool) (#:val matrix) (#:code datum) (#:scope env)))
 (define-type env (listof binding acyclic))
 
 (hide (define bind-now (subr ro (string matrix env) env)
-  (lambda (n v e) (cons (product (name n) (now #t) (val v) (code (the datum #f)) (scope nil)) e))))
-(define lookup (subr ro (env string) (sumof (none unit) (some binding)))
-  (lambda (e n) (cond ((null? e) (sum none #u)) ((string=? (extract (car e) name) n) (sum some (car e))) (else (lookup (cdr e) n)))))
-(hide (define find-rel (subr ro (ctx string) (sumof (none unit) (some rel)))
-  (lambda (x n) (iterate go ro ((l (listof rel acyclic) (extract x rels))) (sumof (none unit) (some rel))
-                  (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) n) (sum some (car l))) (else (go (cdr l))))))))
+  (lambda (n v e) (cons (product (#:name n) (#:now #t) (#:val v) (#:code (the datum #f)) (#:scope nil)) e))))
+(define lookup (subr ro (env string) (sumof (#:none unit) (#:some binding)))
+  (lambda (e n) (cond ((null? e) (sum #:none #u)) ((string=? (extract (car e) #:name) n) (sum #:some (car e))) (else (lookup (cdr e) n)))))
+(hide (define find-rel (subr ro (ctx string) (sumof (#:none unit) (#:some rel)))
+  (lambda (x n) (iterate go ro ((l (listof rel acyclic) (extract x #:rels))) (sumof (#:none unit) (#:some rel))
+                  (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) n) (sum #:some (car l))) (else (go (cdr l))))))))
 (hide (define rel-at (subr (read @cb) (rel int) matrix)
-  (lambda (r i) (array-ref (extract r mats) (if (extract r var) i 0)))))
+  (lambda (r i) (array-ref (extract r #:mats) (if (extract r #:var) i 0)))))
 "A relation at position p: as in its state."
 (hide (define rel-at-pos (subr cb-eff (ctx rel int) matrix)
-  (lambda (x r p) (rel-at r (modulo p (extract x k))))))
+  (lambda (x r p) (rel-at r (modulo p (extract x #:k))))))
 
-(define cx (subr ro (ctx) circuit) (lambda (x) (extract x c)))
-(hide (define loop-at (subr (read @cb) (ctx int) int) (lambda (x l) (array-ref (extract x loops) l))))
+(define cx (subr ro (ctx) circuit) (lambda (x) (extract x #:c)))
+(hide (define loop-at (subr (read @cb) (ctx int) int) (lambda (x l) (array-ref (extract x #:loops) l))))
 "The positions of a trace from p on, in order, if the loop goes back to
 state l: the rest of p's copy, the later copies from l, and, from the
 last copy, its states from l up to p."
 (hide (define future-seq (subr cb-eff (ctx int int) ints)
   (lambda (x p l)
-    (let* ((k (extract x k)) (u (extract x u)) (j (quotient p k)) (s (modulo p k)))
+    (let* ((k (extract x #:k)) (u (extract x #:u)) (j (quotient p k)) (s (modulo p k)))
       (append (range p (+ (* j k) k))
               (append (iterate go cb-eff ((c int (+ j 1))) ints
                         (if (>= c u) nil (append (range (+ (* c k) l) (+ (* c k) k)) (go (+ c 1)))))
@@ -758,7 +758,7 @@ last copy, its states from l up to p."
 (none if p is not on that trace)."
 (hide (define past-seq (subr cb-eff (ctx int int) ints)
   (lambda (x p l)
-    (let* ((k (extract x k)) (j (quotient p k)) (s (modulo p k)))
+    (let* ((k (extract x #:k)) (j (quotient p k)) (s (modulo p k)))
       (cond ((= j 0) (range 0 (+ s 1)))
             ((< s l) nil)
             (else (append (range 0 k)
@@ -769,7 +769,7 @@ last copy, its states from l up to p."
 (hide (define per-loop (subr cb-eff (ctx (subr cb-eff (int) int)) int)
   (lambda (x g)
     (c-or (cx x) (iterate go cb-eff ((l int 0) (acc ints nil)) ints
-                   (if (>= l (extract x k)) acc (go (+ l 1) (cons (c-and2 (cx x) (loop-at x l) (g l)) acc))))))))
+                   (if (>= l (extract x #:k)) acc (go (+ l 1) (cons (c-and2 (cx x) (loop-at x l) (g l)) acc))))))))
 (hide (define each-form (subr cb-eff ((subr cb-eff (int) int) ints) ints)
   (lambda (f ps) (if (null? ps) nil (cons (f (car ps)) (each-form f (cdr ps)))))))
 
@@ -777,12 +777,12 @@ last copy, its states from l up to p."
 state in the next copy (the last copy's own, from the last)."
 (hide (define after-form (subr cb-eff (ctx int (subr cb-eff (int) int)) int)
   (lambda (x p f)
-    (let* ((k (extract x k)) (j (quotient p k)) (s (modulo p k)) (j2 (min (+ j 1) (- (extract x u) 1))))
+    (let* ((k (extract x #:k)) (j (quotient p k)) (s (modulo p k)) (j2 (min (+ j 1) (- (extract x #:u) 1))))
       (if (< s (- k 1)) (f (+ p 1))
           (per-loop x (lambda ((l int)) (f (+ (* j2 k) l)))))))))
 (hide (define after-expr (subr cb-eff (ctx int (subr cb-eff (int) matrix)) matrix)
   (lambda (x p f)
-    (let* ((k (extract x k)) (j (quotient p k)) (s (modulo p k)) (j2 (min (+ j 1) (- (extract x u) 1))))
+    (let* ((k (extract x #:k)) (j (quotient p k)) (s (modulo p k)) (j2 (min (+ j 1) (- (extract x #:u) 1))))
       (if (< s (- k 1)) (f (+ p 1))
           (iterate go cb-eff ((l int (- k 2)) (acc matrix (f (+ (* j2 k) (- k 1))))) matrix
             (if (< l 0) acc (go (- l 1) (m-ite (cx x) (loop-at x l) (f (+ (* j2 k) l)) acc)))))))))
@@ -802,24 +802,24 @@ state in the next copy (the last copy's own, from the last)."
 "Expression `d` in state `i`."
 (define expr (subr cb-eff (ctx datum int env) matrix)
   (lambda (x d i e)
-    (let ((c (cx x)) (n (extract x n)))
+    (let ((c (cx x)) (n (extract x #:n)))
       (if (or (datum-int? d) (int-op? d))
           (int-set x (ival x d i e))                    ; an integer where a set is expected: its atom
       (if (symbol? d)
           (let ((s (symbol->string d)))
             (tagcase (lookup e s)
-              (some b (if (extract b now) (extract b val) (expr x (extract b code) i (extract b scope))))
-              (none u
+              (#:some b (if (extract b #:now) (extract b #:val) (expr x (extract b #:code) i (extract b #:scope))))
+              (#:none u
                 (tagcase (find-rel x s)
-                  (some r (rel-at-pos x r i))
-                  (none u
+                  (#:some r (rel-at-pos x r i))
+                  (#:none u
                     (cond ((string=? s "univ") (m-univ n))
                           ((string=? s "iden") (m-iden n))
                           ((string=? s "none") (m-none n 1))
-                          (else (tagcase (find-def (extract x model) s)
-                                  (some f (if (and (extract f fun) (null? (extract f params))) (expr x (extract f body) i nil)
+                          (else (tagcase (find-def (extract x #:model) s)
+                                  (#:some f (if (and (extract f #:fun) (null? (extract f #:params))) (expr x (extract f #:body) i nil)
                                               (arity-error d "not a relation")))
-                                  (none u (arity-error d "unknown name"))))))))))
+                                  (#:none u (arity-error d "unknown name"))))))))))
           (let* ((h (head d)) (args (if (pair? d) (cdr (items d)) nil)))
             (letrec ((all (subr cb-eff (datums) (listof matrix acyclic))
                        (lambda (l) (if (null? l) nil (cons (expr x (car l) i e) (all (cdr l))))))
@@ -862,25 +862,25 @@ state in the next copy (the last copy's own, from the last)."
                 ((string=? h "col") (arity-error d "a col is an arrow's operand"))
                 ((string=? h "") (arity-error d "not an expression"))
                 (else
-                 (tagcase (find-def (extract x model) h)
-                   (some f (if (extract f fun) (expr x (extract f body) i (call-env x f args i e))
+                 (tagcase (find-def (extract x #:model) h)
+                   (#:some f (if (extract f #:fun) (expr x (extract f #:body) i (call-env x f args i e))
                                (arity-error d "a predicate, not a function")))
-                   (none u (arity-error d "unknown operator"))))))))))))
+                   (#:none u (arity-error d "unknown operator"))))))))))))
 
 "`let`'s bindings, each evaluated where it is used."
 (hide (define let-env (subr cb-eff (ctx datums env) env)
   (lambda (x bs e)
     (if (null? bs) e
         (let-env x (cdr bs)
-                 (cons (product (name (name-of (nth (car bs) 0))) (now #f) (val (m-none 1 1)) (code (nth (car bs) 1)) (scope e)) e))))))
+                 (cons (product (#:name (name-of (nth (car bs) 0))) (#:now #f) (#:val (m-none 1 1)) (#:code (nth (car bs) 1)) (#:scope e)) e))))))
 
 "A call's scope: each parameter bound to its argument, by name."
 (hide (define call-env (subr cb-eff (ctx def-info datums int env) env)
   (lambda (x f args i e)
-    (iterate bind cb-eff ((ps strings (decl-names (read-decls (extract f params)))) (as datums args) (acc env nil)) env
+    (iterate bind cb-eff ((ps strings (decl-names (read-decls (extract f #:params)))) (as datums args) (acc env nil)) env
       (cond ((and (null? ps) (null? as)) acc)
-            ((or (null? ps) (null? as)) (error (string-append "casing: wrong number of arguments to " (extract f name))))
-            (else (bind (cdr ps) (cdr as) (cons (product (name (car ps)) (now #f) (val (m-none 1 1)) (code (car as)) (scope e)) acc))))))))
+            ((or (null? ps) (null? as)) (error (string-append "casing: wrong number of arguments to " (extract f #:name))))
+            (else (bind (cdr ps) (cdr as) (cons (product (#:name (car ps)) (#:now #f) (#:val (m-none 1 1)) (#:code (car as)) (#:scope e)) acc))))))))
 
 "Every binding of declarations `((x y T #:m #:disj) …)`, each later one's
 type in the scope of those before: the bindings and when each holds.
@@ -894,61 +894,61 @@ A variable of multiplicity `one` ranges over its type's tuples. One of
   `most-sets` (Alloy refuses higher-order quantifiers it cannot
   skolemize).
 The names of a `#:disj` declaration are bound to disjoint values."
-(define-type grounding (productof (guard int) (scope env) (atoms ints)))
+(define-type grounding (productof (#:guard int) (#:scope env) (#:atoms ints)))
 (hide (define most-sets int 1024))
 (hide (define ground (subr cb-eff (ctx datums int env bool) (listof grounding acyclic))
   (lambda (x decls i e skolem)
-    (let ((c (cx x)) (n (extract x n)))
-      (letrec ((flat (subr ro ((listof decl acyclic)) (listof (productof (name string) (decl decl) (apart strings)) acyclic))
+    (let ((c (cx x)) (n (extract x #:n)))
+      (letrec ((flat (subr ro ((listof decl acyclic)) (listof (productof (#:name string) (#:decl decl) (#:apart strings)) acyclic))
                  ;; each name, its declaration, and the names before it it is disjoint from
                  (lambda (ds)
                    (if (null? ds) nil
-                       (iterate go ro ((ns strings (extract (car ds) names)) (before strings nil)) (listof (productof (name string) (decl decl) (apart strings)) acyclic)
+                       (iterate go ro ((ns strings (extract (car ds) #:names)) (before strings nil)) (listof (productof (#:name string) (#:decl decl) (#:apart strings)) acyclic)
                          (if (null? ns) (flat (cdr ds))
-                             (cons (product (name (car ns)) (decl (car ds)) (apart (if (extract (car ds) disj) before nil)))
+                             (cons (product (#:name (car ns)) (#:decl (car ds)) (#:apart (if (extract (car ds) #:disj) before nil)))
                                    (go (cdr ns) (cons (car ns) before))))))))
                (subsets (subr spin (ints) (listof ints acyclic))
                  (lambda (l) (if (null? l) (list nil)
                                  (let ((r (subsets (cdr l))))
                                    (append r (iterate go spin ((ss (listof ints acyclic) r)) (listof ints acyclic)
                                                (if (null? ss) nil (cons (cons (car l) (car ss)) (go (cdr ss))))))))))
-               (go (subr cb-eff ((listof (productof (name string) (decl decl) (apart strings)) acyclic) grounding) (listof grounding acyclic))
+               (go (subr cb-eff ((listof (productof (#:name string) (#:decl decl) (#:apart strings)) acyclic) grounding) (listof grounding acyclic))
                  (lambda (ds g)
                    (if (null? ds) (list g)
-                       (let* ((en (car ds)) (dc (extract en decl)) (sc (extract g scope))
-                              (tm (expr (neutral x) (extract dc type) i sc)) (k (m-arity tm))
-                              (mult (cond ((not (string=? (extract dc mult) "")) (extract dc mult)) ((= k 1) "one") (else "set")))
+                       (let* ((en (car ds)) (dc (extract en #:decl)) (sc (extract g #:scope))
+                              (tm (expr (neutral x) (extract dc #:type) i sc)) (k (m-arity tm))
+                              (mult (cond ((not (string=? (extract dc #:mult) "")) (extract dc #:mult)) ((= k 1) "one") (else "set")))
                               ;; v bound, when `when` holds and v is apart from those it must be
                               (bind (lambda ((v matrix) (when int) (atoms ints))
-                                      (let ((gd (c-and c (cons (extract g guard)
-                                                               (cons (if (marked-arrow? (extract dc type)) (c-and2 c when (arrow-mults (neutral x) v (extract dc type) i sc)) when)
-                                                                     (iterate apart cb-eff ((l strings (extract en apart))) ints
+                                      (let ((gd (c-and c (cons (extract g #:guard)
+                                                               (cons (if (marked-arrow? (extract dc #:type)) (c-and2 c when (arrow-mults (neutral x) v (extract dc #:type) i sc)) when)
+                                                                     (iterate apart cb-eff ((l strings (extract en #:apart))) ints
                                                                        (if (null? l) nil
                                                                            (cons (tagcase (lookup sc (car l))
-                                                                                   (some b (m-no c (m-inter c v (extract b val))))
-                                                                                   (none u c-true))
+                                                                                   (#:some b (m-no c (m-inter c v (extract b #:val))))
+                                                                                   (#:none u c-true))
                                                                                  (apart (cdr l))))))))))
                                         (if (= gd c-false) nil
-                                            (go (cdr ds) (product (guard gd) (scope (bind-now (extract en name) v sc)) (atoms atoms))))))))
+                                            (go (cdr ds) (product (#:guard gd) (#:scope (bind-now (extract en #:name) v sc)) (#:atoms atoms))))))))
                          (cond
-                           ((and skolem (extract x top))       ; at the top: a witness, the solver's, shown
+                           ((and skolem (extract x #:top))       ; at the top: a witness, the solver's, shown
                             (let ((v (m-build n k (lambda ((t int)) (if (= (m-ref tm t) c-false) c-false (c-input! c))))))
-                              (begin (array-set! (extract x witnesses) 0
-                                                 (cons (product (name (extract en name)) (val v)) (array-ref (extract x witnesses) 0)))
-                                     (bind v (c-and2 c (m-subset c v tm) (mult-holds c mult v)) (extract g atoms)))))
+                              (begin (array-set! (extract x #:witnesses) 0
+                                                 (cons (product (#:name (extract en #:name)) (#:val v)) (array-ref (extract x #:witnesses) 0)))
+                                     (bind v (c-and2 c (m-subset c v tm) (mult-holds c mult v)) (extract g #:atoms)))))
                            ((string=? mult "one")
                             (iterate each cb-eff ((t int 0)) (listof grounding acyclic)
                               (if (>= t (m-size tm)) nil
-                                  (append (bind (m-tuple n k t) (m-ref tm t) (cons t (extract g atoms))) (each (+ t 1))))))
+                                  (append (bind (m-tuple n k t) (m-ref tm t) (cons t (extract g #:atoms))) (each (+ t 1))))))
                            (skolem
                             (let ((v (m-build n k (lambda ((t int)) (if (= (m-ref tm t) c-false) c-false (c-input! c))))))
-                              (bind v (c-and2 c (m-subset c v tm) (mult-holds c mult v)) (extract g atoms))))
+                              (bind v (c-and2 c (m-subset c v tm) (mult-holds c mult v)) (extract g #:atoms))))
                            (else
                             (let ((ts (iterate go cb-eff ((t int 0)) ints
                                         (cond ((>= t (m-size tm)) nil) ((= (m-ref tm t) c-false) (go (+ t 1))) (else (cons t (go (+ t 1))))))))
                               (if (> (power 2 (list-length ts)) most-sets)
                                   (error (string-append "casing: a higher-order quantifier that cannot be skolemized, over more than "
-                                                        (string-append (int->string most-sets) (string-append " sets: " (extract en name)))))
+                                                        (string-append (int->string most-sets) (string-append " sets: " (extract en #:name)))))
                                   (iterate each cb-eff ((ss (listof ints acyclic) (subsets ts))) (listof grounding acyclic)
                                     (if (null? ss) nil
                                         (let ((sz (list-length (car ss))))
@@ -956,9 +956,9 @@ The names of a `#:disj` declaration are bound to disjoint values."
                                                       (bind (m-build n k (lambda ((t int)) (if (in-ints? t (car ss)) c-true c-false)))
                                                             (c-and c (iterate go cb-eff ((l ints (car ss))) ints
                                                                        (if (null? l) nil (cons (m-ref tm (car l)) (go (cdr l))))))
-                                                            (extract g atoms)))
+                                                            (extract g #:atoms)))
                                                   (each (cdr ss)))))))))))))))
-        (go (flat (read-decls decls)) (product (guard c-true) (scope e) (atoms nil))))))))
+        (go (flat (read-decls decls)) (product (#:guard c-true) (#:scope e) (#:atoms nil))))))))
 
 "Whether `v` has multiplicity `m`."
 (hide (define mult-holds (subr cb-eff (circuit string matrix) int)
@@ -970,18 +970,18 @@ The names of a `#:disj` declaration are bound to disjoint values."
     (let* ((ds (read-decls decls)) (k (list-length (decl-names ds)))
            (gs (letrec ((check (subr ro ((listof decl acyclic)) bool)
                               (lambda (l) (or (null? l)
-                                              (and (or (string=? (extract (car l) mult) "") (string=? (extract (car l) mult) "one")) (check (cdr l)))))))
+                                              (and (or (string=? (extract (car l) #:mult) "") (string=? (extract (car l) #:mult) "one")) (check (cdr l)))))))
                  (if (check ds) (ground x decls i e #f)
                      (error "casing: a comprehension's variables are each one atom"))))
-           (n (extract x n))
+           (n (extract x #:n))
            (v (the ivec (make-array (power n k) c-false))))
       (letrec ((index (subr ro (ints int) int) (lambda (as acc) (if (null? as) acc (index (cdr as) (+ (* acc n) (car as))))))
                (go (subr cb-eff ((listof grounding acyclic)) matrix)
                  (lambda (l)
-                   (if (null? l) (product (arity k) (cells v))
-                       (let ((t (if (= (list-length (extract (car l) atoms)) k) (index (reverse (extract (car l) atoms)) 0)
+                   (if (null? l) (product (#:arity k) (#:cells v))
+                       (let ((t (if (= (list-length (extract (car l) #:atoms)) k) (index (reverse (extract (car l) #:atoms)) 0)
                                     (error "casing: a comprehension's variables are each one atom"))))
-                         (begin (array-set! v t (c-and2 (cx x) (extract (car l) guard) (form x f i (extract (car l) scope))))
+                         (begin (array-set! v t (c-and2 (cx x) (extract (car l) #:guard) (form x f i (extract (car l) #:scope))))
                                 (go (cdr l))))))))
         (go gs))))))
 
@@ -1003,24 +1003,24 @@ or a name, function or call standing for one."
     (cond ((datum-int? d) #t)
           ((symbol? d)
            (tagcase (lookup e (symbol->string d))
-             (some b (and (not (extract b now)) (int-expr? x (extract b code) (extract b scope))))
-             (none u (tagcase (find-def (extract x model) (symbol->string d))
-                       (some f (and (extract f fun) (null? (extract f params)) (int-expr? x (extract f body) nil)))
-                       (none u2 #f)))))
+             (#:some b (and (not (extract b #:now)) (int-expr? x (extract b #:code) (extract b #:scope))))
+             (#:none u (tagcase (find-def (extract x #:model) (symbol->string d))
+                       (#:some f (and (extract f #:fun) (null? (extract f #:params)) (int-expr? x (extract f #:body) nil)))
+                       (#:none u2 #f)))))
           (else
            (let ((h (head d)))
              (cond ((int-op? d) #t)
                    ((or (string=? h "if") (string=? h "let")) (int-expr? x (nth d 2) e))
-                   (else (tagcase (find-def (extract x model) h)
-                           (some f (and (extract f fun) (int-expr? x (extract f body) nil)))
-                           (none u #f))))))))))
+                   (else (tagcase (find-def (extract x #:model) h)
+                           (#:some f (and (extract f #:fun) (int-expr? x (extract f #:body) nil)))
+                           (#:none u #f))))))))))
 
 "Int's atom `a`'s value."
 (hide (define atom-value (subr spin (ctx int) int)
-  (lambda (x a) (- (- a (extract x ibase)) (quotient (power 2 (extract x bw)) 2)))))
+  (lambda (x a) (- (- a (extract x #:ibase)) (quotient (power 2 (extract x #:bw)) 2)))))
 "Whether `a` is one of Int's atoms."
 (hide (define int-atom? (subr spin (ctx int) bool)
-  (lambda (x a) (let ((b (extract x ibase))) (and (>= b 0) (>= a b) (< a (+ b (power 2 (extract x bw)))))))))
+  (lambda (x a) (let ((b (extract x #:ibase))) (and (>= b 0) (>= a b) (< a (+ b (power 2 (extract x #:bw)))))))))
 
 "The integer a set stands for: the sum of its Int atoms' values (Alloy's
 `int[e]`); other atoms add nothing."
@@ -1037,7 +1037,7 @@ value (Alloy's `Int[i]`). This never wraps."
 (hide (define int-set (subr cb-eff (ctx bits) matrix)
   (lambda (x v)
     (let ((c (cx x)))
-      (m-build (extract x n) 1 (lambda ((a int)) (if (int-atom? x a) (i-eq c v (i-const (atom-value x a))) c-false)))))))
+      (m-build (extract x #:n) 1 (lambda ((a int)) (if (int-atom? x a) (i-eq c v (i-const (atom-value x a))) c-false)))))))
 
 "Integer expression `d` in state `i`: its bits (matrix.fx), exact."
 (hide (define ival (subr cb-eff (ctx datum int env) bits)
@@ -1045,7 +1045,7 @@ value (Alloy's `Int[i]`). This never wraps."
     (let ((c (cx x)))
       (letrec ((a1 (subr cb-eff () bits) (lambda () (ival x (nth d 1) i e)))
                (a2 (subr cb-eff () bits) (lambda () (ival x (nth d 2) i e)))
-               (wrap (subr spin (bits) bits) (lambda (v) (i-wrap v (extract x bw))))
+               (wrap (subr spin (bits) bits) (lambda (v) (i-wrap v (extract x #:bw))))
                ;; a / b and its remainder; by 0, what the solver picks (as
                ;; SMT-LIB leaves it): a model that divides by 0 shows it
                (divrem (subr cb-eff (bits bits) quot-rem)
@@ -1053,19 +1053,19 @@ value (Alloy's `Int[i]`). This never wraps."
                    (let ((qr (i-divrem c a b)) (zero (i-eq c b (i-const 0)))
                          (free (lambda ((w int)) (iterate go cb-eff ((k int w)) bits
                                                    (if (<= k 0) nil (cons (c-input! c) (go (- k 1))))))))
-                     (product (q (i-ite c zero (free (+ 1 (i-width a))) (extract qr q)))
-                              (r (i-ite c zero (free (+ 1 (i-width a))) (extract qr r))))))))
+                     (product (#:q (i-ite c zero (free (+ 1 (i-width a))) (extract qr #:q)))
+                              (#:r (i-ite c zero (free (+ 1 (i-width a))) (extract qr #:r))))))))
         (cond
           ((datum-int? d) (i-const d))
           ((symbol? d)
            (let ((s (symbol->string d)))
              (tagcase (lookup e s)
-               (some b (if (extract b now) (rel-int x (extract b val)) (ival x (extract b code) i (extract b scope))))
-               (none u (tagcase (find-def (extract x model) s)
-                         (some f (if (and (extract f fun) (null? (extract f params)) (int-expr? x (extract f body) nil))
-                                     (ival x (extract f body) i nil)
+               (#:some b (if (extract b #:now) (rel-int x (extract b #:val)) (ival x (extract b #:code) i (extract b #:scope))))
+               (#:none u (tagcase (find-def (extract x #:model) s)
+                         (#:some f (if (and (extract f #:fun) (null? (extract f #:params)) (int-expr? x (extract f #:body) nil))
+                                     (ival x (extract f #:body) i nil)
                                      (rel-int x (expr x d i e))))
-                         (none u2 (rel-int x (expr x d i e))))))))
+                         (#:none u2 (rel-int x (expr x d i e))))))))
           (else
            (let ((h (head d)))
              (cond
@@ -1074,9 +1074,9 @@ value (Alloy's `Int[i]`). This never wraps."
                ((string=? h "-") (if (= (len d) 2) (i-neg c (a1)) (i-sub c (a1) (a2))))
                ((string=? h "neg") (i-neg c (a1)))
                ((string=? h "*") (i-mul c (a1) (a2)))
-               ((string=? h "div") (extract (divrem (a1) (a2)) q))
-               ((string=? h "rem") (extract (divrem (a1) (a2)) r))
-               ((string=? h "mod") (let* ((b (a2)) (r (extract (divrem (a1) b) r)))
+               ((string=? h "div") (extract (divrem (a1) (a2)) #:q))
+               ((string=? h "rem") (extract (divrem (a1) (a2)) #:r))
+               ((string=? h "mod") (let* ((b (a2)) (r (extract (divrem (a1) b) #:r)))
                                      (i-ite c (i-sign r) (i-add c r (i-abs c b)) r)))
                ((string=? h "+%") (wrap (i-add c (a1) (a2))))
                ((string=? h "-%") (wrap (i-sub c (a1) (a2))))
@@ -1086,23 +1086,23 @@ value (Alloy's `Int[i]`). This never wraps."
                ((string=? h "sum")                    ; (sum ((x S)) i): over the bindings
                 (i-sum c (iterate go cb-eff ((l (listof grounding acyclic) (ground x (items (nth d 1)) i e #f))) (listof bits acyclic)
                            (if (null? l) nil
-                               (cons (i-ite c (extract (car l) guard) (ival x (nth d 2) i (extract (car l) scope)) (i-const 0))
+                               (cons (i-ite c (extract (car l) #:guard) (ival x (nth d 2) i (extract (car l) #:scope)) (i-const 0))
                                      (go (cdr l)))))))
                ((string=? h "if") (i-ite c (form (neutral x) (nth d 1) i e) (a2) (ival x (nth d 3) i e)))
                ((string=? h "let") (ival x (nth d 2) i (let-env x (items (nth d 1)) e)))
                (else
-                (tagcase (find-def (extract x model) h)
-                  (some f (if (and (extract f fun) (int-expr? x (extract f body) nil))
-                              (ival x (extract f body) i (call-env x f (cdr (items d)) i e))
+                (tagcase (find-def (extract x #:model) h)
+                  (#:some f (if (and (extract f #:fun) (int-expr? x (extract f #:body) nil))
+                              (ival x (extract f #:body) i (call-env x f (cdr (items d)) i e))
                               (rel-int x (expr x d i e))))
-                  (none u (rel-int x (expr x d i e))))))))))))))
+                  (#:none u (rel-int x (expr x d i e))))))))))))))
 
 "Formula `d` in state `i`."
 (define form (subr cb-eff (ctx datum int env) int)
   (lambda (x0 d i e)
     (let* ((h (head d)) (x (if (member-string? h temporal-ops) (inner x0) x0))
            (c (cx x)) (args (if (pair? d) (cdr (items d)) nil))
-           (k (extract x k)))
+           (k (extract x #:k)))
       (letrec ((f1 (subr cb-eff (int) int) (lambda (j) (form x (car args) j e)))
                (f2 (subr cb-eff (int) int) (lambda (j) (form x (car (cdr args)) j e)))
                (all-forms (subr cb-eff (datums) ints) (lambda (l) (if (null? l) nil (cons (form x (car l) i e) (all-forms (cdr l))))))
@@ -1117,15 +1117,15 @@ value (Alloy's `Int[i]`). This never wraps."
                ;; `lone`'s both ways)
                (quant (subr cb-eff (string) int)
                  (lambda (q)
-                   (let* ((pol (extract x pol))
+                   (let* ((pol (extract x #:pol))
                           (skolem (or (and (string=? q "some") (= pol 1)) (and (or (string=? q "all") (string=? q "no")) (= pol -1))))
                           (y0 (cond ((string=? q "no") (flipped x)) ((or (string=? q "one") (string=? q "lone")) (neutral x)) (else x)))
                           (gs (ground x (items (car args)) i e skolem))
                           ;; still the top if skolemized there, to one binding
-                          (y (if (and skolem (extract x top) (= (list-length gs) 1)) y0 (inner y0))))
+                          (y (if (and skolem (extract x #:top) (= (list-length gs) 1)) y0 (inner y0))))
                      (letrec ((pairs (subr cb-eff ((listof grounding acyclic)) ints)
                                 (lambda (l) (if (null? l) nil
-                                                (cons (let ((b (form y (car (cdr args)) i (extract (car l) scope))) (g (extract (car l) guard)))
+                                                (cons (let ((b (form y (car (cdr args)) i (extract (car l) #:scope))) (g (extract (car l) #:guard)))
                                                         (if (string=? q "all") (c-implies c g b) (c-and2 c g b)))
                                                       (pairs (cdr l)))))))
                        (let ((ps (pairs gs)))
@@ -1139,12 +1139,12 @@ value (Alloy's `Int[i]`). This never wraps."
           ((sym? d "true") c-true)
           ((sym? d "false") c-false)
           ((symbol? d)
-           (tagcase (find-def (extract x model) (symbol->string d))
-             (some f (if (extract f fun) (arity-error d "a function, not a predicate") (call x f nil i e)))
-             (none u (tagcase (lookup e (symbol->string d))
-                       (some b (if (extract b now) (arity-error d "a relation, not a formula")
-                                   (form x (extract b code) i (extract b scope))))
-                       (none u (arity-error d "not a formula"))))))
+           (tagcase (find-def (extract x #:model) (symbol->string d))
+             (#:some f (if (extract f #:fun) (arity-error d "a function, not a predicate") (call x f nil i e)))
+             (#:none u (tagcase (lookup e (symbol->string d))
+                       (#:some b (if (extract b #:now) (arity-error d "a relation, not a formula")
+                                   (form x (extract b #:code) i (extract b #:scope))))
+                       (#:none u (arity-error d "not a formula"))))))
           ((string=? h "in")
            (if (marked-arrow? (car (cdr args)))
                (let ((a (e1))) (c-and2 c (same2 (lambda ((a2 matrix) (b matrix)) (m-subset c a b))) (arrow-mults x a (car (cdr args)) i e)))
@@ -1191,20 +1191,20 @@ value (Alloy's `Int[i]`). This never wraps."
            (c-and c (iterate go cb-eff ((l datums args)) ints
                       (cond ((null? l) nil)
                             ((region? (car l))
-                             (go (append (iterate syms ro ((ns strings (written (extract x model) (list (name-of (car l)))))) datums
+                             (go (append (iterate syms ro ((ns strings (written (extract x #:model) (list (name-of (car l)))))) datums
                                            (if (null? ns) nil (cons (sym (car ns)) (syms (cdr ns)))))
                                          (cdr l))))
                             (else (cons (m-equal c (after-expr x i (lambda ((j int)) (expr x (car l) j e))) (expr x (car l) i e))
                                         (go (cdr l))))))))
           ((string=? h "stutter")
-           (form x (the datum (cons (sym "unchanged") (iterate go ro ((l strings (var-names (extract x model)))) datums
+           (form x (the datum (cons (sym "unchanged") (iterate go ro ((l strings (var-names (extract x #:model)))) datums
                                                         (if (null? l) nil (cons (sym (car l)) (go (cdr l)))))))
                  i e))
           ((string=? h "") (arity-error d "not a formula"))
           (else
-           (tagcase (find-def (extract x model) h)
-             (some f (if (extract f fun) (arity-error d "a function, not a predicate") (call x f args i e)))
-             (none u (arity-error d "unknown predicate")))))))))
+           (tagcase (find-def (extract x #:model) h)
+             (#:some f (if (extract f #:fun) (arity-error d "a function, not a predicate") (call x f args i e)))
+             (#:none u (arity-error d "unknown predicate")))))))))
 
 "That relation `r` has the multiplicities arrow `d` says, `L m -> n R`
 (several operands nest to the right, as Alloy's arrows do): each tuple
@@ -1213,7 +1213,7 @@ own arrows' (Alloy's `A -> (B one -> one C)`: each a's B-to-C a
 bijection). That r is within the arrow at all is the caller's."
 (hide (define arrow-mults (subr cb-eff (ctx matrix datum int env) int)
   (lambda (x r d i e)
-    (let* ((c (cx x)) (n (extract x n)) (ops (cdr (items d)))
+    (let* ((c (cx x)) (n (extract x #:n)) (ops (cdr (items d)))
            (l (car ops)) (rr (if (null? (cdr (cdr ops))) (car (cdr ops)) (the datum (cons (sym "->") (cdr ops)))))
            (ml (mark-of l)) (mr (mark-of rr)) (lx (unmarked l)) (rx (unmarked rr))
            (lm (expr x lx i e)) (rm (expr x rx i e)) (a (m-arity lm)) (b (m-arity rm)) (nb (power n b)))
@@ -1237,12 +1237,12 @@ changes and that it does not write is unchanged. A region it writes
 writes every relation that changes in it."
 (define call (subr cb-eff (ctx def-info datums int env) int)
   (lambda (x f args i e)
-    (let ((body (form x (extract f body) i (call-env x f args i e)))
-          (writes (written (extract x model) (extract f writes))))
-      (if (not (extract f event)) body
+    (let ((body (form x (extract f #:body) i (call-env x f args i e)))
+          (writes (written (extract x #:model) (extract f #:writes))))
+      (if (not (extract f #:event)) body
           (c-and2 (cx x) body
                   (form x (the datum (cons (sym "unchanged")
-                                           (iterate go ro ((l strings (var-names (extract x model)))) datums
+                                           (iterate go ro ((l strings (var-names (extract x #:model)))) datums
                                              (cond ((null? l) nil)
                                                    ((member-string? (car l) writes) (go (cdr l)))
                                                    (else (cons (sym (car l)) (go (cdr l))))))))
@@ -1265,19 +1265,19 @@ their columns with their last column's multiplicity."
              (sigs (subr ro ((listof sig-info acyclic)) datums)
                (lambda (l)
                  (if (null? l) nil
-                     (let* ((g (car l)) (n (extract g name))
-                            (parts (iterate go ro ((k (listof sig-info acyclic) (extract m sigs))) strings
+                     (let* ((g (car l)) (n (extract g #:name))
+                            (parts (iterate go ro ((k (listof sig-info acyclic) (extract m #:sigs))) strings
                                      (cond ((null? k) nil)
-                                           ((and (string=? (extract (car k) parent) n) (not (extract (car k) subset))) (cons (extract (car k) name) (go (cdr k))))
+                                           ((and (string=? (extract (car k) #:parent) n) (not (extract (car k) #:subset))) (cons (extract (car k) #:name) (go (cdr k))))
                                            (else (go (cdr k))))))
-                            (fs (append (if (string=? (extract g parent) "") nil (list (the datum (list (sym "in") (s n) (s (extract g parent))))))
-                                        (append (if (string=? (extract g mult) "set") nil (list (the datum (list (sym (extract g mult)) (s n)))))
-                                                (append (if (and (extract g abstract) (pair? parts))
+                            (fs (append (if (string=? (extract g #:parent) "") nil (list (the datum (list (sym "in") (s n) (s (extract g #:parent))))))
+                                        (append (if (string=? (extract g #:mult) "set") nil (list (the datum (list (sym (extract g #:mult)) (s n)))))
+                                                (append (if (and (extract g #:abstract) (pair? parts))
                                                             (list (the datum (list (sym "in") (s n) (the datum (cons (sym "union") (names->syms parts))))))
                                                             nil)
                                                         (append (disjoint parts)
                                                                 ;; its facts, of each atom: (all ((this S)) F)
-                                                                (iterate go ro ((k datums (extract g facts))) datums
+                                                                (iterate go ro ((k datums (extract g #:facts))) datums
                                                                   (if (null? k) nil
                                                                       (cons (the datum (list (sym "all") (list (list (sym "this") (s n))) (car k)))
                                                                             (go (cdr k)))))))))))
@@ -1291,29 +1291,29 @@ their columns with their last column's multiplicity."
              (fields (subr ro ((listof field-info acyclic)) datums)
                (lambda (l)
                  (if (null? l) nil
-                     (let* ((f (car l)) (fn (sym (extract f name))) (o (sym (extract f owner)))
+                     (let* ((f (car l)) (fn (sym (extract f #:name))) (o (sym (extract f #:owner)))
                             (this-f (the datum (list (sym "join") (sym "this") fn)))
                             (each (lambda ((d datum)) (the datum (list (sym "all") (list (list (sym "this") o)) d))))
                             ;; columns that mention this are each owner's: within them, owner by owner
                             ;; and so are columns that say their multiplicities
-                            (own (or (iterate any ro ((l datums (extract f cols))) bool
+                            (own (or (iterate any ro ((l datums (extract f #:cols))) bool
                                        (and (pair? l) (or (mentions? (car l) "this") (any (cdr l)))))
-                                     (marked-arrow? (the datum (cons (sym "->") (extract f cols))))))
-                            (within (cond ((string=? (extract f owner) "")
-                                           (list (the datum (list (sym "in") fn (the datum (cons (sym "->") (extract f cols)))))))
+                                     (marked-arrow? (the datum (cons (sym "->") (extract f #:cols))))))
+                            (within (cond ((string=? (extract f #:owner) "")
+                                           (list (the datum (list (sym "in") fn (the datum (cons (sym "->") (extract f #:cols)))))))
                                           (own
-                                           (list (the datum (list (sym "in") fn (the datum (cons (sym "->") (cons o (iterate go ro ((l datums (flat-cols (extract f cols)))) datums
+                                           (list (the datum (list (sym "in") fn (the datum (cons (sym "->") (cons o (iterate go ro ((l datums (flat-cols (extract f #:cols)))) datums
                                                                                                                       (if (null? l) nil (cons (sym "univ") (go (cdr l))))))))))
-                                                 (each (the datum (list (sym "in") this-f (the datum (cons (sym "->") (extract f cols))))))))
-                                          (else (list (the datum (list (sym "in") fn (the datum (cons (sym "->") (cons o (extract f cols))))))))))
-                            (mult (if (string=? (extract f mult) "set") nil (list (each (the datum (list (sym (extract f mult)) this-f))))))
+                                                 (each (the datum (list (sym "in") this-f (the datum (cons (sym "->") (extract f #:cols))))))))
+                                          (else (list (the datum (list (sym "in") fn (the datum (cons (sym "->") (cons o (extract f #:cols))))))))))
+                            (mult (if (string=? (extract f #:mult) "set") nil (list (each (the datum (list (sym (extract f #:mult)) this-f))))))
                             ;; #:apart: distinct owners' values apart
-                            (disj (if (extract f apart)
+                            (disj (if (extract f #:apart)
                                       (list (the datum (list (sym "all") (list (list (sym "this") (sym "that") o (the datum #:disj)))
                                                              (list (sym "no") (list (sym "inter") this-f (list (sym "join") (sym "that") fn))))))
                                       nil)))
                        (append within (append mult (append disj (fields (cdr l))))))))))
-      (append (sigs (extract m sigs)) (fields (extract m fields)))))))
+      (append (sigs (extract m #:sigs)) (fields (extract m #:fields)))))))
 
 "A relation's matrix in one state: true on its lower bound, an input on
 the rest of its upper, false elsewhere."
@@ -1324,7 +1324,7 @@ the rest of its upper, false elsewhere."
 "Which of a column's atoms it may hold: a sig's upper bound, else every atom."
 (hide (define column-atoms (subr ro (universe datum int) ints)
   (lambda (u d0 n) (let ((d (unmarked d0)))
-                     (if (symbol? d) (tagcase (bound-of u (symbol->string d)) (some b (extract b upper)) (none u2 (range 0 n))) (range 0 n))))))
+                     (if (symbol? d) (tagcase (bound-of u (symbol->string d)) (#:some b (extract b #:upper)) (#:none u2 (range 0 n))) (range 0 n))))))
 
 (hide (define in-ints? (subr ro (int ints) bool) (lambda (x l) (and (pair? l) (or (= x (car l)) (in-ints? x (cdr l)))))))
 
@@ -1336,7 +1336,7 @@ solver (and the facts `with-ordering` adds)."
     (letrec ((atoms (subr ro ((listof sig-info acyclic) bool) (listof ints acyclic))   ; the fixed ones', or the others'
                (lambda (l fixed) (cond ((null? l) nil)
                                        ((eq? (order-fixed? m (car l)) fixed)
-                                        (cons (tagcase (bound-of u (extract (car l) name)) (some b (extract b upper)) (none u2 nil)) (atoms (cdr l) fixed)))
+                                        (cons (tagcase (bound-of u (extract (car l) #:name)) (#:some b (extract b #:upper)) (#:none u2 nil)) (atoms (cdr l) fixed)))
                                        (else (atoms (cdr l) fixed)))))
              (line? (subr ro (int int ints) bool)          ; b just after a in as
                (lambda (a b as) (and (pair? as) (pair? (cdr as))
@@ -1353,67 +1353,67 @@ solver (and the facts `with-ordering` adds)."
 "The problem's relations, `k` states of those that change, and the loop."
 (define make-ctx (subr cb-eff (model universe int int int) ctx)
   (lambda (m u k copies bw)
-    (let* ((c (make-circuit)) (n (list-length (extract u names)))
+    (let* ((c (make-circuit)) (n (list-length (extract u #:names)))
            (states (lambda ((var bool) (make (subr cb-eff () matrix)))
                (let ((a (the (arrayof matrix @cb) (make-array (if var k 1) (m-none 1 1)))))
                  (iterate go cb-eff ((j int 0)) (arrayof matrix @cb)
                    (if (>= j (array-length a)) a (begin (array-set! a j (make)) (go (+ j 1))))))))
-           (sig-rels (iterate go cb-eff ((l (listof sig-info acyclic) (extract m sigs))) (listof rel acyclic)
+           (sig-rels (iterate go cb-eff ((l (listof sig-info acyclic) (extract m #:sigs))) (listof rel acyclic)
                        (if (null? l) nil
-                           (let ((b (tagcase (bound-of u (extract (car l) name)) (some b b) (none u2 (the sig-bound (product (name "") (lower nil) (upper nil)))))))
-                             (cons (product (name (extract (car l) name)) (arity 1) (var (extract (car l) var))
-                                            (mats (states (extract (car l) var)
-                                                          (lambda () (bound-matrix c n 1 (lambda ((t int)) (cond ((in-ints? t (extract b lower)) 1)
-                                                                                                                 ((in-ints? t (extract b upper)) 0)
+                           (let ((b (tagcase (bound-of u (extract (car l) #:name)) (#:some b b) (#:none u2 (the sig-bound (product (#:name "") (#:lower nil) (#:upper nil)))))))
+                             (cons (product (#:name (extract (car l) #:name)) (#:arity 1) (#:var (extract (car l) #:var))
+                                            (#:mats (states (extract (car l) #:var)
+                                                          (lambda () (bound-matrix c n 1 (lambda ((t int)) (cond ((in-ints? t (extract b #:lower)) 1)
+                                                                                                                 ((in-ints? t (extract b #:upper)) 0)
                                                                                                                  (else -1))))))))
                                    (go (cdr l)))))))
            (field-rels (letrec ((go (subr cb-eff ((listof field-info acyclic)) (listof rel acyclic))
                                   (lambda (l)
                                     (if (null? l) nil
                                         (let* ((f (car l))
-                                               (rest (iterate cs ro ((ds datums (flat-cols (extract f cols)))) (listof ints acyclic)
+                                               (rest (iterate cs ro ((ds datums (flat-cols (extract f #:cols)))) (listof ints acyclic)
                                                        (if (null? ds) nil (cons (column-atoms u (car ds) n) (cs (cdr ds))))))
-                                               (cols (if (string=? (extract f owner) "") rest (cons (column-atoms u (sym (extract f owner)) n) rest)))
+                                               (cols (if (string=? (extract f #:owner) "") rest (cons (column-atoms u (sym (extract f #:owner)) n) rest)))
                                                (k2 (list-length cols))
                                                ;; tuple t's atoms each in its column's
                                                (ok? (lambda ((t int)) (iterate go ro ((t int t) (cs (listof ints acyclic) cols) (j int (- k2 1))) bool
                                                                         (if (null? cs) #t
                                                                             (and (in-ints? (quotient t (power n j)) (car cs))
                                                                                  (go (modulo t (power n j)) (cdr cs) (- j 1))))))))
-                                          (cons (product (name (extract f name)) (arity k2) (var (extract f var))
-                                                         (mats (states (extract f var)
-                                                                       (if (and (string=? (extract f name) "next") (string=? (extract f owner) "") (pair? (ordered-sigs m)))
+                                          (cons (product (#:name (extract f #:name)) (#:arity k2) (#:var (extract f #:var))
+                                                         (#:mats (states (extract f #:var)
+                                                                       (if (and (string=? (extract f #:name) "next") (string=? (extract f #:owner) "") (pair? (ordered-sigs m)))
                                                                            (lambda () (order-matrix c n m u))
                                                                            (lambda () (bound-matrix c n k2 (lambda ((t int)) (if (ok? t) 0 -1))))))))
                                                 (go (cdr l))))))))
-                         (go (extract m fields))))
+                         (go (extract m #:fields))))
            (loops (the ivec (make-array k c-false))))
       (begin
         (iterate go cb-eff ((j int 0)) unit
           (unless (>= j k) (array-set! loops j (c-input! c)) (go (+ j 1))))
         (c-assert! c (c-exactly-one c (iterate go cb-eff ((j int 0)) ints
                                         (if (>= j k) nil (cons (array-ref loops j) (go (+ j 1)))))))
-        (product (c c) (n n) (k k) (u copies) (loops loops)
-                 (rels (append sig-rels
+        (product (#:c c) (#:n n) (#:k k) (#:u copies) (#:loops loops)
+                 (#:rels (append sig-rels
                                ;; Int, its atoms, if there are any
                                (tagcase (bound-of u "Int")
-                                 (some b (list (product (name "Int") (arity 1) (var #f)
-                                                        (mats (states #f (lambda () (bound-matrix c n 1 (lambda ((t int)) (if (in-ints? t (extract b upper)) 1 -1)))))))))
-                                 (none u2 nil))
+                                 (#:some b (list (product (#:name "Int") (#:arity 1) (#:var #f)
+                                                        (#:mats (states #f (lambda () (bound-matrix c n 1 (lambda ((t int)) (if (in-ints? t (extract b #:upper)) 1 -1)))))))))
+                                 (#:none u2 nil))
                                field-rels))
-                 (model m) (universe u) (pol 1) (bw bw)
-                 (ibase (tagcase (bound-of u "Int") (some b (car (extract b upper))) (none u2 -1)))
-                 (top #t) (witnesses (the (arrayof (listof witness acyclic) @cb) (make-array 1 nil))))))))
+                 (#:model m) (#:universe u) (#:pol 1) (#:bw bw)
+                 (#:ibase (tagcase (bound-of u "Int") (#:some b (car (extract b #:upper))) (#:none u2 -1)))
+                 (#:top #t) (#:witnesses (the (arrayof (listof witness acyclic) @cb) (make-array 1 nil))))))))
 
 ;;; ------------------------------------------------------------ what was found
 
 (hide (define atom-name (subr ro (ctx int) string)
-  (lambda (x a) (iterate go ro ((l strings (extract (extract x universe) names)) (i int a)) string
+  (lambda (x a) (iterate go ro ((l strings (extract (extract x #:universe) #:names)) (i int a)) string
                   (cond ((null? l) "?") ((= i 0) (car l)) (else (go (cdr l) (- i 1))))))))
 "A tuple written a->b->c."
 (hide (define tuple-shown (subr ro (ctx int int) string)
   (lambda (x k t)
-    (let ((n (extract x n)))
+    (let ((n (extract x #:n)))
       (letrec ((go (subr ro (int int) strings)
                  (lambda (t j) (if (< j 0) nil (cons (atom-name x (quotient t (power n j))) (go (modulo t (power n j)) (- j 1)))))))
         (string-join (go t (- k 1)) "->"))))))
@@ -1427,24 +1427,24 @@ solver (and the facts `with-ordering` adds)."
   (lambda (x i changing-only)
     (letrec ((go (subr cb-eff ((listof rel acyclic)) strings)
                (lambda (l) (cond ((null? l) nil)
-                                 ((string=? (extract (car l) name) "Int") (go (cdr l)))
-                                 ((or (extract (car l) var) (not changing-only))
-                                  (cons (string-append "  " (string-append (extract (car l) name) (string-append " = " (matrix-shown x (rel-at (car l) i))))) (go (cdr l))))
+                                 ((string=? (extract (car l) #:name) "Int") (go (cdr l)))
+                                 ((or (extract (car l) #:var) (not changing-only))
+                                  (cons (string-append "  " (string-append (extract (car l) #:name) (string-append " = " (matrix-shown x (rel-at (car l) i))))) (go (cdr l))))
                                  (else (go (cdr l)))))))
-      (string-join (go (extract x rels)) "\n")))))
+      (string-join (go (extract x #:rels)) "\n")))))
 "What was found: the relations; for a trace, those that do not change,
 then each state's that do, and where the loop goes back to."
 (hide (define instance-shown (subr cb-eff (ctx) string)
   (lambda (x)
-    (let ((k (extract x k)))
+    (let ((k (extract x #:k)))
       (string-append
-       (if (and (= k 1) (not (any-var? (extract x model)))) (state-shown x 0 #f)
+       (if (and (= k 1) (not (any-var? (extract x #:model)))) (state-shown x 0 #f)
           (let ((loop (iterate go cb-eff ((l int 0)) int
                         (if (or (>= l k) (c-value (cx x) (loop-at x l))) l (go (+ l 1)))))
-                (static (iterate go cb-eff ((l (listof rel acyclic) (extract x rels))) strings
+                (static (iterate go cb-eff ((l (listof rel acyclic) (extract x #:rels))) strings
                           (cond ((null? l) nil)
-                                ((or (extract (car l) var) (string=? (extract (car l) name) "Int")) (go (cdr l)))
-                                (else (cons (string-append "  " (string-append (extract (car l) name) (string-append " = " (matrix-shown x (rel-at (car l) 0))))) (go (cdr l))))))))
+                                ((or (extract (car l) #:var) (string=? (extract (car l) #:name) "Int")) (go (cdr l)))
+                                (else (cons (string-append "  " (string-append (extract (car l) #:name) (string-append " = " (matrix-shown x (rel-at (car l) 0))))) (go (cdr l))))))))
             (string-append
              (if (null? static) "" (string-append (string-join static "\n") "\n"))
              (string-join (iterate go cb-eff ((i int 0)) strings
@@ -1462,15 +1462,15 @@ by a number, as Alloy's are."
 (hide (define witnesses-shown (subr cb-eff (ctx) string)
   (lambda (x)
     (letrec ((count (subr ro (string (listof witness acyclic)) int)
-               (lambda (nm l) (cond ((null? l) 0) ((string=? (extract (car l) name) nm) (+ 1 (count nm (cdr l)))) (else (count nm (cdr l))))))
+               (lambda (nm l) (cond ((null? l) 0) ((string=? (extract (car l) #:name) nm) (+ 1 (count nm (cdr l)))) (else (count nm (cdr l))))))
              (go (subr cb-eff ((listof witness acyclic) (listof witness acyclic)) strings)
                (lambda (l before)
                  (if (null? l) nil
-                     (let* ((nm (extract (car l) name)) (j (count nm before))
+                     (let* ((nm (extract (car l) #:name)) (j (count nm before))
                             (label (string-append "$" (if (= j 0) nm (string-append nm (string-append "_" (int->string j)))))))
-                       (cons (string-append "\n  " (string-append label (string-append " = " (matrix-shown x (extract (car l) val)))))
+                       (cons (string-append "\n  " (string-append label (string-append " = " (matrix-shown x (extract (car l) #:val)))))
                              (go (cdr l) (cons (car l) before))))))))
-      (string-join (go (reverse (array-ref (extract x witnesses) 0)) nil) "")))))
+      (string-join (go (reverse (array-ref (extract x #:witnesses) 0)) nil) "")))))
 
 ;;; ------------------------------------------------------------ types
 
@@ -1482,7 +1482,7 @@ operator's result is always empty, or two sides are always disjoint,
 casing warns, as Alloy does (`ExprBinary`); it changes nothing found. A
 type casing cannot tell, `?`, overlaps everything, so says nothing."
 (define-type ttype (listof strings acyclic))
-(define-type tbinding (productof (name string) (type ttype)))
+(define-type tbinding (productof (#:name string) (#:type ttype)))
 (define-type tenv (listof tbinding acyclic))
 (hide (define t-unknown ttype (list (list "?"))))
 (hide (define unknown? (subr ro (ttype) bool)
@@ -1491,14 +1491,14 @@ type casing cannot tell, `?`, overlaps everything, so says nothing."
 "The sig a name's atoms are typed by: a subset sig's parent's."
 (hide (define prim-of (subr ro (model string) string)
   (lambda (m s) (tagcase (find-sig m s)
-                  (some g (if (and (extract g subset) (not (string=? (extract g parent) ""))) (prim-of m (extract g parent)) s))
-                  (none u s)))))
+                  (#:some g (if (and (extract g #:subset) (not (string=? (extract g #:parent) ""))) (prim-of m (extract g #:parent)) s))
+                  (#:none u s)))))
 "Whether sig a is b or below it."
 (hide (define below? (subr ro (model string string) bool)
   (lambda (m a b) (or (string=? a b)
                       (tagcase (find-sig m a)
-                        (some g (and (not (extract g subset)) (not (string=? (extract g parent) "")) (below? m (extract g parent) b)))
-                        (none u #f))))))
+                        (#:some g (and (not (extract g #:subset)) (not (string=? (extract g #:parent) "")) (below? m (extract g #:parent) b)))
+                        (#:none u #f))))))
 (hide (define overlap? (subr ro (model string string) bool)
   (lambda (m a b) (or (string=? a "?") (string=? b "?") (string=? a "univ") (string=? b "univ") (below? m a b) (below? m b a)))))
 "Of two that overlap, the narrower."
@@ -1532,9 +1532,9 @@ type casing cannot tell, `?`, overlaps everything, so says nothing."
 its owner."
 (hide (define field-ttype (subr cb-eff (model field-info) ttype)
   (lambda (m f)
-    (let ((te (if (string=? (extract f owner) "") nil
-                  (list (product (name "this") (type (list (list (prim-of m (extract f owner))))))))))
-      (iterate go cb-eff ((l datums (extract f cols)) (acc ttype (if (string=? (extract f owner) "") (list nil) (list (list (prim-of m (extract f owner))))))) ttype
+    (let ((te (if (string=? (extract f #:owner) "") nil
+                  (list (product (#:name "this") (#:type (list (list (prim-of m (extract f #:owner))))))))))
+      (iterate go cb-eff ((l datums (extract f #:cols)) (acc ttype (if (string=? (extract f #:owner) "") (list nil) (list (list (prim-of m (extract f #:owner))))))) ttype
         (if (null? l) acc
             (go (cdr l) (pairs-of acc (tc m (unmarked (car l)) te (the (arrayof strings @cb) (make-array 1 nil)) "")
                                   (lambda ((x strings) (y strings)) (list (append x y)))))))))))
@@ -1562,23 +1562,23 @@ its owner."
         ((datum-int? d) (list (list "Int")))
         ((symbol? d)
          (let ((s (symbol->string d)))
-           (letrec ((look (subr ro (tenv) (sumof (none unit) (some ttype)))
-                      (lambda (l) (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) s) (sum some (extract (car l) type))) (else (look (cdr l)))))))
+           (letrec ((look (subr ro (tenv) (sumof (#:none unit) (#:some ttype)))
+                      (lambda (l) (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) s) (sum #:some (extract (car l) #:type))) (else (look (cdr l)))))))
              (tagcase (look te)
-               (some ty ty)
-               (none u
+               (#:some ty ty)
+               (#:none u
                  (cond ((string=? s "univ") (list (list "univ")))
                        ((string=? s "iden") (list (list "univ" "univ")))
                        ((string=? s "Int") (list (list "Int")))
                        (else
                         (tagcase (find-sig m s)
-                          (some g (list (list (prim-of m s))))
-                          (none u2
-                            (letrec ((field (subr ro ((listof field-info acyclic)) (sumof (none unit) (some field-info)))
-                                              (lambda (l) (cond ((null? l) (sum none #u)) ((string=? (extract (car l) name) s) (sum some (car l))) (else (field (cdr l)))))))
-                              (tagcase (field (extract m fields))
-                                (some f (field-ttype m f))
-                                (none u3 t-unknown))))))))))))
+                          (#:some g (list (list (prim-of m s))))
+                          (#:none u2
+                            (letrec ((field (subr ro ((listof field-info acyclic)) (sumof (#:none unit) (#:some field-info)))
+                                              (lambda (l) (cond ((null? l) (sum #:none #u)) ((string=? (extract (car l) #:name) s) (sum #:some (car l))) (else (field (cdr l)))))))
+                              (tagcase (field (extract m #:fields))
+                                (#:some f (field-ttype m f))
+                                (#:none u3 t-unknown))))))))))))
         ((int-op? d) (begin (ts (cdr (items d))) (list (list "Int"))))
         (else
          (let* ((h (head d)) (args (if (pair? d) (cdr (items d)) nil)))
@@ -1630,27 +1630,27 @@ its owner."
               (begin (ts args)
                      (tagcase (find-def m h)
                        ;; a function's call: its body, its parameters typed by the arguments
-                       (some f (if (not (extract f fun)) t-unknown
+                       (#:some f (if (not (extract f #:fun)) t-unknown
                                    (letrec ((bind (subr cb-eff (strings datums tenv) tenv)
                                               (lambda (ps as acc) (if (or (null? ps) (null? as)) acc
-                                                                      (bind (cdr ps) (cdr as) (cons (product (name (car ps)) (type (t (car as)))) acc))))))
-                                     (tc m (extract f body) (bind (decl-names (read-decls (extract f params))) args nil)
+                                                                      (bind (cdr ps) (cdr as) (cons (product (#:name (car ps)) (#:type (t (car as)))) acc))))))
+                                     (tc m (extract f #:body) (bind (decl-names (read-decls (extract f #:params))) args nil)
                                          (the (arrayof strings @cb) (make-array 1 nil)) ""))))
-                       (none u t-unknown)))))))))))
+                       (#:none u t-unknown)))))))))))
 
 "`let`'s bindings, typed."
 (hide (define t-let (subr cb-eff (model datums tenv (arrayof strings @cb) string) tenv)
   (lambda (m bs te w where)
     (if (null? bs) te
-        (t-let m (cdr bs) (cons (product (name (name-of (nth (car bs) 0))) (type (tc m (nth (car bs) 1) te w where))) te) w where)))))
+        (t-let m (cdr bs) (cons (product (#:name (name-of (nth (car bs) 0))) (#:type (tc m (nth (car bs) 1) te w where))) te) w where)))))
 "Declarations' names, typed by their types."
 (hide (define t-decls (subr cb-eff (model datums tenv (arrayof strings @cb) string) tenv)
   (lambda (m ds te w where)
     (iterate go cb-eff ((l (listof decl acyclic) (read-decls ds)) (te tenv te)) tenv
       (if (null? l) te
-          (let ((ty (tc m (extract (car l) type) te w where)))
-            (go (cdr l) (iterate each ro ((ns strings (extract (car l) names)) (te tenv te)) tenv
-                          (if (null? ns) te (each (cdr ns) (cons (product (name (car ns)) (type ty)) te)))))))))))
+          (let ((ty (tc m (extract (car l) #:type) te w where)))
+            (go (cdr l) (iterate each ro ((ns strings (extract (car l) #:names)) (te tenv te)) tenv
+                          (if (null? ns) te (each (cdr ns) (cons (product (#:name (car ns)) (#:type ty)) te)))))))))))
 
 "Formula `d`'s expressions typed, and warned of."
 (hide (define tf (subr cb-eff (model datum tenv (arrayof strings @cb) string) unit)
@@ -1671,7 +1671,7 @@ its owner."
             ((member-string? h (list "some" "no" "one" "lone" "<" "<=" ">" ">=" "unchanged")) (exprs args))
             ((string=? h "let") (tf m (nth d 2) (t-let m (items (nth d 1)) te w where) w where))
             ((member-string? h (append (list "not" "and" "or" "implies" "=>" "iff" "if") temporal-ops)) (each args))
-            (else (tagcase (find-def m h) (some f (exprs args)) (none u #u))))))))))
+            (else (tagcase (find-def m h) (#:some f (exprs args)) (#:none u #u))))))))))
 
 "A model's warnings: its facts, sigs' facts, fields' types, definitions,
 assertions, and commands' formulas, typed."
@@ -1679,36 +1679,36 @@ assertions, and commands' formulas, typed."
   (lambda (m)
     (let ((w (the (arrayof strings @cb) (make-array 1 nil))))
       (begin
-        (iterate go cb-eff ((l datums (extract m facts)) (j int 1)) unit
+        (iterate go cb-eff ((l datums (extract m #:facts)) (j int 1)) unit
           (unless (null? l) (tf m (car l) nil w (string-append "fact " (int->string j))) (go (cdr l) (+ j 1))))
-        (iterate go cb-eff ((l (listof sig-info acyclic) (extract m sigs))) unit
+        (iterate go cb-eff ((l (listof sig-info acyclic) (extract m #:sigs))) unit
           (unless (null? l)
-            (iterate each cb-eff ((k datums (extract (car l) facts))) unit
+            (iterate each cb-eff ((k datums (extract (car l) #:facts))) unit
               (unless (null? k)
-                (tf m (car k) (list (product (name "this") (type (list (list (prim-of m (extract (car l) name)))))))
-                    w (string-append "sig " (extract (car l) name)))
+                (tf m (car k) (list (product (#:name "this") (#:type (list (list (prim-of m (extract (car l) #:name)))))))
+                    w (string-append "sig " (extract (car l) #:name)))
                 (each (cdr k))))
             (go (cdr l))))
-        (iterate go cb-eff ((l (listof field-info acyclic) (extract m fields))) unit
+        (iterate go cb-eff ((l (listof field-info acyclic) (extract m #:fields))) unit
           (unless (null? l)
-            (unless (string=? (extract (car l) owner) "")
-              (iterate each cb-eff ((k datums (extract (car l) cols))) unit
+            (unless (string=? (extract (car l) #:owner) "")
+              (iterate each cb-eff ((k datums (extract (car l) #:cols))) unit
                 (unless (null? k)
-                  (tc m (unmarked (car k)) (list (product (name "this") (type (list (list (prim-of m (extract (car l) owner)))))))
-                      w (string-append "field " (extract (car l) name)))
+                  (tc m (unmarked (car k)) (list (product (#:name "this") (#:type (list (list (prim-of m (extract (car l) #:owner)))))))
+                      w (string-append "field " (extract (car l) #:name)))
                   (each (cdr k)))))
             (go (cdr l))))
         (letrec ((go (subr cb-eff ((listof def-info acyclic)) unit)
                    (lambda (l) (if (null? l) #u
-                                   (let* ((f (car l)) (where (string-append (if (extract f fun) "fun " (if (extract f event) "event " "pred ")) (extract f name)))
-                                          (te (t-decls m (extract f params) nil w where)))
-                                     (begin (if (slashed? (extract f name)) #u                   ; a library's, opened #:as: not the model's
-                                                (if (extract f fun) (begin (tc m (extract f body) te w where) #u) (tf m (extract f body) te w where)))
+                                   (let* ((f (car l)) (where (string-append (if (extract f #:fun) "fun " (if (extract f #:event) "event " "pred ")) (extract f #:name)))
+                                          (te (t-decls m (extract f #:params) nil w where)))
+                                     (begin (if (slashed? (extract f #:name)) #u                   ; a library's, opened #:as: not the model's
+                                                (if (extract f #:fun) (begin (tc m (extract f #:body) te w where) #u) (tf m (extract f #:body) te w where)))
                                             (go (cdr l))))))))
-          (go (extract m defs)))
-        (iterate go cb-eff ((l (listof named acyclic) (extract m asserts))) unit
-          (unless (null? l) (tf m (extract (car l) body) nil w (string-append "assert " (extract (car l) name))) (go (cdr l))))
-        (iterate go cb-eff ((l datums (extract m commands))) unit
+          (go (extract m #:defs)))
+        (iterate go cb-eff ((l (listof named acyclic) (extract m #:asserts))) unit
+          (unless (null? l) (tf m (extract (car l) #:body) nil w (string-append "assert " (extract (car l) #:name))) (go (cdr l))))
+        (iterate go cb-eff ((l datums (extract m #:commands))) unit
           (unless (null? l)
             (let ((target (nth (car l) 1))) (if (pair? target) (tf m target nil w (string-append (head (car l)) " " (shown target))) #u))
             (go (cdr l))))
@@ -1719,23 +1719,23 @@ assertions, and commands' formulas, typed."
 "A command's formula: for `run`, its predicate, its parameters found
 (each a fresh relation, `one` of its type); for `check`, its assertion
 false."
-(hide (define command-goal (subr ro (model datum) (productof (name string) (check bool) (goal datum) (params datums)))
+(hide (define command-goal (subr ro (model datum) (productof (#:name string) (#:check bool) (#:goal datum) (#:params datums)))
   (lambda (m d)
     (let ((check (string=? (head d) "check")) (target (nth d 1)))
       (if check
-          (let ((a (iterate go ro ((l (listof named acyclic) (extract m asserts))) datum
+          (let ((a (iterate go ro ((l (listof named acyclic) (extract m #:asserts))) datum
                      (cond ((null? l) (error (string-append "casing: no assertion " (shown target))))
-                           ((string=? (extract (car l) name) (name-of target)) (extract (car l) body))
+                           ((string=? (extract (car l) #:name) (name-of target)) (extract (car l) #:body))
                            (else (go (cdr l)))))))
-            (product (name (name-of target)) (check #t) (goal (the datum (list (sym "not") a))) (params nil)))
+            (product (#:name (name-of target)) (#:check #t) (#:goal (the datum (list (sym "not") a))) (#:params nil)))
           (if (symbol? target)
               (tagcase (find-def m (symbol->string target))
-                (none u (error (string-append "casing: no predicate " (shown target))))
-                (some f (product (name (extract f name)) (check #f)
-                                 (goal (the datum (cons target (iterate syms ro ((l strings (decl-names (read-decls (extract f params))))) datums
+                (#:none u (error (string-append "casing: no predicate " (shown target))))
+                (#:some f (product (#:name (extract f #:name)) (#:check #f)
+                                 (#:goal (the datum (cons target (iterate syms ro ((l strings (decl-names (read-decls (extract f #:params))))) datums
                                                                  (if (null? l) nil (cons (sym (car l)) (syms (cdr l))))))))
-                                 (params (extract f params)))))
-              (product (name "") (check #f) (goal target) (params nil))))))))
+                                 (#:params (extract f #:params)))))
+              (product (#:name "") (#:check #f) (#:goal target) (#:params nil))))))))
 
 "How deep past operators nest in `d`."
 (hide (define past-depth (subr ro (datum) int)
@@ -1752,11 +1752,11 @@ functions, assertions, and in `goal`."
   (lambda (m goal)
     (letrec ((ds (subr ro (datums int) int) (lambda (l k) (if (null? l) k (ds (cdr l) (max k (past-depth (car l))))))))
       (max (past-depth goal)
-           (max (ds (extract m facts) 0)
-                (max (iterate go ro ((l (listof def-info acyclic) (extract m defs)) (k int 0)) int
-                       (if (null? l) k (go (cdr l) (max k (past-depth (extract (car l) body))))))
-                     (iterate go ro ((l (listof named acyclic) (extract m asserts)) (k int 0)) int
-                       (if (null? l) k (go (cdr l) (max k (past-depth (extract (car l) body)))))))))))))
+           (max (ds (extract m #:facts) 0)
+                (max (iterate go ro ((l (listof def-info acyclic) (extract m #:defs)) (k int 0)) int
+                       (if (null? l) k (go (cdr l) (max k (past-depth (extract (car l) #:body))))))
+                     (iterate go ro ((l (listof named acyclic) (extract m #:asserts)) (k int 0)) int
+                       (if (null? l) k (go (cdr l) (max k (past-depth (extract (car l) #:body)))))))))))))
 
 ;;; ------------------------------------------------------------ symmetry
 
@@ -1778,10 +1778,10 @@ witness's (a skolem's: Kodkod breaks symmetry on those too)."
     (letrec ((mats (subr cb-eff ((arrayof matrix @cb) int (listof matrix acyclic)) (listof matrix acyclic))
                (lambda (ms j acc) (if (>= j (array-length ms)) acc (mats ms (+ j 1) (cons (array-ref ms j) acc)))))
              (rels (subr cb-eff ((listof rel acyclic) (listof matrix acyclic)) (listof matrix acyclic))
-               (lambda (l acc) (if (null? l) acc (rels (cdr l) (mats (extract (car l) mats) 0 acc)))))
+               (lambda (l acc) (if (null? l) acc (rels (cdr l) (mats (extract (car l) #:mats) 0 acc)))))
              (wits (subr cb-eff ((listof witness acyclic) (listof matrix acyclic)) (listof matrix acyclic))
-               (lambda (l acc) (if (null? l) acc (wits (cdr l) (cons (extract (car l) val) acc))))))
-      (reverse (wits (reverse (array-ref (extract x witnesses) 0)) (rels (extract x rels) nil)))))))
+               (lambda (l acc) (if (null? l) acc (wits (cdr l) (cons (extract (car l) #:val) acc))))))
+      (reverse (wits (reverse (array-ref (extract x #:witnesses) 0)) (rels (extract x #:rels) nil)))))))
 
 "Whether swapping atoms a and b is a symmetry of the problem: it maps each
 relation's cells, in every state, and each witness's, to cells of the same
@@ -1791,7 +1791,7 @@ refines classes of atoms by the bounds). Int's atoms never are: arithmetic
 reads their values."
 (hide (define swap-symmetric? (subr cb-eff (ctx (listof matrix acyclic) int int) bool)
   (lambda (x all a b)
-    (let ((n (extract x n)))
+    (let ((n (extract x #:n)))
       (letrec ((mat-ok (subr cb-eff (matrix int) bool)
                  (lambda (m t) (or (>= t (m-size m))
                                    (and (= (cell-kind (m-ref m t)) (cell-kind (m-ref m (swapped n (m-arity m) t a b))))
@@ -1819,14 +1819,14 @@ would only lose symmetry broken, not instances, but `check` (the tests')
 makes it an error: each run's first atom is tried with every later run's."
 (hide (define break-symmetry! (subr cb-eff (ctx int bool) unit)
   (lambda (x limit check)
-    (let* ((n (extract x n)) (c (cx x))
-           (top (if (< (extract x ibase) 0) n (extract x ibase)))   ; Int's atoms are last
+    (let* ((n (extract x #:n)) (c (cx x))
+           (top (if (< (extract x #:ibase) 0) n (extract x #:ibase)))   ; Int's atoms are last
            (all (problem-mats x)))
-      (letrec ((moved (subr cb-eff ((listof matrix acyclic) int int int ints ints) (productof (xs ints) (ys ints)))
+      (letrec ((moved (subr cb-eff ((listof matrix acyclic) int int int ints ints) (productof (#:xs ints) (#:ys ints)))
                  ;; the cells swapping a and b moves, and their images: from
                  ;; matrix l's cell t on, up to `limit` in all
                  (lambda (l t a b xs ys)
-                   (cond ((or (null? l) (>= (list-length xs) limit)) (product (xs (reverse xs)) (ys (reverse ys))))
+                   (cond ((or (null? l) (>= (list-length xs) limit)) (product (#:xs (reverse xs)) (#:ys (reverse ys))))
                          ((>= t (m-size (car l))) (moved (cdr l) 0 a b xs ys))
                          (else
                           (let* ((m (car l)) (v (m-ref m t)) (w (m-ref m (swapped n (m-arity m) t a b))))
@@ -1847,7 +1847,7 @@ makes it an error: each run's first atom is tried with every later run's."
                        (if (swap-symmetric? x all a (+ a 1))
                            (begin (if (> limit 0)
                                       (let ((p (moved all 0 a (+ a 1) nil nil)))
-                                        (leq! (extract p xs) (extract p ys) c-true))
+                                        (leq! (extract p #:xs) (extract p #:ys) c-true))
                                       #u)
                                   (each (+ a 1) starts))
                            (each (+ a 1) (cons (+ a 1) starts))))))
@@ -1872,29 +1872,29 @@ witness's (`statics`), each state's cells of the relations that change
 (`states`), its states and where its loop goes back to. Instances are
 told apart by these, as Alloy tells them: two that differ only in a
 skolem's value are two."
-(define-type snapshot (productof (statics (listof truths acyclic)) (states (listof (listof truths acyclic) acyclic)) (k int) (loop int)))
+(define-type snapshot (productof (#:statics (listof truths acyclic)) (#:states (listof (listof truths acyclic) acyclic)) (#:k int) (#:loop int)))
 
 "A problem's matrices that do not change (static relations', then the
 witnesses'), and those of state i of the relations that do."
 (hide (define static-mats (subr cb-eff (ctx) (listof matrix acyclic))
   (lambda (x)
     (letrec ((rels (subr cb-eff ((listof rel acyclic)) (listof matrix acyclic))
-               (lambda (l) (cond ((null? l) nil) ((extract (car l) var) (rels (cdr l)))
-                                 (else (cons (array-ref (extract (car l) mats) 0) (rels (cdr l)))))))
+               (lambda (l) (cond ((null? l) nil) ((extract (car l) #:var) (rels (cdr l)))
+                                 (else (cons (array-ref (extract (car l) #:mats) 0) (rels (cdr l)))))))
              (wits (subr cb-eff ((listof witness acyclic)) (listof matrix acyclic))
-               (lambda (l) (if (null? l) nil (cons (extract (car l) val) (wits (cdr l)))))))
-      (append (rels (extract x rels)) (wits (reverse (array-ref (extract x witnesses) 0))))))))
+               (lambda (l) (if (null? l) nil (cons (extract (car l) #:val) (wits (cdr l)))))))
+      (append (rels (extract x #:rels)) (wits (reverse (array-ref (extract x #:witnesses) 0))))))))
 (hide (define state-mats (subr cb-eff (ctx int) (listof matrix acyclic))
   (lambda (x i)
-    (iterate rels cb-eff ((l (listof rel acyclic) (extract x rels))) (listof matrix acyclic)
+    (iterate rels cb-eff ((l (listof rel acyclic) (extract x #:rels))) (listof matrix acyclic)
       (cond ((null? l) nil)
-            ((extract (car l) var) (cons (array-ref (extract (car l) mats) i) (rels (cdr l))))
+            ((extract (car l) #:var) (cons (array-ref (extract (car l) #:mats) i) (rels (cdr l))))
             (else (rels (cdr l))))))))
 
 "The instance just found in `x`."
 (define snapshot-of (subr cb-eff (ctx) snapshot)
   (lambda (x)
-    (let ((c (cx x)) (k (extract x k)))
+    (let ((c (cx x)) (k (extract x #:k)))
       (letrec ((vals (subr cb-eff (matrix int) truths)
                  (lambda (m t) (if (>= t (m-size m)) nil (cons (c-value c (m-ref m t)) (vals m (+ t 1))))))
                (all (subr cb-eff ((listof matrix acyclic)) (listof truths acyclic))
@@ -1903,7 +1903,7 @@ witnesses'), and those of state i of the relations that do."
                  (lambda (i) (if (>= i k) nil (cons (all (state-mats x i)) (states (+ i 1))))))
                (loop (subr cb-eff (int) int)
                  (lambda (l) (if (or (>= l k) (c-value c (loop-at x l))) l (loop (+ l 1))))))
-        (product (statics (all (static-mats x))) (states (states 0)) (k k) (loop (loop 0)))))))
+        (product (#:statics (all (static-mats x))) (#:states (states 0)) (#:k k) (#:loop (loop 0)))))))
 
 "The cells of matrices `ms` as `vss` has them, one literal each (true
 for a cell that is true in vss, its negation if false)."
@@ -1917,7 +1917,7 @@ for a cell that is true in vss, its negation if false)."
 "In `x`, the configuration is `s`'s: each static relation, and witness,
 as it has them."
 (hide (define fix-statics! (subr cb-eff (ctx snapshot) unit)
-  (lambda (x s) (c-assert! (cx x) (c-and (cx x) (alike (static-mats x) (extract s statics) nil))))))
+  (lambda (x s) (c-assert! (cx x) (c-and (cx x) (alike (static-mats x) (extract s #:statics) nil))))))
 
 "Which state of a lasso of k states, its loop back to l, is at position p
 of the trace it makes."
@@ -1933,7 +1933,7 @@ first max(k, k') + lcm(p, p') positions (each is periodic from there).
 For a model that does not change: some cell differs."
 (hide (define block-snapshot! (subr cb-eff (ctx snapshot) unit)
   (lambda (x s)
-    (let* ((c (cx x)) (k2 (extract x k)) (k1 (extract s k)) (l1 (extract s loop)))
+    (let* ((c (cx x)) (k2 (extract x #:k)) (k1 (extract s #:k)) (l1 (extract s #:loop)))
       (letrec ((state-of (subr spin ((listof (listof truths acyclic) acyclic) int) (listof truths acyclic))
                  (lambda (l i) (cond ((null? l) nil) ((= i 0) (car l)) (else (state-of (cdr l) (- i 1))))))
                ;; x's loop back to l2: at each position, the states alike
@@ -1941,14 +1941,14 @@ For a model that does not change: some cell differs."
                  (lambda (l2 p top acc)
                    (if (>= p top) acc
                        (positions l2 (+ p 1) top
-                                  (alike (state-mats x (lasso-state p k2 l2)) (state-of (extract s states) (lasso-state p k1 l1)) acc)))))
+                                  (alike (state-mats x (lasso-state p k2 l2)) (state-of (extract s #:states) (lasso-state p k1 l1)) acc)))))
                (loops (subr cb-eff (int ints) ints)
                  (lambda (l2 acc)
                    (if (>= l2 k2) acc
                        (loops (+ l2 1)
                               (cons (c-and c (cons (loop-at x l2) (positions l2 0 (+ (max k1 k2) (lcm (- k1 l1) (- k2 l2))) nil)))
                                     acc))))))
-        (c-assert! c (c-not (c-and2 c (c-and c (alike (static-mats x) (extract s statics) nil))
+        (c-assert! c (c-not (c-and2 c (c-and c (alike (static-mats x) (extract s #:statics) nil))
                                       (c-or c (loops 0 nil))))))))))
 
 "How a command is run, beyond its scope: how many instances to show
@@ -1958,8 +1958,8 @@ limit), and how much symmetry to break (`#:symmetry n`: the length of
 each lex-leader predicate; 0, none), and whether to check that its
 symmetries are all found (`check`, the tests'). The command line says them for every
 command (`casing --instances n`); a command's own say wins."
-(define-type settings (productof (instances int) (count bool) (limit int) (symmetry int) (check bool)))
-(define default-settings settings (product (instances 0) (count #f) (limit 0) (symmetry 20) (check #f)))
+(define-type settings (productof (#:instances int) (#:count bool) (#:limit int) (#:symmetry int) (#:check bool)))
+(define default-settings settings (product (#:instances 0) (#:count #f) (#:limit 0) (#:symmetry 20) (#:check #f)))
 (define with-instances (subr pure (settings int) settings)
   (lambda (s n) (settings-but s (instances n))))
 (define with-count (subr pure (settings) settings)
@@ -1974,16 +1974,16 @@ the symmetry there is (see `break-symmetry!`)."
   (lambda (s) (settings-but s (check #t))))
 
 "A command's items after its target: its scope, and its settings."
-(hide (define command-options (subr ro (datums settings) (productof (specs datums) (settings settings)))
+(hide (define command-options (subr ro (datums settings) (productof (#:specs datums) (#:settings settings)))
   (lambda (l s)
     (letrec ((num (subr ro (datums string) int)
                (lambda (l k) (let ((bad (lambda () (error (string-append "casing: #:" (string-append k " N, N a whole number"))))))
                                (if (pair? l)
                                    (let ((d (car l))) (if (and (datum-int? d) (>= d 0)) d (bad)))
                                    (bad)))))
-             (go (subr ro (datums datums settings) (productof (specs datums) (settings settings)))
+             (go (subr ro (datums datums settings) (productof (#:specs datums) (#:settings settings)))
                (lambda (l specs s)
-                 (cond ((null? l) (product (specs (reverse specs)) (settings s)))
+                 (cond ((null? l) (product (#:specs (reverse specs)) (#:settings s)))
                        ((not (keyword? (car l))) (go (cdr l) (cons (car l) specs) s))
                        ((string=? (option-name (car l)) "instances") (go (cdr (cdr l)) specs (with-instances s (num (cdr l) "instances"))))
                        ((string=? (option-name (car l)) "limit") (go (cdr (cdr l)) specs (with-limit s (num (cdr l) "limit"))))
@@ -2003,13 +2003,13 @@ a trace not found before, whatever lasso it was found as. `setup k` makes
 the problem of k states."
 (hide (define more-instances (subr cb-eff ((subr cb-eff (int) ctx) int ctx settings bool bool string) string)
   (lambda (setup most x0 st check temporal first)
-    (let ((want (extract st instances)) (counting (extract st count)) (limit (extract st limit)))
+    (let ((want (extract st #:instances)) (counting (extract st #:count)) (limit (extract st #:limit)))
       (if (and (= want 0) (not counting)) first
           (let* ((noun (if check "counterexample" "instance"))
                  (some-of (lambda ((i int)) (string-append (int->string i) (string-append " " (if (= i 1) noun (string-append noun "s"))))))
                  (traces (if temporal (string-append " (traces of up to " (string-append (int->string most) (if (= most 1) " state, of the first's configuration)" " states, of the first's configuration)"))) ""))
                  (said (lambda ((x ctx) (i int))
-                         (let ((s (instance-shown x)) (k (extract x k)))
+                         (let ((s (instance-shown x)) (k (extract x #:k)))
                            (string-append noun (string-append " " (string-append (int->string i)
                              (string-append (if temporal (string-append ", " (string-append (int->string k) (if (= k 1) " state" " states"))) "")
                                             (string-append ":" (if (string=? s "") "" (string-append "\n" s)))))))))))
@@ -2026,13 +2026,13 @@ the problem of k states."
                                        (if (and temporal (null? (cdr l))) (fix-statics! x (car l)) #u)
                                        (block-snapshot! x (car l)) (block-all! x (cdr l)))))
                      ;; the next instance: in x, or in a longer trace's problem
-                     (advance (subr cb-eff (ctx (listof snapshot acyclic)) (sumof (none unit) (some ctx)))
+                     (advance (subr cb-eff (ctx (listof snapshot acyclic)) (sumof (#:none unit) (#:some ctx)))
                        (lambda (x found)
-                         (cond ((c-solve! (cx x) nil) (sum some x))
-                               ((and temporal (< (extract x k) most))
-                                (let ((x2 (setup (+ (extract x k) 1))))
+                         (cond ((c-solve! (cx x) nil) (sum #:some x))
+                               ((and temporal (< (extract x #:k) most))
+                                (let ((x2 (setup (+ (extract x #:k) 1))))
                                   (begin (block-all! x2 found) (advance x2 found))))
-                               (else (sum none #u)))))
+                               (else (sum #:none #u)))))
                      ;; i found, the last just now in x; `shown`, the 2nd on, newest first
                      (go (subr cb-eff (ctx int strings (listof snapshot acyclic)) string)
                        (lambda (x i shown found0)
@@ -2041,10 +2041,10 @@ the problem of k states."
                              (if (and temporal (null? found0)) (fix-statics! x s) #u)
                              (block-snapshot! x s)
                              (if (or (and (not counting) (>= i want)) (and (> limit 0) (>= i limit)))
-                                 (finish i shown (tagcase (advance x found) (some y #t) (none u #f)))
+                                 (finish i shown (tagcase (advance x found) (#:some y #t) (#:none u #f)))
                                  (tagcase (advance x found)
-                                   (none u (finish i shown #f))
-                                   (some y (go y (+ i 1) (if (< i want) (cons (said y (+ i 1)) shown) shown) found)))))))))
+                                   (#:none u (finish i shown #f))
+                                   (#:some y (go y (+ i 1) (if (< i want) (cons (said y (+ i 1)) shown) shown) found)))))))))
               (go x0 1 nil nil))))))))
 
 "A command run: what it found, said."
@@ -2052,44 +2052,44 @@ the problem of k states."
   (lambda (m d s0)
     (let* ((g (command-goal m d))
            (opts (command-options (cdr (cdr (items d))) s0))
-           (st (extract opts settings))
-           (sc (read-scope m (extract opts specs)))
+           (st (extract opts #:settings))
+           (sc (read-scope m (extract opts #:specs)))
            (bw (tagcase (scope-of sc "Int")
-                 (some e (if (and (>= (extract e count) 1) (<= (extract e count) 8)) (extract e count)
+                 (#:some e (if (and (>= (extract e #:count) 1) (<= (extract e #:count) 8)) (extract e #:count)
                              (error "casing: Int's bitwidth is from 1 to 8")))
-                 (none u 4)))
+                 (#:none u 4)))
            (u (if (or (model-mentions? m "Int") (mentions? d "Int")) (with-int-atoms (make-universe m sc) bw) (make-universe m sc)))
            ;; a run's parameters become relations of their own, of their
            ;; type and multiplicity (and apart, if #:disj), as Alloy skolemizes
-           (m2 (iterate go ro ((ds (listof decl acyclic) (read-decls (extract g params))) (m model m)) model
+           (m2 (iterate go ro ((ds (listof decl acyclic) (read-decls (extract g #:params))) (m model m)) model
                  (if (null? ds) m
-                     (let* ((dc (car ds)) (t (field-type (extract dc type)))
-                            (mult (cond ((not (string=? (extract dc mult) "")) (extract dc mult))
-                                        ((= (list-length (extract t cols)) 1) "one") (else "set")))
+                     (let* ((dc (car ds)) (t (field-type (extract dc #:type)))
+                            (mult (cond ((not (string=? (extract dc #:mult) "")) (extract dc #:mult))
+                                        ((= (list-length (extract t #:cols)) 1) "one") (else "set")))
                             (dollar (lambda ((nm string)) (sym (string-append "$" nm)))))
-                       (iterate each ro ((ns strings (extract dc names)) (before strings nil) (m model m)) model
+                       (iterate each ro ((ns strings (extract dc #:names)) (before strings nil) (m model m)) model
                          (if (null? ns) (go (cdr ds) m)
                              (let ((nm (car ns)))
                                (each (cdr ns) (cons nm before)
-                                     (model-but m (fields (append (extract m fields)
-                                                                  (list (product (name (string-append "$" nm)) (owner "")
-                                                                                 (cols (extract t cols)) (mult "set") (var #f) (region "") (apart #f)))))
+                                     (model-but m (fields (append (extract m #:fields)
+                                                                  (list (product (#:name (string-append "$" nm)) (#:owner "")
+                                                                                 (#:cols (extract t #:cols)) (#:mult "set") (#:var #f) (#:region "") (#:apart #f)))))
                                                   (facts (append (if (string=? mult "set") nil (list (the datum (list (sym mult) (dollar nm)))))
-                                                                 (append (if (extract dc disj)
+                                                                 (append (if (extract dc #:disj)
                                                                              (iterate apart ro ((l strings before)) datums
                                                                                (if (null? l) nil
                                                                                    (cons (the datum (list (sym "no") (list (sym "inter") (dollar nm) (dollar (car l)))))
                                                                                          (apart (cdr l)))))
                                                                              nil)
-                                                                         (extract m facts)))))))))))))
-           (goal (if (null? (extract g params)) (extract g goal)
+                                                                         (extract m #:facts)))))))))))))
+           (goal (if (null? (extract g #:params)) (extract g #:goal)
                      ;; (p x y) with x y the fresh relations
-                     (the datum (cons (car (items (extract g goal)))
-                                      (iterate go ro ((l datums (cdr (items (extract g goal))))) datums
+                     (the datum (cons (car (items (extract g #:goal)))
+                                      (iterate go ro ((l datums (cdr (items (extract g #:goal))))) datums
                                         (if (null? l) nil (cons (sym (string-append "$" (name-of (car l)))) (go (cdr l)))))))))
            (decls (declaration-facts m2))
            (temporal (any-var? m))
-           (what (string-append (if (extract g check) "check " "run ") (if (string=? (extract g name) "") (shown (nth d 1)) (extract g name)))))
+           (what (string-append (if (extract g #:check) "check " "run ") (if (string=? (extract g #:name) "") (shown (nth d 1)) (extract g #:name)))))
       (letrec ((setup (subr cb-eff (int) ctx)
                  ;; the problem of k states: what is asserted, symmetry broken
                  (lambda (k)
@@ -2100,37 +2100,37 @@ the problem of k states."
                                                        (c-assert! c (form x (if always (the datum (list (sym "always") (car l))) (car l)) 0 nil))
                                                        (each (cdr l) always)))))
                          (begin (each decls temporal)
-                                (each (extract u facts) temporal)
-                                (each (extract m2 facts) #f)
+                                (each (extract u #:facts) temporal)
+                                (each (extract m2 #:facts) #f)
                                 (each (list goal) #f)))
                        ;; after translating, so that the witnesses are there
-                       (break-symmetry! x (extract st symmetry) (extract st check))
+                       (break-symmetry! x (extract st #:symmetry) (extract st #:check))
                        x))))
                (try (subr cb-eff (int) string)
                  (lambda (k)
-                   (if (> k (extract sc max-steps))
-                       (string-append what (string-append (if (extract g check) ": no counterexample found" ": no instance found")
+                   (if (> k (extract sc #:max-steps))
+                       (string-append what (string-append (if (extract g #:check) ": no counterexample found" ": no instance found")
                                                           (scope-said sc temporal)))
                        (let ((x (setup k)))
                          (if (c-solve! (cx x) nil)
-                             (more-instances setup (extract sc max-steps) x st (extract g check) temporal
-                               (string-append what (string-append (if (extract g check) ": counterexample found" ": instance found")
+                             (more-instances setup (extract sc #:max-steps) x st (extract g #:check) temporal
+                               (string-append what (string-append (if (extract g #:check) ": counterexample found" ": instance found")
                                                                   (string-append (scope-said sc temporal)
                                                                                  (string-append (if temporal (string-append ", " (string-append (int->string k) (if (= k 1) " state" " states"))) "")
                                                                                                 (let ((shown (instance-shown x))) (if (string=? shown "") "" (string-append "\n" shown))))))))
                              (try (+ k 1))))))))
-        (try (extract sc min-steps))))))
+        (try (extract sc #:min-steps))))))
 
 (hide (define scope-said (subr ro (scope bool) string)
   (lambda (s temporal)
-    (string-append " (scope " (string-append (int->string (extract s default))
-                                             (string-append (string-join (iterate go ro ((l (listof scope-entry acyclic) (reverse (extract s sigs)))) strings
+    (string-append " (scope " (string-append (int->string (extract s #:default))
+                                             (string-append (string-join (iterate go ro ((l (listof scope-entry acyclic) (reverse (extract s #:sigs)))) strings
                                                                            (if (null? l) nil
-                                                                               (cons (string-append (if (extract (car l) exact) ", exactly " ", ")
-                                                                                                    (string-append (int->string (extract (car l) count)) (string-append " " (extract (car l) name))))
+                                                                               (cons (string-append (if (extract (car l) #:exact) ", exactly " ", ")
+                                                                                                    (string-append (int->string (extract (car l) #:count)) (string-append " " (extract (car l) #:name))))
                                                                                      (go (cdr l)))))
                                                                          "")
-                                                            (string-append (if temporal (string-append ", steps " (string-append (int->string (extract s min-steps)) (string-append ".." (int->string (extract s max-steps))))) "")
+                                                            (string-append (if temporal (string-append ", steps " (string-append (int->string (extract s #:min-steps)) (string-append ".." (int->string (extract s #:max-steps))))) "")
                                                                            ")")))))))
 
 "A model's warnings (its types), then every command, in order, each one's
@@ -2139,4 +2139,4 @@ answer."
 "As `run-model`, each command run with settings `s` but for what it says."
 (define run-model-with (subr cb-eff (model settings) strings)
   (lambda (m s) (letrec ((go (subr cb-eff (datums) strings) (lambda (l) (if (null? l) nil (cons (run-command m (car l) s) (go (cdr l)))))))
-                  (append (model-warnings m) (go (extract m commands))))))
+                  (append (model-warnings m) (go (extract m #:commands))))))

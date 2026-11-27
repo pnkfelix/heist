@@ -32,23 +32,23 @@
 (define-type rats (arrayof rat @cb))
 "A linear form over simplex variables: (variable, coefficient), sorted by
 variable."
-(define-type smono (productof (x int) (c rat)))
+(define-type smono (productof (#:x int) (#:c rat)))
 (define-type sform (listof smono acyclic))
 "An atom: x <= k (le) or x >= k."
-(define-type atom (productof (x int) (le bool) (k rat)))
+(define-type atom (productof (#:x int) (#:le bool) (#:k rat)))
 "A bound change to undo: at trail position `stamp`, the bound (upper or
 lower) of x was c + k delta, of reason literal `reason` (0: none)."
-(define-type undo-rec (productof (stamp int) (x int) (upper bool) (c rat) (k rat) (reason int)))
+(define-type undo-rec (productof (#:stamp int) (#:x int) (#:upper bool) (#:c rat) (#:k rat) (#:reason int)))
 
 (define-type simplex
   (productof
-   (solver sat-solver) (n (ref int @cb))
+   (#:solver sat-solver) (#:n (ref int @cb))
    ;; By variable: value, lower bound (c, k, reason literal, 0 if none),
    ;; upper bound, integer?, row if basic (-1 if not).
-   (vc (ref rats @cb)) (vk (ref rats @cb))
-   (loc (ref rats @cb)) (lok (ref rats @cb)) (lor (ref ivec @cb))
-   (hic (ref rats @cb)) (hik (ref rats @cb)) (hir (ref ivec @cb))
-   (int (ref bools @cb)) (row-of (ref ivec @cb))
+   (#:vc (ref rats @cb)) (#:vk (ref rats @cb))
+   (#:loc (ref rats @cb)) (#:lok (ref rats @cb)) (#:lor (ref ivec @cb))
+   (#:hic (ref rats @cb)) (#:hik (ref rats @cb)) (#:hir (ref ivec @cb))
+   (#:int (ref bools @cb)) (#:row-of (ref ivec @cb))
    ;; The tableau, sparse, after z3's and Yices's: by row, its basic
    ;; variable, and its entries 0 .. rlen - 1, each a nonbasic variable
    ;; (rvars), its coefficient (rcoefs) and its place in that variable's
@@ -56,31 +56,31 @@ lower) of x was c + k delta, of reason literal `reason` (0: none)."
    ;; for its entries, d = rden > 0 and the a integers, with no common
    ;; factor. By variable, its column: the rows it is in (crows), at which
    ;; entry (crpos), 0 .. clen - 1.
-   (nrows (ref int @cb)) (basic (ref ivec @cb))
-   (rvars (ref ivecs @cb)) (rcoefs (ref ivecs @cb)) (rcpos (ref ivecs @cb))
-   (rlen (ref ivec @cb)) (rden (ref ivec @cb))
-   (crows (ref ivecs @cb)) (crpos (ref ivecs @cb)) (clen (ref ivec @cb))
+   (#:nrows (ref int @cb)) (#:basic (ref ivec @cb))
+   (#:rvars (ref ivecs @cb)) (#:rcoefs (ref ivecs @cb)) (#:rcpos (ref ivecs @cb))
+   (#:rlen (ref ivec @cb)) (#:rden (ref ivec @cb))
+   (#:crows (ref ivecs @cb)) (#:crpos (ref ivecs @cb)) (#:clen (ref ivec @cb))
    ;; By variable, -1 except in row-add-scaled!.
-   (where (ref ivec @cb))
+   (#:where (ref ivec @cb))
    ;; The basic variables that may be out of bounds (0 .. ncand - 1), and by
    ;; variable whether it is one of them.
-   (cand (ref ivec @cb)) (ncand (ref int @cb)) (in-cand (ref bools @cb))
+   (#:cand (ref ivec @cb)) (#:ncand (ref int @cb)) (#:in-cand (ref bools @cb))
    ;; By SAT variable, its atom, if it is one.
-   (has-atom (ref bools @cb)) (atoms (ref (arrayof atom @cb) @cb))
-   (undo (ref (listof undo-rec acyclic) @cb))
+   (#:has-atom (ref bools @cb)) (#:atoms (ref (arrayof atom @cb) @cb))
+   (#:undo (ref (listof undo-rec acyclic) @cb))
    ;; How much of the SAT trail has been read.
-   (qhead (ref int @cb))
+   (#:qhead (ref int @cb))
    ;; "x:f" -> the SAT variable of the atom x <= f, made by branch and bound.
-   (branches (table string int @cb))
-   (delta (ref rat @cb))
+   (#:branches (table string int @cb))
+   (#:delta (ref rat @cb))
    ;; By variable: whether a slack, and its form (over variables made
    ;; before it), and its form over variables not slacks (made when first
    ;; needed).
-   (slack (ref bools @cb)) (defs (ref (arrayof sform @cb) @cb))
-   (expanded (ref (arrayof sform @cb) @cb)) (has-expanded (ref bools @cb))
+   (#:slack (ref bools @cb)) (#:defs (ref (arrayof sform @cb) @cb))
+   (#:expanded (ref (arrayof sform @cb) @cb)) (#:has-expanded (ref bools @cb))
    ;; How many times integers were found not integers, for spacing cuts.
-   (finals (ref int @cb))
-   (cuts (ref bool @cb))))
+   (#:finals (ref int @cb))
+   (#:cuts (ref bool @cb))))
 
 (hide (define* grow-rats (subr cb-eff (rats int rat) rats)
   (lambda (v i fill)
@@ -98,52 +98,52 @@ lower) of x was c + k delta, of reason literal `reason` (0: none)."
 (define* put (subr cb-eff (ivec int int) ivec)
   (lambda (v i x) (let ((v (grow-ivec v i 0))) (begin (array-set! v i x) v))))
 
-(hide (define no-atom atom (product (x 0) (le #t) (k rat-0))))
+(hide (define no-atom atom (product (#:x 0) (#:le #t) (#:k rat-0))))
 
 (define* make-simplex (subr cb-eff (sat-solver) simplex)
   (lambda (s)
     (let ((rats16 (lambda () (the (ref rats @cb) (new (the rats (make-array 16 rat-0))))))
           (ivec16 (lambda ((x int)) (the (ref ivec @cb) (new (the ivec (make-array 16 x))))))
           (ivecs16 (lambda () (the (ref ivecs @cb) (new (the ivecs (make-array 16 (the ivec (make-array 0 0)))))))))
-      (product (solver s) (n (new 0))
-               (vc (rats16)) (vk (rats16)) (loc (rats16)) (lok (rats16)) (lor (ivec16 0))
-               (hic (rats16)) (hik (rats16)) (hir (ivec16 0))
-               (int (new (the bools (make-array 16 #f)))) (row-of (ivec16 -1))
-               (nrows (new 0)) (basic (ivec16 0))
-               (rvars (ivecs16)) (rcoefs (ivecs16)) (rcpos (ivecs16)) (rlen (ivec16 0)) (rden (ivec16 1))
-               (crows (ivecs16)) (crpos (ivecs16)) (clen (ivec16 0))
-               (where (ivec16 -1))
-               (cand (ivec16 0)) (ncand (new 0)) (in-cand (new (the bools (make-array 16 #f))))
-               (has-atom (new (the bools (make-array 16 #f)))) (atoms (new (the (arrayof atom @cb) (make-array 16 no-atom))))
-               (undo (new (the (listof undo-rec acyclic) nil)))
-               (qhead (new 0))
-               (branches (the (table string int @cb) (make-table string-hash string=?)))
-               (delta (new rat-1))
-               (slack (new (the bools (make-array 16 #f)))) (defs (new (the (arrayof sform @cb) (make-array 16 (the sform nil)))))
-               (expanded (new (the (arrayof sform @cb) (make-array 16 (the sform nil))))) (has-expanded (new (the bools (make-array 16 #f))))
-               (finals (new 0))
-               (cuts (new #t))))))
+      (product (#:solver s) (#:n (new 0))
+               (#:vc (rats16)) (#:vk (rats16)) (#:loc (rats16)) (#:lok (rats16)) (#:lor (ivec16 0))
+               (#:hic (rats16)) (#:hik (rats16)) (#:hir (ivec16 0))
+               (#:int (new (the bools (make-array 16 #f)))) (#:row-of (ivec16 -1))
+               (#:nrows (new 0)) (#:basic (ivec16 0))
+               (#:rvars (ivecs16)) (#:rcoefs (ivecs16)) (#:rcpos (ivecs16)) (#:rlen (ivec16 0)) (#:rden (ivec16 1))
+               (#:crows (ivecs16)) (#:crpos (ivecs16)) (#:clen (ivec16 0))
+               (#:where (ivec16 -1))
+               (#:cand (ivec16 0)) (#:ncand (new 0)) (#:in-cand (new (the bools (make-array 16 #f))))
+               (#:has-atom (new (the bools (make-array 16 #f)))) (#:atoms (new (the (arrayof atom @cb) (make-array 16 no-atom))))
+               (#:undo (new (the (listof undo-rec acyclic) nil)))
+               (#:qhead (new 0))
+               (#:branches (the (table string int @cb) (make-table string-hash string=?)))
+               (#:delta (new rat-1))
+               (#:slack (new (the bools (make-array 16 #f)))) (#:defs (new (the (arrayof sform @cb) (make-array 16 (the sform nil)))))
+               (#:expanded (new (the (arrayof sform @cb) (make-array 16 (the sform nil))))) (#:has-expanded (new (the bools (make-array 16 #f))))
+               (#:finals (new 0))
+               (#:cuts (new #t))))))
 
 ;; The arrays read most, by name.
-(hide (define* vc (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx vc)))))
-(hide (define* vk (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx vk)))))
-(hide (define* loc (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx loc)))))
-(hide (define* lok (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx lok)))))
-(hide (define* lor (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx lor)))))
-(hide (define* hic (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx hic)))))
-(hide (define* hik (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx hik)))))
-(hide (define* hir (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx hir)))))
-(hide (define* row-of (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx row-of)))))
-(hide (define* int-var? (subr cb-eff (simplex int) bool) (lambda (sx x) (array-ref (get (extract sx int)) x))))
-(hide (define* basic (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx basic)))))
-(hide (define* rvars (subr cb-eff (simplex int) ivec) (lambda (sx r) (array-ref (get (extract sx rvars)) r))))
-(hide (define* rcoefs (subr cb-eff (simplex int) ivec) (lambda (sx r) (array-ref (get (extract sx rcoefs)) r))))
-(hide (define* rlen (subr cb-eff (simplex int) int) (lambda (sx r) (array-ref (get (extract sx rlen)) r))))
-(hide (define* rden (subr cb-eff (simplex int) int) (lambda (sx r) (array-ref (get (extract sx rden)) r))))
-(hide (define* clen (subr cb-eff (simplex int) int) (lambda (sx x) (array-ref (get (extract sx clen)) x))))
-(hide (define* simplex-nvars (subr cb-eff (simplex) int) (lambda (sx) (get (extract sx n)))))
-(define* simplex-set-cuts! (subr (write @cb) (simplex bool) unit) (lambda (sx b) (set (extract sx cuts) b)))
-(hide (define* slack? (subr cb-eff (simplex int) bool) (lambda (sx x) (array-ref (get (extract sx slack)) x))))
+(hide (define* vc (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx #:vc)))))
+(hide (define* vk (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx #:vk)))))
+(hide (define* loc (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx #:loc)))))
+(hide (define* lok (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx #:lok)))))
+(hide (define* lor (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx #:lor)))))
+(hide (define* hic (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx #:hic)))))
+(hide (define* hik (subr cb-eff (simplex) rats) (lambda (sx) (get (extract sx #:hik)))))
+(hide (define* hir (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx #:hir)))))
+(hide (define* row-of (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx #:row-of)))))
+(hide (define* int-var? (subr cb-eff (simplex int) bool) (lambda (sx x) (array-ref (get (extract sx #:int)) x))))
+(hide (define* basic (subr cb-eff (simplex) ivec) (lambda (sx) (get (extract sx #:basic)))))
+(hide (define* rvars (subr cb-eff (simplex int) ivec) (lambda (sx r) (array-ref (get (extract sx #:rvars)) r))))
+(hide (define* rcoefs (subr cb-eff (simplex int) ivec) (lambda (sx r) (array-ref (get (extract sx #:rcoefs)) r))))
+(hide (define* rlen (subr cb-eff (simplex int) int) (lambda (sx r) (array-ref (get (extract sx #:rlen)) r))))
+(hide (define* rden (subr cb-eff (simplex int) int) (lambda (sx r) (array-ref (get (extract sx #:rden)) r))))
+(hide (define* clen (subr cb-eff (simplex int) int) (lambda (sx x) (array-ref (get (extract sx #:clen)) x))))
+(hide (define* simplex-nvars (subr cb-eff (simplex) int) (lambda (sx) (get (extract sx #:n)))))
+(define* simplex-set-cuts! (subr (write @cb) (simplex bool) unit) (lambda (sx b) (set (extract sx #:cuts) b)))
+(hide (define* slack? (subr cb-eff (simplex int) bool) (lambda (sx x) (array-ref (get (extract sx #:slack)) x))))
 
 "A new nonbasic variable, valued 0, without bounds."
 (define* simplex-new-var! (subr cb-eff (simplex bool) int)
@@ -154,17 +154,17 @@ lower) of x was c + k delta, of reason literal `reason` (0: none)."
           (gb! (lambda ((r (ref bools @cb))) (set r (grow-bools (get r) x #f))))
           (gv! (lambda ((r (ref ivecs @cb))) (set r (grow-ivecs (get r) x)))))
       (begin
-        (gr! (extract sx vc)) (gr! (extract sx vk)) (gr! (extract sx loc)) (gr! (extract sx lok)) (gi! (extract sx lor) 0)
-        (gr! (extract sx hic)) (gr! (extract sx hik)) (gi! (extract sx hir) 0)
-        (gb! (extract sx int)) (gi! (extract sx row-of) -1)
-        (gv! (extract sx crows)) (gv! (extract sx crpos)) (gi! (extract sx clen) 0)
-        (gi! (extract sx where) -1) (gb! (extract sx in-cand)) (gb! (extract sx slack))
-        (set (extract sx defs) (grow-forms (get (extract sx defs)) x))
-        (set (extract sx expanded) (grow-forms (get (extract sx expanded)) x)) (gb! (extract sx has-expanded))
-        (array-set! (get (extract sx int)) x int?)
-        (array-set! (get (extract sx crows)) x (the ivec (make-array 4 0)))
-        (array-set! (get (extract sx crpos)) x (the ivec (make-array 4 0)))
-        (set (extract sx n) (+ x 1))
+        (gr! (extract sx #:vc)) (gr! (extract sx #:vk)) (gr! (extract sx #:loc)) (gr! (extract sx #:lok)) (gi! (extract sx #:lor) 0)
+        (gr! (extract sx #:hic)) (gr! (extract sx #:hik)) (gi! (extract sx #:hir) 0)
+        (gb! (extract sx #:int)) (gi! (extract sx #:row-of) -1)
+        (gv! (extract sx #:crows)) (gv! (extract sx #:crpos)) (gi! (extract sx #:clen) 0)
+        (gi! (extract sx #:where) -1) (gb! (extract sx #:in-cand)) (gb! (extract sx #:slack))
+        (set (extract sx #:defs) (grow-forms (get (extract sx #:defs)) x))
+        (set (extract sx #:expanded) (grow-forms (get (extract sx #:expanded)) x)) (gb! (extract sx #:has-expanded))
+        (array-set! (get (extract sx #:int)) x int?)
+        (array-set! (get (extract sx #:crows)) x (the ivec (make-array 4 0)))
+        (array-set! (get (extract sx #:crpos)) x (the ivec (make-array 4 0)))
+        (set (extract sx #:n) (+ x 1))
         x))))
 
 "Add x with coefficient a to row r (which has no x). Its place in the row."
@@ -172,40 +172,40 @@ lower) of x was c + k delta, of reason literal `reason` (0: none)."
   (lambda (sx r x a)
     (let ((i (rlen sx r)) (p (clen sx x)))
       (begin
-        (array-set! (get (extract sx rvars)) r (put (rvars sx r) i x))
-        (array-set! (get (extract sx rcoefs)) r (put (rcoefs sx r) i a))
-        (array-set! (get (extract sx rcpos)) r (put (array-ref (get (extract sx rcpos)) r) i p))
-        (array-set! (get (extract sx rlen)) r (+ i 1))
-        (array-set! (get (extract sx crows)) x (put (array-ref (get (extract sx crows)) x) p r))
-        (array-set! (get (extract sx crpos)) x (put (array-ref (get (extract sx crpos)) x) p i))
-        (array-set! (get (extract sx clen)) x (+ p 1))
+        (array-set! (get (extract sx #:rvars)) r (put (rvars sx r) i x))
+        (array-set! (get (extract sx #:rcoefs)) r (put (rcoefs sx r) i a))
+        (array-set! (get (extract sx #:rcpos)) r (put (array-ref (get (extract sx #:rcpos)) r) i p))
+        (array-set! (get (extract sx #:rlen)) r (+ i 1))
+        (array-set! (get (extract sx #:crows)) x (put (array-ref (get (extract sx #:crows)) x) p r))
+        (array-set! (get (extract sx #:crpos)) x (put (array-ref (get (extract sx #:crpos)) x) p i))
+        (array-set! (get (extract sx #:clen)) x (+ p 1))
         i)))))
 
 "Remove entry i of row r. The row's last entry takes its place, and in the
 column the column's last entry."
 (hide (define* entry-remove! (subr cb-eff (simplex int int) unit)
   (lambda (sx r i)
-    (let* ((vars (rvars sx r)) (coefs (rcoefs sx r)) (cpos (array-ref (get (extract sx rcpos)) r))
+    (let* ((vars (rvars sx r)) (coefs (rcoefs sx r)) (cpos (array-ref (get (extract sx #:rcpos)) r))
            (x (array-ref vars i)) (p (array-ref cpos i)) (last (- (rlen sx r) 1)))
       (begin
         (unless (= i last)
           (let ((y (array-ref vars last)) (py (array-ref cpos last)))
             (begin (array-set! vars i y) (array-set! coefs i (array-ref coefs last)) (array-set! cpos i py)
-                   (array-set! (array-ref (get (extract sx crpos)) y) py i))))
+                   (array-set! (array-ref (get (extract sx #:crpos)) y) py i))))
         (array-set! coefs last 0)
-        (array-set! (get (extract sx rlen)) r last)
-        (let* ((rows (array-ref (get (extract sx crows)) x)) (rpos (array-ref (get (extract sx crpos)) x)) (lastc (- (clen sx x) 1)))
+        (array-set! (get (extract sx #:rlen)) r last)
+        (let* ((rows (array-ref (get (extract sx #:crows)) x)) (rpos (array-ref (get (extract sx #:crpos)) x)) (lastc (- (clen sx x) 1)))
           (begin
             (unless (= p lastc)
               (let ((r2 (array-ref rows lastc)) (i2 (array-ref rpos lastc)))
                 (begin (array-set! rows p r2) (array-set! rpos p i2)
-                       (array-set! (array-ref (get (extract sx rcpos)) r2) i2 p))))
-            (array-set! (get (extract sx clen)) x lastc))))))))
+                       (array-set! (array-ref (get (extract sx #:rcpos)) r2) i2 p))))
+            (array-set! (get (extract sx #:clen)) x lastc))))))))
 
 "Row r2 plus c times row r (r2 has none of r's variables basic)."
 (hide (define* row-add-scaled! (subr cb-eff (simplex int int int) unit)
   (lambda (sx r2 c r)
-    (let ((where (get (extract sx where))))
+    (let ((where (get (extract sx #:where))))
       (letrec ((mark (subr cb-eff (int) unit)
                  (lambda (i) (unless (= i (rlen sx r2)) (array-set! where (array-ref (rvars sx r2) i) i) (mark (+ i 1)))))
                (unmark (subr cb-eff (int) unit)
@@ -230,35 +230,35 @@ column the column's last entry."
 "Basic x may now be out of bounds."
 (hide (define* touch! (subr cb-eff (simplex int) unit)
   (lambda (sx x)
-    (unless (array-ref (get (extract sx in-cand)) x)
-      (array-set! (get (extract sx in-cand)) x #t)
-      (set (extract sx cand) (put (get (extract sx cand)) (get (extract sx ncand)) x))
-      (set (extract sx ncand) (+ 1 (get (extract sx ncand))))))))
+    (unless (array-ref (get (extract sx #:in-cand)) x)
+      (array-set! (get (extract sx #:in-cand)) x #t)
+      (set (extract sx #:cand) (put (get (extract sx #:cand)) (get (extract sx #:ncand)) x))
+      (set (extract sx #:ncand) (+ 1 (get (extract sx #:ncand))))))))
 
 (define* sform-sort (subr cb-eff (sform) sform)
   (lambda (l)
     (letrec ((insert (subr cb-eff (smono sform) sform)
-               (lambda (m l) (cond ((null? l) (list m)) ((< (extract m x) (extract (car l) x)) (cons m l)) (else (cons (car l) (insert m (cdr l)))))))
+               (lambda (m l) (cond ((null? l) (list m)) ((< (extract m #:x) (extract (car l) #:x)) (cons m l)) (else (cons (car l) (insert m (cdr l)))))))
              (go (subr cb-eff (sform sform) sform) (lambda (l acc) (if (null? l) acc (go (cdr l) (insert (car l) acc))))))
       (go l nil))))
 "`f` plus c x, coefficients of 0 dropped (f sorted)."
 (hide (define* sform-add (subr cb-eff (sform int rat) sform)
   (lambda (f x c)
-    (cond ((null? f) (if (rat-zero? c) nil (list (product (x x) (c c)))))
-          ((= (extract (car f) x) x)
-           (let ((e (rat+ (extract (car f) c) c))) (if (rat-zero? e) (cdr f) (cons (product (x x) (c e)) (cdr f)))))
-          ((< x (extract (car f) x)) (if (rat-zero? c) f (cons (product (x x) (c c)) f)))
+    (cond ((null? f) (if (rat-zero? c) nil (list (product (#:x x) (#:c c)))))
+          ((= (extract (car f) #:x) x)
+           (let ((e (rat+ (extract (car f) #:c) c))) (if (rat-zero? e) (cdr f) (cons (product (#:x x) (#:c e)) (cdr f)))))
+          ((< x (extract (car f) #:x)) (if (rat-zero? c) f (cons (product (#:x x) (#:c c)) f)))
           (else (cons (car f) (sform-add (cdr f) x c)))))))
 
 "A slack variable s, with the row s = total of c * x for (x, c) in `form`,
 written over the nonbasic variables."
 (define* simplex-slack! (subr cb-eff (simplex sform bool) int)
   (lambda (sx form int?)
-    (let* ((s (simplex-new-var! sx int?)) (r (get (extract sx nrows)))
+    (let* ((s (simplex-new-var! sx int?)) (r (get (extract sx #:nrows)))
            ;; The total, over nonbasic variables, sorted by variable.
            (total (loop go cb-eff ((form sform form) (total sform nil)) sform
                     (if (null? form) total
-                        (let* ((x (extract (car form) x)) (c (extract (car form) c)) (rx (array-ref (row-of sx) x)))
+                        (let* ((x (extract (car form) #:x)) (c (extract (car form) #:c)) (rx (array-ref (row-of sx) x)))
                           (if (>= rx 0)
                               (let ((c (rat/ c (int->rat (rden sx rx)))))
                                 (letrec ((row (subr cb-eff (int sform) sform)
@@ -267,33 +267,33 @@ written over the nonbasic variables."
                                   (go (cdr form) (row 0 total))))
                               (go (cdr form) (sform-add total x c))))))))
       (begin
-        (set (extract sx basic) (grow-ivec (basic sx) r 0))
-        (set (extract sx rvars) (grow-ivecs (get (extract sx rvars)) r))
-        (set (extract sx rcoefs) (grow-ivecs (get (extract sx rcoefs)) r))
-        (set (extract sx rcpos) (grow-ivecs (get (extract sx rcpos)) r))
-        (set (extract sx rlen) (grow-ivec (get (extract sx rlen)) r 0))
-        (set (extract sx rden) (grow-ivec (get (extract sx rden)) r 1))
+        (set (extract sx #:basic) (grow-ivec (basic sx) r 0))
+        (set (extract sx #:rvars) (grow-ivecs (get (extract sx #:rvars)) r))
+        (set (extract sx #:rcoefs) (grow-ivecs (get (extract sx #:rcoefs)) r))
+        (set (extract sx #:rcpos) (grow-ivecs (get (extract sx #:rcpos)) r))
+        (set (extract sx #:rlen) (grow-ivec (get (extract sx #:rlen)) r 0))
+        (set (extract sx #:rden) (grow-ivec (get (extract sx #:rden)) r 1))
         (array-set! (basic sx) r s)
-        (array-set! (get (extract sx rvars)) r (the ivec (make-array 4 0)))
-        (array-set! (get (extract sx rcoefs)) r (the ivec (make-array 4 0)))
-        (array-set! (get (extract sx rcpos)) r (the ivec (make-array 4 0)))
-        (array-set! (get (extract sx rlen)) r 0)
-        (set (extract sx nrows) (+ r 1))
+        (array-set! (get (extract sx #:rvars)) r (the ivec (make-array 4 0)))
+        (array-set! (get (extract sx #:rcoefs)) r (the ivec (make-array 4 0)))
+        (array-set! (get (extract sx #:rcpos)) r (the ivec (make-array 4 0)))
+        (array-set! (get (extract sx #:rlen)) r 0)
+        (set (extract sx #:nrows) (+ r 1))
         (array-set! (row-of sx) s r)
-        (array-set! (get (extract sx slack)) s #t)
-        (array-set! (get (extract sx defs)) s form)
+        (array-set! (get (extract sx #:slack)) s #t)
+        (array-set! (get (extract sx #:defs)) s form)
         ;; In the order of the variables, so that a build is repeatable; d s =
         ;; total (d a) y, d the least common multiple of the denominators.
         (let ((d (loop go cb-eff ((l sform total) (d int 1)) int
-                   (if (null? l) d (go (cdr l) (lcm d (rat-den (extract (car l) c))))))))
+                   (if (null? l) d (go (cdr l) (lcm d (rat-den (extract (car l) #:c))))))))
           (begin
-            (array-set! (get (extract sx rden)) r d)
+            (array-set! (get (extract sx #:rden)) r d)
             (loop go cb-eff ((l sform total)) unit
               (unless (null? l)
-                (entry-add! sx r (extract (car l) x) (rat-num (rat* (int->rat d) (extract (car l) c)))) (go (cdr l))))))
+                (entry-add! sx r (extract (car l) #:x) (rat-num (rat* (int->rat d) (extract (car l) #:c)))) (go (cdr l))))))
         (loop go cb-eff ((l sform total) (c rat rat-0) (k rat rat-0)) unit
           (if (null? l) (begin (array-set! (vc sx) s c) (array-set! (vk sx) s k))
-              (let ((y (extract (car l) x)) (a (extract (car l) c)))
+              (let ((y (extract (car l) #:x)) (a (extract (car l) #:c)))
                 (go (cdr l) (rat+ c (rat* a (array-ref (vc sx) y))) (rat+ k (rat* a (array-ref (vk sx) y)))))))
         (touch! sx s)
         s))))
@@ -302,14 +302,14 @@ written over the nonbasic variables."
 (define* simplex-add-atom! (subr cb-eff (simplex int int bool rat) unit)
   (lambda (sx v x le k)
     (begin
-      (set (extract sx has-atom) (grow-bools (get (extract sx has-atom)) v #f))
-      (let ((as (get (extract sx atoms))))
+      (set (extract sx #:has-atom) (grow-bools (get (extract sx #:has-atom)) v #f))
+      (let ((as (get (extract sx #:atoms))))
         (unless (< v (array-length as))
           (let ((w (the (arrayof atom @cb) (make-array (* 2 (+ v 1)) no-atom))))
             (letrec ((go (subr cb-eff (int) unit) (lambda (i) (unless (>= i (array-length as)) (array-set! w i (array-ref as i)) (go (+ i 1))))))
-              (begin (go 0) (set (extract sx atoms) w))))))
-      (array-set! (get (extract sx has-atom)) v #t)
-      (array-set! (get (extract sx atoms)) v (product (x x) (le le) (k k))))))
+              (begin (go 0) (set (extract sx #:atoms) w))))))
+      (array-set! (get (extract sx #:has-atom)) v #t)
+      (array-set! (get (extract sx #:atoms)) v (product (#:x x) (#:le le) (#:k k))))))
 
 ;;; ------------------------------------------------------------ delta-rationals
 
@@ -324,7 +324,7 @@ written over the nonbasic variables."
 (hide (define* update! (subr cb-eff (simplex int rat rat) unit)
   (lambda (sx x c k)
     (let ((dc (rat- c (array-ref (vc sx) x))) (dk (rat- k (array-ref (vk sx) x)))
-          (rows (array-ref (get (extract sx crows)) x)) (rpos (array-ref (get (extract sx crpos)) x))
+          (rows (array-ref (get (extract sx #:crows)) x)) (rpos (array-ref (get (extract sx #:crpos)) x))
           (vcs (vc sx)) (vks (vk sx)))
       (letrec ((go (subr cb-eff (int) unit)
                  (lambda (p)
@@ -349,8 +349,8 @@ cannot all hold; or none."
                (list reason (array-ref (lor sx) x)))
               (else
                (begin
-                 (set (extract sx undo) (cons (product (stamp stamp) (x x) (upper #t) (c (array-ref (hic sx) x)) (k (array-ref (hik sx) x)) (reason (array-ref (hir sx) x)))
-                                              (get (extract sx undo))))
+                 (set (extract sx #:undo) (cons (product (#:stamp stamp) (#:x x) (#:upper #t) (#:c (array-ref (hic sx) x)) (#:k (array-ref (hik sx) x)) (#:reason (array-ref (hir sx) x)))
+                                              (get (extract sx #:undo))))
                  (array-set! (hic sx) x c) (array-set! (hik sx) x k) (array-set! (hir sx) x reason)
                  (cond ((>= (array-ref (row-of sx) x) 0) (touch! sx x))
                        ((above-upper? sx x) (update! sx x c k))
@@ -361,8 +361,8 @@ cannot all hold; or none."
                (list reason (array-ref (hir sx) x)))
               (else
                (begin
-                 (set (extract sx undo) (cons (product (stamp stamp) (x x) (upper #f) (c (array-ref (loc sx) x)) (k (array-ref (lok sx) x)) (reason (array-ref (lor sx) x)))
-                                              (get (extract sx undo))))
+                 (set (extract sx #:undo) (cons (product (#:stamp stamp) (#:x x) (#:upper #f) (#:c (array-ref (loc sx) x)) (#:k (array-ref (lok sx) x)) (#:reason (array-ref (lor sx) x)))
+                                              (get (extract sx #:undo))))
                  (array-set! (loc sx) x c) (array-set! (lok sx) x k) (array-set! (lor sx) x reason)
                  (cond ((>= (array-ref (row-of sx) x) 0) (touch! sx x))
                        ((below-lower? sx x) (update! sx x c k))
@@ -373,16 +373,16 @@ cannot all hold; or none."
   (lambda (sx n)
     (letrec ((go (subr cb-eff ((listof undo-rec acyclic)) unit)
                (lambda (u)
-                 (if (and (pair? u) (>= (extract (car u) stamp) n))
-                     (let* ((e (car u)) (x (extract e x)))
+                 (if (and (pair? u) (>= (extract (car u) #:stamp) n))
+                     (let* ((e (car u)) (x (extract e #:x)))
                        (begin
-                         (if (extract e upper)
-                             (begin (array-set! (hic sx) x (extract e c)) (array-set! (hik sx) x (extract e k)) (array-set! (hir sx) x (extract e reason)))
-                             (begin (array-set! (loc sx) x (extract e c)) (array-set! (lok sx) x (extract e k)) (array-set! (lor sx) x (extract e reason))))
+                         (if (extract e #:upper)
+                             (begin (array-set! (hic sx) x (extract e #:c)) (array-set! (hik sx) x (extract e #:k)) (array-set! (hir sx) x (extract e #:reason)))
+                             (begin (array-set! (loc sx) x (extract e #:c)) (array-set! (lok sx) x (extract e #:k)) (array-set! (lor sx) x (extract e #:reason))))
                          (go (cdr u))))
-                     (set (extract sx undo) u)))))
-      (begin (go (get (extract sx undo)))
-             (if (< n (get (extract sx qhead))) (set (extract sx qhead) n) #u))))))
+                     (set (extract sx #:undo) u)))))
+      (begin (go (get (extract sx #:undo)))
+             (if (< n (get (extract sx #:qhead))) (set (extract sx #:qhead) n) #u))))))
 
 ;;; ------------------------------------------------------------ pivoting
 
@@ -391,7 +391,7 @@ cannot all hold; or none."
   (lambda (sx r m)
     (let ((coefs (rcoefs sx r)))
       (letrec ((go (subr cb-eff (int) unit) (lambda (i) (unless (= i (rlen sx r)) (array-set! coefs i (* m (array-ref coefs i))) (go (+ i 1))))))
-        (begin (go 0) (array-set! (get (extract sx rden)) r (* m (rden sx r)))))))))
+        (begin (go 0) (array-set! (get (extract sx #:rden)) r (* m (rden sx r)))))))))
 
 "Row r divided by the common factor of its coefficients."
 (hide (define* row-normalize! (subr cb-eff (simplex int) unit)
@@ -403,7 +403,7 @@ cannot all hold; or none."
                     (if (or (= i n) (= g 1)) g (go (+ i 1) (gcd g (array-ref coefs i)))))))
           (unless (= g 1)
             (letrec ((go (subr cb-eff (int) unit) (lambda (i) (unless (= i n) (array-set! coefs i (quotient (array-ref coefs i) g)) (go (+ i 1))))))
-              (begin (go 0) (array-set! (get (extract sx rden)) r (quotient d g)))))))))))
+              (begin (go 0) (array-set! (get (extract sx #:rden)) r (quotient d g)))))))))))
 
 "Make x_j, entry ij of row r, basic in row r, whose basic variable becomes
 nonbasic."
@@ -417,7 +417,7 @@ nonbasic."
           (loop go cb-eff ((i int 0)) unit
             (unless (= i (rlen sx r)) (array-set! coefs i (* (- 0 sign) (array-ref coefs i))) (go (+ i 1)))))
         (entry-add! sx r b (* sign d))
-        (array-set! (get (extract sx rden)) r (if (< a 0) (- 0 a) a))
+        (array-set! (get (extract sx #:rden)) r (if (< a 0) (- 0 a) a))
         (array-set! (basic sx) r j)
         (array-set! (row-of sx) j r)
         (array-set! (row-of sx) b -1)
@@ -429,8 +429,8 @@ nonbasic."
           (loop go cb-eff () unit
             (let ((n (clen sx j)))
               (unless (= n 0)
-                (let* ((r2 (array-ref (array-ref (get (extract sx crows)) j) (- n 1)))
-                       (i2 (array-ref (array-ref (get (extract sx crpos)) j) (- n 1)))
+                (let* ((r2 (array-ref (array-ref (get (extract sx #:crows)) j) (- n 1)))
+                       (i2 (array-ref (array-ref (get (extract sx #:crpos)) j) (- n 1)))
                        (c (array-ref (rcoefs sx r2) i2))
                        (g (gcd c dj)))
                   (begin (entry-remove! sx r2 i2)
@@ -459,10 +459,10 @@ of the row, then pivot them."
 candidates found within bounds are dropped."
 (hide (define* violated-row (subr cb-eff (simplex) int)
   (lambda (sx)
-    (let ((cand (get (extract sx cand))) (n (get (extract sx ncand))) (in (get (extract sx in-cand))) (row-of (row-of sx)))
+    (let ((cand (get (extract sx #:cand))) (n (get (extract sx #:ncand))) (in (get (extract sx #:in-cand))) (row-of (row-of sx)))
       (loop go cb-eff ((i int 0) (j int 0) (best int -1)) int
         (if (= i n)
-            (begin (set (extract sx ncand) j) (if (< best 0) -1 (array-ref row-of best)))
+            (begin (set (extract sx #:ncand) j) (if (< best 0) -1 (array-ref row-of best)))
             (let ((x (array-ref cand i)))
               (if (and (>= (array-ref row-of x) 0) (or (below-lower? sx x) (above-upper? sx x)))
                   (begin (array-set! cand j x) (go (+ i 1) (+ j 1) (if (or (< best 0) (< x best)) x best)))
@@ -480,7 +480,7 @@ terminates."
       (let ((r (violated-row sx)))
         (if (< r 0) nil
             (let* ((i (array-ref (basic sx) r)) (vars (rvars sx r)) (coefs (rcoefs sx r)) (n (rlen sx r))
-                   (low? (below-lower? sx i)) (bland? (> pivots 1000)) (clen (get (extract sx clen)))
+                   (low? (below-lower? sx i)) (bland? (> pivots 1000)) (clen (get (extract sx #:clen)))
                    ;; The entry of the nonbasic variable to pivot with.
                    (ij (loop find cb-eff ((e int 0) (best int -1)) int
                          (if (= e n) best
@@ -513,7 +513,7 @@ terminates."
 "The bound literal l (of an atom) asserts."
 (hide (define* assert-atom! (subr cb-eff (simplex int atom int) ints)
   (lambda (sx l a stamp)
-    (let ((x (extract a x)) (le (extract a le)) (k (extract a k)) (int? (int-var? sx (extract a x))))
+    (let ((x (extract a #:x)) (le (extract a #:le)) (k (extract a #:k)) (int? (int-var? sx (extract a #:x))))
       (if (lit-negative? l)
           ;; not (x <= k): x > k;  not (x >= k): x < k.
           (if le
@@ -527,17 +527,17 @@ terminates."
 
 (hide (define* theory-check (subr cb-eff (simplex bool) theory-answer)
   (lambda (sx final?)
-    (let* ((s (extract sx solver)) (n (sat-trail-size s)))
-      (loop go cb-eff ((i int (get (extract sx qhead)))) theory-answer
+    (let* ((s (extract sx #:solver)) (n (sat-trail-size s)))
+      (loop go cb-eff ((i int (get (extract sx #:qhead)))) theory-answer
         (if (< i n)
             (let* ((l (sat-trail-lit s i)) (v (lit-var l))
-                   (has (and (< v (array-length (get (extract sx has-atom)))) (array-ref (get (extract sx has-atom)) v)))
-                   (confl (if has (assert-atom! sx l (array-ref (get (extract sx atoms)) v) i) nil)))
+                   (has (and (< v (array-length (get (extract sx #:has-atom)))) (array-ref (get (extract sx #:has-atom)) v)))
+                   (confl (if has (assert-atom! sx l (array-ref (get (extract sx #:atoms)) v) i) nil)))
               (if (pair? confl)
-                  (begin (set (extract sx qhead) (+ i 1)) (conflict-clause confl))
+                  (begin (set (extract sx #:qhead) (+ i 1)) (conflict-clause confl))
                   (go (+ i 1))))
             (begin
-              (set (extract sx qhead) n)
+              (set (extract sx #:qhead) n)
               (let ((confl (check! sx)))
                 (cond ((pair? confl) (conflict-clause confl))
                       (final? (final-check! sx))
@@ -560,10 +560,10 @@ test, cuts, and branching."
           ((< (fractional sx #f) 0) (begin (fix-delta! sx) (t-ok)))
           (else
            (begin
-             (set (extract sx finals) (+ 1 (get (extract sx finals))))
+             (set (extract sx #:finals) (+ 1 (get (extract sx #:finals))))
              ;; Cuts alone can follow each other for ever: one time in three.
-             (cond ((and (= 1 (modulo (get (extract sx finals)) 4)) (cube! sx)) (begin (fix-delta! sx) (t-ok)))
-                   ((and (get (extract sx cuts)) (= 0 (modulo (get (extract sx finals)) 3)))
+             (cond ((and (= 1 (modulo (get (extract sx #:finals)) 4)) (cube! sx)) (begin (fix-delta! sx) (t-ok)))
+                   ((and (get (extract sx #:cuts)) (= 0 (modulo (get (extract sx #:finals)) 3)))
                     (let ((c (cut! sx))) (if (pair? c) (t-lemma c) (branch! sx))))
                    (else (branch! sx)))))))))
 
@@ -579,7 +579,7 @@ test, cuts, and branching."
 
 (hide (define* touch-basics! (subr cb-eff (simplex) unit)
   (lambda (sx) (loop go cb-eff ((r int 0)) unit
-                 (unless (= r (get (extract sx nrows))) (touch! sx (array-ref (basic sx) r)) (go (+ r 1)))))))
+                 (unless (= r (get (extract sx #:nrows))) (touch! sx (array-ref (basic sx) r)) (go (+ r 1)))))))
 
 (hide (define* copy-rats (subr cb-eff (rats) rats)
   (lambda (v) (let ((w (the rats (make-array (array-length v) rat-0))))
@@ -593,7 +593,7 @@ the variables that are not slacks, those not fixed."
     (if (slack? sx x)
         (loop go cb-eff ((f sform (expand sx x)) (total rat rat-0)) rat
           (if (null? f) (rat/ total (int->rat 2))
-            (go (cdr f) (if (array-ref fixed (extract (car f) x)) total (rat+ total (rat-abs (extract (car f) c)))))))
+            (go (cdr f) (if (array-ref fixed (extract (car f) #:x)) total (rat+ total (rat-abs (extract (car f) #:c)))))))
         (make-rat 1 2)))))
 
 "q rounded to the nearest integer, ties to even (Scheme's `round`)."
@@ -642,8 +642,8 @@ the variables that are not slacks, those not fixed."
                                   (touch-basics! sx)
                                   (null? (check! sx))))))
              (begin
-               (set (extract sx loc) lows)
-               (set (extract sx hic) highs)
+               (set (extract sx #:loc) lows)
+               (set (extract sx #:hic) highs)
                (touch-basics! sx)
                (and solved? (round-assignment! sx fixed)))))))))
 
@@ -658,8 +658,8 @@ it). This satisfies every row. Whether the bounds hold (they should)."
           (unless (= x n)
             (array-set! vcs x
                         (cond ((slack? sx x)
-                               (loop total cb-eff ((f sform (array-ref (get (extract sx defs)) x)) (s rat rat-0)) rat
-                                 (if (null? f) s (total (cdr f) (rat+ s (rat* (extract (car f) c) (array-ref vcs (extract (car f) x))))))))
+                               (loop total cb-eff ((f sform (array-ref (get (extract sx #:defs)) x)) (s rat rat-0)) rat
+                                 (if (null? f) s (total (cdr f) (rat+ s (rat* (extract (car f) #:c) (array-ref vcs (extract (car f) #:x))))))))
                               ((array-ref fixed x) (array-ref vcs x))
                               (else (int->rat (rat-round (array-ref vcs x))))))
             (array-set! (vk sx) x rat-0)
@@ -676,12 +676,12 @@ it). This satisfies every row. Whether the bounds hold (they should)."
 ;;; not. The lemma (cut not-bound ...), the cut a new atom; or none.
 
 (define* frac (subr cb-eff (rat) rat) (lambda (q) (rat- q (int->rat (rat-floor q)))))
-(define-type gterm (productof (j int) (lower bool) (a rat)))
+(define-type gterm (productof (#:j int) (#:lower bool) (#:a rat)))
 
 (hide (define* cut! (subr cb-eff (simplex) ints)
   (lambda (sx)
     (loop go cb-eff ((r int 0)) ints
-      (if (>= r (get (extract sx nrows))) nil
+      (if (>= r (get (extract sx #:nrows))) nil
           (let* ((i (array-ref (basic sx) r)) (b (array-ref (vc sx) i))
                  (c (if (and (int-var? sx i) (rat-zero? (array-ref (vk sx) i)) (not (rat-int? b))) (gomory sx r b) nil)))
             (if (pair? c) c (go (+ r 1)))))))))
@@ -691,48 +691,48 @@ it). This satisfies every row. Whether the bounds hold (they should)."
     (let ((vars (rvars sx r)) (coefs (rcoefs sx r)) (n (rlen sx r)) (f0 (frac b)))
       ;; Each nonbasic variable with whether at its lower bound, and its
       ;; coefficient; or none if one is not at a bound.
-      (letrec ((collect (subr cb-eff (int (listof gterm acyclic)) (productof (ok bool) (ts (listof gterm acyclic))))
+      (letrec ((collect (subr cb-eff (int (listof gterm acyclic)) (productof (#:ok bool) (#:ts (listof gterm acyclic))))
                  (lambda (e acc)
-                   (if (= e n) (product (ok #t) (ts acc))
+                   (if (= e n) (product (#:ok #t) (#:ts acc))
                        (let* ((j (array-ref vars e)) (a (make-rat (array-ref coefs e) (rden sx r)))
                               (c (array-ref (vc sx) j)) (k (array-ref (vk sx) j)))
                          (cond ((and (> (array-ref (lor sx) j) 0) (rat= c (array-ref (loc sx) j)) (rat= k (array-ref (lok sx) j)))
-                                (collect (+ e 1) (cons (product (j j) (lower #t) (a a)) acc)))
+                                (collect (+ e 1) (cons (product (#:j j) (#:lower #t) (#:a a)) acc)))
                                ((and (> (array-ref (hir sx) j) 0) (rat= c (array-ref (hic sx) j)) (rat= k (array-ref (hik sx) j)))
-                                (collect (+ e 1) (cons (product (j j) (lower #f) (a a)) acc)))
-                               (else (product (ok #f) (ts nil)))))))))
+                                (collect (+ e 1) (cons (product (#:j j) (#:lower #f) (#:a a)) acc)))
+                               (else (product (#:ok #f) (#:ts nil)))))))))
         (let ((terms (collect 0 nil)))
-          (if (not (extract terms ok)) nil
+          (if (not (extract terms #:ok)) nil
               ;; x_i = b + total a'_j t_j, t_j >= 0 the distance of x_j from its
               ;; bound; the cut is total g_j t_j >= 1.
-              (loop go cb-eff ((ts (listof gterm acyclic) (extract terms ts)) (form sform nil) (rhs rat rat-1) (reasons ints nil)) ints
+              (loop go cb-eff ((ts (listof gterm acyclic) (extract terms #:ts)) (form sform nil) (rhs rat rat-1) (reasons ints nil)) ints
                 (if (null? ts) (if (pair? form) (make-cut! sx form rhs reasons) nil)
-                    (let* ((j (extract (car ts) j)) (lower? (extract (car ts) lower)) (a (extract (car ts) a))
+                    (let* ((j (extract (car ts) #:j)) (lower? (extract (car ts) #:lower)) (a (extract (car ts) #:a))
                            (abar (rat-neg (if lower? a (rat-neg a))))
                            (g (if (int-var? sx j)
                                   (let ((fj (frac abar)))
                                     (if (rat<= fj f0) (rat/ fj f0) (rat/ (rat- rat-1 fj) (rat- rat-1 f0))))
                                   (if (rat< rat-0 abar) (rat/ abar f0) (rat/ (rat-neg abar) (rat- rat-1 f0))))))
                       (cond ((rat-zero? g) (go (cdr ts) form rhs reasons))
-                            (lower? (go (cdr ts) (cons (product (x j) (c g)) form) (rat+ rhs (rat* g (array-ref (loc sx) j)))
+                            (lower? (go (cdr ts) (cons (product (#:x j) (#:c g)) form) (rat+ rhs (rat* g (array-ref (loc sx) j)))
                                         (cons (array-ref (lor sx) j) reasons)))
-                            (else (go (cdr ts) (cons (product (x j) (c (rat-neg g))) form) (rat- rhs (rat* g (array-ref (hic sx) j)))
+                            (else (go (cdr ts) (cons (product (#:x j) (#:c (rat-neg g))) form) (rat- rhs (rat* g (array-ref (hic sx) j)))
                                       (cons (array-ref (hir sx) j) reasons))))))))))))))
 
 "The cut total form >= rhs as a new atom, and the lemma: the reasons imply it."
 (hide (define* make-cut! (subr cb-eff (simplex sform rat ints) ints)
   (lambda (sx form rhs reasons)
     (let* ((int? (loop go cb-eff ((f sform form)) bool
-                   (or (null? f) (and (int-var? sx (extract (car f) x)) (go (cdr f))))))
+                   (or (null? f) (and (int-var? sx (extract (car f) #:x)) (go (cdr f))))))
            ;; Over integers: integer coefficients, and the bound rounded up.
            (scale (if int? (loop go cb-eff ((f sform form) (l int 1)) int
-                             (if (null? f) l (go (cdr f) (lcm l (rat-den (extract (car f) c))))))
+                             (if (null? f) l (go (cdr f) (lcm l (rat-den (extract (car f) #:c))))))
                       1))
            (form (loop go cb-eff ((f sform form)) sform
-                   (if (null? f) nil (cons (product (x (extract (car f) x)) (c (rat* (int->rat scale) (extract (car f) c)))) (go (cdr f))))))
+                   (if (null? f) nil (cons (product (#:x (extract (car f) #:x)) (#:c (rat* (int->rat scale) (extract (car f) #:c)))) (go (cdr f))))))
            (rhs (if int? (int->rat (rat-ceiling (rat* (int->rat scale) rhs))) rhs))
            (x (simplex-slack! sx (sform-sort form) int?))
-           (v (sat-new-var! (extract sx solver)))
+           (v (sat-new-var! (extract sx #:solver)))
            (l (make-lit v #f)))
       (begin (simplex-add-atom! sx v x #f rhs)
              (cons l (loop go cb-eff ((l ints reasons)) ints
@@ -750,34 +750,34 @@ it). This satisfies every row. Whether the bounds hold (they should)."
 ;;; explain a conflict. Those literals, or none.
 
 "An equation: total of the form = c, from these bound literals."
-(define-type equation (productof (form sform) (c rat) (src ints)))
+(define-type equation (productof (#:form sform) (#:c rat) (#:src ints)))
 (define-type equations (listof equation acyclic))
 
 (hide (define* poly+ (subr cb-eff (sform sform) sform)
   (lambda (p q)
     (cond ((null? p) q)
           ((null? q) p)
-          ((= (extract (car p) x) (extract (car q) x))
-           (let ((c (rat+ (extract (car p) c) (extract (car q) c))))
-             (if (rat-zero? c) (poly+ (cdr p) (cdr q)) (cons (product (x (extract (car p) x)) (c c)) (poly+ (cdr p) (cdr q))))))
-          ((< (extract (car p) x) (extract (car q) x)) (cons (car p) (poly+ (cdr p) q)))
+          ((= (extract (car p) #:x) (extract (car q) #:x))
+           (let ((c (rat+ (extract (car p) #:c) (extract (car q) #:c))))
+             (if (rat-zero? c) (poly+ (cdr p) (cdr q)) (cons (product (#:x (extract (car p) #:x)) (#:c c)) (poly+ (cdr p) (cdr q))))))
+          ((< (extract (car p) #:x) (extract (car q) #:x)) (cons (car p) (poly+ (cdr p) q)))
           (else (cons (car q) (poly+ p (cdr q))))))))
 (hide (define* poly-scale (subr cb-eff (rat sform) sform)
   (lambda (c p) (if (rat-zero? c) nil
                     (loop go cb-eff ((p sform p)) sform
-                      (if (null? p) nil (cons (product (x (extract (car p) x)) (c (rat* c (extract (car p) c)))) (go (cdr p)))))))))
+                      (if (null? p) nil (cons (product (#:x (extract (car p) #:x)) (#:c (rat* c (extract (car p) #:c)))) (go (cdr p)))))))))
 (hide (define* poly-without (subr cb-eff (int sform) sform)
-  (lambda (x p) (cond ((null? p) nil) ((= (extract (car p) x) x) (poly-without x (cdr p))) (else (cons (car p) (poly-without x (cdr p))))))))
+  (lambda (x p) (cond ((null? p) nil) ((= (extract (car p) #:x) x) (poly-without x (cdr p))) (else (cons (car p) (poly-without x (cdr p))))))))
 
 "The form of x over variables that are not slacks."
 (define expand (subr cb-eff (simplex int) sform)
   (lambda (sx x)
-    (cond ((not (slack? sx x)) (list (product (x x) (c rat-1))))
-          ((array-ref (get (extract sx has-expanded)) x) (array-ref (get (extract sx expanded)) x))
+    (cond ((not (slack? sx x)) (list (product (#:x x) (#:c rat-1))))
+          ((array-ref (get (extract sx #:has-expanded)) x) (array-ref (get (extract sx #:expanded)) x))
           (else
-           (let ((p (loop go cb-eff ((f sform (array-ref (get (extract sx defs)) x)) (acc sform nil)) sform
-                      (if (null? f) acc (go (cdr f) (poly+ acc (poly-scale (extract (car f) c) (expand sx (extract (car f) x)))))))))
-             (begin (array-set! (get (extract sx expanded)) x p) (array-set! (get (extract sx has-expanded)) x #t) p))))))
+           (let ((p (loop go cb-eff ((f sform (array-ref (get (extract sx #:defs)) x)) (acc sform nil)) sform
+                      (if (null? f) acc (go (cdr f) (poly+ acc (poly-scale (extract (car f) #:c) (expand sx (extract (car f) #:x)))))))))
+             (begin (array-set! (get (extract sx #:expanded)) x p) (array-set! (get (extract sx #:has-expanded)) x #t) p))))))
 
 (hide (define* current-equalities (subr cb-eff (simplex) equations)
   (lambda (sx)
@@ -789,8 +789,8 @@ it). This satisfies every row. Whether the bounds hold (they should)."
                        (rat-zero? (array-ref (lok sx) x)) (rat-zero? (array-ref (hik sx) x)))
                   (let ((form (expand sx x)))
                     (if (loop all cb-eff ((f sform form)) bool
-                          (or (null? f) (and (rat-int? (extract (car f) c)) (all (cdr f)))))
-                        (cons (product (form form) (c (array-ref (loc sx) x)) (src (list (array-ref (lor sx) x) (array-ref (hir sx) x)))) acc)
+                          (or (null? f) (and (rat-int? (extract (car f) #:c)) (all (cdr f)))))
+                        (cons (product (#:form form) (#:c (array-ref (loc sx) x)) (#:src (list (array-ref (lor sx) x) (array-ref (hir sx) x)))) acc)
                         acc))
                   acc)))))))
 
@@ -802,12 +802,12 @@ it). This satisfies every row. Whether the bounds hold (they should)."
 sources of that substitution added if x occurs."
 (hide (define* substitute (subr cb-eff (equation int sform rat ints) equation)
   (lambda (e x p k sources)
-    (letrec ((find (subr cb-eff (sform) rat) (lambda (f) (cond ((null? f) rat-0) ((= (extract (car f) x) x) (extract (car f) c)) (else (find (cdr f)))))))
-      (let ((a (find (extract e form))))
+    (letrec ((find (subr cb-eff (sform) rat) (lambda (f) (cond ((null? f) rat-0) ((= (extract (car f) #:x) x) (extract (car f) #:c)) (else (find (cdr f)))))))
+      (let ((a (find (extract e #:form))))
         (if (rat-zero? a) e
-            (product (form (poly+ (poly-without x (extract e form)) (poly-scale a p)))
-                     (c (rat- (extract e c) (rat* a k)))
-                     (src (union-ints sources (extract e src))))))))))
+            (product (#:form (poly+ (poly-without x (extract e #:form)) (poly-scale a p)))
+                     (#:c (rat- (extract e #:c) (rat* a k)))
+                     (#:src (union-ints sources (extract e #:src))))))))))
 (hide (define* substitute-all (subr cb-eff (equations int sform rat ints) equations)
   (lambda (es x p k src) (if (null? es) nil (cons (substitute (car es) x p k src) (substitute-all (cdr es) x p k src))))))
 
@@ -818,17 +818,17 @@ sources of that substitution added if x occurs."
        ((null? eqs) nil)
        ((> steps 10000) nil)              ; (it ends; this is a guard)
        (else
-        (let* ((e (car eqs)) (form (extract e form)) (c (extract e c)))
+        (let* ((e (car eqs)) (form (extract e #:form)) (c (extract e #:c)))
           (if (null? form)
-              (if (rat-zero? c) (go (cdr eqs) fresh (+ steps 1)) (extract e src))
+              (if (rat-zero? c) (go (cdr eqs) fresh (+ steps 1)) (extract e #:src))
               (let ((g (loop gg cb-eff ((f sform form) (g int 0)) int
-                         (if (null? f) g (gg (cdr f) (gcd g (rat-num (extract (car f) c))))))))
-                (if (not (rat-int? (rat/ c (int->rat g)))) (extract e src)
+                         (if (null? f) g (gg (cdr f) (gcd g (rat-num (extract (car f) #:c))))))))
+                (if (not (rat-int? (rat/ c (int->rat g)))) (extract e #:src)
                     (let* ((form (poly-scale (make-rat 1 g) form))
                            (c (rat/ c (int->rat g)))
                            (m (loop least cb-eff ((f sform form) (b smono (car form))) smono
-                                (if (null? f) b (least (cdr f) (if (rat< (rat-abs (extract (car f) c)) (rat-abs (extract b c))) (car f) b)))))
-                           (x (extract m x)) (a (extract m c)) (src (extract e src)))
+                                (if (null? f) b (least (cdr f) (if (rat< (rat-abs (extract (car f) #:c)) (rat-abs (extract b #:c))) (car f) b)))))
+                           (x (extract m #:x)) (a (extract m #:c)) (src (extract e #:src)))
                       (if (rat= (rat-abs a) rat-1)
                           ;; x = (c - rest) / a
                           (let ((p (poly-scale (rat-neg a) (poly-without x form))) (k (rat* a c)))
@@ -840,13 +840,13 @@ sources of that substitution added if x occurs."
                                  (a (rat* sign a))
                                  (rest (poly-scale sign (poly-without x form)))
                                  (c (rat* sign c))
-                                 (p (poly+ (list (product (x fresh) (c rat-1)))
+                                 (p (poly+ (list (product (#:x fresh) (#:c rat-1)))
                                            (loop fl cb-eff ((f sform rest)) sform
                                              (if (null? f) nil
-                                                 (let ((q (int->rat (- 0 (rat-floor (rat/ (extract (car f) c) a))))))
-                                                   (if (rat-zero? q) (fl (cdr f)) (cons (product (x (extract (car f) x)) (c q)) (fl (cdr f)))))))))
+                                                 (let ((q (int->rat (- 0 (rat-floor (rat/ (extract (car f) #:c) a))))))
+                                                   (if (rat-zero? q) (fl (cdr f)) (cons (product (#:x (extract (car f) #:x)) (#:c q)) (fl (cdr f)))))))))
                                  (k (int->rat (rat-floor (rat/ c a))))
-                                 (e (product (form (the sform (cons (product (x x) (c a)) rest))) (c c) (src src))))
+                                 (e (product (#:form (the sform (cons (product (#:x x) (#:c a)) rest))) (#:c c) (#:src src))))
                             (go (substitute-all (cons e (cdr eqs)) x p k src) (+ fresh 1) (+ steps 1)))))))))))))))
 
 (hide (define* diophantine-conflict (subr cb-eff (simplex) ints)
@@ -892,16 +892,16 @@ walks along the line for ever."
                  (f (if (and (rat-int? c) (rat< (array-ref (vk sx) x) rat-0)) (- (rat-num c) 1) (rat-floor c)))
                  (key (string-append (int->string x) (string-append ":" (int->string f)))))
             (begin
-              (unless (table-has? (extract sx branches) key)
-                (let ((v (sat-new-var! (extract sx solver))))
+              (unless (table-has? (extract sx #:branches) key)
+                (let ((v (sat-new-var! (extract sx #:solver))))
                   (begin
-                    (table-set! (extract sx branches) key v)
+                    (table-set! (extract sx #:branches) key v)
                     ;; Not simplex-add-atom!'s list of a variable's atoms
                     ;; (lockpick's, for propagation): propagating branch atoms
                     ;; made branch and bound wander.
                     (simplex-add-atom! sx v x #t (int->rat f))
                     ;; Try first the side toward 0.
-                    (sat-set-phase! (extract sx solver) v (rat< c rat-0)))))
+                    (sat-set-phase! (extract sx #:solver) v (rat< c rat-0)))))
               (t-continue))))))))
 
 "A value for delta small enough that every bound holds of the values with
@@ -913,7 +913,7 @@ it."
                (lambda (d c1 k1 c2 k2) (if (and (rat< c1 c2) (rat< k2 k1)) (rat-min d (rat/ (rat- c2 c1) (rat- k1 k2))) d)))
              (go (subr cb-eff (int rat) unit)
                (lambda (x d)
-                 (if (= x (simplex-nvars sx)) (set (extract sx delta) d)
+                 (if (= x (simplex-nvars sx)) (set (extract sx #:delta) d)
                      (let* ((c (array-ref (vc sx) x)) (k (array-ref (vk sx) x))
                             (d (if (> (array-ref (lor sx) x) 0) (limit d (array-ref (loc sx) x) (array-ref (lok sx) x) c k) d))
                             (d (if (> (array-ref (hir sx) x) 0) (limit d c k (array-ref (hic sx) x) (array-ref (hik sx) x)) d)))
@@ -922,9 +922,9 @@ it."
 
 "The value of x in the model (after a check that found one)."
 (define* simplex-value (subr cb-eff (simplex int) rat)
-  (lambda (sx x) (rat+ (array-ref (vc sx) x) (rat* (get (extract sx delta)) (array-ref (vk sx) x)))))
+  (lambda (sx x) (rat+ (array-ref (vc sx) x) (rat* (get (extract sx #:delta)) (array-ref (vk sx) x)))))
 
 (define* simplex-theory (subr cb-eff (simplex) theory)
   (lambda (sx)
-    (product (check (lambda ((final? bool)) (theory-check sx final?)))
-             (backtrack (lambda ((n int)) (backtrack! sx n))))))
+    (product (#:check (lambda ((final? bool)) (theory-check sx final?)))
+             (#:backtrack (lambda ((n int)) (backtrack! sx n))))))

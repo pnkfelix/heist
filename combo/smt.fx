@@ -31,71 +31,71 @@
       (import kit-lists member?))
 
 "A level above 0: its activation literal, and its assertions, newest first."
-(define-type smt-frame (productof (act int) (assertions (ref ints @cb))))
+(define-type smt-frame (productof (#:act int) (#:assertions (ref ints @cb))))
 (define-type smt
   (productof
-   (solver sat-solver) (blaster blaster)
-   (frames (ref (listof smt-frame acyclic) @cb))     ; innermost first
-   (base (ref ints @cb))                         ; level 0's assertions, newest first
-   (has-model (ref bool @cb))
-   (failed (ref ints @cb))
-   (reason (ref string @cb))
-   (timeout (ref int @cb))                       ; milliseconds, or -1
-   (check-models (ref bool @cb))
+   (#:solver sat-solver) (#:blaster blaster)
+   (#:frames (ref (listof smt-frame acyclic) @cb))     ; innermost first
+   (#:base (ref ints @cb))                         ; level 0's assertions, newest first
+   (#:has-model (ref bool @cb))
+   (#:failed (ref ints @cb))
+   (#:reason (ref string @cb))
+   (#:timeout (ref int @cb))                       ; milliseconds, or -1
+   (#:check-models (ref bool @cb))
    ;; What went wrong inside the last check (\"\": nothing): a model that
    ;; does not satisfy an assertion is combo's bug.
-   (problem (ref string @cb))))
+   (#:problem (ref string @cb))))
 
 (define* make-smt (subr cb-eff () smt)
   (lambda ()
     (let ((s (make-solver)))
-      (product (solver s) (blaster (make-blaster s))
-               (frames (new (the (listof smt-frame acyclic) nil))) (base (new (the ints nil)))
-               (has-model (new #f)) (failed (new (the ints nil))) (reason (new "unknown"))
-               (timeout (new -1)) (check-models (new #t)) (problem (new ""))))))
+      (product (#:solver s) (#:blaster (make-blaster s))
+               (#:frames (new (the (listof smt-frame acyclic) nil))) (#:base (new (the ints nil)))
+               (#:has-model (new #f)) (#:failed (new (the ints nil))) (#:reason (new "unknown"))
+               (#:timeout (new -1)) (#:check-models (new #t)) (#:problem (new ""))))))
 
-(hide (define* smt-solver (subr pure (smt) sat-solver) (lambda (c) (extract c solver))))
-(hide (define* smt-level (subr (read @cb) (smt) int) (lambda (c) (list-length (get (extract c frames))))))
-(define* smt-timeout (subr (read @cb) (smt) int) (lambda (c) (get (extract c timeout))))
-(define* smt-set-timeout! (subr (write @cb) (smt int) unit) (lambda (c ms) (set (extract c timeout) ms)))
-(define* smt-set-check-models! (subr (write @cb) (smt bool) unit) (lambda (c b) (set (extract c check-models) b)))
-(define* smt-model-available? (subr (read @cb) (smt) bool) (lambda (c) (get (extract c has-model))))
-(define* smt-reason-unknown (subr (read @cb) (smt) string) (lambda (c) (get (extract c reason))))
-(hide (define* smt-failed-assumptions (subr (read @cb) (smt) ints) (lambda (c) (get (extract c failed)))))
-(define* smt-problem (subr (read @cb) (smt) string) (lambda (c) (get (extract c problem))))
-(define* smt-stats (subr (read @cb) (smt) (listof stat acyclic)) (lambda (c) (sat-stats (extract c solver))))
+(hide (define* smt-solver (subr pure (smt) sat-solver) (lambda (c) (extract c #:solver))))
+(hide (define* smt-level (subr (read @cb) (smt) int) (lambda (c) (list-length (get (extract c #:frames))))))
+(define* smt-timeout (subr (read @cb) (smt) int) (lambda (c) (get (extract c #:timeout))))
+(define* smt-set-timeout! (subr (write @cb) (smt int) unit) (lambda (c ms) (set (extract c #:timeout) ms)))
+(define* smt-set-check-models! (subr (write @cb) (smt bool) unit) (lambda (c b) (set (extract c #:check-models) b)))
+(define* smt-model-available? (subr (read @cb) (smt) bool) (lambda (c) (get (extract c #:has-model))))
+(define* smt-reason-unknown (subr (read @cb) (smt) string) (lambda (c) (get (extract c #:reason))))
+(hide (define* smt-failed-assumptions (subr (read @cb) (smt) ints) (lambda (c) (get (extract c #:failed)))))
+(define* smt-problem (subr (read @cb) (smt) string) (lambda (c) (get (extract c #:problem))))
+(define* smt-stats (subr (read @cb) (smt) (listof stat acyclic)) (lambda (c) (sat-stats (extract c #:solver))))
 
 "The assertions in force, oldest first."
 (hide (define* smt-assertions (subr cb-eff (smt) ints)
   (lambda (c)
-    (loop go cb-eff ((fs (listof smt-frame acyclic) (get (extract c frames))) (acc ints nil)) ints
-      (if (null? fs) (the ints (append (reverse (get (extract c base))) acc))
-          (go (cdr fs) (the ints (append (reverse (get (extract (car fs) assertions))) acc))))))))
+    (loop go cb-eff ((fs (listof smt-frame acyclic) (get (extract c #:frames))) (acc ints nil)) ints
+      (if (null? fs) (the ints (append (reverse (get (extract c #:base))) acc))
+          (go (cdr fs) (the ints (append (reverse (get (extract (car fs) #:assertions))) acc))))))))
 
 "Assert a Boolean term."
 (define* smt-assert! (subr cb-eff (smt int) unit)
   (lambda (c t)
-    (let ((frames (get (extract c frames))))
+    (let ((frames (get (extract c #:frames))))
       (begin
-        (set (extract c has-model) #f)
+        (set (extract c #:has-model) #f)
         (if (null? frames)
-            (begin (set (extract c base) (cons t (get (extract c base)))) (blast-assert! (extract c blaster) t 0))
+            (begin (set (extract c #:base) (cons t (get (extract c #:base)))) (blast-assert! (extract c #:blaster) t 0))
             (let ((f (car frames)))
-              (begin (set (extract f assertions) (cons t (get (extract f assertions))))
-                     (blast-assert! (extract c blaster) t (extract f act)))))))))
+              (begin (set (extract f #:assertions) (cons t (get (extract f #:assertions))))
+                     (blast-assert! (extract c #:blaster) t (extract f #:act)))))))))
 
 (define* smt-push! (subr cb-eff (smt) unit)
   (lambda (c)
-    (let ((a (make-lit (sat-new-var! (extract c solver)) #f)))
-      (set (extract c frames) (cons (product (act a) (assertions (the (ref ints @cb) (new (the ints nil))))) (get (extract c frames)))))))
+    (let ((a (make-lit (sat-new-var! (extract c #:solver)) #f)))
+      (set (extract c #:frames) (cons (product (#:act a) (#:assertions (the (ref ints @cb) (new (the ints nil))))) (get (extract c #:frames)))))))
 
 "Pop a level (there is one)."
 (define* smt-pop! (subr cb-eff (smt) unit)
   (lambda (c)
-    (let ((a (extract (car (get (extract c frames))) act)))
-      (begin (set (extract c frames) (cdr (get (extract c frames))))
-             (set (extract c has-model) #f)
-             (sat-add-clause! (extract c solver) (list (lit-neg a)))
+    (let ((a (extract (car (get (extract c #:frames))) #:act)))
+      (begin (set (extract c #:frames) (cdr (get (extract c #:frames))))
+             (set (extract c #:has-model) #f)
+             (sat-add-clause! (extract c #:solver) (list (lit-neg a)))
              #u))))
 
 "The literals of -bound <= x <= bound for each integer variable (none if
@@ -121,15 +121,15 @@ bound soon ends, and cuts (valid, but with growing coefficients) led a
 fuzzed formula away from its small solutions."
 (define* smt-check (subr cb-eff (smt ints) int)
   (lambda (c assumptions)
-    (let* ((s (extract c solver)) (b (extract c blaster))
+    (let* ((s (extract c #:solver)) (b (extract c #:blaster))
            (alits (blast-list! b assumptions))
-           (acts (reverse (loop go cb-eff ((fs (listof smt-frame acyclic) (get (extract c frames)))) ints
-                            (if (null? fs) nil (cons (extract (car fs) act) (go (cdr fs))))))))
+           (acts (reverse (loop go cb-eff ((fs (listof smt-frame acyclic) (get (extract c #:frames)))) ints
+                            (if (null? fs) nil (cons (extract (car fs) #:act) (go (cdr fs))))))))
       (begin
-        (set (extract c has-model) #f)
-        (set (extract c failed) nil)
-        (set (extract c problem) "")
-        (sat-set-deadline! s (if (< (get (extract c timeout)) 0) -1 (+ (now-ns) (* (get (extract c timeout)) 1000000))))
+        (set (extract c #:has-model) #f)
+        (set (extract c #:failed) nil)
+        (set (extract c #:problem) "")
+        (sat-set-deadline! s (if (< (get (extract c #:timeout)) 0) -1 (+ (now-ns) (* (get (extract c #:timeout)) 1000000))))
         (loop go cb-eff ((bounds ints (if (null? (blaster-int-terms b)) (list -1) (list 256 65536 -1)))) int
           (begin
             (if (blaster-has-simplex? b) (simplex-set-cuts! (blaster-simplex b) (not (= (car bounds) 256))) #u)
@@ -144,19 +144,19 @@ fuzzed formula away from its small solutions."
 
 (hide (define* finish-check! (subr cb-eff (smt int ints ints) int)
   (lambda (c answer assumptions alits)
-    (let ((s (extract c solver)) (b (extract c blaster)))
+    (let ((s (extract c #:solver)) (b (extract c #:blaster)))
       (begin
         (cond ((= answer sat-sat)
-               (begin (set (extract c has-model) #t)
-                      (if (get (extract c check-models)) (check-model c (the ints (append assumptions (smt-assertions c)))) #u)))
+               (begin (set (extract c #:has-model) #t)
+                      (if (get (extract c #:check-models)) (check-model c (the ints (append assumptions (smt-assertions c)))) #u)))
               ((= answer sat-unsat)
                (let ((failed (sat-final-conflict s)))
-                 (set (extract c failed)
+                 (set (extract c #:failed)
                       (loop go cb-eff ((ts ints assumptions) (ls ints alits)) ints
                         (cond ((null? ts) nil)
                               ((member? (car ls) failed =) (cons (car ts) (go (cdr ts) (cdr ls))))
                               (else (go (cdr ts) (cdr ls))))))))
-              (else (set (extract c reason) (if (< (get (extract c timeout)) 0) "unknown" "timeout"))))
+              (else (set (extract c #:reason) (if (< (get (extract c #:timeout)) 0) "unknown" "timeout"))))
         answer)))))
 
 "Every term must be true in the model: if not, combo has a bug, said by
@@ -166,9 +166,9 @@ fuzzed formula away from its small solutions."
     (if (null? terms) #u
         (if (rat-true? (smt-value c (car terms)))
             (check-model c (cdr terms))
-            (set (extract c problem) "combo: internal error: the model does not satisfy an assertion"))))))
+            (set (extract c #:problem) "combo: internal error: the model does not satisfy an assertion"))))))
 
 "The value of a term in the model of the last check (which was sat):
 Bool 1 or 0, integers for Int and bitvectors, rationals for Real."
 (define* smt-value (subr cb-eff (smt int) rat)
-  (lambda (c t) (eval-term t (lambda ((v int)) (blaster-var-value (extract c blaster) v)))))
+  (lambda (c t) (eval-term t (lambda ((v int)) (blaster-var-value (extract c #:blaster) v)))))

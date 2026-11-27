@@ -29,7 +29,7 @@ prelude, whichever of them is imported."
          (symbols-member? (rf-sym-of (rf-car name)) (list 'scheme 'srfi 'rnrs 'larceny 'primitives)))))
 
 (hide (define part->string (subr rf-eff (rf-value) string)
-  (lambda (p) (tagcase p (sym s (symbol->string s)) (else x (datum->string p))))))
+  (lambda (p) (tagcase p (#:sym s (symbol->string s)) (else x (datum->string p))))))
 "The file of library name, dir/part/.../last.sld (or .scm), in the first
 directory of the library path that has one; or \"\"."
 (define find-library-file (subr rf-eff (rf-value) string)
@@ -48,7 +48,7 @@ directory of the library path that has one; or \"\"."
 (define read-forms (subr rf-eff (string) rf-vals) (lambda (file) (read-file-data file #f)))
 
 (hide (define all-strings? (subr rf-st (rf-value) bool)
-  (lambda (l) (tagcase l (null u #t) (pair p (and (rf-string? (array-ref p 0)) (all-strings? (array-ref p 1)))) (else x #f)))))
+  (lambda (l) (tagcase l (#:null u #t) (#:pair p (and (rf-string? (array-ref p 0)) (all-strings? (array-ref p 1)))) (else x #f)))))
 
 (define directory-of (subr rf-st (string) string)
   (lambda (file)
@@ -138,10 +138,10 @@ chosen: a list of export, import and begin forms."
 
 "What an import set binds: (name . exported name)s, given the names the
 library exports."
-(define-type binding-name (productof (local symbol) (name symbol)))
+(define-type binding-name (productof (#:local symbol) (#:name symbol)))
 (define-type binding-names (listof binding-name acyclic))
 (hide (define bn-assq (subr rf-st (symbol binding-names) bool)
-  (lambda (n l) (any (lambda ((b binding-name)) (eq? (extract b local) n)) l))))
+  (lambda (n l) (any (lambda ((b binding-name)) (eq? (extract b #:local) n)) l))))
 (define import-set-names (subr rf-eff (rf-value symbols syntax-error-proc) binding-names)
   (lambda (set exported error)
     (if (import-modifier? set)
@@ -151,45 +151,45 @@ library exports."
           (cond ((eq? head 'only)
                  (begin
                    (for-each (lambda ((n rf-value)) (if (bn-assq (rf-sym-of n) inner) #u (error "not exported, for only:" n))) args)
-                   (filter (lambda ((b binding-name)) (memq-val? (rf-sym (extract b local)) args)) inner)))
+                   (filter (lambda ((b binding-name)) (memq-val? (rf-sym (extract b #:local)) args)) inner)))
                 ((eq? head 'except)
                  (begin
                    (for-each (lambda ((n rf-value)) (if (bn-assq (rf-sym-of n) inner) #u (error "not exported, for except:" n))) args)
-                   (filter (lambda ((b binding-name)) (not (memq-val? (rf-sym (extract b local)) args))) inner)))
+                   (filter (lambda ((b binding-name)) (not (memq-val? (rf-sym (extract b #:local)) args))) inner)))
                 ((eq? head 'prefix)
                  (map (lambda ((b binding-name))
-                        (product (local (string->symbol (string-append (symbol->string (rf-sym-of (car args))) (symbol->string (extract b local)))))
-                                 (name (extract b name))))
+                        (product (#:local (string->symbol (string-append (symbol->string (rf-sym-of (car args))) (symbol->string (extract b #:local)))))
+                                 (#:name (extract b #:name))))
                       inner))
                 (else
                  (map (lambda ((b binding-name))
                         (iterate find rf-st ((rs rf-vals args)) binding-name
                           (cond ((null? rs) b)
-                                ((rf-eqv? (rf-car (car rs)) (rf-sym (extract b local)))
-                                 (product (local (rf-sym-of (rf-cadr (car rs)))) (name (extract b name))))
+                                ((rf-eqv? (rf-car (car rs)) (rf-sym (extract b #:local)))
+                                 (product (#:local (rf-sym-of (rf-cadr (car rs)))) (#:name (extract b #:name))))
                                 (else (find (cdr rs))))))
                       inner))))
-        (map (lambda ((n symbol)) (product (local n) (name n))) exported))))
+        (map (lambda ((n symbol)) (product (#:local n) (#:name n))) exported))))
 
 "A library's export specs, as (exported name . own name)s."
 (define parse-exports (subr rf-eff (rf-vals syntax-error-proc) binding-names)
   (lambda (specs error)
     (map (lambda ((s rf-value))
-           (cond ((rf-symbol? s) (product (local (strip-name (rf-sym-of s))) (name (strip-name (rf-sym-of s)))))
+           (cond ((rf-symbol? s) (product (#:local (strip-name (rf-sym-of s))) (#:name (strip-name (rf-sym-of s)))))
                  ((and (rf-pair? s) (keyword? (rf-car s) 'rename) (= (rf-length s) 3))
-                  (product (local (strip-name (rf-sym-of (rf-caddr s)))) (name (strip-name (rf-sym-of (rf-cadr s))))))
-                 (else (begin (error "bad export spec" s) (product (local '||) (name '||))))))
+                  (product (#:local (strip-name (rf-sym-of (rf-caddr s)))) (#:name (strip-name (rf-sym-of (rf-cadr s))))))
+                 (else (begin (error "bad export spec" s) (product (#:local '||) (#:name '||))))))
          specs)))
 
 "The names forms define at top level, as variables and macros: define,
 define-values, define-record-type, define/contract, define-proof,
 define-syntax, in begin and include too (not through macro uses)."
-(define-type defined (productof (vars symbols) (macros symbols)))
+(define-type defined (productof (#:vars symbols) (#:macros symbols)))
 (define defined-names (subr rf-eff (rf-vals syntax-error-proc) defined)
   (lambda (forms error)
     (iterate loop rf-eff ((forms rf-vals forms) (vars symbols nil) (macros symbols nil)) defined
       (if (null? forms)
-          (product (vars (reverse vars)) (macros (reverse macros)))
+          (product (#:vars (reverse vars)) (#:macros (reverse macros)))
           (let* ((f (car forms))
                  (head (if (and (rf-pair? f) (rf-symbol? (rf-car f))) (strip-name (rf-sym-of (rf-car f))) '||)))
             (cond ((eq? head 'begin) (loop (vals-append (rf-elements (rf-cdr f)) (cdr forms)) vars macros))

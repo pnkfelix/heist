@@ -57,24 +57,24 @@ wrote after its last whole line."
 (hide (define cfa-ready (ref bool @ed) (new #f)))
 (hide (define cfa-partial (ref string @ed) (new "")))
 "The revision of each file sent last."
-(define-type cfa-sent-file (productof (file string) (revision int)))
+(define-type cfa-sent-file (productof (#:file string) (#:revision int)))
 (hide (define cfa-sent (ref (listof cfa-sent-file acyclic) @ed) (new nil)))
 "Each buffer's notes, from its latest analysis: the revision they are of."
-(define-type cfa-buffer-notes (productof (buffer (actor buffer)) (revision int) (notes (listof s7-note acyclic))))
+(define-type cfa-buffer-notes (productof (#:buffer (actor buffer)) (#:revision int) (#:notes (listof s7-note acyclic))))
 (hide (define cfa-notes (ref (listof cfa-buffer-notes acyclic) @ed) (new nil)))
 "The notes asked for and not yet given: each request's key, and the buffer
 and revision it is of."
-(define-type cfa-pending (productof (key int) (buffer (actor buffer)) (revision int)))
+(define-type cfa-pending (productof (#:key int) (#:buffer (actor buffer)) (#:revision int)))
 (hide (define cfa-requests (ref (listof cfa-pending acyclic) @ed) (new nil)))
 "The queries (C-c e, C-c r) asked and not yet answered: each request's
 key, the frame, and the buffers' texts as they were, to list places by."
-(define-type cfa-texts (listof (productof (file string) (text string)) acyclic))
-(define-type cfa-query (productof (key int) (frame (actor frame)) (dir string) (texts cfa-texts)))
+(define-type cfa-texts (listof (productof (#:file string) (#:text string)) acyclic))
+(define-type cfa-query (productof (#:key int) (#:frame (actor frame)) (#:dir string) (#:texts cfa-texts)))
 (hide (define cfa-queries (ref (listof cfa-query acyclic) @ed) (new nil)))
 (hide (define cfa-next-key (ref int @ed) (new 0)))
 "Who waits for a buffer's notes, to be told what is at point: a frame, the
 buffer, the revision and the point."
-(define-type cfa-asking (productof (frame (actor frame)) (buffer (actor buffer)) (revision int) (point int)))
+(define-type cfa-asking (productof (#:frame (actor frame)) (#:buffer (actor buffer)) (#:revision int) (#:point int)))
 (hide (define cfa-askers (ref (listof cfa-asking acyclic) @ed) (new nil)))
 
 (hide (define* cfa-file? (subr spin (string) bool) (lambda (f) (or (fx26-file? f) (scheme-name? f)))))
@@ -83,8 +83,8 @@ buffer, the revision and the point."
   (lambda ()
     (or (pair? (get cfa-server))
         (tagcase (process-start (list "../bin/cfa" "--serve") "")
-          (started id (begin (set cfa-server (list id)) (set cfa-ready #f) (set cfa-partial "") (set cfa-sent nil) #t))
-          (failed e #f))))))
+          (#:started id (begin (set cfa-server (list id)) (set cfa-ready #f) (set cfa-partial "") (set cfa-sent nil) #t))
+          (#:failed e #f))))))
 (hide (define* cfa-send! (subr cmd-eff (string strings) unit)
   (lambda (word fields)
     (let ((s (get cfa-server)))
@@ -100,33 +100,33 @@ buffer, the revision and the point."
 (hide (define* cfa-send-file! (subr cmd-eff (string int string) unit)
   (lambda (file rev text)
     (unless (loop sent spin ((l (listof cfa-sent-file acyclic) (get cfa-sent))) bool
-              (and (pair? l) (or (and (string=? (extract (car l) file) file) (= (extract (car l) revision) rev))
+              (and (pair? l) (or (and (string=? (extract (car l) #:file) file) (= (extract (car l) #:revision) rev))
                                  (sent (cdr l)))))
-      (set cfa-sent (cons (product (file file) (revision rev))
+      (set cfa-sent (cons (product (#:file file) (#:revision rev))
                           (loop others spin ((l (listof cfa-sent-file acyclic) (get cfa-sent))) (listof cfa-sent-file acyclic)
-                            (cond ((null? l) nil) ((string=? (extract (car l) file) file) (others (cdr l)))
+                            (cond ((null? l) nil) ((string=? (extract (car l) #:file) file) (others (cdr l)))
                                   (else (cons (car l) (others (cdr l))))))))
       (cfa-send! "file" (list file text))))))
 "Revision `rev` of buffer `b`, of `file`, sent, and its notes asked for."
 (hide (define* cfa-send-revision! (subr cmd-eff ((actor buffer) string int string) unit)
   (lambda (b file rev text)
     (unless (loop asked spin ((l (listof cfa-pending acyclic) (get cfa-requests))) bool
-              (and (pair? l) (or (and (same-actor? (extract (car l) buffer) b) (= (extract (car l) revision) rev))
+              (and (pair? l) (or (and (same-actor? (extract (car l) #:buffer) b) (= (extract (car l) #:revision) rev))
                                  (asked (cdr l)))))
       (let ((key (cfa-new-key!)))
         (begin
           (cfa-send-file! file rev text)
-          (set cfa-requests (cons (product (key key) (buffer b) (revision rev)) (get cfa-requests)))
+          (set cfa-requests (cons (product (#:key key) (#:buffer b) (#:revision rev)) (get cfa-requests)))
           (cfa-send! "notes" (list (int->string key) file))))))))
 "Every visited FX-26 and Scheme buffer's revision sent, if it was not."
 (hide (define* cfa-send-buffers! (subr cmd-eff (buffer-infos) unit)
   (lambda (bs)
     (unless (null? bs)
-      (let ((file (extract (car bs) file)))
+      (let ((file (extract (car bs) #:file)))
         (begin
           (if (cfa-file? file)
-              (let ((st (actor-state (extract (car bs) actor))))
-                (cfa-send-revision! (extract (car bs) actor) file (extract st revision) (rope->string (extract st text))))
+              (let ((st (actor-state (extract (car bs) #:actor))))
+                (cfa-send-revision! (extract (car bs) #:actor) file (extract st #:revision) (rope->string (extract st #:text))))
               #u)
           (cfa-send-buffers! (cdr bs))))))))
 
@@ -136,15 +136,15 @@ whose span holds `p` (or ends at it); \"\" if none, or none of `rev`."
   (lambda (b rev p)
     (letrec ((buffer (subr spin ((listof cfa-buffer-notes acyclic)) string)
                (lambda (l) (cond ((null? l) "")
-                                 ((same-actor? (extract (car l) buffer) b)
-                                  (if (= (extract (car l) revision) rev) (note (extract (car l) notes) "" -1) ""))
+                                 ((same-actor? (extract (car l) #:buffer) b)
+                                  (if (= (extract (car l) #:revision) rev) (note (extract (car l) #:notes) "" -1) ""))
                                  (else (buffer (cdr l))))))
              (note (subr spin ((listof s7-note acyclic) string int) string)
                (lambda (l best size)
                  (cond ((null? l) best)
-                       ((and (<= (extract (car l) start) p) (<= p (extract (car l) end))
-                             (or (< size 0) (< (- (extract (car l) end) (extract (car l) start)) size)))
-                        (note (cdr l) (extract (car l) text) (- (extract (car l) end) (extract (car l) start))))
+                       ((and (<= (extract (car l) #:start) p) (<= p (extract (car l) #:end))
+                             (or (< size 0) (< (- (extract (car l) #:end) (extract (car l) #:start)) size)))
+                        (note (cdr l) (extract (car l) #:text) (- (extract (car l) #:end) (extract (car l) #:start))))
                        (else (note (cdr l) best size))))))
       (buffer (get cfa-notes))))))
 (set flow-eldoc (list cfa-note-at))
@@ -157,37 +157,37 @@ whose span holds `p` (or ends at it); \"\" if none, or none of `rev`."
            (if (null? l) nil
                (let* ((a (car l))
                       (have (loop h spin ((ns (listof cfa-buffer-notes acyclic) (get cfa-notes))) bool
-                              (and (pair? ns) (or (and (same-actor? (extract (car ns) buffer) (extract a buffer))
-                                                       (= (extract (car ns) revision) (extract a revision)))
+                              (and (pair? ns) (or (and (same-actor? (extract (car ns) #:buffer) (extract a #:buffer))
+                                                       (= (extract (car ns) #:revision) (extract a #:revision)))
                                                   (h (cdr ns)))))))
                  (if have
-                     (let ((n (cfa-note-at (extract a buffer) (extract a revision) (extract a point))))
-                       (begin (tell! (extract a frame) (echo (if (string=? n "") "The CFA found nothing at point" n)))
+                     (let ((n (cfa-note-at (extract a #:buffer) (extract a #:revision) (extract a #:point))))
+                       (begin (tell! (extract a #:frame) (echo (if (string=? n "") "The CFA found nothing at point" n)))
                          (go (cdr l))))
                      (cons a (go (cdr l)))))))))))
 
 "The places an answer's fields give from the `i`th: four fields each, file,
 start, end and name."
-(define-type cfa-place (productof (file string) (start int) (end int) (name string)))
+(define-type cfa-place (productof (#:file string) (#:start int) (#:end int) (#:name string)))
 (hide (define* cfa-places (subr spin (strings int) (listof cfa-place acyclic))
   (lambda (fields i)
     (let ((f (lambda ((k int)) (s7-nth-field fields k))))
       (if (string=? (f i) "") nil
-          (cons (product (file (f i)) (start (s7-integer (f (+ i 1)))) (end (s7-integer (f (+ i 2)))) (name (f (+ i 3))))
+          (cons (product (#:file (f i)) (#:start (s7-integer (f (+ i 1)))) (#:end (s7-integer (f (+ i 2)))) (#:name (f (+ i 3))))
                 (cfa-places fields (+ i 4))))))))
 (hide (define* cfa-xref-lines (subr (maxeff (io fs-read) spin) ((listof cfa-place acyclic) cfa-texts) string)
   (lambda (ps texts)
     (if (null? ps) ""
-        (string-append (place-line (extract (car ps) file) (extract (car ps) start) texts (extract (car ps) name))
+        (string-append (place-line (extract (car ps) #:file) (extract (car ps) #:start) texts (extract (car ps) #:name))
                        (cfa-xref-lines (cdr ps) texts))))))
 
 "Query `key`'s asker, taken off those waiting."
-(hide (define* cfa-take-query! (subr cmd-eff (int) (sumof (none unit) (found cfa-query)))
+(hide (define* cfa-take-query! (subr cmd-eff (int) (sumof (#:none unit) (#:found cfa-query)))
   (lambda (key)
-    (letrec ((find (subr spin ((listof cfa-query acyclic)) (sumof (none unit) (found cfa-query)))
-               (lambda (l) (cond ((null? l) (sum none #u)) ((= (extract (car l) key) key) (sum found (car l))) (else (find (cdr l))))))
+    (letrec ((find (subr spin ((listof cfa-query acyclic)) (sumof (#:none unit) (#:found cfa-query)))
+               (lambda (l) (cond ((null? l) (sum #:none #u)) ((= (extract (car l) #:key) key) (sum #:found (car l))) (else (find (cdr l))))))
              (drop (subr spin ((listof cfa-query acyclic)) (listof cfa-query acyclic))
-               (lambda (l) (cond ((null? l) nil) ((= (extract (car l) key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
+               (lambda (l) (cond ((null? l) nil) ((= (extract (car l) #:key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
       (let ((q (find (get cfa-queries)))) (begin (set cfa-queries (drop (get cfa-queries))) q))))))
 
 "An answer of the server's, `line`, acted on."
@@ -200,45 +200,45 @@ start, end and name."
       (cond
         ((string=? word "ready") (set cfa-ready #t))
         ((string=? word "notes")
-         (letrec ((find (subr spin ((listof cfa-pending acyclic)) (sumof (none unit) (found cfa-pending)))
-                    (lambda (l) (cond ((null? l) (sum none #u)) ((= (extract (car l) key) key) (sum found (car l))) (else (find (cdr l))))))
+         (letrec ((find (subr spin ((listof cfa-pending acyclic)) (sumof (#:none unit) (#:found cfa-pending)))
+                    (lambda (l) (cond ((null? l) (sum #:none #u)) ((= (extract (car l) #:key) key) (sum #:found (car l))) (else (find (cdr l))))))
                   (drop (subr spin ((listof cfa-pending acyclic)) (listof cfa-pending acyclic))
-                    (lambda (l) (cond ((null? l) nil) ((= (extract (car l) key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
+                    (lambda (l) (cond ((null? l) nil) ((= (extract (car l) #:key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
            (tagcase (find (get cfa-requests))
-             (found r (let ((b (extract r buffer)))
+             (#:found r (let ((b (extract r #:buffer)))
                         (begin
                           (set cfa-requests (drop (get cfa-requests)))
-                          (set cfa-notes (cons (product (buffer b) (revision (extract r revision)) (notes (s7-notes-of (s7-nth-field fields 2))))
+                          (set cfa-notes (cons (product (#:buffer b) (#:revision (extract r #:revision)) (#:notes (s7-notes-of (s7-nth-field fields 2))))
                                                (loop others spin ((l (listof cfa-buffer-notes acyclic) (get cfa-notes))) (listof cfa-buffer-notes acyclic)
-                                                 (cond ((null? l) nil) ((same-actor? (extract (car l) buffer) b) (others (cdr l)))
+                                                 (cond ((null? l) nil) ((same-actor? (extract (car l) #:buffer) b) (others (cdr l)))
                                                        (else (cons (car l) (others (cdr l))))))))
                           (cfa-tell-askers!))))
-             (none u #u))))
+             (#:none u #u))))
         ((string=? word "callees")
          (tagcase (cfa-take-query! key)
-           (found q
-             (let ((fr (extract q frame)) (unknown (string=? (s7-nth-field fields 3) "1")) (ps (cfa-places fields 4)))
+           (#:found q
+             (let ((fr (extract q #:frame)) (unknown (string=? (s7-nth-field fields 3) "1")) (ps (cfa-places fields 4)))
                (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "No call or procedure at point")))
                      ;; "2": a definition's name: what the calls in its body reach.
                      ((string=? (s7-nth-field fields 2) "2")
                       (let ((name (s7-nth-field fields 4)) (ps (cfa-places fields 5)))
                         (if (and (null? ps) (not unknown))
                             (tell! fr (echo (string-append "The calls in " name " reach no lambda of the program (primitives only?)")))
-                            (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                            (tell! fr (show-xref fr (string-append "In " (extract q #:dir) "\n"
                                                                    "Lambdas the calls in " name " can call"
                                                                    (if unknown " (and code not known)" "") ":\n"
-                                                                   (cfa-xref-lines ps (extract q texts))))))))
+                                                                   (cfa-xref-lines ps (extract q #:texts))))))))
                      ((and (pair? ps) (null? (cdr ps)) (not unknown))
-                      (tell! fr (visit-position fr (extract (car ps) file) (extract (car ps) start))))
+                      (tell! fr (visit-position fr (extract (car ps) #:file) (extract (car ps) #:start))))
                      ((and (null? ps) (not unknown)) (tell! fr (echo "This call reaches no lambda of the program (a primitive?)")))
-                     (else (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                     (else (tell! fr (show-xref fr (string-append "In " (extract q #:dir) "\n"
                                                                   "Lambdas the call can call" (if unknown " (and code not known)" "") ":\n"
-                                                                  (cfa-xref-lines ps (extract q texts)))))))))
-           (none u #u)))
+                                                                  (cfa-xref-lines ps (extract q #:texts)))))))))
+           (#:none u #u)))
         ((string=? word "values")
          (tagcase (cfa-take-query! key)
-           (found q
-             (let* ((fr (extract q frame)) (name (s7-nth-field fields 3))
+           (#:found q
+             (let* ((fr (extract q #:frame)) (name (s7-nth-field fields 3))
                     (unknown (string=? (s7-nth-field fields 4) "1")) (others (s7-nth-field fields 5))
                     (ps (cfa-places fields 6))
                     (rest (string-append (if (string=? others "") "" others)
@@ -246,17 +246,17 @@ start, end and name."
                                          (if unknown "code not known" ""))))
                (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "No variable at point that a value reaches")))
                      ((null? ps) (tell! fr (echo (string-append name ": " rest))))
-                     (else (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                     (else (tell! fr (show-xref fr (string-append "In " (extract q #:dir) "\n"
                                                                   "Lambdas that can reach " name
                                                                   (if (string=? rest "") "" (string-append " (also: " rest ")"))
                                                                   ":\n"
-                                                                  (cfa-xref-lines ps (extract q texts)))))))))
-           (none u #u)))
+                                                                  (cfa-xref-lines ps (extract q #:texts)))))))))
+           (#:none u #u)))
         ((string=? word "contexts")
          (tagcase (cfa-take-query! key)
-           (found q (let ((t (s7-nth-field fields 2)) (fr (extract q frame)))
+           (#:found q (let ((t (s7-nth-field fields 2)) (fr (extract q #:frame)))
                       (if (string=? t "") (tell! fr (echo "Every context sees the same here"))
-                          (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                          (tell! fr (show-xref fr (string-append "In " (extract q #:dir) "\n"
                                                                  (letrec ((lines (subr spin (int int) string)
                                                                                    ;; Each ` ; `-separated part a line.
                                                                                    (lambda (i from)
@@ -264,21 +264,21 @@ start, end and name."
                                                                                        (if (< k 0) (string-append (substring t from (string-length t)) "\n")
                                                                                            (string-append (substring t from k) "\n" (lines i (+ k 3))))))))
                                                                    (lines 0 0))))))))
-           (none u #u)))
+           (#:none u #u)))
         ((string=? word "callers")
          (tagcase (cfa-take-query! key)
-           (found q
-             (let ((fr (extract q frame)))
+           (#:found q
+             (let ((fr (extract q #:frame)))
                (cond ((string=? (s7-nth-field fields 2) "0") (tell! fr (echo "Not on a procedure's name or in a lambda")))
                      ;; None, and it does not escape: say so, no empty list.
                      ((and (null? (cfa-places fields 5)) (not (string=? (s7-nth-field fields 4) "1")))
-                      (tell! fr (echo (string-append "Nothing calls " (s7-nth-field fields 3) " (of the .fx files in " (extract q dir) ")"))))
-                     (else (tell! fr (show-xref fr (string-append "In " (extract q dir) "\n"
+                      (tell! fr (echo (string-append "Nothing calls " (s7-nth-field fields 3) " (of the .fx files in " (extract q #:dir) ")"))))
+                     (else (tell! fr (show-xref fr (string-append "In " (extract q #:dir) "\n"
                                                           "Calls that can call " (s7-nth-field fields 3)
                                                           (if (string=? (s7-nth-field fields 4) "1") " (it escapes: code not known may too)" "")
                                                           ":\n"
-                                                          (cfa-xref-lines (cfa-places fields 5) (extract q texts)))))))))
-           (none u #u)))
+                                                          (cfa-xref-lines (cfa-places fields 5) (extract q #:texts)))))))))
+           (#:none u #u)))
         (else #u))))))
 
 "The server's answers so far acted on. Whether one is still awaited, for
@@ -299,7 +299,7 @@ the main loop to look again in 50 ms."
               (begin
                 (lines 0)
                 (tagcase status
-                  (running u #u)
+                  (#:running u #u)
                   (else y (begin (set cfa-server nil) (set cfa-requests nil) (set cfa-askers nil) (set cfa-queries nil))))
                 (cfa-awaited?))))))))
 
@@ -322,24 +322,24 @@ something not yet answered."
 
 "A buffer's CFA actor's state: its buffer, its file, and the revision last
 seen."
-(define-type cfa-state (productof (buffer (actor buffer)) (file string) (revision int)))
+(define-type cfa-state (productof (#:buffer (actor buffer)) (#:file string) (#:revision int)))
 "Message for a CFA actor: a snapshot of its buffer, sent to the CFA if it
 runs (a Scheme buffer's starts it), unless it is of the revision last seen."
 (hide (define* cfa-snapshot (subr pure (snapshot) (msg cfa-state))
   (lambda (snap)
     (lambda ((st cfa-state))
-      (let ((rev (extract snap revision)) (file (extract st file)))
-        (if (= rev (extract st revision))
+      (let ((rev (extract snap #:revision)) (file (extract st #:file)))
+        (if (= rev (extract st #:revision))
             (same st)
-            (reply-with (product (buffer (extract st buffer)) (file file) (revision rev))
+            (reply-with (product (#:buffer (extract st #:buffer)) (#:file file) (#:revision rev))
                         (list (lambda ()
                                 (if (or (pair? (get cfa-server)) (and (scheme-name? file) (cfa-server-up!)))
-                                    (cfa-send-revision! (extract st buffer) file rev (rope->string (extract snap text)))
+                                    (cfa-send-revision! (extract st #:buffer) file rev (rope->string (extract snap #:text)))
                                     #u))))))))))
 "A buffer's CFA actor, idle, subscribed to it."
 (hide (define* cfa-attach (subr (maxeff (alloc @ed) (read @globals) spin) ((actor buffer) string) cmds)
   (lambda (b file)
-    (let ((cx (spawn-actor (string-append "CFA of " file) (product (buffer b) (file file) (revision -1)))))
+    (let ((cx (spawn-actor (string-append "CFA of " file) (product (#:buffer b) (#:file file) (#:revision -1)))))
       (list (lambda () (set-class! cx idle))
             (tell b (subscribe -1 (lambda ((s snapshot)) (tell-latest cx "snapshot" (cfa-snapshot s))))))))))
 (set flow-attach (list cfa-attach))
@@ -365,17 +365,17 @@ this revision and it says more than the name; else what s7st says
 server started, every buffer's latest revision sent, then `then` of the
 frame, the buffer, its file, revision and point, and the buffers' texts."
 (hide (define-frame-command (with-cfa (then (subr cmd-eff ((actor frame) (actor buffer) string int int cfa-texts) unit))) (fr f)
-  (let* ((b (extract (selected-window f) buffer))
+  (let* ((b (extract (selected-window f) #:buffer))
          (st (actor-state b))
-         (file (extract st file))
-         (bs (extract f buffers))
+         (file (extract st #:file))
+         (bs (extract f #:buffers))
          (texts (buffer-texts bs)))
     (if (not (cfa-file? file))
         (draw (with-echo f "Not an FX-26 or Scheme file"))
         (reply-with f (list (lambda ()
                               (if (cfa-server-up!)
                                   (begin (cfa-send-buffers! bs)
-                                    (then fr b file (extract st revision) (extract st point) texts))
+                                    (then fr b file (extract st #:revision) (extract st #:point) texts))
                                   (tell! fr (echo "The CFA could not be started (../bin/cfa)"))))))))))
 
 "C-c f: the CFA's note at point."
@@ -385,7 +385,7 @@ frame, the buffer, its file, revision and point, and the buffers' texts."
                 (let ((n (cfa-note-at b rev p)))
                   (if (not (string=? n "")) (tell! fr (echo n))
                       (begin
-                        (set cfa-askers (cons (product (frame fr) (buffer b) (revision rev) (point p)) (get cfa-askers)))
+                        (set cfa-askers (cons (product (#:frame fr) (#:buffer b) (#:revision rev) (#:point p)) (get cfa-askers)))
                         (tell! fr (echo "The CFA is analysing..."))
                         (cfa-tell-askers!)))))))))
 
@@ -396,15 +396,15 @@ listed."
     (with-cfa (lambda ((fr (actor frame)) (b (actor buffer)) (file string) (rev int) (p int) (texts cfa-texts))
                 (let ((key (cfa-new-key!)))
                   (begin
-                    (set cfa-queries (cons (product (key key) (frame fr) (dir (directory-of file)) (texts texts)) (get cfa-queries)))
+                    (set cfa-queries (cons (product (#:key key) (#:frame fr) (#:dir (directory-of file)) (#:texts texts)) (get cfa-queries)))
                     (cfa-send! word (list (int->string key) file (int->string p)))
                     (tell! fr (echo "The CFA is analysing...")))))))))
 
-(define-command! "cfa-at-point" (sum on-frame (cfa-at-point)))
-(define-command! "cfa-callees" (sum on-frame (cfa-query-at-point "callees")))
-(define-command! "cfa-callers" (sum on-frame (cfa-query-at-point "callers")))
-(define-command! "cfa-contexts" (sum on-frame (cfa-query-at-point "contexts")))
-(define-command! "cfa-values" (sum on-frame (cfa-query-at-point "values")))
+(define-command! "cfa-at-point" (sum #:on-frame (cfa-at-point)))
+(define-command! "cfa-callees" (sum #:on-frame (cfa-query-at-point "callees")))
+(define-command! "cfa-callers" (sum #:on-frame (cfa-query-at-point "callers")))
+(define-command! "cfa-contexts" (sum #:on-frame (cfa-query-at-point "contexts")))
+(define-command! "cfa-values" (sum #:on-frame (cfa-query-at-point "values")))
 (define-key! "C-c f" "cfa-at-point")
 (define-key! "C-c e" "cfa-callees")
 (define-key! "C-c r" "cfa-callers")

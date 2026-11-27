@@ -34,33 +34,33 @@
 
 (define-effect main-eff (maxeff cb-eff (io stdout) (io stderr) (io stdin) (io fs-read) (io fs-write) (io args) (io exit) (alloc @a) (read @a)))
 
-(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u))))
-(define* say-err (subr (io stderr) (string) unit) (lambda (s) (tagcase (write-err s) (done u #u) (failed e #u))))
+(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (#:done u #u) (#:failed e #u))))
+(define* say-err (subr (io stderr) (string) unit) (lambda (s) (tagcase (write-err s) (#:done u #u) (#:failed e #u))))
 
 (define* usage (subr main-eff () int)
   (lambda () (begin (say-err "usage: combo --dimacs FILE [--proof PROOF] [--stats] [--no-elim] | --icnf FILE | --serve | [-in] [FILE.smt2]\n") 2)))
 
 "The text of file `f` (\"-\": not read from here), as bytes."
-(hide (define* file-bytes (subr main-eff (string) (sumof (bytes cb-bytes) (failed string)))
+(hide (define* file-bytes (subr main-eff (string) (sumof (#:bytes cb-bytes) (#:failed string)))
   (lambda (f)
-    (tagcase (the (sumof (data (bytevectorof @cb)) (failed io-error)) (read-file f))
-      (data d (sum bytes d))
-      (failed e (sum failed (string-append "combo: cannot read " f)))))))
+    (tagcase (the (sumof (#:data (bytevectorof @cb)) (#:failed io-error)) (read-file f))
+      (#:data d (sum #:bytes d))
+      (#:failed e (sum #:failed (string-append "combo: cannot read " f)))))))
 
 "A CNF solved: read into a new solver, after eliminating variables if
 `elim?`, its proof written to `proof-file` (\"\": none)."
 (hide (define* run-dimacs (subr main-eff (string string bool bool) int)
   (lambda (file proof-file stats? elim?)
     (tagcase (file-bytes file)
-      (failed why (begin (say-err (string-append why "\n")) 2))
-      (bytes b
+      (#:failed why (begin (say-err (string-append why "\n")) 2))
+      (#:bytes b
         (tagcase (read-dimacs b)
-          (dimacs-bad (why) (begin (say-err (string-append why "\n")) 2))
-          (dimacs-ok (nvars items)
+          (#:dimacs-bad (why) (begin (say-err (string-append why "\n")) 2))
+          (#:dimacs-ok (nvars items)
             (let* ((s (make-solver)) (proof? (not (string=? proof-file "")))
                    (clauses (loop go main-eff ((l dimacs-items items)) (listof ints acyclic)
                               (if (null? l) nil
-                                  (tagcase (car l) (d-clause (lits) (cons lits (go (cdr l)))) (d-assume (lits) (go (cdr l)))))))
+                                  (tagcase (car l) (#:d-clause (lits) (cons lits (go (cdr l)))) (#:d-assume (lits) (go (cdr l)))))))
                    (nvars (loop go main-eff ((cs (listof ints acyclic) clauses) (m int nvars)) int
                             (if (null? cs) m (go (cdr cs) (loop mx spin ((l ints (car cs)) (m int m)) int
                                                             (if (null? l) m (mx (cdr l) (max m (lit-var (car l))))))))))
@@ -69,24 +69,24 @@
                                 (if (null? l) #u (begin (sat-add-clause! s (car l)) (go (cdr l))))))))
               (begin
                 (if proof? (sat-keep-proof! s) #u)
-                (let* ((el (if elim? (eliminate nvars clauses proof?) (the eliminated (product (ok #t) (clauses clauses) (stack nil) (proof nil)))))
+                (let* ((el (if elim? (eliminate nvars clauses proof?) (the eliminated (product (#:ok #t) (#:clauses clauses) (#:stack nil) (#:proof nil)))))
                        (answer (begin
                                  (ensure-vars! s nvars)
-                                 (if (extract el ok) (add-all (extract el clauses)) (begin (sat-add-clause! s nil) #u))
-                                 (loop go main-eff ((l ints (eliminated-vars (extract el stack)))) unit
+                                 (if (extract el #:ok) (add-all (extract el #:clauses)) (begin (sat-add-clause! s nil) #u))
+                                 (loop go main-eff ((l ints (eliminated-vars (extract el #:stack)))) unit
                                    (if (null? l) #u (begin (sat-remove-var! s (car l)) (go (cdr l)))))
                                  (sat-solve s nil))))
                   (begin
-                    (if (= answer sat-sat) (extend-model! (extract el stack) (sat-model s)) #u)
+                    (if (= answer sat-sat) (extend-model! (extract el #:stack) (sat-model s)) #u)
                     (if proof?
-                        (tagcase (write-file proof-file (the (bytevectorof @cb) (utf8->bytes (string->utf8 (string-concatenate (append (reverse (extract el proof)) (reverse (sat-proof-lines s))))))))
-                          (done u #u)
-                          (failed e (say-err (string-append "combo: cannot write " (string-append proof-file "\n")))))
+                        (tagcase (write-file proof-file (the (bytevectorof @cb) (utf8->bytes (string->utf8 (string-concatenate (append (reverse (extract el #:proof)) (reverse (sat-proof-lines s))))))))
+                          (#:done u #u)
+                          (#:failed e (say-err (string-append "combo: cannot write " (string-append proof-file "\n")))))
                         #u)
                     (if stats?
                         (loop go main-eff ((l (listof stat acyclic) (sat-stats s))) unit
                           (if (null? l) #u
-                              (begin (say (string-append "c " (string-append (extract (car l) name) (string-append " " (string-append (int->string (extract (car l) value)) "\n")))))
+                              (begin (say (string-append "c " (string-append (extract (car l) #:name) (string-append " " (string-append (int->string (extract (car l) #:value)) "\n")))))
                                      (go (cdr l)))))
                         #u)
                     (say (dimacs-result s answer))
@@ -95,18 +95,18 @@
 (hide (define* run-icnf (subr main-eff (string) int)
   (lambda (file)
     (tagcase (file-bytes file)
-      (failed why (begin (say-err (string-append why "\n")) 2))
-      (bytes b
+      (#:failed why (begin (say-err (string-append why "\n")) 2))
+      (#:bytes b
         (tagcase (read-dimacs b)
-          (dimacs-bad (why) (begin (say-err (string-append why "\n")) 2))
-          (dimacs-ok (nvars items)
+          (#:dimacs-bad (why) (begin (say-err (string-append why "\n")) 2))
+          (#:dimacs-ok (nvars items)
             (let ((s (make-solver)))
               (loop go main-eff ((l dimacs-items items)) int
                 (if (null? l) 0
                     (begin
                       (tagcase (car l)
-                        (d-clause (lits) (begin (sat-add-clause! s lits) #u))
-                        (d-assume (lits)
+                        (#:d-clause (lits) (begin (sat-add-clause! s lits) #u))
+                        (#:d-assume (lits)
                           (let ((answer (sat-solve s lits)))
                             (begin (say (dimacs-result s answer))
                                    (if (= answer sat-unsat) (say (dimacs-failed s)) #u)))))
@@ -133,11 +133,11 @@
 (hide (define* run-smtlib-file (subr main-eff (string) int)
   (lambda (file)
     (tagcase (file-bytes file)
-      (failed why (begin (say-err (string-append why "\n")) 1))
-      (bytes b
+      (#:failed why (begin (say-err (string-append why "\n")) 1))
+      (#:bytes b
         (tagcase (bytes->utf8 b)
-          (bad k (begin (say-err (string-append "combo: not UTF-8: " file "\n")) 1))
-          (text t
+          (#:bad k (begin (say-err (string-append "combo: not UTF-8: " file "\n")) 1))
+          (#:text t
             (let ((s (make-session)) (r (make-sexp-reader)))
               (begin (sexp-feed! r (utf8->string t)) (sexp-close! r) (run-and-say! s r)
                      (if (session-errors? s) 1 0))))))))))
@@ -149,7 +149,7 @@ command is answered as soon as it is read whole."
     (let ((s (make-session)) (r (make-sexp-reader)))
       (loop go main-eff () int
         (tagcase (read-line)
-          (line l (begin (sexp-feed! r (string-append l "\n"))
+          (#:line l (begin (sexp-feed! r (string-append l "\n"))
                          (if (= (run-and-say! s r) run-more) (go) (if (session-errors? s) 1 0))))
           (else y (begin (sexp-close! r) (run-and-say! s r) (if (session-errors? s) 1 0)))))))))
 

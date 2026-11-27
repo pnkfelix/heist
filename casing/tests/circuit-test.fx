@@ -2,7 +2,7 @@
 (define m-circuit ((load-module "../circuit.fx") m-sat))
 (import m-sat (effect cb-eff))
 (import m-circuit make-circuit c-input! c-and2 c-or2 c-not c-and c-assert! c-solve! c-value c-exactly-one c-true c-false c-iff)
-(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u))))
+(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (#:done u #u) (#:failed e #u))))
 (define* yes (subr pure (bool) string) (lambda (b) (if b "1" "0")))
 (define main (subr (maxeff cb-eff (io stdout)) () int)
   (lambda ()

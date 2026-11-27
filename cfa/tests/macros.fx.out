@@ -20,4 +20,11 @@ macros.fx:608-611: inc: inc
 macros.fx:626-632: calls ?
 macros.fx:642-643: y: ?
 macros.fx:645-646: y: ?
+macros.fx:784-785: n: int
+macros.fx:813-814: n: int
+macros.fx:842-843: o: (some)
+macros.fx:854-855: o: (some)
+macros.fx:875-876: p: product
+macros.fx:909-913: calls kget
+macros.fx:915-917: calls kv
 [exit 0]

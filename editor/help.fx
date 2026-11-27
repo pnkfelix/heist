@@ -45,20 +45,20 @@
 (hide (define command-names (->* () strings)
   (lambda ()
     (loop go spin ((cs (listof named acyclic) (append (commands) (get more-commands)))) strings
-      (if (null? cs) nil (cons (extract (car cs) name) (go (cdr cs))))))))
+      (if (null? cs) nil (cons (extract (car cs) #:name) (go (cdr cs))))))))
 
 "The keys command `name` is on: everywhere, then in buffers of one name
 or kind (\"RET (in *grep*)\")."
 (hide (define* keys-of (subr (maxeff (read @ed) spin) (string) strings)
   (lambda (name)
-    (letrec ((global (subr spin ((listof (productof (keys string) (command string)) acyclic)) strings)
+    (letrec ((global (subr spin ((listof (productof (#:keys string) (#:command string)) acyclic)) strings)
                (lambda (m) (cond ((null? m) nil)
-                                 ((string=? (extract (car m) command) name) (cons (extract (car m) keys) (global (cdr m))))
+                                 ((string=? (extract (car m) #:command) name) (cons (extract (car m) #:keys) (global (cdr m))))
                                  (else (global (cdr m))))))
-             (local (subr spin ((listof (productof (buffer string) (keys string) (command string)) acyclic)) strings)
+             (local (subr spin ((listof (productof (#:buffer string) (#:keys string) (#:command string)) acyclic)) strings)
                (lambda (m) (cond ((null? m) nil)
-                                 ((string=? (extract (car m) command) name)
-                                  (cons (string-append (extract (car m) keys) " (in " (extract (car m) buffer) ")")
+                                 ((string=? (extract (car m) #:command) name)
+                                  (cons (string-append (extract (car m) #:keys) " (in " (extract (car m) #:buffer) ")")
                                         (local (cdr m))))
                                  (else (local (cdr m)))))))
       (append (global keymap) (append (global (get more-keys)) (local (get buffer-keys))))))))
@@ -75,10 +75,10 @@ made, or its text replaced."
 (hide (define* show-help (subr turn-eff ((actor frame) frame string string) (reply frame))
   (lambda (fr f name text)
     (let ((t (string->rope text)))
-      (tagcase (find-buffer (extract f buffers) name)
-        (found info (let ((r (m-process::display-buffer fr f (extract info actor))))
-                      (reply-with (extract r state) (cons (tell (extract info actor) (replace-text t)) (extract r cmds)))))
-        (none u (let ((b (spawn-actor name (m-buffer::new-buffer name "" t))))
+      (tagcase (find-buffer (extract f #:buffers) name)
+        (#:found info (let ((r (m-process::display-buffer fr f (extract info #:actor))))
+                      (reply-with (extract r #:state) (cons (tell (extract info #:actor) (replace-text t)) (extract r #:cmds)))))
+        (#:none u (let ((b (spawn-actor name (m-buffer::new-buffer name "" t))))
                   (reply-with f (list (lambda () (tell! fr (m-process::buffer-made-elsewhere fr name b))))))))))))
 
 "What *Help* says of command `name` after its first line: its keys, and
@@ -127,11 +127,11 @@ them, sorted, each with its keys and what it does, in *Apropos*."
 
 "C-h f: a command read, and described in *Help*."
 (hide (define-frame-command (describe-function) (fr f)
-  (read-completing f "Describe command: " "" (sum names (command-names))
+  (read-completing f "Describe command: " "" (sum #:names (command-names))
                    (lambda ((fr (actor frame)) (f frame) (name string))
                      (tagcase (command-named name)
-                       (found a (show-help fr f "*Help*" (string-append name " is a command.\n" (description name))))
-                       (none u (draw (with-echo f (string-append "No command named " name)))))))))
+                       (#:found a (show-help fr f "*Help*" (string-append name " is a command.\n" (description name))))
+                       (#:none u (draw (with-echo f (string-append "No command named " name)))))))))
 
 "C-h k: the keys typed next read (`dispatch-key` reads them), then
 described by this."
@@ -147,7 +147,7 @@ described by this."
 
 "C-h w: a command read, and the keys it is on said."
 (hide (define-frame-command (where-is) (fr f)
-  (read-completing f "Where is command: " "" (sum names (command-names))
+  (read-completing f "Where is command: " "" (sum #:names (command-names))
                    (lambda ((fr (actor frame)) (f frame) (name string))
                      (let ((ks (keys-of name)))
                        (draw (with-echo f (if (null? ks)
@@ -157,18 +157,18 @@ described by this."
 "C-h b: the keys bound in the selected buffer, and then everywhere, with
 their commands, in *Help*."
 (hide (define-frame-command (describe-bindings) (fr f)
-  (let* ((bst (actor-state (extract (selected-window f) buffer)))
-         (bname (extract bst name))
+  (let* ((bst (actor-state (extract (selected-window f) #:buffer)))
+         (bname (extract bst #:name))
          (line (lambda ((ks string) (name string)) (string-append (padded ks 16) name "\n")))
-         (here (loop go spin ((m (listof (productof (buffer string) (keys string) (command string)) acyclic) (get buffer-keys))) string
+         (here (loop go spin ((m (listof (productof (#:buffer string) (#:keys string) (#:command string)) acyclic) (get buffer-keys))) string
                  (cond ((null? m) "")
-                       ((or (string=? (extract (car m) buffer) bname)
-                            (string=? (extract (car m) buffer) (extract bst kind)))
-                        (string-append (line (extract (car m) keys) (extract (car m) command)) (go (cdr m))))
+                       ((or (string=? (extract (car m) #:buffer) bname)
+                            (string=? (extract (car m) #:buffer) (extract bst #:kind)))
+                        (string-append (line (extract (car m) #:keys) (extract (car m) #:command)) (go (cdr m))))
                        (else (go (cdr m))))))
-         (global (letrec ((go (subr spin ((listof (productof (keys string) (command string)) acyclic)) string)
+         (global (letrec ((go (subr spin ((listof (productof (#:keys string) (#:command string)) acyclic)) string)
                             (lambda (m) (if (null? m) ""
-                                            (string-append (line (extract (car m) keys) (extract (car m) command))
+                                            (string-append (line (extract (car m) #:keys) (extract (car m) #:command))
                                                            (go (cdr m)))))))
                    (string-append (go keymap) (go (reverse (get more-keys)))))))
     (show-help fr f "*Help*"
@@ -190,15 +190,15 @@ their commands, in *Help*."
               "M-x runs a command by its name; TAB completes it.\n"
               "C-g quits a prefix, or the minibuffer.\n"))))
 
-(define-command! "apropos" (sum on-frame (apropos)))
-(define-command! "apropos-command" (sum on-frame (apropos)))
-(define-command! "describe-function" (sum on-frame (describe-function)))
-(define-command! "describe-command" (sum on-frame (describe-function)))
-(define-command! "describe-key" (sum on-frame (describe-key)))
-(define-command! "where-is" (sum on-frame (where-is)))
-(define-command! "describe-bindings" (sum on-frame (describe-bindings)))
-(define-command! "help-for-help" (sum on-frame (help-for-help)))
-(define-command! "help" (sum on-frame (help-for-help)))
+(define-command! "apropos" (sum #:on-frame (apropos)))
+(define-command! "apropos-command" (sum #:on-frame (apropos)))
+(define-command! "describe-function" (sum #:on-frame (describe-function)))
+(define-command! "describe-command" (sum #:on-frame (describe-function)))
+(define-command! "describe-key" (sum #:on-frame (describe-key)))
+(define-command! "where-is" (sum #:on-frame (where-is)))
+(define-command! "describe-bindings" (sum #:on-frame (describe-bindings)))
+(define-command! "help-for-help" (sum #:on-frame (help-for-help)))
+(define-command! "help" (sum #:on-frame (help-for-help)))
 (define-key! "C-h a" "apropos-command")
 (define-key! "C-h f" "describe-function")
 (define-key! "C-h k" "describe-key")

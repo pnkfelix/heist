@@ -16,14 +16,14 @@
 
 (define-type face symbol)
 "Columns `start` to `end` of a row, drawn in `face`."
-(define-type span (productof (start int) (end int) (face face)))
+(define-type span (productof (#:start int) (#:end int) (#:face face)))
 (define-type spans (listof span acyclic))
 "A row: exactly as many characters as the screen has columns, none a
 control character; and its spans, in order, not overlapping. Columns no
 span covers are in the default face."
-(define-type row (productof (text string) (spans spans)))
+(define-type row (productof (#:text string) (#:spans spans)))
 (define-type rows (listof row acyclic))
-(define-type screen (productof (height int) (width int) (rows rows) (cursor-row int) (cursor-column int)))
+(define-type screen (productof (#:height int) (#:width int) (#:rows rows) (#:cursor-row int) (#:cursor-column int)))
 
 (hide
   (define-type strings (listof string acyclic))
@@ -42,8 +42,8 @@ span covers are in the default face."
 
   (define span=? (subr pure (span span) bool)
     (lambda (a b)
-      (and (= (extract a start) (extract b start)) (= (extract a end) (extract b end))
-           (symbol=? (extract a face) (extract b face)))))
+      (and (= (extract a #:start) (extract b #:start)) (= (extract a #:end) (extract b #:end))
+           (symbol=? (extract a #:face) (extract b #:face)))))
 
   (define spans=? (subr spin (spans spans) bool)
     (lambda (a b)
@@ -53,7 +53,7 @@ span covers are in the default face."
 
   (define row=? (subr spin (row row) bool)
     (lambda (a b)
-      (and (string=? (extract a text) (extract b text)) (spans=? (extract a spans) (extract b spans)))))
+      (and (string=? (extract a #:text) (extract b #:text)) (spans=? (extract a #:spans) (extract b #:spans)))))
 
   (define move-to (subr pure (int int) string)
     (lambda (row col)
@@ -66,7 +66,7 @@ span covers are in the default face."
   ;; its text a span at a time, each in its face.
   (define row-pieces (subr spin (int row strings) strings)
     (lambda (r rw acc)
-      (let ((text (extract rw text)))
+      (let ((text (extract rw #:text)))
         (letrec ((go (subr spin (int spans strings) strings)
                    ;; From column `c`, the spans left.
                    (lambda (c ss acc)
@@ -76,16 +76,16 @@ span covers are in the default face."
                                 acc))
                            (else
                             (let* ((s (car ss))
-                                   (from (max c (min (extract s start) (string-length text))))
-                                   (to (max from (min (extract s end) (string-length text))))
+                                   (from (max c (min (extract s #:start) (string-length text))))
+                                   (to (max from (min (extract s #:end) (string-length text))))
                                    (acc (if (< c from)
                                             (push (substring text c from) (push (sgr 'default) acc))
                                             acc)))
                               (go to (cdr ss)
                                   (if (< from to)
-                                      (push (substring text from to) (push (sgr (extract s face)) acc))
+                                      (push (substring text from to) (push (sgr (extract s #:face)) acc))
                                       acc))))))))
-          (push "\x1b;[0m" (go 0 (extract rw spans) (push (move-to r 0) acc))))))))
+          (push "\x1b;[0m" (go 0 (extract rw #:spans) (push (move-to r 0) acc))))))))
 
 "The SGR parameters of a face."
 (hide (define face-sgr (subr pure (face) string)
@@ -119,46 +119,46 @@ characters shown as spaces; and its spans, cut to the width."
                      (if (< i 0) acc (go (- i 1) (cons (shown (string-ref fitted i)) acc))))))
            (cut (loop go spin ((ss spans ss)) spans
                   (cond ((null? ss) nil)
-                        ((>= (extract (car ss) start) width) nil)
-                        (else (cons (product (start (extract (car ss) start))
-                                             (end (min width (extract (car ss) end)))
-                                             (face (extract (car ss) face)))
+                        ((>= (extract (car ss) #:start) width) nil)
+                        (else (cons (product (#:start (extract (car ss) #:start))
+                                             (#:end (min width (extract (car ss) #:end)))
+                                             (#:face (extract (car ss) #:face)))
                                     (go (cdr ss))))))))
-      (product (text clean) (spans cut)))))
+      (product (#:text clean) (#:spans cut)))))
 
 "A row of `text` in one face."
 (define face-row (subr spin (int string face) row)
-  (lambda (width text f) (make-row width text (list (product (start 0) (end width) (face f))))))
+  (lambda (width text f) (make-row width text (list (product (#:start 0) (#:end width) (#:face f))))))
 
 (define blank-row (subr spin (int) row) (lambda (width) (make-row width "" nil)))
 
 (define make-screen (subr pure (int int rows int int) screen)
   (lambda (h w rs cr cc)
-    (product (height h) (width w) (rows rs) (cursor-row cr) (cursor-column cc))))
+    (product (#:height h) (#:width w) (#:rows rs) (#:cursor-row cr) (#:cursor-column cc))))
 
 "The screen before anything is shown: 0 by 0."
-(define no-screen screen (product (height 0) (width 0) (rows nil) (cursor-row 0) (cursor-column 0)))
+(define no-screen screen (product (#:height 0) (#:width 0) (#:rows nil) (#:cursor-row 0) (#:cursor-column 0)))
 
 "The escape sequences that change the terminal from showing `old` to
 showing `new`; with `old` `no-screen`, all of `new`. \"\" if nothing
 changed."
 (define screen-update (subr spin (screen screen) string)
   (lambda (old new)
-    (let* ((same-size (and (= (extract old height) (extract new height))
-                           (= (extract old width) (extract new width))))
+    (let* ((same-size (and (= (extract old #:height) (extract new #:height))
+                           (= (extract old #:width) (extract new #:width))))
            (changed
-            (loop go spin ((r int 0) (news rows (extract new rows)) (olds rows (extract old rows)) (acc strings nil)) strings
+            (loop go spin ((r int 0) (news rows (extract new #:rows)) (olds rows (extract old #:rows)) (acc strings nil)) strings
               (if (null? news)
                   acc
                   (let ((same (and same-size (pair? olds) (row=? (car news) (car olds)))))
                     (go (+ r 1) (cdr news) (if (pair? olds) (cdr olds) olds)
                         (if same acc (row-pieces r (car news) acc)))))))
-           (cursor-same (and (= (extract old cursor-row) (extract new cursor-row))
-                             (= (extract old cursor-column) (extract new cursor-column)))))
+           (cursor-same (and (= (extract old #:cursor-row) (extract new #:cursor-row))
+                             (= (extract old #:cursor-column) (extract new #:cursor-column)))))
       (if (and same-size (null? changed) cursor-same)
           ""
           (apply string-append
                  (append (list "\x1b;[?25l" (if same-size "" "\x1b;[0m\x1b;[2J"))
                          (reverse changed)
-                         (list (move-to (extract new cursor-row) (extract new cursor-column))
+                         (list (move-to (extract new #:cursor-row) (extract new #:cursor-column))
                                "\x1b;[?25h")))))))

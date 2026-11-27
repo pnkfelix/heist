@@ -131,26 +131,26 @@ from the first element over the rest."
 "The first element `pred` is true of, if one is."
 (define find
   (poly ((p place) (a type) (e effect))
-    (subr (maxeff e (read (acyclic p))) ((subr e (a) bool) (listof a (acyclic p))) (sumof (none unit) (some a))))
+    (subr (maxeff e (read (acyclic p))) ((subr e (a) bool) (listof a (acyclic p))) (sumof (#:none unit) (#:some a))))
   (plambda ((p place) (a type) (e effect))
     (lambda (pred l)
-      (loop go (maxeff e (read (acyclic p))) ((l (listof a (acyclic p)) l)) (sumof (none unit) (some a))
-        (cond ((null? l) (sum none #u))
-              ((pred (car l)) (sum some (car l)))
+      (loop go (maxeff e (read (acyclic p))) ((l (listof a (acyclic p)) l)) (sumof (#:none unit) (#:some a))
+        (cond ((null? l) (sum #:none #u))
+              ((pred (car l)) (sum #:some (car l)))
               (else (go (cdr l))))))))
 
 "SRFI 1's filter-map: of each element in order, `f`'s value where it is
 `(some y)`; none where it is `none`."
 (define filter-map
   (poly ((p place) (a type) (b type) (e effect) (r region))
-    (subr (maxeff e (read (acyclic p)) (alloc r)) ((subr e (a) (sumof (none unit) (some b))) (listof a (acyclic p))) (listof b r)))
+    (subr (maxeff e (read (acyclic p)) (alloc r)) ((subr e (a) (sumof (#:none unit) (#:some b))) (listof a (acyclic p))) (listof b r)))
   (plambda ((p place) (a type) (b type) (e effect) (r region))
     (lambda (f l)
       (loop go (maxeff e (read (acyclic p)) (alloc r)) ((l (listof a (acyclic p)) l)) (listof b r)
         (if (null? l) nil
             (tagcase (f (car l))
-              (some y (cons y (go (cdr l))))
-              (none u (go (cdr l)))))))))
+              (#:some y (cons y (go (cdr l))))
+              (#:none u (go (cdr l)))))))))
 
 "The index of the first element `pred` is true of, or #f."
 (define list-index
@@ -301,17 +301,17 @@ depth is bounded by the length, which is passed down as fuel."
                          (else (cons (car x) (merge (cdr x) y))))))
                ;; The first `n` elements of `l`, sorted, and `l` after them.
                (sort (subr (maxeff e (read (acyclic p))) ((listof a (acyclic p)) int int)
-                           (productof (sorted (listof a acyclic)) (rest (listof a (acyclic p)))))
+                           (productof (#:sorted (listof a acyclic)) (#:rest (listof a (acyclic p)))))
                  (lambda (l n fuel)
-                   (cond ((or (<= n 0) (null? l)) (product (sorted nil) (rest l)))
-                         ((or (= n 1) (<= fuel 0)) (product (sorted (cons (car l) nil)) (rest (cdr l))))
+                   (cond ((or (<= n 0) (null? l)) (product (#:sorted nil) (#:rest l)))
+                         ((or (= n 1) (<= fuel 0)) (product (#:sorted (cons (car l) nil)) (#:rest (cdr l))))
                          (else
                           (let* ((h (quotient n 2))
                                  (left (sort l h (- fuel 1)))
-                                 (right (sort (extract left rest) (- n h) (- fuel 1))))
-                            (product (sorted (merge (extract left sorted) (extract right sorted)))
-                                     (rest (extract right rest))))))))
+                                 (right (sort (extract left #:rest) (- n h) (- fuel 1))))
+                            (product (#:sorted (merge (extract left #:sorted) (extract right #:sorted)))
+                                     (#:rest (extract right #:rest))))))))
                (copy (subr (alloc r) ((listof a acyclic)) (listof a r))
                  (lambda (l) (if (null? l) nil (cons (car l) (copy (cdr l)))))))
         (let ((n (list-length l)))
-          (copy (extract (sort l n n) sorted)))))))
+          (copy (extract (sort l n n) #:sorted)))))))

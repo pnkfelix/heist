@@ -10,11 +10,11 @@
            (file (car as))
            (got (file-text file))
            (painter (spawn-actor "painter" no-screen))
-           (b (spawn-actor "big" (new-buffer "big" file (extract got text))))
+           (b (spawn-actor "big" (new-buffer "big" file (extract got #:text))))
            (fr (spawn-actor "frame"
-                            (product (height 50) (width 120) (windows (the windows nil)) (selected 0)
-                                     (buffers (the buffer-infos nil)) (next-id 1) (echo "")
-                                     (prefix (the keys nil)) (mini no-mini) (painter painter))))
+                            (product (#:height 50) (#:width 120) (#:windows (the windows nil)) (#:selected 0)
+                                     (#:buffers (the buffer-infos nil)) (#:next-id 1) (#:echo "")
+                                     (#:prefix (the keys nil)) (#:mini no-mini) (#:painter painter))))
            (ms (lambda ((from i64)) (i64->int (i64-quotient (i64- (clock) from) (int->i64 1000))))))
       (begin
         (set-class! painter display)

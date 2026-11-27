@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""fx26-keyword-labels [--apply] [--only KINDS] FILE...: FX-26 labels written as keywords.
+
+KINDS (comma-separated; default all): sumof, sum, tagcase, productof, product, extract.
+  sumof     (sumof (ok T) ...)        -> (sumof (#:ok T) ...)
+  sum       (sum ok v)                -> (sum #:ok v)
+  tagcase   (tagcase e (ok v b) ...)  -> (tagcase e (#:ok v b) ...)   ; `else` left
+  productof (productof (x T) ...)     -> (productof (#:x T) ...)
+  product   (product (x v) ...)       -> (product (#:x v) ...)
+  extract   (extract e x)             -> (extract e #:x)
+Never inside quoted or quasiquoted data, nor in a define-syntax (its templates' labels
+may be pattern variables). A number or a keyword already is left as it is.
+Prints each file's counts; with --apply, writes the files."""
+import sys, re
+ALL=['sumof','sum','tagcase','productof','product','extract']
+args=sys.argv[1:]; apply='--apply' in args; args=[a for a in args if a!='--apply']
+kinds=ALL
+if '--only' in args:
+    i=args.index('--only'); kinds=args[i+1].split(','); del args[i:i+2]
+def tokens(s):
+    i=0;n=len(s)
+    while i<n:
+        c=s[i]
+        if c.isspace(): i+=1; continue
+        if c==';':
+            while i<n and s[i]!='\n': i+=1
+            continue
+        if s.startswith('#|',i):
+            j=s.index('|#',i); i=j+2; continue
+        if c=='"':
+            j=i+1
+            while s[j]!='"': j+= 2 if s[j]=='\\' else 1
+            yield ('str',i,j+1); i=j+1; continue
+        if s.startswith('#\\',i):
+            j=i+3
+            while j<n and not s[j].isspace() and s[j] not in '()': j+=1
+            yield ('atom',i,j); i=j; continue
+        if c in '()': yield (c,i,i+1); i+=1; continue
+        if s.startswith('#(',i) or s.startswith('#u8(',i):
+            j=s.index('(',i); yield ('(',j,j+1); i=j+1; continue
+        if s.startswith(',@',i): yield ('q',i,i+2); i+=2; continue
+        if c in "'`,": yield ('q',i,i+1); i+=1; continue
+        j=i
+        while j<n and not s[j].isspace() and s[j] not in '()";': j+=1
+        yield ('atom',i,j); i=j
+def tree(s):
+    stack=[[]]; quoted=[[]]
+    pend_q=[]
+    for k,a,b in tokens(s):
+        if k=='q': pend_q.append(s[a:b]); continue
+        if k=='(':
+            node={'k':'list','a':a,'items':[],'q':bool(pend_q)}; pend_q=[]
+            stack[-1].append(node); stack.append(node['items']); continue
+        if k==')':
+            stack.pop(); continue
+        stack[-1].append({'k':k,'a':a,'b':b,'t':s[a:b],'q':bool(pend_q)}); pend_q=[]
+    return stack[0]
+def label_ok(x):
+    return x['k']=='atom' and not x['q'] and not x['t'].startswith('#') and not re.fullmatch(r'[-+]?\d+',x['t']) and x['t'] not in ('else',)
+def walk(items, out, counts, inside_quote=False, inside_macro=False):
+    for x in items:
+        if x['k']!='list': continue
+        q=inside_quote or x['q']; it=x['items']
+        head=it[0]['t'] if it and it[0]['k']=='atom' and not it[0]['q'] else None
+        if head in ('quote','quasiquote'): q=True
+        mac=inside_macro or head in ('define-syntax','let-syntax','letrec-syntax','syntax-rules')
+        if not q and not mac and head:
+            if head=='sumof' and 'sumof' in kinds:
+                for v in it[1:]:
+                    if v['k']=='list' and v['items'] and label_ok(v['items'][0]): out.append(v['items'][0]['a']); counts['sumof']+=1
+            elif head=='productof' and 'productof' in kinds:
+                for v in it[1:]:
+                    if v['k']=='list' and v['items'] and label_ok(v['items'][0]): out.append(v['items'][0]['a']); counts['productof']+=1
+            elif head=='product' and 'product' in kinds:
+                for v in it[1:]:
+                    if v['k']=='list' and len(v['items'])==2 and label_ok(v['items'][0]): out.append(v['items'][0]['a']); counts['product']+=1
+            elif head=='sum' and 'sum' in kinds and len(it)==3 and label_ok(it[1]):
+                out.append(it[1]['a']); counts['sum']+=1
+            elif head=='extract' and 'extract' in kinds and len(it)==3 and label_ok(it[2]):
+                out.append(it[2]['a']); counts['extract']+=1
+            elif head=='tagcase' and 'tagcase' in kinds:
+                for arm in it[2:]:
+                    if arm['k']=='list' and len(arm['items'])>=2 and label_ok(arm['items'][0]): out.append(arm['items'][0]['a']); counts['tagcase']+=1
+        walk(it, out, counts, q, mac)
+tot={k:0 for k in ALL}
+for p in args:
+    s=open(p).read(); out=[]; counts={k:0 for k in ALL}
+    walk(tree(s), out, counts)
+    for k in ALL: tot[k]+=counts[k]
+    if out:
+        print(f"{p:32s} "+' '.join(f"{k}:{counts[k]}" for k in ALL if counts[k]))
+        if apply:
+            for a in sorted(set(out),reverse=True): s=s[:a]+'#:'+s[a:]
+            open(p,'w').write(s)
+print('total', ' '.join(f"{k}:{tot[k]}" for k in ALL), '=', sum(tot.values()))

@@ -53,37 +53,37 @@
 "A slot of the store, and a value: what a log keeps (the old value), what
 a raise's store keeps (the value then), what winds keep (the value to put
 back)."
-(define-type slot-entry (productof (vec rf-slots) (i int) (val rf-value)))
+(define-type slot-entry (productof (#:vec rf-slots) (#:i int) (#:val rf-value)))
 (define-type slot-entries (listof slot-entry acyclic))
-(define-type maybe-log (sumof (none unit) (some slot-entries)))
-(define-type branch (productof (pc rf-value) (condition rf-value) (source rf-value)))
+(define-type maybe-log (sumof (#:none unit) (#:some slot-entries)))
+(define-type branch (productof (#:pc rf-value) (#:condition rf-value) (#:source rf-value)))
 (define-type branches (listof branch acyclic))
 
 "A check. kind is one of assert, cover, error, unwind, unsupported,
 contract, contract-frame, loop; condition is when it fails (for a cover,
 when it is satisfied)."
 (define-type obligation
-  (productof (kind symbol) (label string) (pc rf-value) (condition rf-value) (assumptions rf-vals)
-             (branches branches) (source rf-value)))
+  (productof (#:kind symbol) (#:label string) (#:pc rf-value) (#:condition rf-value) (#:assumptions rf-vals)
+             (#:branches branches) (#:source rf-value)))
 (define-type obligations (listof obligation acyclic))
 
 (define-type session
-  (productof (assumptions (ref rf-vals @rf)) (obligations (ref obligations @rf)) (constants (ref rf-vals @rf))
-             (log (ref maybe-log @rf)) (unwind-bound int) (branches (ref branches @rf))))
+  (productof (#:assumptions (ref rf-vals @rf)) (#:obligations (ref obligations @rf)) (#:constants (ref rf-vals @rf))
+             (#:log (ref maybe-log @rf)) (#:unwind-bound int) (#:branches (ref branches @rf))))
 (hide (define new-session (subr rf-st (int) session)
   (lambda (bound)
-    (product (assumptions (new nil)) (obligations (new nil)) (constants (new nil)) (log (new (sum none #u)))
-             (unwind-bound bound) (branches (new nil))))))
+    (product (#:assumptions (new nil)) (#:obligations (new nil)) (#:constants (new nil)) (#:log (new (sum #:none #u)))
+             (#:unwind-bound bound) (#:branches (new nil))))))
 (define current (ref session @rf) (new (new-session 0)))
 
-(hide (define session-assumptions (subr rf-st () rf-vals) (lambda () (get (extract (get current) assumptions)))))
-(define session-obligations (subr rf-st () obligations) (lambda () (the obligations (reverse (get (extract (get current) obligations))))))
-(define session-constants (subr rf-st () rf-vals) (lambda () (reverse (get (extract (get current) constants)))))
-(define session-unwind-bound (subr rf-st () int) (lambda () (extract (get current) unwind-bound)))
-(hide (define session-log (subr rf-st () maybe-log) (lambda () (get (extract (get current) log)))))
-(hide (define set-session-log! (subr rf-st (maybe-log) unit) (lambda (l) (set (extract (get current) log) l))))
-(hide (define session-branches (subr rf-st () branches) (lambda () (get (extract (get current) branches)))))
-(hide (define log-entries (subr rf-st (maybe-log) slot-entries) (lambda (l) (tagcase l (some es es) (none u nil)))))
+(hide (define session-assumptions (subr rf-st () rf-vals) (lambda () (get (extract (get current) #:assumptions)))))
+(define session-obligations (subr rf-st () obligations) (lambda () (the obligations (reverse (get (extract (get current) #:obligations))))))
+(define session-constants (subr rf-st () rf-vals) (lambda () (reverse (get (extract (get current) #:constants)))))
+(define session-unwind-bound (subr rf-st () int) (lambda () (extract (get current) #:unwind-bound)))
+(hide (define session-log (subr rf-st () maybe-log) (lambda () (get (extract (get current) #:log)))))
+(hide (define set-session-log! (subr rf-st (maybe-log) unit) (lambda (l) (set (extract (get current) #:log) l))))
+(hide (define session-branches (subr rf-st () branches) (lambda () (get (extract (get current) #:branches)))))
+(hide (define log-entries (subr rf-st (maybe-log) slot-entries) (lambda (l) (tagcase l (#:some es es) (#:none u nil)))))
 
 "Calls of closures on the path so far, and how many a path may make."
 (define calls (ref int @rf) (new 0))
@@ -96,26 +96,26 @@ when it is satisfied)."
 (define splitting-now? (subr rf-st () bool) (lambda () (get splitting?)))
 "A split with arms left: its arms, the rest of the proof, the state to
 restore, and its context."
-(define-type arm (productof (g rf-value) (k (subr rf-eff (rf-ctx) rf-value))))
+(define-type arm (productof (#:g rf-value) (#:k (subr rf-eff (rf-ctx) rf-value))))
 (define-type arms (listof arm acyclic))
-(define make-arm (subr rf-st (rf-value (subr rf-eff (rf-ctx) rf-value)) arm) (lambda (g k) (product (g g) (k k))))
+(define make-arm (subr rf-st (rf-value (subr rf-eff (rf-ctx) rf-value)) arm) (lambda (g k) (product (#:g g) (#:k k))))
 (define-type split-state
-  (productof (trail (sumof (none unit) (some slot-entries))) (split-pc rf-value) (assumptions rf-vals)
-             (branches branches) (source rf-value) (calls int)))
-(define-type a-split (productof (arms (ref arms @rf)) (k rf-kont) (state split-state) (ctx rf-ctx)))
+  (productof (#:trail (sumof (#:none unit) (#:some slot-entries))) (#:split-pc rf-value) (#:assumptions rf-vals)
+             (#:branches branches) (#:source rf-value) (#:calls int)))
+(define-type a-split (productof (#:arms (ref arms @rf)) (#:k rf-kont) (#:state split-state) (#:ctx rf-ctx)))
 (define splits (ref (listof a-split acyclic) @rf) (new nil))
 "None, or the writes since the first split, latest first."
-(define trail (ref (sumof (none unit) (some slot-entries)) @rf) (new (sum none #u)))
+(define trail (ref (sumof (#:none unit) (#:some slot-entries)) @rf) (new (sum #:none #u)))
 (hide (define split-pc (ref rf-value @rf) (new rf-true)))
 
 "The handlers in force, innermost first: catchers (of guards, or with a tag
 of call/cc's), handlers (procedures, from with-exception-handler), and
 barriers."
-(define-type raise-record (productof (cond rf-value) (raised rf-value) (store slot-entries)))
+(define-type raise-record (productof (#:cond rf-value) (#:raised rf-value) (#:store slot-entries)))
 (define-type catcher
-  (productof (raises (ref (listof raise-record acyclic) @rf)) (base (listof maybe-log acyclic)) (winds slot-entries)
-             (tag (sumof (none unit) (some (ref unit @rf)))) (crossed (ref rf-value @rf))))
-(define-type handler (sumof (catcher catcher) (proc rf-value) (barrier string)))
+  (productof (#:raises (ref (listof raise-record acyclic) @rf)) (#:base (listof maybe-log acyclic)) (#:winds slot-entries)
+             (#:tag (sumof (#:none unit) (#:some (ref unit @rf)))) (#:crossed (ref rf-value @rf))))
+(define-type handler (sumof (#:catcher catcher) (#:proc rf-value) (#:barrier string)))
 (define-type handler-list (listof handler acyclic))
 (define handlers (ref handler-list @rf) (new nil))
 "Slots to put back on the way out of a raise, innermost first."
@@ -131,11 +131,11 @@ still running: #f, or a Bool term."
 
 "Watching writes: a list of watches, innermost first, each a table of the
 slots-vectors it allows writes to, and its check's label and kind."
-(define-type allowance (sumof (allocated unit) (named (productof (whole rf-value) (slots (listof (productof (i int) (g rf-value)) acyclic))))))
-(hide (define no-allowance (productof (whole rf-value) (slots (listof (productof (i int) (g rf-value)) acyclic)))
-  (product (whole rf-false) (slots nil))))
+(define-type allowance (sumof (#:allocated unit) (#:named (productof (#:whole rf-value) (#:slots (listof (productof (#:i int) (#:g rf-value)) acyclic))))))
+(hide (define no-allowance (productof (#:whole rf-value) (#:slots (listof (productof (#:i int) (#:g rf-value)) acyclic)))
+  (product (#:whole rf-false) (#:slots nil))))
 (define-type watch-table (eqtable rf-slots allowance @rf @rf))
-(define-type a-watch (productof (table watch-table) (label string) (kind symbol)))
+(define-type a-watch (productof (#:table watch-table) (#:label string) (#:kind symbol)))
 (define watch (ref (listof a-watch acyclic) @rf) (new nil))
 
 "(apply-proc ctx f args src) applies a value, and (describe v) describes
@@ -154,7 +154,7 @@ other split."
       (set current (new-session bound))
       (set splitting? split?)
       (set splits nil)
-      (set trail (sum none #u))
+      (set trail (sum #:none #u))
       (set split-pc rf-true)
       (set calls 0)
       (set watch nil)
@@ -166,7 +166,7 @@ other split."
 
 ;;; ------------------------------------------------------------ checks
 
-(hide (define abort-path (subr rf-eff () void) (lambda () (rf-signal! (sum abort #u)))))
+(hide (define abort-path (subr rf-eff () void) (lambda () (rf-signal! (sum #:abort #u)))))
 
 "The path condition, less the escaped paths."
 (define path (subr rf-st (rf-ctx) rf-value)
@@ -177,14 +177,14 @@ other split."
 (hide (define add-assumption! (subr rf-st (rf-value) unit)
   (lambda (f)
     (if (rf-true? f) #u
-        (set (extract (get current) assumptions) (cons f (get (extract (get current) assumptions))))))))
+        (set (extract (get current) #:assumptions) (cons f (get (extract (get current) #:assumptions))))))))
 
 (hide (define record! (subr rf-st (symbol string rf-value rf-value) unit)
   (lambda (kind label pc condition)
-    (set (extract (get current) obligations)
-         (cons (product (kind kind) (label label) (pc pc) (condition condition) (assumptions (session-assumptions))
-                        (branches (session-branches)) (source (get source)))
-               (get (extract (get current) obligations)))))))
+    (set (extract (get current) #:obligations)
+         (cons (product (#:kind kind) (#:label label) (#:pc pc) (#:condition condition) (#:assumptions (session-assumptions))
+                        (#:branches (session-branches)) (#:source (get source)))
+               (get (extract (get current) #:obligations)))))))
 
 "Check that ok holds here. Evaluation goes on assuming it did; if it cannot
 hold, this path ends. A failed check of kind error raises an error object,
@@ -206,8 +206,8 @@ if there is a handler."
 "A branch on a symbolic condition, of the program's source."
 (define note-branch! (subr rf-st (rf-ctx rf-value rf-value) unit)
   (lambda (ctx condition src)
-    (set (extract (get current) branches)
-         (cons (product (pc (path ctx)) (condition condition) (source src)) (get (extract (get current) branches))))))
+    (set (extract (get current) #:branches)
+         (cons (product (#:pc (path ctx)) (#:condition condition) (#:source src)) (get (extract (get current) #:branches))))))
 
 (define assume! (subr rf-eff (rf-ctx rf-value) unit)
   (lambda (ctx ok)
@@ -218,9 +218,9 @@ if there is a handler."
 source, path or model."
 (define record-failure! (subr rf-st (symbol string) unit)
   (lambda (kind label)
-    (set (extract (get current) obligations)
-         (cons (product (kind kind) (label label) (pc rf-true) (condition rf-true) (assumptions nil) (branches nil) (source rf-false))
-               (get (extract (get current) obligations))))))
+    (set (extract (get current) #:obligations)
+         (cons (product (#:kind kind) (#:label label) (#:pc rf-true) (#:condition rf-true) (#:assumptions nil) (#:branches nil) (#:source rf-false))
+               (get (extract (get current) #:obligations))))))
 
 (define cover! (subr rf-st (rf-ctx string rf-value) unit)
   (lambda (ctx label condition)
@@ -230,7 +230,7 @@ source, path or model."
 ;;; ------------------------------------------------------------ constants
 
 "Constants (by id) to their description and path condition."
-(define-type constant-info (productof (description string) (pc rf-value)))
+(define-type constant-info (productof (#:description string) (#:pc rf-value)))
 (hide (define constant-infos (ref (table int constant-info @rf) @rf)
   (new (the (table int constant-info @rf) (make-table id-hash id-same?)))))
 (hide (define reset-constants! (subr rf-st () unit)
@@ -239,8 +239,8 @@ source, path or model."
 (hide (define note-constant! (subr rf-st (rf-ctx rf-value string) rf-value)
   (lambda (ctx k description)
     (begin
-      (set (extract (get current) constants) (cons k (get (extract (get current) constants))))
-      (table-set! (get constant-infos) (tid k) (product (description description) (pc (path ctx))))
+      (set (extract (get current) #:constants) (cons k (get (extract (get current) #:constants))))
+      (table-set! (get constant-infos) (tid k) (product (#:description description) (#:pc (path ctx))))
       k))))
 (define fresh-constant! (subr rf-st (rf-ctx int string) rf-value)
   (lambda (ctx sort description) (note-constant! ctx (make-constant sort) description)))
@@ -253,10 +253,10 @@ source, path or model."
       (begin (assume! ctx (t-and lo hi)) k))))
 "A constant's description, or \"\" if it has none."
 (define constant-description (subr rf-st (rf-value) string)
-  (lambda (k) (if (table-has? (get constant-infos) (tid k)) (extract (table-ref (get constant-infos) (tid k) (product (description "") (pc rf-true))) description) "")))
+  (lambda (k) (if (table-has? (get constant-infos) (tid k)) (extract (table-ref (get constant-infos) (tid k) (product (#:description "") (#:pc rf-true))) #:description) "")))
 (define has-description? (subr rf-st (rf-value) bool) (lambda (k) (table-has? (get constant-infos) (tid k))))
 (define constant-pc (subr rf-st (rf-value) rf-value)
-  (lambda (k) (extract (table-ref (get constant-infos) (tid k) (product (description "") (pc rf-true))) pc)))
+  (lambda (k) (extract (table-ref (get constant-infos) (tid k) (product (#:description "") (#:pc rf-true))) #:pc)))
 
 (define count-call! (subr rf-eff (rf-ctx) unit)
   (lambda (ctx)
@@ -271,25 +271,25 @@ source, path or model."
 (hide (define logged? (subr rf-st (slot-entries rf-slots int) bool)
   (lambda (log vec i)
     (and (pair? log)
-         (or (and (eq? (extract (car log) vec) vec) (= (extract (car log) i) i))
+         (or (and (eq? (extract (car log) #:vec) vec) (= (extract (car log) #:i) i))
              (logged? (cdr log) vec i))))))
 
 (define store! (subr rf-st (rf-slots int rf-value) unit)
   (lambda (vec i v)
     (begin
       (tagcase (session-log)
-        (some log (if (logged? log vec i) #u
-                      (set-session-log! (sum some (cons (product (vec vec) (i i) (val (array-ref vec i))) log)))))
-        (none u #u))
+        (#:some log (if (logged? log vec i) #u
+                      (set-session-log! (sum #:some (cons (product (#:vec vec) (#:i i) (#:val (array-ref vec i))) log)))))
+        (#:none u #u))
       (tagcase (get trail)
-        (some t (set trail (sum some (cons (product (vec vec) (i i) (val (array-ref vec i))) t))))
-        (none u #u))
+        (#:some t (set trail (sum #:some (cons (product (#:vec vec) (#:i i) (#:val (array-ref vec i))) t))))
+        (#:none u #u))
       (array-set! vec i v))))
 
 "Note a new frame, vector or record's fields."
 (define note-allocation! (subr rf-st (rf-slots) rf-slots)
   (lambda (vec)
-    (begin (for-each (lambda ((w a-watch)) (eqtable-set! (extract w table) vec (sum allocated #u))) (get watch))
+    (begin (for-each (lambda ((w a-watch)) (eqtable-set! (extract w #:table) vec (sum #:allocated #u))) (get watch))
            vec)))
 
 "A write by the program: checked, if writes are watched."
@@ -297,24 +297,24 @@ source, path or model."
   (lambda (ctx vec i v)
     (begin
       (for-each (lambda ((w a-watch))
-                  (let ((allowed (eqtable-ref (extract w table) vec (sum named no-allowance))))
+                  (let ((allowed (eqtable-ref (extract w #:table) vec (sum #:named no-allowance))))
                     (tagcase allowed
-                      (allocated u #u)
-                      (named n
-                        (if (not (eqtable-has? (extract w table) vec))
-                            (check! ctx (extract w kind) (extract w label) rf-false)
-                            (check! ctx (extract w kind) (extract w label)
-                                    (t-or (extract n whole) (slot-cond i (extract n slots)))))))))
+                      (#:allocated u #u)
+                      (#:named n
+                        (if (not (eqtable-has? (extract w #:table) vec))
+                            (check! ctx (extract w #:kind) (extract w #:label) rf-false)
+                            (check! ctx (extract w #:kind) (extract w #:label)
+                                    (t-or (extract n #:whole) (slot-cond i (extract n #:slots)))))))))
                 (get watch))
       (store! vec i v))))
-(hide (define slot-cond (subr rf-st (int (listof (productof (i int) (g rf-value)) acyclic)) rf-value)
-  (lambda (i l) (cond ((null? l) rf-false) ((= (extract (car l) i) i) (extract (car l) g)) (else (slot-cond i (cdr l)))))))
+(hide (define slot-cond (subr rf-st (int (listof (productof (#:i int) (#:g rf-value)) acyclic)) rf-value)
+  (lambda (i l) (cond ((null? l) rf-false) ((= (extract (car l) #:i) i) (extract (car l) #:g)) (else (slot-cond i (cdr l)))))))
 
 "One slot of a slots-vector, as a modifies clause's footprint has it for a
 record's field."
-(define-type field-target (productof (object rf-slots) (index int)))
-(define-type target (sumof (whole rf-slots) (field field-target)))
-(define-type allowed-target (productof (g rf-value) (t target)))
+(define-type field-target (productof (#:object rf-slots) (#:index int)))
+(define-type target (sumof (#:whole rf-slots) (#:field field-target)))
+(define-type allowed-target (productof (#:g rf-value) (#:t target)))
 
 "(thunk), with writes watched under label (a check of kind kind); allowed
 is a list of (guard . target) that may be written to as well."
@@ -324,20 +324,20 @@ is a list of (guard . target) that may be written to as well."
           (table (the watch-table (make-eqtable (array-identity)))))
       (begin
         (for-each (lambda ((a allowed-target))
-                    (let* ((vec (tagcase (extract a t) (whole v v) (field f (extract f object))))
-                           (entry (tagcase (eqtable-ref table vec (sum named no-allowance))
-                                    (named n n) (allocated u no-allowance))))
+                    (let* ((vec (tagcase (extract a #:t) (#:whole v v) (#:field f (extract f #:object))))
+                           (entry (tagcase (eqtable-ref table vec (sum #:named no-allowance))
+                                    (#:named n n) (#:allocated u no-allowance))))
                       (eqtable-set! table vec
-                        (tagcase (extract a t)
-                          (field f
-                            (let* ((i (extract f index))
-                                   (slot (slot-cond i (extract entry slots))))
-                              (sum named (product (whole (extract entry whole))
-                                                  (slots (the (listof (productof (i int) (g rf-value)) acyclic)
-                                                           (cons (product (i i) (g (t-or (extract a g) slot))) (extract entry slots))))))))
-                          (whole v (sum named (product (whole (t-or (extract a g) (extract entry whole))) (slots (extract entry slots)))))))))
+                        (tagcase (extract a #:t)
+                          (#:field f
+                            (let* ((i (extract f #:index))
+                                   (slot (slot-cond i (extract entry #:slots))))
+                              (sum #:named (product (#:whole (extract entry #:whole))
+                                                  (#:slots (the (listof (productof (#:i int) (#:g rf-value)) acyclic)
+                                                           (cons (product (#:i i) (#:g (t-or (extract a #:g) slot))) (extract entry #:slots))))))))
+                          (#:whole v (sum #:named (product (#:whole (t-or (extract a #:g) (extract entry #:whole))) (#:slots (extract entry #:slots)))))))))
                   allowed)
-        (set watch (cons (product (table table) (label label) (kind kind)) outer))
+        (set watch (cons (product (#:table table) (#:label label) (#:kind kind)) outer))
         (let ((result (rf-protect thunk (lambda () (set watch outer)))))
           (begin (set watch outer) result))))))
 
@@ -346,24 +346,24 @@ is a list of (guard . target) that may be written to as well."
 "Run (thunk), noting whether it aborted: its value, and whether it did.
 The note is cleared when (thunk) returns: a split in it ends the path (an
 abort, noted), and its continuation, resumed, returns here again."
-(define-type outcome (productof (aborted bool) (value rf-value)))
+(define-type outcome (productof (#:aborted bool) (#:value rf-value)))
 (hide (define catch-abort (subr rf-eff ((subr rf-eff () rf-value)) outcome)
   (lambda (thunk)
     (let* ((aborted (the (ref bool @rf) (new #f)))
            (v (rf-catch (lambda () (let ((v (thunk))) (begin (set aborted #f) v)))
                          (lambda ((s rf-signal)) (if (rf-abort? s) (begin (set aborted #t) rf-unspecified) (rf-signal! s))))))
-      (product (aborted (get aborted)) (value v))))))
+      (product (#:aborted (get aborted)) (#:value v))))))
 
 "An arm done: its guard, value, and writes #(vec i old new)."
-(define-type write-entry (productof (vec rf-slots) (i int) (old rf-value) (new rf-value)))
-(define-type done-arm (productof (g rf-value) (result rf-value) (writes (listof write-entry acyclic))))
+(define-type write-entry (productof (#:vec rf-slots) (#:i int) (#:old rf-value) (#:new rf-value)))
+(define-type done-arm (productof (#:g rf-value) (#:result rf-value) (#:writes (listof write-entry acyclic))))
 
 "Evaluate each arm under its guard; the guards are disjoint and together
 cover the path. The merged value of the arms that did not abort, after
 merging what they stored. branch?: the join of an if's two arms."
 (define join (subr rf-eff (rf-ctx arms bool) rf-value)
   (lambda (ctx arms branch?)
-    (if (and (get splitting?) (tagcase (session-log) (none u #t) (some l #f)) (null? (get handlers)) (null? (get watch))
+    (if (and (get splitting?) (tagcase (session-log) (#:none u #t) (#:some l #f)) (null? (get handlers)) (null? (get watch))
              (null? (get winds)) (rf-false? (get escaped)))
         (split ctx arms)
         (merging-join ctx arms branch?))))
@@ -378,20 +378,20 @@ merging what they stored. branch?: the join of an if's two arms."
         (set outer-logs (cons outer-log (get outer-logs)))
         (iterate loop rf-eff ((arms arms arms) (done (listof done-arm acyclic) nil)) rf-value
           (if (pair? arms)
-              (let* ((g (extract (car arms) g))
+              (let* ((g (extract (car arms) #:g))
                      (arm-pc (if (and branch? (ruled-out? pc g)) rf-false (t-and pc g))))
                 (if (rf-false? arm-pc)
                     (loop (cdr arms) done)
                     (begin
-                      (set-session-log! (sum some nil))
+                      (set-session-log! (sum #:some nil))
                       (set calls calls-before)
-                      (let* ((o (catch-abort (lambda () ((extract (car arms) k) (make-ctx arm-pc (+ (ctx-depth ctx) 1) (ctx-unwind ctx))))))
+                      (let* ((o (catch-abort (lambda () ((extract (car arms) #:k) (make-ctx arm-pc (+ (ctx-depth ctx) 1) (ctx-unwind ctx))))))
                              (writes (undo-log! (log-entries (session-log)))))
                         (begin
                           (set calls-after (max (get calls-after) (get calls)))
                           (loop (cdr arms)
-                                (if (extract o aborted) done
-                                    (the (listof done-arm acyclic) (cons (product (g g) (result (extract o value)) (writes writes)) done)))))))))
+                                (if (extract o #:aborted) done
+                                    (the (listof done-arm acyclic) (cons (product (#:g g) (#:result (extract o #:value)) (#:writes writes)) done)))))))))
               (begin
                 (set-session-log! outer-log)
                 (set outer-logs (cdr (get outer-logs)))
@@ -400,15 +400,15 @@ merging what they stored. branch?: the join of an if's two arms."
                     (abort-path)
                     (let ((done (the (listof done-arm acyclic) (reverse done))))
                       (begin (merge-stores! done)
-                             (merge-members (map (lambda ((d done-arm)) (member (extract d g) (extract d result))) done)))))))))))))
+                             (merge-members (map (lambda ((d done-arm)) (member (extract d #:g) (extract d #:result))) done)))))))))))))
 
 "Restore the logged slots; what the arm wrote to each."
 (hide (define undo-log! (subr rf-eff (slot-entries) (listof write-entry acyclic))
   (lambda (log)
     (map (lambda ((e slot-entry))
-           (let ((new (array-ref (extract e vec) (extract e i))))
-             (begin (array-set! (extract e vec) (extract e i) (extract e val))
-                    (product (vec (extract e vec)) (i (extract e i)) (old (extract e val)) (new new)))))
+           (let ((new (array-ref (extract e #:vec) (extract e #:i))))
+             (begin (array-set! (extract e #:vec) (extract e #:i) (extract e #:val))
+                    (product (#:vec (extract e #:vec)) (#:i (extract e #:i)) (#:old (extract e #:val)) (#:new new)))))
          log))))
 
 "Each slot that an arm wrote gets the merge of the arms' values: what each
@@ -419,25 +419,25 @@ wrote, or the old value if it did not write there."
       (begin
         (for-each (lambda ((d done-arm))
                     (for-each (lambda ((w write-entry))
-                                (if (find-write (extract w vec) (extract w i) (get slots)) #u
+                                (if (find-write (extract w #:vec) (extract w #:i) (get slots)) #u
                                     (set slots (cons w (get slots)))))
-                              (extract d writes)))
+                              (extract d #:writes)))
                   done)
         (for-each
          (lambda ((slot write-entry))
-           (let ((vec (extract slot vec)) (i (extract slot i)) (old (extract slot old)))
+           (let ((vec (extract slot #:vec)) (i (extract slot #:i)) (old (extract slot #:old)))
              (store! vec i
                      (merge-members
                       (map (lambda ((d done-arm))
-                             (member (extract d g)
-                                     (iterate find rf-st ((ws (listof write-entry acyclic) (extract d writes))) rf-value
+                             (member (extract d #:g)
+                                     (iterate find rf-st ((ws (listof write-entry acyclic) (extract d #:writes))) rf-value
                                        (cond ((null? ws) old)
-                                             ((and (eq? (extract (car ws) vec) vec) (= (extract (car ws) i) i)) (extract (car ws) new))
+                                             ((and (eq? (extract (car ws) #:vec) vec) (= (extract (car ws) #:i) i)) (extract (car ws) #:new))
                                              (else (find (cdr ws)))))))
                            done)))))
          (get slots)))))))
 (hide (define find-write (subr rf-st (rf-slots int (listof write-entry acyclic)) bool)
-  (lambda (vec i l) (and (pair? l) (or (and (eq? (extract (car l) vec) vec) (= (extract (car l) i) i)) (find-write vec i (cdr l)))))))
+  (lambda (vec i l) (and (pair? l) (or (and (eq? (extract (car l) #:vec) vec) (= (extract (car l) #:i) i)) (find-write vec i (cdr l)))))))
 
 ;;; ------------------------------------------------------------ ruling out arms
 ;;;
@@ -447,7 +447,7 @@ wrote, or the old value if it did not write there."
 ;;; other constants either.
 
 (hide (define max-tried int 64))
-(define-type kv (productof (k rf-value) (v rf-value)))
+(define-type kv (productof (#:k rf-value) (#:v rf-value)))
 
 (hide (define ruled-out? (subr rf-eff (rf-value rf-value) bool)
   (lambda (pc g)
@@ -456,8 +456,8 @@ wrote, or the old value if it did not write there."
            (iterate count rf-eff ((ks rf-vals ks) (n int 1)) bool
              (cond ((null? ks) #t)
                    (else (tagcase (values-of (car ks))
-                           (some vs (let ((n (* n (list-length vs)))) (and (<= n max-tried) (count (cdr ks) n))))
-                           (none u #f)))))
+                           (#:some vs (let ((n (* n (list-length vs)))) (and (<= n max-tried) (count (cdr ks) n))))
+                           (#:none u #f)))))
            (let ((cs (filter (lambda ((c rf-value)) (subset? (constants-of c) ks)) (few-valued-conjuncts pc))))
              (not (iterate try rf-eff ((left rf-vals ks) (chosen (listof kv acyclic) nil)) bool
                     (if (null? left)
@@ -465,25 +465,25 @@ wrote, or the old value if it did not write there."
                               (memo (new-term-memo)))
                           (and (rf-true? (term-value g value-of memo))
                                (every-term? (lambda ((c rf-value)) (rf-true? (term-value c value-of memo))) cs)))
-                        (iterate next rf-eff ((vs rf-vals (tagcase (values-of (car left)) (some vs vs) (none u nil)))) bool
+                        (iterate next rf-eff ((vs rf-vals (tagcase (values-of (car left)) (#:some vs vs) (#:none u nil)))) bool
                           (and (pair? vs)
-                               (or (try (cdr left) (the (listof kv acyclic) (cons (product (k (car left)) (v (car vs))) chosen)))
+                               (or (try (cdr left) (the (listof kv acyclic) (cons (product (#:k (car left)) (#:v (car vs))) chosen)))
                                    (next (cdr vs))))))))))))))
 (hide (define kv-lookup (subr rf-st (rf-value (listof kv acyclic)) rf-value)
-  (lambda (k l) (tagcase (find (lambda ((e kv)) (rf-eqv? (extract e k) k)) l) (some e (extract e v)) (none u rf-false)))))
+  (lambda (k l) (tagcase (find (lambda ((e kv)) (rf-eqv? (extract e #:k) k)) l) (#:some e (extract e #:v)) (#:none u rf-false)))))
 (hide (define every-term? (subr rf-eff ((subr rf-eff (rf-value) bool) rf-vals) bool)
   (lambda (ok? l) (every ok? l))))
 (hide (define subset? (subr rf-st (rf-vals rf-vals) bool)
   (lambda (xs ys) (or (null? xs) (and (memq-val? (car xs) ys) (subset? (cdr xs) ys))))))
 
 "The values a constant can take, if they are few."
-(define values-of (subr rf-st (rf-value) (sumof (none unit) (some rf-vals)))
+(define values-of (subr rf-st (rf-value) (sumof (#:none unit) (#:some rf-vals)))
   (lambda (k)
     (let ((r (constant-range k)))
       (cond ((>= r 0) (letrec ((loop (subr rf-st (int rf-vals) rf-vals) (lambda (v acc) (if (< v 0) acc (loop (- v 1) (cons (rf-int v) acc))))))
-                        (sum some (loop (- r 1) nil))))
-            ((bool-term? k) (sum some (list rf-false rf-true)))
-            (else (sum none #u))))))
+                        (sum #:some (loop (- r 1) nil))))
+            ((bool-term? k) (sum #:some (list rf-false rf-true)))
+            (else (sum #:none #u))))))
 
 "The constants of a term, remembered."
 (hide (define constants-table (ref (table int rf-vals @rf) @rf) (new (the (table int rf-vals @rf) (make-table id-hash id-same?)))))
@@ -518,7 +518,7 @@ looks only at what is new."
           ((every-few? (constants-of pc)) (list pc))
           (else nil)))))
 (hide (define every-few? (subr rf-st (rf-vals) bool)
-  (lambda (l) (or (null? l) (and (tagcase (values-of (car l)) (some v #t) (none u #f)) (every-few? (cdr l)))))))
+  (lambda (l) (or (null? l) (and (tagcase (values-of (car l)) (#:some v #t) (#:none u #f)) (every-few? (cdr l)))))))
 (hide (define reset-machine-tables! (subr rf-st () unit)
   (lambda ()
     (begin (set constants-table (the (table int rf-vals @rf) (make-table id-hash id-same?)))
@@ -528,25 +528,25 @@ looks only at what is new."
 
 (hide (define save-split-state (subr rf-st () split-state)
   (lambda ()
-    (product (trail (get trail)) (split-pc (get split-pc)) (assumptions (session-assumptions))
-             (branches (session-branches)) (source (get source)) (calls (get calls))))))
+    (product (#:trail (get trail)) (#:split-pc (get split-pc)) (#:assumptions (session-assumptions))
+             (#:branches (session-branches)) (#:source (get source)) (#:calls (get calls))))))
 
 (hide (define restore-split-state! (subr rf-st (split-state) unit)
   (lambda (state)
-    (let ((to (tagcase (extract state trail) (some t t) (none u nil))))
+    (let ((to (tagcase (extract state #:trail) (#:some t t) (#:none u nil))))
       (begin
         (iterate loop rf-st () unit
-          (let ((t (tagcase (get trail) (some t t) (none u nil))))
+          (let ((t (tagcase (get trail) (#:some t t) (#:none u nil))))
             (if (or (eq? t to) (null? t)) #u
                 (let ((w (car t)))
-                  (begin (array-set! (extract w vec) (extract w i) (extract w val))
-                         (set trail (sum some (cdr t)))
+                  (begin (array-set! (extract w #:vec) (extract w #:i) (extract w #:val))
+                         (set trail (sum #:some (cdr t)))
                          (loop))))))
-        (set split-pc (extract state split-pc))
-        (set (extract (get current) assumptions) (extract state assumptions))
-        (set (extract (get current) branches) (extract state branches))
-        (set source (extract state source))
-        (set calls (extract state calls)))))))
+        (set split-pc (extract state #:split-pc))
+        (set (extract (get current) #:assumptions) (extract state #:assumptions))
+        (set (extract (get current) #:branches) (extract state #:branches))
+        (set source (extract state #:source))
+        (set calls (extract state #:calls)))))))
 
 "A join that splits: the rest of the proof, up to its prompt, is kept with
 the arms, and the path ends here; finish-splits! runs the arms. (shakedown
@@ -555,11 +555,11 @@ innermost split first.)"
 (define split (subr rf-eff (rf-ctx arms) rf-value)
   (lambda (ctx arms)
     (begin
-      (tagcase (get trail) (none u (set trail (sum some nil))) (some t #u))
+      (tagcase (get trail) (#:none u (set trail (sum #:some nil))) (#:some t #u))
       ((proj (proj call-with-composable-continuation @rk) rf-value rf-signal (maxeff rf-eff) rf-value (maxeff rf-eff))
        (lambda ((k rf-kont))
          (begin
-           (set splits (cons (product (arms (new arms)) (k k) (state (save-split-state)) (ctx ctx)) (get splits)))
+           (set splits (cons (product (#:arms (new arms)) (#:k k) (#:state (save-split-state)) (#:ctx ctx)) (get splits)))
            (abort-path)
            rf-unspecified))
        rf-split-tag))))
@@ -570,14 +570,14 @@ the proof with its value. #f if there is none."
   (lambda ()
     (if (null? (get splits)) #f
         (let* ((s (car (get splits)))
-               (arms (get (extract s arms))))
+               (arms (get (extract s #:arms))))
           (if (null? arms)
               (begin (set splits (cdr (get splits))) (next-arm!))
               (begin
-                (set (extract s arms) (cdr arms))
-                (restore-split-state! (extract s state))
-                (let* ((g (extract (car arms) g))
-                       (ctx (extract s ctx))
+                (set (extract s #:arms) (cdr arms))
+                (restore-split-state! (extract s #:state))
+                (let* ((g (extract (car arms) #:g))
+                       (ctx (extract s #:ctx))
                        (pc (if (ruled-out? (t-and (get split-pc) (ctx-pc ctx)) g)
                                rf-false
                                (t-and3 (get split-pc) (ctx-pc ctx) g))))
@@ -585,10 +585,10 @@ the proof with its value. #f if there is none."
                       (next-arm!)
                       (begin
                         (set split-pc (t-and (get split-pc) g))
-                        (let ((o (catch-abort (lambda () ((extract (car arms) k) (make-ctx (ctx-pc ctx) (+ (ctx-depth ctx) 1) (ctx-unwind ctx)))))))
+                        (let ((o (catch-abort (lambda () ((extract (car arms) #:k) (make-ctx (ctx-pc ctx) (+ (ctx-depth ctx) 1) (ctx-unwind ctx)))))))
                           (begin
-                            (if (extract o aborted) #u
-                                (begin ((extract s k) (extract o value)) #u))
+                            (if (extract o #:aborted) #u
+                                (begin ((extract s #:k) (extract o #:value)) #u))
                             #t))))))))))))
 
 "After the evaluation of a proof's body (or its path's end): run the arms
@@ -603,20 +603,20 @@ that ends (an abort) ends its arm."
                        (rf-catch (lambda () (if (next-arm!) rf-true rf-false))
                                  (lambda ((s rf-signal)) (if (rf-abort? s) rf-true (rf-signal! s))))))))
           (if (rf-true? more) (loop) #u)))
-      (set trail (sum none #u))
+      (set trail (sum #:none #u))
       (set split-pc rf-true))))
 
 ;;; ------------------------------------------------------------ exceptions
 
 (hide (define tagged? (subr rf-st (handler) bool)
-  (lambda (h) (tagcase h (catcher c (tagcase (extract c tag) (some t #t) (none u #f))) (else x #f)))))
+  (lambda (h) (tagcase h (#:catcher c (tagcase (extract c #:tag) (#:some t #t) (#:none u #f))) (else x #f)))))
 
 "(thunk), with slot i of vec to be put back to old if a raise leaves it."
 (define rewinding (subr rf-eff (rf-slots int rf-value (subr rf-eff () rf-value)) rf-value)
   (lambda (vec i old thunk)
     (let ((saved (get winds)))
       (begin
-        (set winds (cons (product (vec vec) (i i) (val old)) saved))
+        (set winds (cons (product (#:vec vec) (#:i i) (#:val old)) saved))
         (let ((r (rf-protect thunk (lambda () (set winds saved)))))
           (begin (set winds saved) r))))))
 
@@ -629,7 +629,7 @@ that ends (an abort) ends its arm."
             (loop (cdr ws)
                   (cons w (iterate drop rf-st ((es slot-entries store)) slot-entries
                             (cond ((null? es) nil)
-                                  ((and (eq? (extract (car es) vec) (extract w vec)) (= (extract (car es) i) (extract w i))) (cdr es))
+                                  ((and (eq? (extract (car es) #:vec) (extract w #:vec)) (= (extract (car es) #:i) (extract w #:i))) (cdr es))
                                   (else (cons (car es) (drop (cdr es))))))))))))))
 
 "Raise v where condition holds (#t: wherever this is reached), as raise or,
@@ -643,27 +643,27 @@ raise-continuable; ends the path where it raised."
                      (if (and (pair? hs) (tagged? (car hs))) (loop (cdr hs) (cons (car hs) acc)) acc)))
            (hs (drop-handlers (get handlers) (list-length passed))))
       (cond ((rf-false? where) rf-unspecified)
-            ((or (null? hs) (tagcase (car hs) (barrier l #t) (else x #f)))
+            ((or (null? hs) (tagcase (car hs) (#:barrier l #t) (else x #f)))
              ;; Not caught: a failure, of kind error for an error object
              ;; (and anything, with no barrier).
              (begin
                (for-each (lambda ((m rf-member))
                            (begin
-                             (cond ((error-value? (extract m v))
-                                    (record! 'error (rf-str-of (error-value-label (extract m v))) where (extract m g)))
+                             (cond ((error-value? (extract m #:v))
+                                    (record! 'error (rf-str-of (error-value-label (extract m #:v))) where (extract m #:g)))
                                    ((null? hs)
-                                    (record! 'error (string-append "uncaught raise: " ((get describe) (extract m v))) where (extract m g)))
+                                    (record! 'error (string-append "uncaught raise: " ((get describe) (extract m #:v))) where (extract m #:g)))
                                    (else
-                                    (record! 'contract (tagcase (car hs) (barrier l l) (else x "")) where (extract m g))))
-                             (add-assumption! (t-not (extract m g)))))
+                                    (record! 'contract (tagcase (car hs) (#:barrier l l) (else x "")) where (extract m #:g))))
+                             (add-assumption! (t-not (extract m #:g)))))
                          (guarded-members where v))
                (if (rf-true? condition) (abort-path) #u)
                rf-unspecified))
             (else
              (tagcase (car hs)
-               (catcher c
+               (#:catcher c
                  (begin
-                   (for-each (lambda ((h handler)) (tagcase h (catcher p (set (extract p crossed) (t-or (get (extract p crossed)) where))) (else x #u)))
+                   (for-each (lambda ((h handler)) (tagcase h (#:catcher p (set (extract p #:crossed) (t-or (get (extract p #:crossed)) where))) (else x #u)))
                              passed)
                    (catch! ctx c where v condition)))
                (else x
@@ -680,9 +680,9 @@ escape the path there."
 (hide (define catch! (subr rf-eff (rf-ctx catcher rf-value rf-value rf-value) rf-value)
   (lambda (ctx c where v condition)
     (begin
-      (set (extract c raises)
-           (cons (product (cond where) (raised v) (store (unwound (store-since (extract c base)) (extract c winds))))
-                 (get (extract c raises))))
+      (set (extract c #:raises)
+           (cons (product (#:cond where) (#:raised v) (#:store (unwound (store-since (extract c #:base)) (extract c #:winds))))
+                 (get (extract c #:raises))))
       (set escaped (t-or (get escaped) where))
       ;; With condition #t, nothing of the path is left.
       (if (or (rf-true? condition) (rf-false? (path ctx))) (abort-path) #u)
@@ -697,12 +697,12 @@ escape the path there."
                (begin (check! ctx 'unsupported "calling a continuation after its call/cc returned" rf-false) rf-unspecified))
               (else
                (tagcase (car hs)
-                 (barrier l (begin (check! ctx 'unsupported "a continuation called inside a contract's procedure, from outside it" rf-false)
+                 (#:barrier l (begin (check! ctx 'unsupported "a continuation called inside a contract's procedure, from outside it" rf-false)
                                    rf-unspecified))
-                 (catcher c
-                   (if (tagcase (extract c tag) (some t (eq? t tag)) (none u #f))
+                 (#:catcher c
+                   (if (tagcase (extract c #:tag) (#:some t (eq? t tag)) (#:none u #f))
                        (begin
-                         (for-each (lambda ((h handler)) (tagcase h (catcher p (set (extract p crossed) (t-or (get (extract p crossed)) where))) (else x #u)))
+                         (for-each (lambda ((h handler)) (tagcase h (#:catcher p (set (extract p #:crossed) (t-or (get (extract p #:crossed)) where))) (else x #u)))
                                    passed)
                          (catch! ctx c where v rf-true))
                        (loop (cdr hs) (cons (car hs) passed))))
@@ -717,7 +717,7 @@ force. A raise that is not continuable raises again if it returns."
         (set handlers (cdr from))
         (let ((r (rf-protect
                   (lambda ()
-                    (let ((r ((get apply-proc) ctx (tagcase (car from) (proc p p) (else x rf-unspecified)) (list v) (rf-list1 (rf-sym 'raise)))))
+                    (let ((r ((get apply-proc) ctx (tagcase (car from) (#:proc p p) (else x rf-unspecified)) (list v) (rf-list1 (rf-sym 'raise)))))
                       (if continuable? r
                           (raise! ctx (make-error-value (rf-str "handler returned") (rf-list1 v) (rf-str "a handler returned from a raise"))
                                   #f rf-true))))
@@ -736,23 +736,23 @@ force. A raise that is not continuable raises again if it returns."
                            (iterate add rf-st ((entries slot-entries (log-entries (car logs))) (acc slot-entries acc)) slot-entries
                              (cond ((null? entries) acc)
                                    ((slot-in? (car entries) acc) (add (cdr entries) acc))
-                                   (else (let ((vec (extract (car entries) vec)) (i (extract (car entries) i)))
-                                           (add (cdr entries) (cons (product (vec vec) (i i) (val (array-ref vec i))) acc)))))))))))
+                                   (else (let ((vec (extract (car entries) #:vec)) (i (extract (car entries) #:i)))
+                                           (add (cdr entries) (cons (product (#:vec vec) (#:i i) (#:val (array-ref vec i))) acc)))))))))))
       (loop (cons (session-log) (up (get outer-logs))) nil)))))
 
 "The entry of list l for the slot entry e is about."
-(hide (define slot-in (subr rf-st (slot-entry slot-entries) (sumof (none unit) (some slot-entry)))
+(hide (define slot-in (subr rf-st (slot-entry slot-entries) (sumof (#:none unit) (#:some slot-entry)))
   (lambda (e l)
-    (cond ((null? l) (sum none #u))
-          ((and (eq? (extract (car l) vec) (extract e vec)) (= (extract (car l) i) (extract e i))) (sum some (car l)))
+    (cond ((null? l) (sum #:none #u))
+          ((and (eq? (extract (car l) #:vec) (extract e #:vec)) (= (extract (car l) #:i) (extract e #:i))) (sum #:some (car l)))
           (else (slot-in e (cdr l)))))))
 (hide (define slot-in? (subr rf-st (slot-entry slot-entries) bool)
-  (lambda (e l) (tagcase (slot-in e l) (some x #t) (none u #f)))))
+  (lambda (e l) (tagcase (slot-in e l) (#:some x #t) (#:none u #f)))))
 
 "A guard: (body ctx), and where it raised, (handle ctx v) with the raised
 value v (merged, if several raises were caught). tag: a call/cc's, or
 none."
-(define catching (subr rf-eff (rf-ctx (subr rf-eff (rf-ctx) rf-value) (subr rf-eff (rf-ctx rf-value) rf-value) (sumof (none unit) (some (ref unit @rf)))) rf-value)
+(define catching (subr rf-eff (rf-ctx (subr rf-eff (rf-ctx) rf-value) (subr rf-eff (rf-ctx rf-value) rf-value) (sumof (#:none unit) (#:some (ref unit @rf)))) rf-value)
   (lambda (ctx body handle tag)
     (let* ((saved-escaped (get escaped))
            (saved-handlers (get handlers))
@@ -765,43 +765,43 @@ none."
                               (set escaped saved-escaped)))))
       (begin
         (set outer-logs (cons saved-log (get outer-logs)))
-        (set-session-log! (sum some nil))
-        (let ((c (the catcher (product (raises (new nil)) (base (get outer-logs)) (winds (get winds)) (tag tag) (crossed (new rf-false))))))
+        (set-session-log! (sum #:some nil))
+        (let ((c (the catcher (product (#:raises (new nil)) (#:base (get outer-logs)) (#:winds (get winds)) (#:tag tag) (#:crossed (new rf-false))))))
           (begin
-            (set handlers (cons (sum catcher c) (get handlers)))
+            (set handlers (cons (sum #:catcher c) (get handlers)))
             (let* ((o (let* ((aborted (the (ref bool @rf) (new #f)))
                              (v (rf-catch (lambda () (body ctx))
                                           (lambda ((s rf-signal))
                                             (if (rf-abort? s) (begin (set aborted #t) rf-unspecified)
                                                 (begin (restore!) (rf-signal! s)))))))
-                        (the outcome (product (aborted (get aborted)) (value v)))))
+                        (the outcome (product (#:aborted (get aborted)) (#:value v)))))
                    (log (log-entries (session-log)))
-                   (raises (the (listof raise-record acyclic) (reverse (get (extract c raises))))))
+                   (raises (the (listof raise-record acyclic) (reverse (get (extract c #:raises))))))
               (begin
                 (restore!)
                 ;; What went past it to a catcher outside stays escaped.
-                (set escaped (t-or (get escaped) (get (extract c crossed))))
+                (set escaped (t-or (get escaped) (get (extract c #:crossed))))
                 ;; What the body wrote, logged as if written here.
                 (tagcase (session-log)
-                  (some outer
+                  (#:some outer
                     (set-session-log!
-                     (sum some (iterate loop rf-st ((entries slot-entries log) (outer slot-entries outer)) slot-entries
+                     (sum #:some (iterate loop rf-st ((entries slot-entries log) (outer slot-entries outer)) slot-entries
                                  (cond ((null? entries) outer)
                                        ((slot-in? (car entries) outer) (loop (cdr entries) outer))
                                        (else (loop (cdr entries) (cons (car entries) outer))))))))
-                  (none u #u))
+                  (#:none u #u))
                 (if (null? raises)
-                    (if (extract o aborted) (begin (abort-path) rf-unspecified) (extract o value))
+                    (if (extract o #:aborted) (begin (abort-path) rf-unspecified) (extract o #:value))
                     (let* ((slots (iterate loop rf-st ((rs (listof raise-record acyclic) raises) (acc slot-entries log)) slot-entries
                                     (if (null? rs) acc
                                         (loop (cdr rs)
-                                              (iterate add rf-st ((es slot-entries (extract (car rs) store)) (acc slot-entries acc)) slot-entries
+                                              (iterate add rf-st ((es slot-entries (extract (car rs) #:store)) (acc slot-entries acc)) slot-entries
                                                 (cond ((null? es) acc)
                                                       ((slot-in? (car es) acc) (add (cdr es) acc))
                                                       (else (add (cdr es) (cons (car es) acc)))))))))
-                           (caught (t-or* (map (lambda ((r raise-record)) (extract r cond)) raises)))
-                           (body-arm (if (extract o aborted) (the arms nil)
-                                         (the arms (list (make-arm (t-not caught) (lambda ((ctx rf-ctx)) (extract o value))))))))
+                           (caught (t-or* (map (lambda ((r raise-record)) (extract r #:cond)) raises)))
+                           (body-arm (if (extract o #:aborted) (the arms nil)
+                                         (the arms (list (make-arm (t-not caught) (lambda ((ctx rf-ctx)) (extract o #:value))))))))
                       (join ctx
                             (the arms (append body-arm
                                     (list (make-arm caught
@@ -810,16 +810,16 @@ none."
                                                           ;; The store as each raise left it.
                                                           (for-each
                                                            (lambda ((slot slot-entry))
-                                                             (let* ((vec (extract slot vec)) (i (extract slot i))
-                                                                    (before (tagcase (slot-in slot log) (some e (extract e val)) (none u (array-ref vec i)))))
+                                                             (let* ((vec (extract slot #:vec)) (i (extract slot #:i))
+                                                                    (before (tagcase (slot-in slot log) (#:some e (extract e #:val)) (#:none u (array-ref vec i)))))
                                                                (store! vec i
                                                                        (merge-members
                                                                         (map (lambda ((r raise-record))
-                                                                               (member (extract r cond)
-                                                                                       (tagcase (slot-in slot (extract r store)) (some e (extract e val)) (none u before))))
+                                                                               (member (extract r #:cond)
+                                                                                       (tagcase (slot-in slot (extract r #:store)) (#:some e (extract e #:val)) (#:none u before))))
                                                                              raises)))))
                                                            slots)
-                                                          (handle ctx (merge-members (map (lambda ((r raise-record)) (member (extract r cond) (extract r raised))) raises)))))))))
+                                                          (handle ctx (merge-members (map (lambda ((r raise-record)) (member (extract r #:cond) (extract r #:raised))) raises)))))))))
                             #f)))))))))))
 
 "(thunk) with handler proc in force (with-exception-handler)."
@@ -827,7 +827,7 @@ none."
   (lambda (proc thunk)
     (let ((saved (get handlers)))
       (begin
-        (set handlers (cons (sum proc proc) saved))
+        (set handlers (cons (sum #:proc proc) saved))
         (let ((r (rf-protect thunk (lambda () (set handlers saved)))))
           (begin (set handlers saved) r))))))
 
@@ -836,13 +836,13 @@ none."
   (lambda (label thunk)
     (let ((saved (get handlers)))
       (begin
-        (set handlers (list (sum barrier label)))
+        (set handlers (list (sum #:barrier label)))
         (let ((r (rf-protect thunk (lambda () (set handlers saved)))))
           (begin (set handlers saved) r))))))
 
 "(k ctx member) for each member of union u, under its guard."
 (define join-union (subr rf-eff (rf-ctx rf-value (subr rf-eff (rf-ctx rf-value) rf-value)) rf-value)
   (lambda (ctx u k)
-    (join ctx (map (lambda ((m rf-member)) (make-arm (extract m g) (lambda ((ctx rf-ctx)) (k ctx (extract m v)))))
+    (join ctx (map (lambda ((m rf-member)) (make-arm (extract m #:g) (lambda ((ctx rf-ctx)) (k ctx (extract m #:v)))))
                    (union-members u))
           #f)))

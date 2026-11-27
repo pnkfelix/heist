@@ -34,8 +34,8 @@
 
 ;;; ------------------------------------------------------------ the store
 
-(define-type term-info (productof (op string) (params ints) (name string) (args ints) (sort int) (hash int)))
-(hide (define no-info term-info (product (op "") (params nil) (name "") (args nil) (sort 0) (hash 0))))
+(define-type term-info (productof (#:op string) (#:params ints) (#:name string) (#:args ints) (#:sort int) (#:hash int)))
+(hide (define no-info term-info (product (#:op "") (#:params nil) (#:name "") (#:args nil) (#:sort 0) (#:hash 0))))
 
 (hide
   (define infos (ref (arrayof term-info @cb) @cb) (new (the (arrayof term-info @cb) (make-array 1024 no-info))))
@@ -46,11 +46,11 @@
   (define var-serial (ref int @cb) (new 0)))
 
 (define* info (subr (read @cb) (int) term-info) (lambda (t) (array-ref (get infos) t)))
-(define* term-op (subr (read @cb) (int) string) (lambda (t) (extract (info t) op)))
-(hide (define* term-params (subr (read @cb) (int) ints) (lambda (t) (extract (info t) params))))
-(define* term-args (subr (read @cb) (int) ints) (lambda (t) (extract (info t) args)))
-(define* term-sort (subr (read @cb) (int) int) (lambda (t) (extract (info t) sort)))
-(define* term-name (subr (read @cb) (int) string) (lambda (t) (extract (info t) name)))
+(define* term-op (subr (read @cb) (int) string) (lambda (t) (extract (info t) #:op)))
+(hide (define* term-params (subr (read @cb) (int) ints) (lambda (t) (extract (info t) #:params))))
+(define* term-args (subr (read @cb) (int) ints) (lambda (t) (extract (info t) #:args)))
+(define* term-sort (subr (read @cb) (int) int) (lambda (t) (extract (info t) #:sort)))
+(define* term-name (subr (read @cb) (int) string) (lambda (t) (extract (info t) #:name)))
 (define* term-arg0 (subr (read @cb) (int) int) (lambda (t) (car (term-args t))))
 (define* term-arg1 (subr (read @cb) (int) int) (lambda (t) (car (cdr (term-args t)))))
 (define* term-arg2 (subr (read @cb) (int) int) (lambda (t) (car (cdr (cdr (term-args t))))))
@@ -69,7 +69,7 @@
     (let ((b (the ivec (make-array n -1))) (c (get chain)) (m (get count)) (is (get infos)))
       (letrec ((go (subr cb-eff (int) unit)
                  (lambda (t) (if (>= t m) #u
-                                 (let ((i (modulo (extract (array-ref is t) hash) n)))
+                                 (let ((i (modulo (extract (array-ref is t) #:hash) n)))
                                    (begin (array-set! c t (array-ref b i)) (array-set! b i t) (go (+ t 1))))))))
         (begin (go 0) (set buckets b)))))))
 
@@ -84,8 +84,8 @@ that of sort Real are two terms."
                  (lambda (t)
                    (cond ((< t 0) -1)
                          ((let ((x (info t)))
-                            (and (= (extract x hash) h) (= (extract x sort) sort) (string=? (extract x op) op)
-                                 (list=? = (extract x params) params) (list=? = (extract x args) args)))
+                            (and (= (extract x #:hash) h) (= (extract x #:sort) sort) (string=? (extract x #:op) op)
+                                 (list=? = (extract x #:params) params) (list=? = (extract x #:args) args)))
                           t)
                          (else (find (array-ref (get chain) t)))))))
         (let ((found (find (array-ref b i))))
@@ -98,7 +98,7 @@ that of sort Real are two terms."
                           (letrec ((copy (subr cb-eff (int) unit) (lambda (k) (if (>= k t) #u (begin (array-set! w k (array-ref old k)) (copy (+ k 1)))))))
                             (begin (copy 0) (set infos w) (set chain (ivec-grow (get chain) n -1))))))
                       #u)
-                  (array-set! (get infos) t (product (op op) (params params) (name name) (args args) (sort sort) (hash h)))
+                  (array-set! (get infos) t (product (#:op op) (#:params params) (#:name name) (#:args args) (#:sort sort) (#:hash h)))
                   (array-set! (get chain) t (array-ref (get buckets) i))
                   (array-set! (get buckets) i t)
                   (set count (+ t 1))
@@ -148,27 +148,27 @@ them apart."
 "The arguments of an n-ary and (op \"and\", unit true, zero false) or or
 (the reverse), flattened, without units and duplicates; or (zero?) they
 hold zero, or a term and its negation."
-(define-type junction (productof (zero bool) (args ints)))
+(define-type junction (productof (#:zero bool) (#:args ints)))
 (hide (define* junction-args (subr cb-eff (string int int ints) junction)
   (lambda (op unit zero ts)
     (let ((flat (loop go cb-eff ((ts ints ts) (acc ints nil)) ints
                   (cond ((null? ts) acc)
                         ((term-op? (car ts) op) (go (cdr ts) (go (term-args (car ts)) acc)))
                         (else (go (cdr ts) (cons (car ts) acc)))))))
-      (if (member? zero flat =) (product (zero #t) (args nil))
+      (if (member? zero flat =) (product (#:zero #t) (#:args nil))
           (let ((args (list-sort-terms (the ints (filter (lambda ((t int)) (not (= t unit))) flat)))))
             ;; t and (not t): look for each not's argument among the others.
             (if (loop go cb-eff ((as ints args)) bool
                   (and (pair? as) (or (and (not-term? (car as)) (member? (term-arg0 (car as)) args =)) (go (cdr as)))))
-                (product (zero #t) (args nil))
-                (product (zero #f) (args args)))))))))
+                (product (#:zero #t) (#:args nil))
+                (product (#:zero #f) (#:args args)))))))))
 (hide (define* mk-junction (subr cb-eff (string int int ints) int)
   (lambda (op unit zero ts)
     (let ((j (junction-args op unit zero ts)))
-      (cond ((extract j zero) zero)
-            ((null? (extract j args)) unit)
-            ((null? (cdr (extract j args))) (car (extract j args)))
-            (else (make-app op nil (extract j args) -1)))))))
+      (cond ((extract j #:zero) zero)
+            ((null? (extract j #:args)) unit)
+            ((null? (cdr (extract j #:args))) (car (extract j #:args)))
+            (else (make-app op nil (extract j #:args) -1)))))))
 (define* mk-and (subr cb-eff (ints) int) (lambda (ts) (mk-junction "and" (true-term) (false-term) ts)))
 (define* mk-or (subr cb-eff (ints) int) (lambda (ts) (mk-junction "or" (false-term) (true-term) ts)))
 (define* mk-and2 (subr cb-eff (int int) int) (lambda (a b) (mk-and (list a b))))

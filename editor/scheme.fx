@@ -74,8 +74,8 @@ where what is typed and not yet run starts, after the prompt."
 (hide (define s7-input-start (ref int @ed) (new 0)))
 "Who is told how what runs ends: the REPL (which writes each value), the
 echo area (of a frame), or nobody (nothing runs)."
-(define-type s7-client (sumof (none unit) (repl unit) (echo (actor frame))))
-(hide (define s7-client-now (ref s7-client @ed) (new (the s7-client (sum none #u)))))
+(define-type s7-client (sumof (#:none unit) (#:repl unit) (#:echo (actor frame))))
+(hide (define s7-client-now (ref s7-client @ed) (new (the s7-client (sum #:none #u)))))
 "The REPL's input sent and not yet started, and where it ends."
 (hide (define s7-submitted (ref string @ed) (new "")))
 (hide (define s7-submitted-end (ref int @ed) (new 0)))
@@ -83,10 +83,10 @@ echo area (of a frame), or nobody (nothing runs)."
 (hide (define s7-echo-output (ref string @ed) (new "")))
 "Who a `describe` awaited answers to: eldoc in a frame, or M-. there,
 about a name."
-(define-type s7-describing (productof (frame (actor frame)) (m-dot bool) (name string)))
+(define-type s7-describing (productof (#:frame (actor frame)) (#:m-dot bool) (#:name string)))
 (hide (define s7-describe-for (ref (listof s7-describing acyclic) @ed) (new nil)))
 "A note at a place of a buffer: its span and text (cfa.fx keeps the CFA's)."
-(define-type s7-note (productof (start int) (end int) (text string)))
+(define-type s7-note (productof (#:start int) (#:end int) (#:text string)))
 "The notes a field says: lines `start end text`."
 (define* s7-notes-of (subr spin (string) (listof s7-note acyclic))
   (lambda (s)
@@ -96,20 +96,20 @@ about a name."
                     (sp1 (string-search line " " 0))
                     (sp2 (if (< sp1 0) -1 (string-search line " " (+ sp1 1))))
                     (acc2 (the (listof s7-note acyclic) (if (< sp2 0) acc
-                              (cons (product (start (max 0 (parse-nat (substring line 0 sp1) 10)))
-                                             (end (max 0 (parse-nat (substring line (+ sp1 1) sp2) 10)))
-                                             (text (substring line (+ sp2 1) (string-length line))))
+                              (cons (product (#:start (max 0 (parse-nat (substring line 0 sp1) 10)))
+                                             (#:end (max 0 (parse-nat (substring line (+ sp1 1) sp2) 10)))
+                                             (#:text (substring line (+ sp2 1) (string-length line))))
                                     acc)))))
                (if (>= i (string-length s)) (reverse acc2) (lines (+ i 1) (+ i 1) acc2))))
             (else (lines (+ i 1) start acc))))))
 
 "The analyses asked for and not yet answered: each request's key, and the
 buffer and revision it is of."
-(define-type s7-pending-analysis (productof (key int) (buffer (actor buffer)) (revision int)))
+(define-type s7-pending-analysis (productof (#:key int) (#:buffer (actor buffer)) (#:revision int)))
 (hide (define s7-analyses (ref (listof s7-pending-analysis acyclic) @ed) (new nil)))
 (hide (define s7-next-key (ref int @ed) (new 0)))
 "A completion asked for: the frame, the buffer, and where its prefix is."
-(define-type s7-completing (productof (frame (actor frame)) (buffer (actor buffer)) (start int) (end int) (prefix string)))
+(define-type s7-completing (productof (#:frame (actor frame)) (#:buffer (actor buffer)) (#:start int) (#:end int) (#:prefix string)))
 (hide (define s7-completion (ref (listof s7-completing acyclic) @ed) (new nil)))
 "The directory *s7st*'s relative file names are relative to: that of the
 buffer selected when it was made."
@@ -151,8 +151,8 @@ the editor runs) if it is not. Whether there is one."
   (lambda ()
     (or (pair? (get s7-server))
         (tagcase (process-start (list "../bin/s7st" "--serve") "")
-          (started id (begin (set s7-server (list id)) (set s7-ready #f) (set s7-partial "") #t))
-          (failed e #f))))))
+          (#:started id (begin (set s7-server (list id)) (set s7-ready #f) (set s7-partial "") #t))
+          (#:failed e #f))))))
 "Request `word` sent, with `fields`."
 (hide (define* s7-send! (subr cmd-eff (string strings) unit)
   (lambda (word fields)
@@ -168,14 +168,14 @@ anything typed after it); if `prompted`, `s` ends with a new prompt, which
 output then goes before. Point stays after it if it was there or later, as
 comint keeps it. Output is no change of the user's."
 (hide (define-buffer-msg (s7-repl-insert (s string) (prompted bool)) (b)
-  (let* ((t (extract b text))
+  (let* ((t (extract b #:text))
          (at (min (get s7-output-at) (rope-length t)))
          (n (string-length s))
-         (p (extract b point))
+         (p (extract b #:point))
          (input (get s7-input-start))
          (b1 (with-text b (rope-insert t at s) (if (>= p at) (+ p n) p)))
-         (b2 (buffer-of b1 (extract b1 text) (extract b1 point) (extract b1 mark) (extract b1 revision)
-                        (extract b modified) (extract b undo) (extract b1 subscribers))))
+         (b2 (buffer-of b1 (extract b1 #:text) (extract b1 #:point) (extract b1 #:mark) (extract b1 #:revision)
+                        (extract b #:modified) (extract b #:undo) (extract b1 #:subscribers))))
     (reply-with b2 (cons (lambda ()
                            (begin
                              (set s7-output-at (if prompted (- (+ at n) (string-length s7-prompt)) (+ at n)))
@@ -191,15 +191,15 @@ comint keeps it. Output is no change of the user's."
   (lambda (value error)
     (let ((client (get s7-client-now)))
       (begin
-        (set s7-client-now (sum none #u))
+        (set s7-client-now (sum #:none #u))
         (tagcase client
-          (repl u (s7-repl-say! (string-append (if (string=? error "") "" (string-append "Error: " error "\n")) s7-prompt) #t))
-          (echo fr (let ((out (one-line (get s7-echo-output))))
+          (#:repl u (s7-repl-say! (string-append (if (string=? error "") "" (string-append "Error: " error "\n")) s7-prompt) #t))
+          (#:echo fr (let ((out (one-line (get s7-echo-output))))
                      (begin
                        (if (string=? error "") #u (s7-repl-say! (string-append "Error: " error "\n") #f))
                        (tell! fr (echo (string-append (if (string=? out "") "" (string-append out " "))
                                                       (if (string=? error "") (string-append "=> " value) (string-append "Error: " error))))))))
-          (none u #u)))))))
+          (#:none u #u)))))))
 
 "The fields of an answer's rest, `s`: split at its tabs, each unescaped."
 (define* s7-fields (subr spin (string) strings)
@@ -220,24 +220,24 @@ comint keeps it. Output is no change of the user's."
                                         (if (null? l) nil (cons (s7-integer (car l)) (go (cdr l)))))))
            (faces (loop go spin ((l ints (ints (s7-nth-field fs 1)))) text-faces
                     (if (or (null? l) (null? (cdr l)) (null? (cdr (cdr l)))) nil
-                        (cons (product (start (car l)) (end (car (cdr l)))
-                                       (face (let ((c (car (cdr (cdr l)))))
+                        (cons (product (#:start (car l)) (#:end (car (cdr l)))
+                                       (#:face (let ((c (car (cdr (cdr l)))))
                                                (cond ((= c 0) 'keyword) ((= c 1) 'function-name) ((= c 2) 'string) (else 'comment)))))
                               (go (cdr (cdr (cdr l))))))))
            (defs (loop go spin ((l strings (words (s7-nth-field fs 2)))) definitions
                    (if (or (null? l) (null? (cdr l)) (null? (cdr (cdr l)))) nil
-                       (cons (product (name (car l)) (start (s7-integer (car (cdr l)))) (end (s7-integer (car (cdr (cdr l))))))
+                       (cons (product (#:name (car l)) (#:start (s7-integer (car (cdr l)))) (#:end (s7-integer (car (cdr (cdr l))))))
                              (go (cdr (cdr (cdr l))))))))
            (refs (loop go spin ((l ints (ints (s7-nth-field fs 3)))) references
                    (if (or (null? l) (null? (cdr l)) (null? (cdr (cdr l))) (null? (cdr (cdr (cdr l))))) nil
-                       (cons (product (start (car l)) (end (car (cdr l)))
-                                      (binder-start (car (cdr (cdr l)))) (binder-end (car (cdr (cdr (cdr l))))))
+                       (cons (product (#:start (car l)) (#:end (car (cdr l)))
+                                      (#:binder-start (car (cdr (cdr l)))) (#:binder-end (car (cdr (cdr (cdr l))))))
                              (go (cdr (cdr (cdr (cdr l)))))))))
            (problem (s7-nth-field fs 4))
            (at (s7-integer (s7-nth-field fs 5))))
-      (product (revision rev)
-               (faces (if (< at 0) faces (merge-faces faces (list (product (start at) (end (+ at 1)) (face 'error))))))
-               (definitions defs) (references refs) (links nil) (problem problem) (problem-at at))))))
+      (product (#:revision rev)
+               (#:faces (if (< at 0) faces (merge-faces faces (list (product (#:start at) (#:end (+ at 1)) (#:face 'error))))))
+               (#:definitions defs) (#:references refs) (#:links nil) (#:problem problem) (#:problem-at at))))))
 
 "The longest prefix strings `l` share."
 (hide (define* s7-common-prefix (subr spin (strings) string)
@@ -253,16 +253,16 @@ comint keeps it. Output is no change of the user's."
 their common one, and the rest said."
 (hide (define* s7-complete-with! (subr cmd-eff (s7-completing strings) unit)
   (lambda (c names)
-    (let* ((fr (extract c frame))
+    (let* ((fr (extract c #:frame))
            (common (s7-common-prefix names))
-           (prefix (extract c prefix)))
+           (prefix (extract c #:prefix)))
       (if (null? names)
           (tell! fr (echo (string-append "No completions for " prefix)))
           (begin
             (when (> (string-length common) (string-length prefix))
-              (tell! (extract c buffer)
+              (tell! (extract c #:buffer)
                      (in-buffer fr (lambda ((b buffer))
-                                     (let ((t (extract b text)) (a (extract c start)) (e (extract c end)))
+                                     (let ((t (extract b #:text)) (a (extract c #:start)) (e (extract c #:end)))
                                        (if (and (<= e (rope-length t)) (string=? (rope-substring t a e) prefix))
                                            (done (with-text b (rope-insert (rope-delete t a e) a common) (+ a (string-length common))))
                                            (done b)))))))
@@ -284,53 +284,53 @@ their common one, and the rest said."
            (if (string=? text "") #u (s7-repl-say! (string-append ";; s7st did not start: " text "\n") #f))))
         ((string=? word "started")
          (tagcase (get s7-client-now)
-           (repl u (let ((input (get s7-submitted)))
+           (#:repl u (let ((input (get s7-submitted)))
                      (begin
                        (set s7-input-start (get s7-submitted-end))
                        (set s7-output-at (get s7-submitted-end))
                        (set s7-history-at -1)
                        (if (string=? (one-line input) "") #u (set s7-history (cons input (get s7-history)))))))
            (else y #u)))
-        ((string=? word "incomplete") (set s7-client-now (sum none #u)))
+        ((string=? word "incomplete") (set s7-client-now (sum #:none #u)))
         ((string=? word "busy")
          (tagcase (get s7-client-now)
-           (echo fr (begin (set s7-client-now (sum none #u)) (tell! fr (echo "s7st is busy: C-c C-c in *s7st* interrupts it"))))
-           (else y (set s7-client-now (sum none #u)))))
+           (#:echo fr (begin (set s7-client-now (sum #:none #u)) (tell! fr (echo "s7st is busy: C-c C-c in *s7st* interrupts it"))))
+           (else y (set s7-client-now (sum #:none #u)))))
         ((string=? word "out")
          (begin (s7-repl-say! text #f)
            (tagcase (get s7-client-now)
-             (echo fr (set s7-echo-output (string-append (get s7-echo-output) text)))
+             (#:echo fr (set s7-echo-output (string-append (get s7-echo-output) text)))
              (else y #u))))
         ((string=? word "value") (s7-finished! text ""))
         ((string=? word "error") (s7-finished! "" text))
         ((string=? word "interrupted")
          (let ((client (get s7-client-now)))
-           (begin (set s7-client-now (sum none #u))
+           (begin (set s7-client-now (sum #:none #u))
              (tagcase client
-               (repl u (s7-repl-say! (string-append ";; interrupted\n" s7-prompt) #t))
-               (echo fr (tell! fr (echo "Interrupted")))
-               (none u #u)))))
+               (#:repl u (s7-repl-say! (string-append ";; interrupted\n" s7-prompt) #t))
+               (#:echo fr (tell! fr (echo "Interrupted")))
+               (#:none u #u)))))
         ((string=? word "describe")
          (let ((ds (get s7-describe-for)))
            (if (null? ds) #u
                (let ((d (car ds)))
                  (begin
                    (set s7-describe-for nil)
-                   (if (extract d m-dot)
-                       (tell! (extract d frame)
-                              (echo (if (string=? text "") (string-append "No definition of " (extract d name) " found")
-                                        (string-append "No definition of " (extract d name) " in a buffer; in s7st it is " text))))
-                       (tell! (extract d frame) (eldoc-show text))))))))
+                   (if (extract d #:m-dot)
+                       (tell! (extract d #:frame)
+                              (echo (if (string=? text "") (string-append "No definition of " (extract d #:name) " found")
+                                        (string-append "No definition of " (extract d #:name) " in a buffer; in s7st it is " text))))
+                       (tell! (extract d #:frame) (eldoc-show text))))))))
         ((string=? word "analysis")
          (let ((key (s7-integer text)))
-           (letrec ((find (subr spin ((listof s7-pending-analysis acyclic)) (sumof (none unit) (found s7-pending-analysis)))
-                      (lambda (l) (cond ((null? l) (sum none #u)) ((= (extract (car l) key) key) (sum found (car l))) (else (find (cdr l))))))
+           (letrec ((find (subr spin ((listof s7-pending-analysis acyclic)) (sumof (#:none unit) (#:found s7-pending-analysis)))
+                      (lambda (l) (cond ((null? l) (sum #:none #u)) ((= (extract (car l) #:key) key) (sum #:found (car l))) (else (find (cdr l))))))
                     (drop (subr spin ((listof s7-pending-analysis acyclic)) (listof s7-pending-analysis acyclic))
-                      (lambda (l) (cond ((null? l) nil) ((= (extract (car l) key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
+                      (lambda (l) (cond ((null? l) nil) ((= (extract (car l) #:key) key) (cdr l)) (else (cons (car l) (drop (cdr l))))))))
              (tagcase (find (get s7-analyses))
-               (found a (begin (set s7-analyses (drop (get s7-analyses)))
-                          (tell! (extract a buffer) (annotate (s7-annotation fields (extract a revision))))))
-               (none u #u)))))
+               (#:found a (begin (set s7-analyses (drop (get s7-analyses)))
+                          (tell! (extract a #:buffer) (annotate (s7-annotation fields (extract a #:revision))))))
+               (#:none u #u)))))
         ((string=? word "completions")
          (let ((cs (get s7-completion)))
            (if (null? cs) #u
@@ -356,10 +356,10 @@ the main loop to look again in 50 ms."
               (begin
                 (lines 0)
                 (tagcase status
-                  (running u #u)
+                  (#:running u #u)
                   (else y (begin (set s7-server nil)
                             (tagcase (get s7-client-now)
-                              (none u #u)
+                              (#:none u #u)
                               (else z (s7-finished! "" "s7st's process ended")))
                             (s7-repl-say! ";; s7st's process ended; it starts again when next asked for\n" #f))))
                 (s7-awaited?))))))))
@@ -373,7 +373,7 @@ asked something not yet answered."
              (pair? (get s7-describe-for))
              (pair? (get s7-analyses))
              (pair? (get s7-completion))
-             (tagcase (get s7-client-now) (none u #f) (else z #t))))))
+             (tagcase (get s7-client-now) (#:none u #f) (else z #t))))))
 
 "The server stopped (the editor ends)."
 (define* s7-stop! (subr cmd-eff () unit)
@@ -387,7 +387,7 @@ file names relative to `dir`; `repl`: only if its data are whole, each
 value written. What to say if it cannot be (\"\": nothing)."
 (hide (define* s7-run! (subr cmd-eff (string string string bool s7-client) string)
   (lambda (text file dir repl client)
-    (cond ((tagcase (get s7-client-now) (none u #f) (else y #t)) "s7st is busy: C-c C-c in *s7st* interrupts it")
+    (cond ((tagcase (get s7-client-now) (#:none u #f) (else y #t)) "s7st is busy: C-c C-c in *s7st* interrupts it")
           ((not (s7-server-up!)) "s7st could not be started (../bin/s7st)")
           (else (begin
                   (set s7-client-now client)
@@ -407,9 +407,9 @@ value written. What to say if it cannot be (\"\": nothing)."
 "M-x run-s7st: *s7st* shown in the selected window, made if need be; and
 s7st started."
 (hide (define-frame-command (run-s7st) (fr f)
-  (tagcase (find-buffer (extract f buffers) "*s7st*")
-    (found info (show-buffer fr f (extract info actor)))
-    (none u
+  (tagcase (find-buffer (extract f #:buffers) "*s7st*")
+    (#:found info (show-buffer fr f (extract info #:actor)))
+    (#:none u
       (reply-with f (list (let ((dir (m-process::selected-directory f))) (lambda () (set s7-repl-directory dir)))
                           (lambda ()
                             (let* ((text (string-append s7-banner s7-prompt))
@@ -429,7 +429,7 @@ s7st started."
     (begin
       (set s7-submitted input)
       (set s7-submitted-end end)
-      (let ((said (s7-run! input "" (get s7-repl-directory) #t (sum repl #u))))
+      (let ((said (s7-run! input "" (get s7-repl-directory) #t (sum #:repl #u))))
         (cond ((string=? said "") #u)
               ((string=? said "Starting s7st...") #u)
               (else (s7-repl-say! (string-append ";; " said "\n") #f))))))))
@@ -437,13 +437,13 @@ s7st started."
 "RET in *s7st*: a new line; and what is typed after the prompt run, if
 its data are whole."
 (hide (define-buffer-command (s7-send-input) (b)
-  (let* ((t (extract b text))
+  (let* ((t (extract b #:text))
          (n (rope-length t))
          (from (min (get s7-input-start) n))
          (input (rope-substring t from n)))
-    (product (buffer (with-text b (rope-insert t n "\n") (+ n 1)))
-             (cmds (list (lambda () (s7-submit! input (+ n 1)))))
-             (message "")))))
+    (product (#:buffer (with-text b (rope-insert t n "\n") (+ n 1)))
+             (#:cmds (list (lambda () (s7-submit! input (+ n 1)))))
+             (#:message "")))))
 (hide (define* s7-nth-string (subr spin (strings int) string)
   (lambda (l i) (cond ((null? l) "") ((= i 0) (car l)) (else (s7-nth-string (cdr l) (- i 1)))))))
 
@@ -452,7 +452,7 @@ before (after) the one shown last."
 (hide (define-buffer-command (s7-history-step (dir int)) (b)
   (let* ((h (get s7-history))
          (i (+ (get s7-history-at) dir))
-         (t (extract b text))
+         (t (extract b #:text))
          (n (rope-length t))
          (from (min (get s7-input-start) n)))
     (cond ((null? h) (say b "No history"))
@@ -460,14 +460,14 @@ before (after) the one shown last."
           ((>= i (list-length h)) (say b "Beginning of history"))
           (else
            (let ((s (if (< i 0) "" (s7-nth-string h i))))
-             (product (buffer (with-text b (rope-insert (rope-delete t from n) from s) (+ from (string-length s))))
-                      (cmds (list (lambda () (set s7-history-at i))))
-                      (message ""))))))))
+             (product (#:buffer (with-text b (rope-insert (rope-delete t from n) from s) (+ from (string-length s))))
+                      (#:cmds (list (lambda () (set s7-history-at i))))
+                      (#:message ""))))))))
 "C-c C-c in *s7st*: what runs, stopped."
 (hide (define-frame-command (s7-interrupt) (fr f)
   (reply-with f (list (lambda ()
                         (tagcase (get s7-client-now)
-                          (none u (tell! fr (echo "s7st runs nothing")))
+                          (#:none u (tell! fr (echo "s7st runs nothing")))
                           (else y (s7-send! "interrupt" nil))))))))
 
 "Eldoc in a Scheme buffer (eldoc.fx), where the CFA found nothing at
@@ -477,7 +477,7 @@ of the call around it -- if s7st runs."
   (lambda (fr b rev p here op)
     (lambda ()
       (when (and (pair? (get s7-server)) (get s7-ready))
-        (set s7-describe-for (list (product (frame fr) (m-dot #f) (name here)))) (s7-send! "describe" (list here op))))))
+        (set s7-describe-for (list (product (#:frame fr) (#:m-dot #f) (#:name here)))) (s7-send! "describe" (list here op))))))
 (set scheme-eldoc (list s7-eldoc))
 
 "M-. on a name a Scheme buffer defines nowhere: what s7st knows of it."
@@ -485,7 +485,7 @@ of the call around it -- if s7st runs."
   (lambda (fr name)
     (lambda ()
       (if (and (pair? (get s7-server)) (get s7-ready))
-          (begin (set s7-describe-for (list (product (frame fr) (m-dot #t) (name name)))) (s7-send! "describe" (list name "")))
+          (begin (set s7-describe-for (list (product (#:frame fr) (#:m-dot #t) (#:name name)))) (s7-send! "describe" (list name "")))
           (tell! fr (echo (string-append "No definition of " name " found"))))))))
 (set scheme-no-definition (list s7-no-definition))
 
@@ -493,28 +493,28 @@ of the call around it -- if s7st runs."
 
 "A Scheme buffer's analysis actor's state: its buffer, and the revision
 last sent to be analysed."
-(define-type s7-analysis-state (productof (buffer (actor buffer)) (revision int)))
+(define-type s7-analysis-state (productof (#:buffer (actor buffer)) (#:revision int)))
 "Message for an analysis actor: a snapshot of its buffer, sent to s7st to
 be analysed (the server started if need be) unless it is of the revision
 sent last. The answer comes to `s7-answer!`."
 (hide (define* s7-analysis-snapshot (subr pure (snapshot) (msg s7-analysis-state))
   (lambda (snap)
     (lambda ((st s7-analysis-state))
-      (let ((rev (extract snap revision)) (b (extract st buffer)))
-        (if (= rev (extract st revision))
+      (let ((rev (extract snap #:revision)) (b (extract st #:buffer)))
+        (if (= rev (extract st #:revision))
             (same st)
-            (reply-with (product (buffer b) (revision rev))
+            (reply-with (product (#:buffer b) (#:revision rev))
                         (list (lambda ()
                                 (when (s7-server-up!)
                                   (let ((key (get s7-next-key)))
                                     (begin
                                       (set s7-next-key (+ key 1))
-                                      (set s7-analyses (cons (product (key key) (buffer b) (revision rev)) (get s7-analyses)))
-                                      (s7-send! "analyze" (list (int->string key) (extract snap name) (rope->string (extract snap text))))))))))))))))
+                                      (set s7-analyses (cons (product (#:key key) (#:buffer b) (#:revision rev)) (get s7-analyses)))
+                                      (s7-send! "analyze" (list (int->string key) (extract snap #:name) (rope->string (extract snap #:text))))))))))))))))
 "A Scheme buffer's analysis actor, idle, subscribed to it."
 (hide (define* s7-attach (subr (maxeff (alloc @ed) (read @globals) spin) ((actor buffer) string) cmds)
   (lambda (b name)
-    (let ((sx (spawn-actor (string-append "s7st analysis of " name) (product (buffer b) (revision -1)))))
+    (let ((sx (spawn-actor (string-append "s7st analysis of " name) (product (#:buffer b) (#:revision -1)))))
       (list (lambda () (set-class! sx idle))
             (tell b (subscribe -1 (lambda ((s snapshot)) (tell-latest sx "snapshot" (s7-analysis-snapshot s))))))))))
 (set scheme-attach (list s7-attach))
@@ -522,17 +522,17 @@ sent last. The answer comes to `s7-answer!`."
 "Completion (TAB in *s7st*, M-TAB in a Scheme buffer): the name before
 point completed from those s7st's top level sees."
 (hide (define-frame-command (s7-complete) (fr f)
-  (let* ((b (extract (selected-window f) buffer))
+  (let* ((b (extract (selected-window f) #:buffer))
          (st (actor-state b))
-         (t (extract st text))
-         (p (extract st point))
+         (t (extract st #:text))
+         (p (extract st #:point))
          (a (name-start t p))
          (prefix (rope-substring t a p)))
     (if (string=? prefix "")
         (draw (with-echo f "Nothing to complete"))
         (reply-with f (list (lambda ()
                               (if (s7-server-up!)
-                                  (begin (set s7-completion (list (product (frame fr) (buffer b) (start a) (end p) (prefix prefix))))
+                                  (begin (set s7-completion (list (product (#:frame fr) (#:buffer b) (#:start a) (#:end p) (#:prefix prefix))))
                                     (s7-send! "complete" (list prefix))
                                     (if (get s7-ready) #u (tell! fr (echo "Starting s7st..."))))
                                   (tell! fr (echo "s7st could not be started (../bin/s7st)"))))))))))
@@ -550,12 +550,12 @@ point completed from those s7st's top level sees."
 "A frame action running text the selected buffer gives (`pick`: its text
 and point and mark to the text and the file it is said to be of, or the
 reason there is none)."
-(hide (define-frame-command (s7-run-from-buffer (pick (subr (maxeff spin (read @globals)) (rope int int string) (sumof (text (productof (text string) (file string))) (none string))))) (fr f)
-  (let* ((st (actor-state (extract (selected-window f) buffer))))
-    (tagcase (pick (extract st text) (extract st point) (extract st mark) (extract st file))
-      (none why (draw (with-echo f why)))
-      (text x (reply-with f (list (lambda ()
-                                    (let ((said (s7-run! (extract x text) (extract x file) (directory-of (extract st file)) #f (sum echo fr))))
+(hide (define-frame-command (s7-run-from-buffer (pick (subr (maxeff spin (read @globals)) (rope int int string) (sumof (#:text (productof (#:text string) (#:file string))) (#:none string))))) (fr f)
+  (let* ((st (actor-state (extract (selected-window f) #:buffer))))
+    (tagcase (pick (extract st #:text) (extract st #:point) (extract st #:mark) (extract st #:file))
+      (#:none why (draw (with-echo f why)))
+      (#:text x (reply-with f (list (lambda ()
+                                    (let ((said (s7-run! (extract x #:text) (extract x #:file) (directory-of (extract st #:file)) #f (sum #:echo fr))))
                                       (if (string=? said "") #u (tell! fr (echo said))))))))))))
 
 "The start of the top-level form around point `p`: the last line at or
@@ -569,43 +569,43 @@ before its line that begins with `(`; -1 if none."
                 s
                 (go (- line 1)))))))))
 
-(define-command! "run-s7st" (sum on-frame (run-s7st)))
-(define-command! "s7st" (sum on-frame (run-s7st)))
-(define-command! "run-scheme" (sum on-frame (run-s7st)))
-(define-command! "s7st-send-input" (sum on-buffer (s7-send-input)))
-(define-command! "s7st-interrupt" (sum on-frame (s7-interrupt)))
-(define-command! "s7st-previous-input" (sum on-buffer (s7-history-step 1)))
-(define-command! "s7st-next-input" (sum on-buffer (s7-history-step -1)))
+(define-command! "run-s7st" (sum #:on-frame (run-s7st)))
+(define-command! "s7st" (sum #:on-frame (run-s7st)))
+(define-command! "run-scheme" (sum #:on-frame (run-s7st)))
+(define-command! "s7st-send-input" (sum #:on-buffer (s7-send-input)))
+(define-command! "s7st-interrupt" (sum #:on-frame (s7-interrupt)))
+(define-command! "s7st-previous-input" (sum #:on-buffer (s7-history-step 1)))
+(define-command! "s7st-next-input" (sum #:on-buffer (s7-history-step -1)))
 (define-command! "s7st-eval-last-sexp"
-  (sum on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
+  (sum #:on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
                                       (let ((a (m-sexp::backward-sexp t p)))
-                                        (if (< a 0) (sum none "No sexp before point")
-                                            (sum text (product (text (rope-substring t a p)) (file "")))))))))
+                                        (if (< a 0) (sum #:none "No sexp before point")
+                                            (sum #:text (product (#:text (rope-substring t a p)) (#:file "")))))))))
 (define-command! "s7st-eval-defun"
-  (sum on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
+  (sum #:on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
                                       (let ((a (s7-defun-start t p)))
-                                        (if (< a 0) (sum none "No top-level form here")
+                                        (if (< a 0) (sum #:none "No top-level form here")
                                             (let ((e (m-sexp::forward-sexp t a)))
-                                              (if (< e 0) (sum none "The form here is not closed")
-                                                  (sum text (product (text (rope-substring t a e)) (file "")))))))))))
+                                              (if (< e 0) (sum #:none "The form here is not closed")
+                                                  (sum #:text (product (#:text (rope-substring t a e)) (#:file "")))))))))))
 (define-command! "s7st-eval-buffer"
-  (sum on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
-                                      (sum text (product (text (rope->string t)) (file file)))))))
+  (sum #:on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
+                                      (sum #:text (product (#:text (rope->string t)) (#:file file)))))))
 "C-c C-c in a Scheme buffer (Yank's scheme-run): s7st started afresh,
 nothing of what it had run kept, and the buffer's forms run in it."
 (define-command! "s7st-run"
-  (sum on-frame (frame-lambda (fr f)
+  (sum #:on-frame (frame-lambda (fr f)
                   (and-then fr (reply-with f (list (lambda ()
                                                      (begin (s7-stop!)
-                                                       (set s7-client-now (sum none #u))
+                                                       (set s7-client-now (sum #:none #u))
                                                        (s7-repl-say! ";; s7st started afresh\n" #f)))))
                             (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
-                                                  (sum text (product (text (rope->string t)) (file file)))))))))
+                                                  (sum #:text (product (#:text (rope->string t)) (#:file file)))))))))
 (define-command! "s7st-eval-region"
-  (sum on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
-                                      (if (< m 0) (sum none "The mark is not set")
-                                          (sum text (product (text (rope-substring t (min p m) (max p m))) (file ""))))))))
-(define-command! "s7st-complete" (sum on-frame (s7-complete)))
+  (sum #:on-frame (s7-run-from-buffer (lambda ((t rope) (p int) (m int) (file string))
+                                      (if (< m 0) (sum #:none "The mark is not set")
+                                          (sum #:text (product (#:text (rope-substring t (min p m) (max p m))) (#:file ""))))))))
+(define-command! "s7st-complete" (sum #:on-frame (s7-complete)))
 (define-buffer-key! "*s7st*" "TAB" "s7st-complete")
 (define-buffer-key! "*s7st*" "M-TAB" "s7st-complete")
 (define-buffer-key! "<scheme>" "M-TAB" "s7st-complete")

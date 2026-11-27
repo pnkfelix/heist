@@ -8,11 +8,11 @@
       (with-point (new-buffer "t" "" (string->rope (string-append (substring s 0 p) (substring s (+ p 1) (string-length s))))) p))))
 (define* shown (subr spin (buffer) string)
   (lambda (b)
-    (let ((s (rope->string (extract b text))) (p (extract b point)))
+    (let ((s (rope->string (extract b #:text))) (p (extract b #:point)))
       (string-append (substring s 0 p) "|" (substring s p (string-length s))))))
 (define try (->* (string command string) unit)
   (lambda (before c after)
-    (let ((got (shown (extract (c (buffer-at before)) buffer))))
+    (let ((got (shown (extract (c (buffer-at before)) #:buffer))))
       (if (string=? got after) #u
           (begin (write-out (string-append "FAIL " before " => " got ", wanted " after "\n")) #u)))))
 (define sexp-test (->* () unit)

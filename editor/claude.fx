@@ -108,7 +108,7 @@ gives it one if the tool's turn fails (`claude-turn-failed!`)."
 (hide (define tool-waiting (ref (listof claude-k acyclic) @ed) (new nil)))
 "*claude* and the frame it is in, once made; and where in it the
 conversation has reached, after which is what the user is typing."
-(define-type chat-place (productof (frame (actor frame)) (buffer (actor buffer))))
+(define-type chat-place (productof (#:frame (actor frame)) (#:buffer (actor buffer))))
 (hide (define chat (ref (listof chat-place acyclic) @ed) (new nil)))
 (hide (define out-at (ref int @ed) (new 0)))
 
@@ -119,8 +119,8 @@ conversation has reached, after which is what the user is typing."
 "`b`, not modified: *claude* is never a file's."
 (hide (define* unmodified (subr pure (buffer) buffer)
   (lambda (b)
-    (buffer-of b (extract b text) (extract b point) (extract b mark) (extract b revision) #f
-               (extract b undo) (extract b subscribers)))))
+    (buffer-of b (extract b #:text) (extract b #:point) (extract b #:mark) (extract b #:revision) #f
+               (extract b #:undo) (extract b #:subscribers)))))
 
 "Message for *claude*: `s` put where the conversation has reached, before
 any input typed after it; point after it if it was there or later (as
@@ -128,10 +128,10 @@ comint does)."
 (hide (define* chat-insert (subr pure (string) (msg buffer))
   (lambda (s)
     (lambda ((b buffer))
-      (let* ((t (extract b text))
+      (let* ((t (extract b #:text))
              (at (min (get out-at) (rope-length t)))
              (n (string-length s))
-             (p (extract b point))
+             (p (extract b #:point))
              (b2 (unmodified (with-text b (rope-insert t at s) (if (>= p at) (+ p n) p)))))
         (reply-with b2 (cons (lambda () (set out-at (+ at n))) (notify b2))))))))
 
@@ -139,12 +139,12 @@ comint does)."
 (hide (define* say! (subr cmd-eff (string) unit)
   (lambda (s)
     (let ((c (get chat)))
-      (unless (null? c) (tell! (extract (car c) buffer) (chat-insert s)))))))
+      (unless (null? c) (tell! (extract (car c) #:buffer) (chat-insert s)))))))
 "`s` in the echo area."
 (hide (define* echo! (subr cmd-eff (string) unit)
   (lambda (s)
     (let ((c (get chat)))
-      (unless (null? c) (tell! (extract (car c) frame) (echo s)))))))
+      (unless (null? c) (tell! (extract (car c) #:frame) (echo s)))))))
 
 "`s`, cut to `n` characters, its newlines made spaces."
 (hide (define* clipped (subr spin (string int) string)
@@ -157,25 +157,25 @@ comint does)."
 ;;; ------------------------------------------------------------ models and money
 
 (hide (define* file-string (subr (maxeff (io fs-read) spin) (string) string)
-  (lambda (file) (rope->string (extract (file-text file) text)))))
+  (lambda (file) (rope->string (extract (file-text file) #:text)))))
 
 "The models of claude-models.json, read now; and its names kept."
 (hide (define* models! (subr cmd-eff () jsons)
   (lambda ()
     (let ((ms (tagcase (json-parse (file-string "claude-models.json"))
-                (ok j (tagcase (json-ref j "models") (some m (json-elements m)) (none u nil)))
-                (bad why nil))))
+                (#:ok j (tagcase (json-ref j "models") (#:some m (json-elements m)) (#:none u nil)))
+                (#:bad why nil))))
       (begin
         (set known-models (loop go spin ((ms jsons ms)) strings
                             (if (null? ms) nil (cons (json-ref-string (car ms) "id") (go (cdr ms))))))
         ms)))))
 
 "What claude-models.json says of model `id`."
-(hide (define* model-entry! (subr cmd-eff (string) (sumof (none unit) (some json)))
+(hide (define* model-entry! (subr cmd-eff (string) (sumof (#:none unit) (#:some json)))
   (lambda (id)
-    (loop go spin ((ms jsons (models!))) (sumof (none unit) (some json))
-      (cond ((null? ms) (sum none #u))
-            ((string=? (json-ref-string (car ms) "id") id) (sum some (car ms)))
+    (loop go spin ((ms jsons (models!))) (sumof (#:none unit) (#:some json))
+      (cond ((null? ms) (sum #:none #u))
+            ((string=? (json-ref-string (car ms) "id") id) (sum #:some (car ms)))
             (else (go (cdr ms))))))))
 
 "What a request cost, in billionths of a dollar, at the prices of model
@@ -187,7 +187,7 @@ million tokens, a token's cost in billionths of a dollar. Past
   (lambda (e in read written out)
     (let* ((above (json-ref-int e "long_above" 0))
            (p (if (and (> above 0) (> (+ in (+ read written)) above))
-                  (tagcase (json-ref e "long") (some l l) (none u e))
+                  (tagcase (json-ref e "long") (#:some l l) (#:none u e))
                   e)))
       (+ (* in (json-ref-int p "input" 0))
          (+ (* read (json-ref-int p "cache_read" 0))
@@ -226,10 +226,10 @@ $2.50, $0.10, $0.125."
 (hide (define* model-words! (subr cmd-eff (string) string)
   (lambda (id)
     (tagcase (model-entry! id)
-      (some e (let ((s (json-ref-string e "short")))
+      (#:some e (let ((s (json-ref-string e "short")))
                 (string-append (if (string=? s "") id s) " " (price-words (json-ref-int e "input" 0)) "/"
                                (price-words (json-ref-int e "output" 0)) "/Mtok")))
-      (none u (string-append id " (price unknown)"))))))
+      (#:none u (string-append id " (price unknown)"))))))
 
 "*claude*'s mode line made to say the model, its prices, and what Claude
 has cost since the editor began."
@@ -246,17 +246,17 @@ has cost since the editor began."
                                      (token-words (get all-out)) " out, " (token-words (get all-read)) " cached"))
       (let ((c (get chat)))
         (unless (null? c)
-          (tell! (extract (car c) buffer) (lambda ((b buffer)) (reply-with b (notify b))))))))))
+          (tell! (extract (car c) #:buffer) (lambda ((b buffer)) (reply-with b (notify b))))))))))
 
 ;;; ------------------------------------------------------------ the tools
 
 "What a tool run in the frame's turn gives: the frame after it, what to do
 after the turn, and its result."
-(define-type tool-out (productof (frame frame) (cmds cmds) (text string) (error bool)))
+(define-type tool-out (productof (#:frame frame) (#:cmds cmds) (#:text string) (#:error bool)))
 (hide (define* out (subr pure (frame string) tool-out)
-  (lambda (f s) (product (frame f) (cmds nil) (text s) (error #f)))))
+  (lambda (f s) (product (#:frame f) (#:cmds nil) (#:text s) (#:error #f)))))
 (hide (define* out-error (subr pure (frame string) tool-out)
-  (lambda (f s) (product (frame f) (cmds nil) (text s) (error #t)))))
+  (lambda (f s) (product (#:frame f) (#:cmds nil) (#:text s) (#:error #t)))))
 
 "Lines `from` to `to` of `t` (from 1; `to` 0: to the end), each after its
 number and a tab; 2000 at most."
@@ -291,54 +291,54 @@ number and a tab; 2000 at most."
 selected one, and the echo area."
 (hide (define* editor-state (subr turn-eff (frame) string)
   (lambda (f)
-    (let ((sel (extract f selected)))
+    (let ((sel (extract f #:selected)))
       (string-append
        "Windows, top to bottom (* the selected one):\n"
        (apply string-append
               (the strings
-                   (loop go turn-eff ((ws windows (extract f windows))) strings
+                   (loop go turn-eff ((ws windows (extract f #:windows))) strings
                      (if (null? ws) nil
                          (let* ((w (car ws))
-                                (st (actor-state (extract w buffer)))
-                                (t (extract st text))
-                                (mark (extract st mark)))
-                           (cons (string-append (if (= (extract w id) sel) "* " "  ") (extract st name)
-                                                (if (string=? (extract st file) "") "" (string-append " (file " (extract st file) ")"))
-                                                (if (extract st modified) ", modified" "")
-                                                ": point at " (place-words t (extract st point))
+                                (st (actor-state (extract w #:buffer)))
+                                (t (extract st #:text))
+                                (mark (extract st #:mark)))
+                           (cons (string-append (if (= (extract w #:id) sel) "* " "  ") (extract st #:name)
+                                                (if (string=? (extract st #:file) "") "" (string-append " (file " (extract st #:file) ")"))
+                                                (if (extract st #:modified) ", modified" "")
+                                                ": point at " (place-words t (extract st #:point))
                                                 (if (< mark 0) "" (string-append "; mark at " (place-words t (min mark (rope-length t)))))
                                                 "; " (int->string (rope-line-count t)) " lines; "
-                                                (int->string (- (extract w height) 1)) " rows shown\n")
+                                                (int->string (- (extract w #:height) 1)) " rows shown\n")
                                  (go (cdr ws))))))))
-       "Echo area: " (if (string=? (extract f echo) "") "(empty)" (extract f echo)) "\n"
-       (tagcase (extract f mini)
-         (reading m (string-append "The minibuffer is reading: " (extract m prompt) (extract m text) "\n"))
+       "Echo area: " (if (string=? (extract f #:echo) "") "(empty)" (extract f #:echo)) "\n"
+       (tagcase (extract f #:mini)
+         (#:reading m (string-append "The minibuffer is reading: " (extract m #:prompt) (extract m #:text) "\n"))
          (else y ""))
-       (int->string (length (extract f buffers))) " buffers (list_buffers lists them).\n")))))
+       (int->string (length (extract f #:buffers))) " buffers (list_buffers lists them).\n")))))
 
 "list_buffers: each buffer's name, file, size and kind."
 (hide (define* buffer-list (subr turn-eff (frame) string)
   (lambda (f)
     (apply string-append
            (the strings
-                (loop go turn-eff ((bs buffer-infos (extract f buffers))) strings
+                (loop go turn-eff ((bs buffer-infos (extract f #:buffers))) strings
                   (if (null? bs) nil
-                      (let* ((st (actor-state (extract (car bs) actor)))
-                             (kind (extract st kind)))
-                        (cons (string-append (extract st name)
-                                             (if (string=? (extract st file) "") "" (string-append "\tfile " (extract st file)))
-                                             (if (extract st modified) "\tmodified" "")
-                                             "\t" (int->string (rope-line-count (extract st text))) " lines"
+                      (let* ((st (actor-state (extract (car bs) #:actor)))
+                             (kind (extract st #:kind)))
+                        (cons (string-append (extract st #:name)
+                                             (if (string=? (extract st #:file) "") "" (string-append "\tfile " (extract st #:file)))
+                                             (if (extract st #:modified) "\tmodified" "")
+                                             "\t" (int->string (rope-line-count (extract st #:text))) " lines"
                                              (if (string=? kind "") "" (string-append "\t" kind))
                                              "\n")
                               (go (cdr bs)))))))))))
 
 "The buffer named `name`'s actor, if there is one."
-(hide (define* buffer-named (subr spin (frame string) (sumof (none unit) (found (actor buffer))))
+(hide (define* buffer-named (subr spin (frame string) (sumof (#:none unit) (#:found (actor buffer))))
   (lambda (f name)
-    (tagcase (find-buffer (extract f buffers) name)
-      (found info (sum found (extract info actor)))
-      (none u (sum none #u))))))
+    (tagcase (find-buffer (extract f #:buffers) name)
+      (#:found info (sum #:found (extract info #:actor)))
+      (#:none u (sum #:none #u))))))
 
 "Matches of `re` in buffer `name`'s text `t`, a line each, `limit` at most."
 (hide (define* matches-in (subr spin (regexp string rope int) strings)
@@ -347,8 +347,8 @@ selected one, and the echo area."
       (loop go spin ((from int 0) (left int limit)) strings
         (if (or (<= left 0) (> from n)) nil
             (tagcase (regexp-search re s from #t)
-              (none u nil)
-              (some m (let* ((i (rope-line-of t (extract m start)))
+              (#:none u nil)
+              (#:some m (let* ((i (rope-line-of t (extract m #:start)))
                              (e (rope-line-end t i)))
                         (cons (string-append name ":" (int->string (+ i 1)) ": " (rope-substring t (rope-line-start t i) e) "\n")
                               (go (+ e 1) (- left 1))))))))))))
@@ -358,13 +358,13 @@ selected one, and the echo area."
   (lambda (f input)
     (let ((which (json-ref-string input "buffer")))
       (tagcase (make-regexp (json-ref-string input "regexp") (fold-case? (json-ref-string input "regexp")))
-        (bad why (out-error f (string-append "Bad regexp: " why)))
-        (ok re
-          (let ((found (loop go turn-eff ((bs buffer-infos (extract f buffers)) (left int 200)) strings
+        (#:bad why (out-error f (string-append "Bad regexp: " why)))
+        (#:ok re
+          (let ((found (loop go turn-eff ((bs buffer-infos (extract f #:buffers)) (left int 200)) strings
                          (cond ((or (null? bs) (<= left 0)) nil)
-                               ((and (not (string=? which "")) (not (string=? (extract (car bs) name) which))) (go (cdr bs) left))
-                               (else (let ((ms (matches-in re (extract (car bs) name)
-                                                           (extract (actor-state (extract (car bs) actor)) text) left)))
+                               ((and (not (string=? which "")) (not (string=? (extract (car bs) #:name) which))) (go (cdr bs) left))
+                               (else (let ((ms (matches-in re (extract (car bs) #:name)
+                                                           (extract (actor-state (extract (car bs) #:actor)) #:text) left)))
                                        (append ms (go (cdr bs) (- left (length ms))))))))))
             (out f (if (null? found) "No matches" (apply string-append found))))))))))
 
@@ -399,9 +399,9 @@ change that undo undoes; point kept on the same text."
 (hide (define* replace-at (subr pure (int int string) (msg buffer))
   (lambda (at len s)
     (lambda ((b buffer))
-      (let* ((t (extract b text))
+      (let* ((t (extract b #:text))
              (e (min (rope-length t) (+ at len)))
-             (p (extract b point))
+             (p (extract b #:point))
              (k (string-length s))
              (b2 (with-text b (rope-insert (rope-delete t at e) at s)
                             (cond ((< p at) p) ((< p e) (+ at k)) (else (+ p (- k (- e at))))))))
@@ -417,20 +417,20 @@ change that undo undoes; point kept on the same text."
       (if (string=? name "*claude*")
           (out-error f "*claude* is the conversation: it is not edited by tools")
           (tagcase (buffer-named f name)
-            (none u (out-error f (string-append "No buffer " name)))
-            (found b
+            (#:none u (out-error f (string-append "No buffer " name)))
+            (#:found b
               (let* ((st (actor-state b))
-                     (t (extract st text))
+                     (t (extract st #:text))
                      (s (rope->string t)))
                 (if (string=? old "")
-                    (product (frame f) (cmds (list (tell b (replace-at (extract st point) 0 new))))
-                             (text (string-append "Inserted at " (place-words t (extract st point)))) (error #f))
+                    (product (#:frame f) (#:cmds (list (tell b (replace-at (extract st #:point) 0 new))))
+                             (#:text (string-append "Inserted at " (place-words t (extract st #:point)))) (#:error #f))
                     (let ((k (string-search s old 0)))
                       (cond ((< k 0) (out-error f "old_text is not in the buffer (it must match exactly, whitespace too)"))
                             ((>= (string-search s old (+ k 1)) 0)
                              (out-error f "old_text is in the buffer more than once: give more of the text around it"))
-                            (else (product (frame f) (cmds (list (tell b (replace-at k (string-length old) new))))
-                                           (text (string-append "Replaced, at " (place-words t k))) (error #f))))))))))))))
+                            (else (product (#:frame f) (#:cmds (list (tell b (replace-at k (string-length old) new))))
+                                           (#:text (string-append "Replaced, at " (place-words t k))) (#:error #f))))))))))))))
 
 "run_command: a command run by name, as M-x runs it: one on the buffer in
 buffer `buffer` if given, else in the selected window's."
@@ -441,55 +441,55 @@ buffer `buffer` if given, else in the selected window's."
       (cond ((>= (string-search name "kill-editor" 0) 0) (out-error f "That would end the editor: ask the user to do it"))
             (else
              (tagcase (command-named name)
-               (none u (out-error f (string-append "No command " name)))
-               (found a
+               (#:none u (out-error f (string-append "No command " name)))
+               (#:found a
                  (tagcase a
-                   (on-frame g
-                     (let* ((r (g fr f)) (f2 (extract r state)))
-                       (product (frame f2) (cmds (extract r cmds))
-                                (text (tagcase (extract f2 mini)
-                                        (reading m (string-append "Run. It now reads in the minibuffer, \"" (extract m prompt)
+                   (#:on-frame g
+                     (let* ((r (g fr f)) (f2 (extract r #:state)))
+                       (product (#:frame f2) (#:cmds (extract r #:cmds))
+                                (#:text (tagcase (extract f2 #:mini)
+                                        (#:reading m (string-append "Run. It now reads in the minibuffer, \"" (extract m #:prompt)
                                                                   "\": the user is to answer it."))
                                         (else y "Run.")))
-                                (error #f))))
-                   (on-buffer c
+                                (#:error #f))))
+                   (#:on-buffer c
                      (let ((target (if (string=? where "")
-                                       (sum found (extract (selected-window f) buffer))
+                                       (sum #:found (extract (selected-window f) #:buffer))
                                        (buffer-named f where))))
                        (tagcase target
-                         (none u (out-error f (string-append "No buffer " where)))
-                         (found b (product (frame f) (cmds (list (tell b (in-buffer fr c))))
-                                           (text "Run.") (error #f)))))))))))))))
+                         (#:none u (out-error f (string-append "No buffer " where)))
+                         (#:found b (product (#:frame f) (#:cmds (list (tell b (in-buffer fr c))))
+                                           (#:text "Run.") (#:error #f)))))))))))))))
 
 "Message for the frame: buffer `b`, of `file`, made, to be known by name
 and shown in another window, the selected one staying selected."
 (hide (define* file-made-elsewhere (subr pure ((actor frame) string string (actor buffer)) (msg frame))
   (lambda (fr name file b)
     (lambda ((f frame))
-      (let* ((f2 (frame-of f (extract f windows) (extract f selected)
-                           (append (extract f buffers) (list (product (name name) (file file) (actor b))))
-                           (extract f next-id) (extract f echo) (extract f prefix) (extract f mini)))
+      (let* ((f2 (frame-of f (extract f #:windows) (extract f #:selected)
+                           (append (extract f #:buffers) (list (product (#:name name) (#:file file) (#:actor b))))
+                           (extract f #:next-id) (extract f #:echo) (extract f #:prefix) (extract f #:mini)))
              (r (m-process::display-buffer fr f2 b)))
-        (reply-with (extract r state) (append (attach-to-buffer b name file #f) (extract r cmds))))))))
+        (reply-with (extract r #:state) (append (attach-to-buffer b name file #f) (extract r #:cmds))))))))
 
 "open_file: a file visited in a buffer, shown in another window; or the
 buffer that visits it, shown."
 (hide (define* open-file (subr turn-eff ((actor frame) frame json) tool-out)
   (lambda (fr f input)
     (let ((file (json-ref-string input "path")))
-      (tagcase (find-file-buffer (extract f buffers) file)
-        (found info (let ((r (m-process::display-buffer fr f (extract info actor))))
-                      (product (frame (extract r state)) (cmds (extract r cmds))
-                               (text (string-append "It is buffer " (extract info name) ", shown")) (error #f))))
-        (none u
-          (let ((name (unique-name (extract f buffers) (base-name file))))
-            (product (frame f)
-                     (cmds (list (lambda ()
+      (tagcase (find-file-buffer (extract f #:buffers) file)
+        (#:found info (let ((r (m-process::display-buffer fr f (extract info #:actor))))
+                      (product (#:frame (extract r #:state)) (#:cmds (extract r #:cmds))
+                               (#:text (string-append "It is buffer " (extract info #:name) ", shown")) (#:error #f))))
+        (#:none u
+          (let ((name (unique-name (extract f #:buffers) (base-name file))))
+            (product (#:frame f)
+                     (#:cmds (list (lambda ()
                                    (let* ((got (file-text file))
-                                          (b (spawn-actor name (new-buffer name file (extract got text)))))
+                                          (b (spawn-actor name (new-buffer name file (extract got #:text)))))
                                      (tell! fr (file-made-elsewhere fr name file b))))))
-                     (text (string-append "Visited in buffer " name ", shown (empty if the file does not exist)"))
-                     (error #f)))))))))
+                     (#:text (string-append "Visited in buffer " name ", shown (empty if the file does not exist)"))
+                     (#:error #f)))))))))
 
 "Tool `name` run in the frame's turn."
 (hide (define* frame-tool (subr turn-eff ((actor frame) frame string json) tool-out)
@@ -498,8 +498,8 @@ buffer that visits it, shown."
           ((string=? name "list_buffers") (out f (buffer-list f)))
           ((string=? name "read_buffer")
            (tagcase (buffer-named f (json-ref-string input "buffer"))
-             (none u (out-error f (string-append "No buffer " (json-ref-string input "buffer"))))
-             (found b (out f (numbered-lines (extract (actor-state b) text)
+             (#:none u (out-error f (string-append "No buffer " (json-ref-string input "buffer"))))
+             (#:found b (out f (numbered-lines (extract (actor-state b) #:text)
                                              (json-ref-int input "start_line" 1) (json-ref-int input "end_line" 0))))))
           ((string=? name "search_buffers") (search-buffers f input))
           ((string=? name "list_commands") (out f (list-commands input)))
@@ -509,43 +509,43 @@ buffer that visits it, shown."
           (else (out-error f (string-append "No tool " name)))))))
 
 "read_file: lines of a file on disk, numbered."
-(hide (define* read-file-tool (subr cmd-eff (json) (productof (text string) (error bool)))
+(hide (define* read-file-tool (subr cmd-eff (json) (productof (#:text string) (#:error bool)))
   (lambda (input)
     (let* ((file (json-ref-string input "path"))
            (got (file-text file)))
-      (if (extract got found)
-          (product (text (numbered-lines (extract got text) (json-ref-int input "start_line" 1) (json-ref-int input "end_line" 0)))
-                   (error #f))
-          (product (text (string-append "No file " file)) (error #t)))))))
+      (if (extract got #:found)
+          (product (#:text (numbered-lines (extract got #:text) (json-ref-int input "start_line" 1) (json-ref-int input "end_line" 0)))
+                   (#:error #f))
+          (product (#:text (string-append "No file " file)) (#:error #t)))))))
 
 "list_directory: a directory's listing, as dired shows it."
-(hide (define* list-directory-tool (subr cmd-eff (json) (productof (text string) (error bool)))
+(hide (define* list-directory-tool (subr cmd-eff (json) (productof (#:text string) (#:error bool)))
   (lambda (input)
     (let* ((path (json-ref-string input "path"))
            (dir (if (and (> (string-length path) 0) (char=? (string-ref path (- (string-length path) 1)) #\/))
                     path (string-append path "/"))))
-      (tagcase (the (sumof (names (listof string @pf)) (failed io-error)) (list-dir dir))
-        (names ns (product (text (listing-text dir)) (error #f)))
-        (failed e (product (text (string-append "Cannot list " dir ": " (extract e detail))) (error #t))))))))
+      (tagcase (the (sumof (#:names (listof string @pf)) (#:failed io-error)) (list-dir dir))
+        (#:names ns (product (#:text (listing-text dir)) (#:error #f)))
+        (#:failed e (product (#:text (string-append "Cannot list " dir ": " (extract e #:detail))) (#:error #t))))))))
 
 "Tool `name` run, on `input`; `k` given its result, once."
 (hide (define* run-tool! (subr cmd-eff (string json claude-k) unit)
   (lambda (name input k)
-    (let ((fr (extract (car (get chat)) frame))
+    (let ((fr (extract (car (get chat)) #:frame))
           (once (lambda ((text string) (error bool)) (begin (set tool-waiting nil) (k text error)))))
       (begin
         (set tool-waiting (list once))
-        (cond ((string=? name "read_file") (let ((r (read-file-tool input))) (once (extract r text) (extract r error))))
-              ((string=? name "list_directory") (let ((r (list-directory-tool input))) (once (extract r text) (extract r error))))
+        (cond ((string=? name "read_file") (let ((r (read-file-tool input))) (once (extract r #:text) (extract r #:error))))
+              ((string=? name "list_directory") (let ((r (list-directory-tool input))) (once (extract r #:text) (extract r #:error))))
               ((string=? name "eval_fx26")
                (m-eval::eval-text-reporting! fr (json-ref-string input "form")
                                      (lambda ((s string) (e bool)) (list (lambda () (once s e))))))
               (else
                (tell! fr (lambda ((f frame))
                            (let ((o (frame-tool fr f name input)))
-                             (reply-with (extract o frame)
-                                         (append (extract o cmds)
-                                                 (list (lambda () (once (extract o text) (extract o error))))))))))))))))
+                             (reply-with (extract o #:frame)
+                                         (append (extract o #:cmds)
+                                                 (list (lambda () (once (extract o #:text) (extract o #:error))))))))))))))))
 
 ;;; ------------------------------------------------------------ turns
 
@@ -583,20 +583,20 @@ it."
 
 "Whether a request to the model of entry `e` asks for fallbacks: unless
 claude-models.json says not."
-(hide (define* fallbacks? (subr spin ((sumof (none unit) (some json))) bool)
+(hide (define* fallbacks? (subr spin ((sumof (#:none unit) (#:some json))) bool)
   (lambda (e)
     (tagcase e
-      (some m (tagcase (json-ref m "fallbacks") (some v (tagcase v (bool b b) (else y #t))) (none u #t)))
-      (none u #t)))))
+      (#:some m (tagcase (json-ref m "fallbacks") (#:some v (tagcase v (#:bool b b) (else y #t))) (#:none u #t)))
+      (#:none u #t)))))
 
 "The request's body: the model, the system prompt and tools (from files
 read now), and the conversation."
-(hide (define* request-body (subr cmd-eff () (sumof (ok string) (bad string)))
+(hide (define* request-body (subr cmd-eff () (sumof (#:ok string) (#:bad string)))
   (lambda ()
     (tagcase (json-parse (file-string "claude-tools.json"))
-      (bad why (sum bad (string-append "claude-tools.json: " why)))
-      (ok tools
-        (sum ok (json-write
+      (#:bad why (sum #:bad (string-append "claude-tools.json: " why)))
+      (#:ok tools
+        (sum #:ok (json-write
                  (json-object
                   (append
                   (list (json-field "model" (json-str (get model)))
@@ -617,13 +617,13 @@ read now), and the conversation."
 (hide (define* send-request! (subr cmd-eff () unit)
   (lambda ()
     (tagcase (request-body)
-      (bad why (turn-failed! why))
-      (ok body
+      (#:bad why (turn-failed! why))
+      (#:ok body
         (tagcase (process-start (list "../bin/heist-claude") "")
-          (started id (begin (set request (list id)) (set answer "")
+          (#:started id (begin (set request (list id)) (set answer "")
                         (process-write id body)
                         (process-close-input id)))
-          (failed e (turn-failed! (string-append "Could not start ../bin/heist-claude: " (extract e detail))))))))))
+          (#:failed e (turn-failed! (string-append "Could not start ../bin/heist-claude: " (extract e #:detail))))))))))
 
 "Question `text` asked: the turn begun."
 (hide (define* ask! (subr cmd-eff (string) unit)
@@ -642,14 +642,14 @@ prices of the model that gave it."
 (hide (define* count-usage! (subr cmd-eff (json) unit)
   (lambda (j)
     (tagcase (json-ref j "usage")
-      (some u (let* ((in (json-ref-int u "input_tokens" 0))
+      (#:some u (let* ((in (json-ref-int u "input_tokens" 0))
                      (read (json-ref-int u "cache_read_input_tokens" 0))
                      (written (json-ref-int u "cache_creation_input_tokens" 0))
                      (out (json-ref-int u "output_tokens" 0))
                      (by (json-ref-string j "model"))
                      (cost (tagcase (model-entry! (if (string=? by "") (get model) by))
-                             (some e (priced e in read written out))
-                             (none n (begin (set all-unpriced (+ 1 (get all-unpriced))) 0)))))
+                             (#:some e (priced e in read written out))
+                             (#:none n (begin (set all-unpriced (+ 1 (get all-unpriced))) 0)))))
                 (begin
                   (set tokens-in (+ (get tokens-in) (+ in (+ read written))))
                   (set tokens-cached (+ (get tokens-cached) read))
@@ -663,7 +663,7 @@ prices of the model that gave it."
                   (set all-cost (+ (get all-cost) cost))
                   (set all-requests (+ 1 (get all-requests)))
                   (update-mode!))))
-      (none u #u)))))
+      (#:none u #u)))))
 
 (hide (define* blocks-of (subr spin (json string) jsons)
   (lambda (content type)
@@ -673,7 +673,7 @@ prices of the model that gave it."
             (else (go (cdr bs))))))))
 
 (hide (define* input-of (subr spin (json) json)
-  (lambda (u) (tagcase (json-ref u "input") (some i i) (none n (json-object nil))))))
+  (lambda (u) (tagcase (json-ref u "input") (#:some i i) (#:none n (json-object nil))))))
 
 "What *claude* shows of an answer's content: its text, and a line for
 each tool it asks for."
@@ -709,13 +709,13 @@ each tool it asks for."
 (hide (define* answered! (subr cmd-eff (string) unit)
   (lambda (text)
     (tagcase (json-parse text)
-      (bad why (turn-failed! (string-append "The answer is not JSON (" why "): " (clipped text 300))))
-      (ok j
+      (#:bad why (turn-failed! (string-append "The answer is not JSON (" why "): " (clipped text 300))))
+      (#:ok j
         (if (string=? (json-ref-string j "type") "error")
             (turn-failed! (tagcase (json-ref j "error")
-                            (some e (string-append "Error: " (json-ref-string e "type") ": " (json-ref-string e "message")))
-                            (none u (string-append "Error: " (clipped text 300)))))
-            (let* ((content (tagcase (json-ref j "content") (some c c) (none u (json-array nil))))
+                            (#:some e (string-append "Error: " (json-ref-string e "type") ": " (json-ref-string e "message")))
+                            (#:none u (string-append "Error: " (clipped text 300)))))
+            (let* ((content (tagcase (json-ref j "content") (#:some c c) (#:none u (json-array nil))))
                    (stop (json-ref-string j "stop_reason"))
                    (uses (blocks-of content "tool_use")))
               (begin
@@ -761,7 +761,7 @@ out, for the main loop to look again soon."
           (let* ((status (process-status (car r)))
                  (text (string-append (get answer) (process-output (car r)))))
             (tagcase status
-              (running u (begin (set answer text) #t))
+              (#:running u (begin (set answer text) #t))
               (else y (begin (set request nil) (set answer "") (answered! text) (pair? (get request))))))))))
 
 (define* claude-awaited? (subr cmd-eff () bool) (lambda () (pair? (get request))))
@@ -793,46 +793,46 @@ failure is the tool's result."
 (hide (define* window-showing (subr spin (windows (actor buffer)) int)
   (lambda (ws b)
     (cond ((null? ws) -1)
-          ((same-actor? (extract (car ws) buffer) b) (extract (car ws) id))
+          ((same-actor? (extract (car ws) #:buffer) b) (extract (car ws) #:id))
           (else (window-showing (cdr ws) b))))))
 
 "*claude* shown and selected: its window, if one shows it, else another;
 made first if it is not."
 (hide (define* to-chat (subr turn-eff ((actor frame) frame) (reply frame))
   (lambda (fr f)
-    (tagcase (find-buffer (extract f buffers) "*claude*")
-      (found info
-        (let ((w (window-showing (extract f windows) (extract info actor))))
+    (tagcase (find-buffer (extract f #:buffers) "*claude*")
+      (#:found info
+        (let ((w (window-showing (extract f #:windows) (extract info #:actor))))
           (if (>= w 0)
-              (draw (frame-of f (extract f windows) w (extract f buffers) (extract f next-id) (extract f echo)
-                              (extract f prefix) (extract f mini)))
-              (show-other-window fr f (extract info actor)))))
-      (none u
+              (draw (frame-of f (extract f #:windows) w (extract f #:buffers) (extract f #:next-id) (extract f #:echo)
+                              (extract f #:prefix) (extract f #:mini)))
+              (show-other-window fr f (extract info #:actor)))))
+      (#:none u
         (let* ((text (intro))
                (b (spawn-actor "*claude*" (with-point (new-buffer "*claude*" "" (string->rope text)) (string-length text))))
-               (f2 (frame-of f (extract f windows) (extract f selected)
-                             (append (extract f buffers) (list (product (name "*claude*") (file "") (actor b))))
-                             (extract f next-id) (extract f echo) (extract f prefix) (extract f mini)))
+               (f2 (frame-of f (extract f #:windows) (extract f #:selected)
+                             (append (extract f #:buffers) (list (product (#:name "*claude*") (#:file "") (#:actor b))))
+                             (extract f #:next-id) (extract f #:echo) (extract f #:prefix) (extract f #:mini)))
                (r (show-other-window fr f2 b)))
-          (reply-with (extract r state)
-                      (cons (lambda () (begin (set chat (list (product (frame fr) (buffer b))))
+          (reply-with (extract r #:state)
+                      (cons (lambda () (begin (set chat (list (product (#:frame fr) (#:buffer b))))
                                          (set out-at (string-length text))
                                          (update-mode!)))
-                            (extract r cmds)))))))))
+                            (extract r #:cmds)))))))))
 
 "M-x claude: *claude* shown, and selected."
 (define-frame-command (claude) (fr f) (to-chat fr f))
 
 "RET in *claude*: the text after the conversation sent."
 (define-buffer-command (claude-send) (b)
-  (let* ((t (extract b text))
+  (let* ((t (extract b #:text))
          (n (rope-length t))
          (line (rope-substring t (min (get out-at) n) n)))
     (cond ((get busy) (say b "Claude is busy: C-c C-k gives up the request"))
           ((null? (words-of line)) (say b "Nothing to send"))
-          (else (product (buffer (unmodified (with-text b (rope-insert t n "\n") (+ n 1))))
-                         (cmds (list (lambda () (begin (set out-at (+ n 1)) (ask! line)))))
-                         (message ""))))))
+          (else (product (#:buffer (unmodified (with-text b (rope-insert t n "\n") (+ n 1))))
+                         (#:cmds (list (lambda () (begin (set out-at (+ n 1)) (ask! line)))))
+                         (#:message ""))))))
 
 "M-x claude-ask: a question read in the minibuffer, put in *claude* as if
 typed there, and sent."
@@ -842,16 +842,16 @@ typed there, and sent."
       (read-string f "Ask Claude: " ""
                    (lambda ((fr (actor frame)) (f frame) (q string))
                      (let ((r (to-chat fr f)))
-                       (reply-with (extract r state)
-                                   (append (extract r cmds)
+                       (reply-with (extract r #:state)
+                                   (append (extract r #:cmds)
                                            (list (lambda () (begin (say! (string-append q "\n")) (ask! q)))))))))))
 
 "C-c C-k in *claude*: the request out given up, or the tools running
 stopped after this one."
 (define-frame-command (claude-cancel) (fr f)
   (let ((r (draw f)))
-    (reply-with (extract r state)
-                (append (extract r cmds)
+    (reply-with (extract r #:state)
+                (append (extract r #:cmds)
                         (list (lambda ()
                                 (let ((q (get request)) (w (get tool-waiting)))
                                   (cond ((pair? q)
@@ -880,20 +880,20 @@ between questions: the next request reads nothing from the cache (it is a
 model's own), and the new model drops the earlier one's thinking unless
 it can read it."
 (define-frame-command (claude-model) (fr f)
-  (read-completing f "Model: " (get model) (sum names (get known-models))
+  (read-completing f "Model: " (get model) (sum #:names (get known-models))
                    (lambda ((fr (actor frame)) (f frame) (s string))
                      (reply-with f (list (lambda () (begin (set model s) (update-mode!)
                                                       (tell! fr (echo (string-append "Claude's model: " (model-words! s)))))))))))
 
 ;; Its long lines wrapped: an answer's paragraph is one line.
 (set-wrap! "*claude*" #t)
-(define-command! "claude" (sum on-frame (claude)))
-(define-command! "claude-ask" (sum on-frame (claude-ask)))
-(define-command! "claude-send" (sum on-buffer (claude-send)))
-(define-command! "claude-cancel" (sum on-frame (claude-cancel)))
-(define-command! "claude-reset" (sum on-frame (claude-reset)))
-(define-command! "claude-effort" (sum on-frame (claude-effort)))
-(define-command! "claude-model" (sum on-frame (claude-model)))
+(define-command! "claude" (sum #:on-frame (claude)))
+(define-command! "claude-ask" (sum #:on-frame (claude-ask)))
+(define-command! "claude-send" (sum #:on-buffer (claude-send)))
+(define-command! "claude-cancel" (sum #:on-frame (claude-cancel)))
+(define-command! "claude-reset" (sum #:on-frame (claude-reset)))
+(define-command! "claude-effort" (sum #:on-frame (claude-effort)))
+(define-command! "claude-model" (sum #:on-frame (claude-model)))
 (define-buffer-key! "*claude*" "RET" "claude-send")
 (define-buffer-key! "*claude*" "C-c C-k" "claude-cancel")
 (define-buffer-key! "*claude*" "C-c m" "claude-model")

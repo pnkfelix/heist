@@ -63,32 +63,32 @@ made there was left out; the translations, by ratfink's terms' ids:
 combo's term, and an index constant's bits; and, by combo's terms' ids,
 whether the blaster refuses the term."
 (hide (define-type combo-state
-  (productof (context (ref smt @rf)) (timeout int)
-             (unsupported (ref (listof bool acyclic) @rf))
-             (translations (table int int @rf))
-             (bad (table int bool @rf))
-             (bits (table int ints @rf)))))
+  (productof (#:context (ref smt @rf)) (#:timeout int)
+             (#:unsupported (ref (listof bool acyclic) @rf))
+             (#:translations (table int int @rf))
+             (#:bad (table int bool @rf))
+             (#:bits (table int ints @rf)))))
 
 (hide (define combo-reset! (subr rf-eff (combo-state) unit)
   (lambda (s)
     (let ((c (make-smt)))
       (begin
-        (if (>= (extract s timeout) 0) (smt-set-timeout! c (* 1000 (extract s timeout))) #u)
+        (if (>= (extract s #:timeout) 0) (smt-set-timeout! c (* 1000 (extract s #:timeout))) #u)
         ;; ratfink asks for the values it needs; combo checking each model
         ;; against every assertion is a test of combo.
         (smt-set-check-models! c #f)
-        (set (extract s context) c)
-        (set (extract s unsupported) (list #f)))))))
+        (set (extract s #:context) c)
+        (set (extract s #:unsupported) (list #f)))))))
 
 ;;; ------------------------------------------------------------ translation
 
 (hide (define combo-literal (subr rf-eff (rf-value) int)
-  (lambda (x) (tagcase x (bool b (bool-term b)) (int i (num-int i int-sort)) (else y (false-term))))))
+  (lambda (x) (tagcase x (#:bool b (bool-term b)) (#:int i (num-int i int-sort)) (else y (false-term))))))
 
 (hide (define translated? (subr rf-st (combo-state rf-value) bool)
-  (lambda (s t) (table-has? (extract s translations) (tid t)))))
+  (lambda (s t) (table-has? (extract s #:translations) (tid t)))))
 (hide (define arg (subr rf-eff (combo-state rf-value) int)
-  (lambda (s x) (if (rf-term? x) (table-ref (extract s translations) (tid x) 1) (combo-literal x)))))
+  (lambda (s x) (if (rf-term? x) (table-ref (extract s #:translations) (tid x) 1) (combo-literal x)))))
 (hide (define constant-name (subr rf-st (rf-value) string) (lambda (k) (string-append "k" (int->string (tid k))))))
 
 "An index constant k in [0, n) is n Boolean variables, exactly one of them
@@ -101,7 +101,7 @@ Boolean term, and combo's arithmetic does not see the indices at all."
                   (if (< i 0) acc
                       (loop (- i 1) (cons (make-var (string-append (constant-name k) (string-append "_" (int->string i))) bool-sort) acc))))))
       (begin
-        (table-set! (extract s bits) (tid k) bits)
+        (table-set! (extract s #:bits) (tid k) bits)
         (iterate loop rf-eff ((i int (- n 2)) (acc int (num-int (- n 1) int-sort))) int
           (if (< i 0) acc
               (loop (- i 1) (let* ((b (list-ref bits i)) (v (num-int i int-sort))) (mk-ite b v acc))))))))))
@@ -110,7 +110,7 @@ Boolean term, and combo's arithmetic does not see the indices at all."
 (hide (define index-equals (subr rf-eff (combo-state rf-value int) int)
   (lambda (s k j)
     (if (and (< -1 j) (< j (constant-range k)))
-        (list-ref (table-ref (extract s bits) (tid k) nil) j)
+        (list-ref (table-ref (extract s #:bits) (tid k) nil) j)
         (false-term)))))
 
 "The translation of t, a comparison of an index constant with a number:
@@ -139,7 +139,7 @@ over the DAG, each term looked at once."
             (else #f))))))
 (hide (define beyond? (subr rf-eff (combo-state int) bool)
   (lambda (s c)
-    (let ((bad (extract s bad)))
+    (let ((bad (extract s #:bad)))
       (iterate loop rf-eff ((stack ints (list c))) bool
         (if (null? stack) (table-ref bad c #f)
             (let ((u (car stack)))
@@ -181,7 +181,7 @@ over the DAG, each term looked at once."
                 (cond ((translated? s u) (loop (cdr stack)))
                       ((constant? u)
                        (begin
-                         (table-set! (extract s translations) (tid u)
+                         (table-set! (extract s #:translations) (tid u)
                                      (if (>= (constant-range u) 0)
                                          (index-term s u (constant-range u))
                                          (make-var (constant-name u) (if (= (term-sort (term-of u)) sort-int) int-sort bool-sort))))
@@ -192,7 +192,7 @@ over the DAG, each term looked at once."
                              (loop (vals-append pending stack))
                              (let ((atom (index-atom s u)))
                                (begin
-                                 (table-set! (extract s translations) (tid u)
+                                 (table-set! (extract s #:translations) (tid u)
                                              (if (>= atom 0) atom
                                                  (build (op-name (term-op (term-of u)))
                                                         (the ints (map (lambda ((a rf-value)) (arg s a)) (targs u))))))
@@ -204,30 +204,30 @@ over the DAG, each term looked at once."
   (lambda (s t)
     (begin
       (translate s t)
-      (if (and (constant? t) (table-has? (extract s bits) (tid t)))
-          (smt-assert! (get (extract s context)) (mk-card 1 1 (table-ref (extract s bits) (tid t) nil)))
+      (if (and (constant? t) (table-has? (extract s #:bits) (tid t)))
+          (smt-assert! (get (extract s #:context)) (mk-card 1 1 (table-ref (extract s #:bits) (tid t) nil)))
           #u)))))
 
 (hide (define combo-assert! (subr rf-eff (combo-state rf-value) unit)
   (lambda (s formula)
     (let ((f (translate s formula)))
       (if (beyond? s f)
-          (set (extract s unsupported) (cons #t (cdr (get (extract s unsupported)))))
-          (smt-assert! (get (extract s context)) f))))))
+          (set (extract s #:unsupported) (cons #t (cdr (get (extract s #:unsupported)))))
+          (smt-assert! (get (extract s #:context)) f))))))
 
 (hide (define combo-check (subr rf-eff (combo-state) symbol)
   (lambda (s)
-    (if (iterate any rf-st ((l (listof bool acyclic) (get (extract s unsupported)))) bool
+    (if (iterate any rf-st ((l (listof bool acyclic) (get (extract s #:unsupported)))) bool
           (and (pair? l) (or (car l) (any (cdr l)))))
         'unknown
-        (let ((a (smt-check (get (extract s context)) nil)))
+        (let ((a (smt-check (get (extract s #:context)) nil)))
           (cond ((= a sat-sat) 'sat) ((= a sat-unsat) 'unsat) (else 'unknown)))))))
 
 "The value of each term in the model of the last check (which was sat)."
 (hide (define combo-values (subr rf-eff (combo-state rf-vals) rf-vals)
   (lambda (s terms)
     (map (lambda ((t rf-value))
-           (let ((v (smt-value (get (extract s context)) (translate s t))))
+           (let ((v (smt-value (get (extract s #:context)) (translate s t))))
              (if (bool-like? t) (rf-bool (not (rat-zero? v))) (rf-int (rat-num v)))))
          terms))))
 
@@ -235,19 +235,19 @@ over the DAG, each term looked at once."
 (define start-combo (subr rf-eff (int) solver)
   (lambda (timeout)
     (let ((s (the combo-state
-               (product (context (new (make-smt))) (timeout timeout) (unsupported (new (list #f)))
-                        (translations (the (table int int @rf) (make-table id-hash id-same?)))
-                        (bad (the (table int bool @rf) (make-table id-hash id-same?)))
-                        (bits (the (table int ints @rf) (make-table id-hash id-same?)))))))
+               (product (#:context (new (make-smt))) (#:timeout timeout) (#:unsupported (new (list #f)))
+                        (#:translations (the (table int int @rf) (make-table id-hash id-same?)))
+                        (#:bad (the (table int bool @rf) (make-table id-hash id-same?)))
+                        (#:bits (the (table int ints @rf) (make-table id-hash id-same?)))))))
       (begin
         (combo-reset! s)
-        (product (declare! (lambda ((t rf-value)) (combo-declare! s t)))
-                 (assert! (lambda ((f rf-value)) (combo-assert! s f)))
-                 (push! (lambda () (begin (smt-push! (get (extract s context)))
-                                          (set (extract s unsupported) (cons #f (get (extract s unsupported)))))))
-                 (pop! (lambda () (begin (smt-pop! (get (extract s context)))
-                                         (set (extract s unsupported) (cdr (get (extract s unsupported)))))))
-                 (check (lambda () (combo-check s)))
-                 (values (lambda ((ts rf-vals)) (combo-values s ts)))
-                 (reset! (lambda () (combo-reset! s)))
-                 (stop! (lambda () #u)))))))
+        (product (#:declare! (lambda ((t rf-value)) (combo-declare! s t)))
+                 (#:assert! (lambda ((f rf-value)) (combo-assert! s f)))
+                 (#:push! (lambda () (begin (smt-push! (get (extract s #:context)))
+                                          (set (extract s #:unsupported) (cons #f (get (extract s #:unsupported)))))))
+                 (#:pop! (lambda () (begin (smt-pop! (get (extract s #:context)))
+                                         (set (extract s #:unsupported) (cdr (get (extract s #:unsupported)))))))
+                 (#:check (lambda () (combo-check s)))
+                 (#:values (lambda ((ts rf-vals)) (combo-values s ts)))
+                 (#:reset! (lambda () (combo-reset! s)))
+                 (#:stop! (lambda () #u)))))))

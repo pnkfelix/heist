@@ -22,28 +22,28 @@
 
 "Words added to the mode line of a buffer of a name, by a file after this
 one (claude.fx: Claude's model, and what it has cost)."
-(hide (define mode-notes (ref (listof (productof (name string) (note string)) acyclic) @ed) (new nil)))
+(hide (define mode-notes (ref (listof (productof (#:name string) (#:note string)) acyclic) @ed) (new nil)))
 (define* set-mode-note! (subr (maxeff (read @ed) (write @ed) spin) (string string) unit)
   (lambda (name note)
-    (set mode-notes (cons (product (name name) (note note))
-                          (loop go spin ((l (listof (productof (name string) (note string)) acyclic) (get mode-notes)))
-                                (listof (productof (name string) (note string)) acyclic)
+    (set mode-notes (cons (product (#:name name) (#:note note))
+                          (loop go spin ((l (listof (productof (#:name string) (#:note string)) acyclic) (get mode-notes)))
+                                (listof (productof (#:name string) (#:note string)) acyclic)
                             (cond ((null? l) nil)
-                                  ((string=? (extract (car l) name) name) (go (cdr l)))
+                                  ((string=? (extract (car l) #:name) name) (go (cdr l)))
                                   (else (cons (car l) (go (cdr l))))))))))
 (hide (define* mode-note-of (subr (maxeff (read @ed) spin) (string) string)
   (lambda (name)
-    (loop go spin ((l (listof (productof (name string) (note string)) acyclic) (get mode-notes))) string
+    (loop go spin ((l (listof (productof (#:name string) (#:note string)) acyclic) (get mode-notes))) string
       (cond ((null? l) "")
-            ((string=? (extract (car l) name) name) (extract (car l) note))
+            ((string=? (extract (car l) #:name) name) (extract (car l) #:note))
             (else (go (cdr l))))))))
 
 "A view's report: its window, its rows, its mode line's text, and the
 cursor's row and column in it."
 (define-type view
-  (productof (window int) (report reporter) (top int) (height int) (width int)
-             (hscroll int)                        ; the first column shown
-             (last (sumof (none unit) (some snapshot)))))
+  (productof (#:window int) (#:report reporter) (#:top int) (#:height int) (#:width int)
+             (#:hscroll int)                        ; the first column shown
+             (#:last (sumof (#:none unit) (#:some snapshot)))))
 
 (hide (define tab-width int 8))
 
@@ -77,18 +77,18 @@ taken to the next stop."
 snapshot's highlighted match."
 (hide (define* highlight-spans (subr spin (snapshot int int string) spans)
   (lambda (snap ls le text)
-    (let ((hs (max (extract snap highlight-start) ls))
-          (he (min (extract snap highlight-end) le)))
-      (if (and (>= (extract snap highlight-start) 0) (< hs he))
-          (list (product (start (column-of text (- hs ls))) (end (column-of text (- he ls))) (face 'isearch)))
+    (let ((hs (max (extract snap #:highlight-start) ls))
+          (he (min (extract snap #:highlight-end) le)))
+      (if (and (>= (extract snap #:highlight-start) 0) (< hs he))
+          (list (product (#:start (column-of text (- hs ls))) (#:end (column-of text (- he ls))) (#:face 'isearch)))
           nil)))))
 
 "The faces of `fs` (sorted by start) that reach into `from`..`to`."
 (hide (define* faces-between (subr spin (text-faces int int) text-faces)
   (lambda (fs from to)
     (cond ((null? fs) nil)
-          ((>= (extract (car fs) start) to) nil)
-          ((<= (extract (car fs) end) from) (faces-between (cdr fs) from to))
+          ((>= (extract (car fs) #:start) to) nil)
+          ((<= (extract (car fs) #:end) from) (faces-between (cdr fs) from to))
           (else (cons (car fs) (faces-between (cdr fs) from to)))))))
 
 (hide (define* append-faces (subr spin (text-faces text-faces) text-faces)
@@ -97,7 +97,7 @@ snapshot's highlighted match."
   (lambda (a b)
     (cond ((null? a) b)
           ((null? b) a)
-          ((<= (extract (car a) start) (extract (car b) start)) (cons (car a) (merge-by-start (cdr a) b)))
+          ((<= (extract (car a) #:start) (extract (car b) #:start)) (cons (car a) (merge-by-start (cdr a) b)))
           (else (cons (car b) (merge-by-start a (cdr b))))))))
 
 "Faces `top` laid over faces `base` (both sorted, positions in the text):
@@ -108,15 +108,15 @@ where they overlap, `top`'s win, and `base`'s are cut around them."
                ;; `f`'s pieces outside every face of `top`.
                (lambda (f top)
                  (cond ((null? top) (list f))
-                       ((<= (extract (car top) end) (extract f start)) (cut f (cdr top)))
-                       ((>= (extract (car top) start) (extract f end)) (list f))
+                       ((<= (extract (car top) #:end) (extract f #:start)) (cut f (cdr top)))
+                       ((>= (extract (car top) #:start) (extract f #:end)) (list f))
                        (else
                         (append-faces
-                         (if (< (extract f start) (extract (car top) start))
-                             (list (product (start (extract f start)) (end (extract (car top) start)) (face (extract f face))))
+                         (if (< (extract f #:start) (extract (car top) #:start))
+                             (list (product (#:start (extract f #:start)) (#:end (extract (car top) #:start)) (#:face (extract f #:face))))
                              nil)
-                         (if (> (extract f end) (extract (car top) end))
-                             (cut (product (start (extract (car top) end)) (end (extract f end)) (face (extract f face))) (cdr top))
+                         (if (> (extract f #:end) (extract (car top) #:end))
+                             (cut (product (#:start (extract (car top) #:end)) (#:end (extract f #:end)) (#:face (extract f #:face))) (cdr top))
                              nil))))))
              (all (subr spin (text-faces) text-faces)
                (lambda (bs) (if (null? bs) nil (append-faces (cut (car bs) top) (all (cdr bs)))))))
@@ -134,11 +134,11 @@ a search's match."
             (if (null? fs)
                 nil
                 (let* ((f (car fs))
-                       (a (max ls (extract f start)))
-                       (b (min le (extract f end))))
+                       (a (max ls (extract f #:start)))
+                       (b (min le (extract f #:end))))
                   (if (< a b)
-                      (cons (product (start (column-of text (- a ls))) (end (column-of text (- b ls)))
-                                     (face (extract f face)))
+                      (cons (product (#:start (column-of text (- a ls))) (#:end (column-of text (- b ls)))
+                                     (#:face (extract f #:face)))
                             (go (cdr fs)))
                       (go (cdr fs)))))))))))
 
@@ -151,10 +151,10 @@ a search's match."
                   (if (> (string-length shown) hs) (substring shown hs (string-length shown)) "")
                   (loop go spin ((ss spans ss)) spans
                     (cond ((null? ss) nil)
-                          ((<= (extract (car ss) end) hs) (go (cdr ss)))
-                          (else (cons (product (start (max 0 (- (extract (car ss) start) hs)))
-                                               (end (- (extract (car ss) end) hs))
-                                               (face (extract (car ss) face)))
+                          ((<= (extract (car ss) #:end) hs) (go (cdr ss)))
+                          (else (cons (product (#:start (max 0 (- (extract (car ss) #:start) hs)))
+                                               (#:end (- (extract (car ss) #:end) hs))
+                                               (#:face (extract (car ss) #:face)))
                                       (go (cdr ss)))))))))))
 
 "A wrapped line's row `j`, `w` wide: the line shown as `shown` with spans
@@ -169,22 +169,22 @@ in the last column if the line goes on in the row below."
                 (string-append (if (< from n) (substring shown from to) "") (if more "\\" ""))
                 (loop go spin ((ss spans ss)) spans
                   (cond ((null? ss) nil)
-                        ((or (<= (extract (car ss) end) from) (>= (extract (car ss) start) to)) (go (cdr ss)))
-                        (else (cons (product (start (max 0 (- (extract (car ss) start) from)))
-                                             (end (- (min to (extract (car ss) end)) from))
-                                             (face (extract (car ss) face)))
+                        ((or (<= (extract (car ss) #:end) from) (>= (extract (car ss) #:start) to)) (go (cdr ss)))
+                        (else (cons (product (#:start (max 0 (- (extract (car ss) #:start) from)))
+                                             (#:end (- (min to (extract (car ss) #:end)) from))
+                                             (#:face (extract (car ss) #:face)))
                                     (go (cdr ss)))))))))))
 
 "`v`'s rows for snapshot `snap`, scrolled to show point: the view after,
 and the command that reports it."
 (hide (define* lay-out (subr turn-eff (view snapshot) (reply view))
   (lambda (v snap)
-    (let* ((t (extract snap text))
-           (h (max 1 (extract v height)))
-           (w (max 1 (extract v width)))
-           (pline (rope-line-of t (extract snap point)))
-           (ann (extract snap annotation))
-           (wrap (wraps? (extract snap name)))
+    (let* ((t (extract snap #:text))
+           (h (max 1 (extract v #:height)))
+           (w (max 1 (extract v #:width)))
+           (pline (rope-line-of t (extract snap #:point)))
+           (ann (extract snap #:annotation))
+           (wrap (wraps? (extract snap #:name)))
            ;; Wrapped: a line of n columns shows in 1 + n / sw rows.
            (sw (max 1 (- w 1)))
            (rows-of (lambda ((n int))
@@ -195,36 +195,36 @@ and the command that reports it."
                         (loop go spin ((n int a) (acc int 0)) int (if (>= n b) acc (go (+ n 1) (+ acc (rows-of n)))))))
            (start (rope-line-start t pline))
            (line-text (rope-substring t start (rope-line-end t pline)))
-           (true-column (column-of line-text (- (extract snap point) start)))
+           (true-column (column-of line-text (- (extract snap #:point) start)))
            ;; Point's row in its line, and its column there.
            (prow (if wrap (quotient true-column sw) 0))
            ;; Point off the window: recentered, as Emacs does -- point's row
            ;; put half the window down, at the start of a line.
-           (top (if (or (< pline (extract v top)) (>= (+ (rows-from (extract v top) pline) prow) h))
+           (top (if (or (< pline (extract v #:top)) (>= (+ (rows-from (extract v #:top) pline) prow) h))
                     (loop go spin ((n int pline) (above int prow)) int
                       (if (or (<= n 0) (> (+ above (rows-of (- n 1))) (quotient h 2))) n
                           (go (- n 1) (+ above (rows-of (- n 1))))))
-                    (extract v top)))
+                    (extract v #:top)))
            ;; Cut, the cursor off the window sideways: scrolled to put it in the middle.
            (hs (cond (wrap 0)
-                     ((and (>= true-column (extract v hscroll)) (< true-column (+ (extract v hscroll) (- w 1))))
-                      (extract v hscroll))
+                     ((and (>= true-column (extract v #:hscroll)) (< true-column (+ (extract v #:hscroll) (- w 1))))
+                      (extract v #:hscroll))
                      ((< true-column (- w 1)) 0)
                      (else (- true-column (quotient w 2)))))
            (column (if wrap (remainder true-column sw) (- true-column hs)))
            (crow (min (- h 1) (+ (rows-from top pline) prow)))
            ;; Over the syntax's faces: the uses marked, and the paren next to
            ;; point with its match.
-           (pm (matching-paren t (extract snap point)))
+           (pm (matching-paren t (extract snap #:point)))
            (here (cond ((< pm 0) -1)
-                       ((< pm (extract snap point)) (- (extract snap point) 1))
-                       (else (extract snap point))))
-           (over (merge-by-start (extract snap marks)
+                       ((< pm (extract snap #:point)) (- (extract snap #:point) 1))
+                       (else (extract snap #:point))))
+           (over (merge-by-start (extract snap #:marks)
                                  (if (< pm 0) nil
-                                     (list (product (start (min pm here)) (end (+ 1 (min pm here))) (face 'paren))
-                                           (product (start (max pm here)) (end (+ 1 (max pm here))) (face 'paren))))))
+                                     (list (product (#:start (min pm here)) (#:end (+ 1 (min pm here))) (#:face 'paren))
+                                           (product (#:start (max pm here)) (#:end (+ 1 (max pm here))) (#:face 'paren))))))
            (shown-from (rope-line-start t top))
-           (shown-faces (faces-between (extract ann faces) shown-from
+           (shown-faces (faces-between (extract ann #:faces) shown-from
                                        (rope-line-end t (min (- (rope-line-count t) 1) (+ top h)))))
            (lines (loop go turn-eff ((n int top) (left int h)) rows
                     (cond ((<= left 0) nil)
@@ -242,19 +242,19 @@ and the command that reports it."
                                            ((>= j k) (go (+ n 1) left))
                                            (else (cons (segment-row w shown ss sw j (< (+ j 1) k)) (seg (+ j 1) (- left 1)))))))
                                  (cons (scrolled-row w shown ss hs) (go (+ n 1) (- left 1)))))))))
-           (mode (string-append (if (extract snap modified) "-**- " "---- ")
-                                (extract snap name)
+           (mode (string-append (if (extract snap #:modified) "-**- " "---- ")
+                                (extract snap #:name)
                                 "   L" (int->string (+ pline 1))
-                                (mode-note-of (extract snap name))
-                                (if (string=? (extract ann problem) "")
+                                (mode-note-of (extract snap #:name))
+                                (if (string=? (extract ann #:problem) "")
                                     ""
-                                    (string-append "   ! " (extract ann problem) " (L"
-                                                   (int->string (+ 1 (rope-line-of t (max 0 (extract ann problem-at)))))
+                                    (string-append "   ! " (extract ann #:problem) " (L"
+                                                   (int->string (+ 1 (rope-line-of t (max 0 (extract ann #:problem-at)))))
                                                    ")"))))
-           (v2 (product (window (extract v window)) (report (extract v report)) (top top)
-                        (height (extract v height)) (width (extract v width)) (hscroll hs)
-                        (last (sum some snap)))))
-      (reply-with v2 (list ((extract v report) (extract v window) lines mode crow column)))))))
+           (v2 (product (#:window (extract v #:window)) (#:report (extract v #:report)) (#:top top)
+                        (#:height (extract v #:height)) (#:width (extract v #:width)) (#:hscroll hs)
+                        (#:last (sum #:some snap)))))
+      (reply-with v2 (list ((extract v #:report) (extract v #:window) lines mode crow column)))))))
 
 ;;; ------------------------------------------------------------ live
 
@@ -346,23 +346,23 @@ against this type and `view-api`'s names alone."
 (define* view-resize (subr pure (int int) (msg view))
   (lambda (h w)
     (lambda ((v view))
-      (let ((v2 (product (window (extract v window)) (report (extract v report)) (top (extract v top))
-                         (height h) (width w) (hscroll (extract v hscroll)) (last (extract v last)))))
-        (tagcase (extract v last)
-          (some snap ((get live-lay-out) v2 snap))
-          (none u (same v2)))))))
+      (let ((v2 (product (#:window (extract v #:window)) (#:report (extract v #:report)) (#:top (extract v #:top))
+                         (#:height h) (#:width w) (#:hscroll (extract v #:hscroll)) (#:last (extract v #:last)))))
+        (tagcase (extract v #:last)
+          (#:some snap ((get live-lay-out) v2 snap))
+          (#:none u (same v2)))))))
 
 "A new view, of the display class, for window `id`."
 (define* make-view (subr (alloc @ed) (int reporter int int) (actor view))
   (lambda (id report h w)
     (spawn-actor (string-append "view " (int->string id))
-                 (product (window id) (report report) (top 0) (height h) (width w) (hscroll 0)
-                          (last (the (sumof (none unit) (some snapshot)) (sum none #u)))))))
+                 (product (#:window id) (#:report report) (#:top 0) (#:height h) (#:width w) (#:hscroll 0)
+                          (#:last (the (sumof (#:none unit) (#:some snapshot)) (sum #:none #u)))))))
 
 ;; The frame's views (buffer.fx's `make-window-view`): this file's, made
 ;; and told by message.
 (set-view-maker! (lambda ((id int) (r reporter) (h int) (w int))
                    (let ((v (make-view id r h w)))
-                     (product (resize (lambda ((h2 int) (w2 int)) (tell v (view-resize h2 w2))))
-                              (watch (lambda ((s snapshot)) (tell-latest v "snapshot" (view-snapshot s))))
-                              (start (list (lambda () (set-class! v display))))))))
+                     (product (#:resize (lambda ((h2 int) (w2 int)) (tell v (view-resize h2 w2))))
+                              (#:watch (lambda ((s snapshot)) (tell-latest v "snapshot" (view-snapshot s))))
+                              (#:start (list (lambda () (set-class! v display))))))))

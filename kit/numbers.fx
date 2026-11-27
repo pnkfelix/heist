@@ -62,7 +62,7 @@
 
 "R7RS's exact-integer-sqrt, of n >= 0 (an error else): the greatest `s`
 whose square is at most `n`, and `n` - s², the rest."
-(define exact-integer-sqrt (subr pure (int) (productof (s int) (rest int)))
+(define exact-integer-sqrt (subr pure (int) (productof (#:s int) (#:rest int)))
   (lambda (n)
     (if (< n 0) (error "exact-integer-sqrt: negative")
         (let ((s (if (< n 2) n
@@ -73,7 +73,7 @@ whose square is at most `n`, and `n` - s², the rest."
                                   (let ((y (arithmetic-shift (+ x (quotient n x)) -1)))
                                     (if (or (>= y x) (<= fuel 0)) x (go y (- fuel 1)))))))
                        (go (arithmetic-shift 1 (+ 1 (arithmetic-shift (integer-length n) -1))) (integer-length n))))))
-          (product (s s) (rest (- n (* s s))))))))
+          (product (#:s s) (#:rest (- n (* s s))))))))
 
 "The digits of a radix, as `number->string` writes them."
 (define digit-chars string "0123456789abcdefghijklmnopqrstuvwxyz")

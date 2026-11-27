@@ -62,7 +62,7 @@ keeps from its importers, ratfink reads as the rest of it."
           (else (cons (car fs) (unhide (cdr fs))))))))
 
 "A file's forms, read once (the survey reads them first)."
-(define-type read-file (productof (path string) (forms rf-vals)))
+(define-type read-file (productof (#:path string) (#:forms rf-vals)))
 (hide (define files-read (ref (listof read-file acyclic) @rf) (new nil)))
 (hide (define fx26-read (subr rf-eff (string) rf-vals)
   (lambda (file)
@@ -71,9 +71,9 @@ keeps from its importers, ratfink reads as the rest of it."
              (begin (set-fx26-syntax! #t)
                     (let ((forms (unhide (read-file-data file #f))))
                       (begin (set-fx26-syntax! #f)
-                             (set files-read (cons (product (path file) (forms forms)) (get files-read)))
+                             (set files-read (cons (product (#:path file) (#:forms forms)) (get files-read)))
                              forms))))
-            ((string=? (extract (car l) path) file) (extract (car l) forms))
+            ((string=? (extract (car l) #:path) file) (extract (car l) #:forms))
             (else (find (cdr l))))))))
 
 (hide (define ignored-heads symbols
@@ -112,8 +112,8 @@ proof of it."
                (rf-pair? v) (rf-eqv? (rf-car v) (q 'lambda)) (rf-null? (rf-cadr v)))
           (list (rf-cons (q 'define-proof) (rf-cons (rf-list1 name) (rf-cddr v))))
           (tagcase (spec-of type)
-            (none u (list (rf-list (list (q 'define) name e))))
-            (some sp0
+            (#:none u (list (rf-list (list (q 'define) name e))))
+            (#:some sp0
               (let ((sp (with-formal-names sp0 v)))
               (cond ((specified? sp) (vals-append (contract-forms name sp e) (proof-forms name sp #t)))
                     ((harness? sp v) (cons (rf-list (list (q 'define) name e)) (proof-forms name sp #f)))
@@ -122,14 +122,14 @@ proof of it."
 "A specification whose unnamed parameters take the names of its lambda's."
 (hide (define with-formal-names (subr rf-st (spec rf-value) spec)
   (lambda (sp v)
-    (if (and (rf-pair? v) (rf-eqv? (rf-car v) (q 'lambda)) (rf-list? (rf-cadr v)) (= (rf-length (rf-cadr v)) (list-length (extract sp params))))
-        (let* ((renames (filter (lambda ((r param)) (string-prefix? " arg" (symbol->string (rf-sym-of (extract r name)))))
-                                (map2 (lambda ((p param) (f rf-value)) (product (name (extract p name)) (type (if (rf-pair? f) (rf-car f) f))))
-                                      (extract sp params) (rf-elements (rf-cadr v)))))
+    (if (and (rf-pair? v) (rf-eqv? (rf-car v) (q 'lambda)) (rf-list? (rf-cadr v)) (= (rf-length (rf-cadr v)) (list-length (extract sp #:params))))
+        (let* ((renames (filter (lambda ((r param)) (string-prefix? " arg" (symbol->string (rf-sym-of (extract r #:name)))))
+                                (map2 (lambda ((p param) (f rf-value)) (product (#:name (extract p #:name)) (#:type (if (rf-pair? f) (rf-car f) f))))
+                                      (extract sp #:params) (rf-elements (rf-cadr v)))))
                (rename (lambda ((x rf-value)) (subst-type renames x))))
-          (product (params (map (lambda ((p param)) (product (name (rename (extract p name))) (type (extract p type)))) (extract sp params)))
-                   (result (extract sp result)) (requires (map rename (extract sp requires)))
-                   (result-name (extract sp result-name)) (ensures (map rename (extract sp ensures)))))
+          (product (#:params (map (lambda ((p param)) (product (#:name (rename (extract p #:name))) (#:type (extract p #:type)))) (extract sp #:params)))
+                   (#:result (extract sp #:result)) (#:requires (map rename (extract sp #:requires)))
+                   (#:result-name (extract sp #:result-name)) (#:ensures (map rename (extract sp #:ensures)))))
         sp))))
 
 ;;; ------------------------------------------------------------ specifications
@@ -151,11 +151,11 @@ proof of it."
 ;;; Values of a type: int, nat, bool, and lists of them of up to
 ;;; list-bound elements (a type's name, define-type's, read through).
 
-(define-type param (productof (name rf-value) (type rf-value)))
-(define-type spec (productof (params (listof param acyclic)) (result rf-value)
-                             (requires rf-vals) (result-name rf-value) (ensures rf-vals)))
+(define-type param (productof (#:name rf-value) (#:type rf-value)))
+(define-type spec (productof (#:params (listof param acyclic)) (#:result rf-value)
+                             (#:requires rf-vals) (#:result-name rf-value) (#:ensures rf-vals)))
 (hide (define specified? (subr rf-st (spec) bool)
-  (lambda (sp) (or (pair? (extract sp requires)) (pair? (extract sp ensures))))))
+  (lambda (sp) (or (pair? (extract sp #:requires)) (pair? (extract sp #:ensures))))))
 
 "Type abbreviations of the program (define-type name type)."
 (hide (define type-names (ref (listof param acyclic) @rf) (new nil)))
@@ -163,7 +163,7 @@ proof of it."
   (lambda (t)
     (if (rf-symbol? t)
         (loop find rf-st ((l (listof param acyclic) (get type-names))) rf-value
-          (cond ((null? l) t) ((rf-eqv? (extract (car l) name) t) (expand-type (extract (car l) type))) (else (find (cdr l)))))
+          (cond ((null? l) t) ((rf-eqv? (extract (car l) #:name) t) (expand-type (extract (car l) #:type))) (else (find (cdr l)))))
         t))))
 
 (hide (define list-bound int 4))
@@ -171,23 +171,23 @@ proof of it."
 (hide (define result-list-bound int 8))
 
 "A procedure type's parameters, result and clauses, if it is one."
-(hide (define spec-of (subr rf-eff (rf-value) (sumof (none unit) (some spec)))
+(hide (define spec-of (subr rf-eff (rf-value) (sumof (#:none unit) (#:some spec)))
   (lambda (type0)
     (let ((type (let ((t (expand-type type0))) (if (and (rf-pair? t) (rf-eqv? (rf-car t) (q 'poly))) (rf-caddr t) t))))
-      (if (not (rf-pair? type)) (sum none #u)
+      (if (not (rf-pair? type)) (sum #:none #u)
           (let* ((h (rf-car type))
                  (rest (cond ((rf-eqv? h (q 'subr)) (let ((r (rf-cddr type))) (if (and (rf-pair? (rf-cadr type)) (rf-eqv? (rf-car (rf-cadr type)) (q 'conv))) (rf-cdr r) r)))
                              ((or (rf-eqv? h (q '->)) (rf-eqv? h (q '->*))) (rf-cdr type))
                              (else rf-false))))
-            (if (rf-false? rest) (sum none #u)
+            (if (rf-false? rest) (sum #:none #u)
                 (let* ((ps (rf-car rest)) (result (rf-cadr rest)) (clauses (rf-elements (rf-cddr rest)))
                        (count (the (ref int @rf) (new 0)))
                        (params (map (lambda ((p rf-value))
                                       (begin
                                         (set count (+ 1 (get count)))
                                         (if (and (rf-pair? p) (= (rf-length p) 3) (rf-eqv? (rf-cadr p) (q ':)))
-                                            (product (name (rf-car p)) (type (rf-caddr p)))
-                                            (product (name (rf-sym (string->symbol (string-append " arg" (int->string (get count)))))) (type p)))))
+                                            (product (#:name (rf-car p)) (#:type (rf-caddr p)))
+                                            (product (#:name (rf-sym (string->symbol (string-append " arg" (int->string (get count)))))) (#:type p)))))
                                     (rf-elements ps)))
                        (requires (fx-append-all (map (lambda ((c rf-value)) (if (rf-eqv? (rf-car c) (q 'requires)) (rf-elements (rf-cdr c)) nil)) clauses)))
                        (ens (filter (lambda ((c rf-value)) (rf-eqv? (rf-car c) (q 'ensures))) clauses))
@@ -204,16 +204,16 @@ proof of it."
                                                                (else (the rf-vals nil))))
                                                        (rf-elements (rf-cdr result))))
                                    nil)))
-                  (sum some (product (params params) (result (if (pair? latent) (q 'bool) result))
-                                     (requires (vals-append (nat-conditions params) requires))
-                                     (result-name r)
-                                     (ensures (vals-append (vals-append latent ensures) (if (nat-type? result) (the rf-vals (list (F3 (q '<=) (rf-int 0) r))) (the rf-vals nil))))))))))))))
+                  (sum #:some (product (#:params params) (#:result (if (pair? latent) (q 'bool) result))
+                                     (#:requires (vals-append (nat-conditions params) requires))
+                                     (#:result-name r)
+                                     (#:ensures (vals-append (vals-append latent ensures) (if (nat-type? result) (the rf-vals (list (F3 (q '<=) (rf-int 0) r))) (the rf-vals nil))))))))))))))
 (hide (define F2 (subr rf-st (rf-value rf-value) rf-value) (lambda (a b) (rf-list2 a b))))
 (hide (define F3 (subr rf-st (rf-value rf-value rf-value) rf-value) (lambda (a b c) (rf-list3 a b c))))
 "x with each integer k in it the kth parameter's name."
 (hide (define by-position (subr rf-st (rf-value (listof param acyclic)) rf-value)
   (lambda (x ps)
-    (cond ((rf-exact-integer? x) (let ((k (rf-int-of x))) (if (and (>= k 0) (< k (list-length ps))) (extract (nth-param ps k) name) x)))
+    (cond ((rf-exact-integer? x) (let ((k (rf-int-of x))) (if (and (>= k 0) (< k (list-length ps))) (extract (nth-param ps k) #:name) x)))
           ((rf-pair? x) (rf-cons (by-position (rf-car x) ps) (by-position (rf-cdr x) ps)))
           (else x)))))
 (hide (define nth-param (subr rf-st ((listof param acyclic) int) param)
@@ -227,7 +227,7 @@ that name made r."
         (map (lambda ((p rf-value)) (rf-list (list (q 'let) (rf-list1 (F2 from to)) p))) ps)))))
 (hide (define nat-type? (subr rf-st (rf-value) bool) (lambda (t) (rf-eqv? (expand-type t) (q 'nat)))))
 (hide (define nat-conditions (subr rf-st ((listof param acyclic)) rf-vals)
-  (lambda (ps) (fx-append-all (map (lambda ((p param)) (if (nat-type? (extract p type)) (the rf-vals (list (F3 (q '<=) (rf-int 0) (extract p name)))) (the rf-vals nil))) ps)))))
+  (lambda (ps) (fx-append-all (map (lambda ((p param)) (if (nat-type? (extract p #:type)) (the rf-vals (list (F3 (q '<=) (rf-int 0) (extract p #:name)))) (the rf-vals nil))) ps)))))
 
 "How many times a value's type may unfold a named type (a datatype's, a
 define-type's, mu's, dletrec's): the depth of recursive values."
@@ -238,7 +238,7 @@ define-type's, mu's, dletrec's): the depth of recursive values."
 (hide (define type-definition (subr rf-st (rf-value) rf-value)
   (lambda (n)
     (loop find rf-st ((l (listof param acyclic) (get type-names))) rf-value
-      (cond ((null? l) rf-false) ((rf-eqv? (extract (car l) name) n) (extract (car l) type)) (else (find (cdr l))))))))
+      (cond ((null? l) rf-false) ((rf-eqv? (extract (car l) #:name) n) (extract (car l) #:type)) (else (find (cdr l))))))))
 (hide (define family? (subr rf-st (rf-value) bool) (lambda (d) (and (rf-pair? d) (rf-eqv? (rf-car d) (q 'fx26-family))))))
 
 "t with each name of s its type there."
@@ -246,11 +246,11 @@ define-type's, mu's, dletrec's): the depth of recursive values."
   (lambda (s t)
     (cond ((rf-symbol? t)
            (loop find rf-st ((l (listof param acyclic) s)) rf-value
-             (cond ((null? l) t) ((rf-eqv? (extract (car l) name) t) (extract (car l) type)) (else (find (cdr l))))))
+             (cond ((null? l) t) ((rf-eqv? (extract (car l) #:name) t) (extract (car l) #:type)) (else (find (cdr l))))))
           ((rf-pair? t) (rf-cons (subst-type s (rf-car t)) (subst-type s (rf-cdr t))))
           (else t)))))
 (hide (define bind-types (subr rf-st (rf-vals rf-vals) (listof param acyclic))
-  (lambda (ns ts) (if (or (null? ns) (null? ts)) nil (cons (product (name (car ns)) (type (car ts))) (bind-types (cdr ns) (cdr ts)))))))
+  (lambda (ns ts) (if (or (null? ns) (null? ts)) nil (cons (product (#:name (car ns)) (#:type (car ts))) (bind-types (cdr ns) (cdr ts)))))))
 
 "A named type unfolded once (a type's name, a family applied, mu,
 dletrec); or #f."
@@ -259,10 +259,10 @@ dletrec); or #f."
     (cond ((rf-symbol? t) (let ((d (type-definition t))) (if (family? d) rf-false d)))
           ((not (rf-pair? t)) rf-false)
           ((and (rf-eqv? (rf-car t) (q 'mu)) (= (rf-length t) 3))
-           (subst-type (list (product (name (rf-cadr t)) (type t))) (rf-caddr t)))
+           (subst-type (list (product (#:name (rf-cadr t)) (#:type t))) (rf-caddr t)))
           ((and (rf-eqv? (rf-car t) (q 'dletrec)) (= (rf-length t) 3))
            (let* ((bs (rf-elements (rf-cadr t)))
-                  (s (map (lambda ((b rf-value)) (product (name (rf-car b)) (type (F3 (q 'dletrec) (rf-cadr t) (rf-car b))))) bs))
+                  (s (map (lambda ((b rf-value)) (product (#:name (rf-car b)) (#:type (F3 (q 'dletrec) (rf-cadr t) (rf-car b))))) bs))
                   (body (rf-caddr t))
                   (own (filter (lambda ((b rf-value)) (rf-eqv? (rf-car b) body)) bs)))
              (subst-type s (if (pair? own) (rf-cadr (car own)) body))))
@@ -276,13 +276,13 @@ dletrec); or #f."
 (hide (define type-head? (subr rf-st (rf-value symbol) bool)
   (lambda (t h) (and (rf-pair? t) (rf-eqv? (rf-car t) (rf-sym h))))))
 "The integer types of fixed width: their least and greatest values."
-(hide (define int-range (subr rf-st (rf-value) (sumof (none unit) (some (productof (lo int) (hi int)))))
+(hide (define int-range (subr rf-st (rf-value) (sumof (#:none unit) (#:some (productof (#:lo int) (#:hi int)))))
   (lambda (t)
-    (cond ((rf-eqv? t (q 'i32)) (sum some (product (lo (- 0 2147483648)) (hi 2147483647))))
-          ((rf-eqv? t (q 'u32)) (sum some (product (lo 0) (hi 4294967295))))
-          ((rf-eqv? t (q 'i64)) (sum some (product (lo (- 0 9223372036854775807)) (hi 9223372036854775807))))
-          ((rf-eqv? t (q 'u64)) (sum some (product (lo 0) (hi 9223372036854775807))))
-          (else (sum none #u))))))
+    (cond ((rf-eqv? t (q 'i32)) (sum #:some (product (#:lo (- 0 2147483648)) (#:hi 2147483647))))
+          ((rf-eqv? t (q 'u32)) (sum #:some (product (#:lo 0) (#:hi 4294967295))))
+          ((rf-eqv? t (q 'i64)) (sum #:some (product (#:lo (- 0 9223372036854775807)) (#:hi 9223372036854775807))))
+          ((rf-eqv? t (q 'u64)) (sum #:some (product (#:lo 0) (#:hi 9223372036854775807))))
+          (else (sum #:none #u))))))
 "Types of values FX-26 has no symbolic sort for: their values are those
 the program writes (its literals, domain), and a few more."
 (hide (define domain-kind (subr rf-st (rf-value) symbol)
@@ -303,7 +303,7 @@ an alist of its labels, a sum (label . value)."
   (lambda (t bound fuel)
     (let ((part (lambda ((x rf-value)) (shape-of-type x bound fuel))))
       (cond ((or (rf-eqv? t (q 'int)) (rf-eqv? t (q 'nat)) (type-head? t 'nat)) (q 'integer))
-            ((tagcase (int-range t) (some r #t) (none u #f)) (q 'integer))
+            ((tagcase (int-range t) (#:some r #t) (#:none u #f)) (q 'integer))
             ((rf-eqv? t (q 'bool)) (q 'boolean))
             ((unit-type? t) (F2 (q 'one-of) rf-unspecified))
             ((not (eq? (domain-kind t) '||)) (rf-cons (q 'one-of) (rf-list (domain (domain-kind t)))))
@@ -342,10 +342,10 @@ an alist of its labels, a sum (label . value)."
             ((and (type-head? t 'nat) (rf-exact-integer? (rf-cadr t))) (rf-cadr t))
             ((rf-eqv? t (q 'nat)) (rf-list1 (q 'fx26-any-nat)))
             ((rf-eqv? t (q 'bool)) (rf-list1 (q 'any-boolean)))
-            ((tagcase (int-range t) (some r #t) (none u #f))
+            ((tagcase (int-range t) (#:some r #t) (#:none u #f))
              (tagcase (int-range t)
-               (some r (F3 (q 'fx26-any-range) (rf-int (extract r lo)) (rf-int (extract r hi))))
-               (none u rf-false)))
+               (#:some r (F3 (q 'fx26-any-range) (rf-int (extract r #:lo)) (rf-int (extract r #:hi))))
+               (#:none u rf-false)))
             ((unit-type? t) (rf-list (list (q 'if) rf-false rf-false)))
             ((not (eq? (domain-kind t) '||))
              (F2 (q 'arbitrary) (F2 (q 'quote) (rf-cons (q 'one-of) (rf-list (domain (domain-kind t)))))))
@@ -450,22 +450,22 @@ an alist of its labels, a sum (label . value)."
 ;;; own, 0.0, 1.0, -0.5). A proof over them is exhaustive only over these.
 
 (hide (define domain-limit int 6))
-(define-type domains (productof (char rf-vals) (string rf-vals) (symbol rf-vals) (real rf-vals)))
-(hide (define program-literals (ref domains @rf) (new (product (char nil) (string nil) (symbol nil) (real nil)))))
+(define-type domains (productof (#:char rf-vals) (#:string rf-vals) (#:symbol rf-vals) (#:real rf-vals)))
+(hide (define program-literals (ref domains @rf) (new (product (#:char nil) (#:string nil) (#:symbol nil) (#:real nil)))))
 (hide (define literal-same? (subr rf-st (rf-value rf-value) bool)
   (lambda (a b) (if (and (rf-string? a) (rf-string? b)) (string=? (rf-str-of a) (rf-str-of b)) (rf-eqv? a b)))))
 (hide (define literal-in? (subr rf-st (rf-value rf-vals) bool)
   (lambda (x l) (cond ((null? l) #f) ((literal-same? x (car l)) #t) (else (literal-in? x (cdr l)))))))
 (hide (define add-literal (subr rf-st (rf-value rf-vals) rf-vals)
   (lambda (x l) (if (or (literal-in? x l) (>= (list-length l) domain-limit)) l (vals-append l (list x))))))
-(hide (define real-value? (subr rf-st (rf-value) bool) (lambda (v) (tagcase v (real r #t) (else x #f)))))
+(hide (define real-value? (subr rf-st (rf-value) bool) (lambda (v) (tagcase v (#:real r #t) (else x #f)))))
 (hide (define note-literal! (subr rf-st (rf-value) unit)
   (lambda (x)
     (let ((d (get program-literals)))
-      (cond ((rf-char? x) (set program-literals (product (char (add-literal x (extract d char))) (string (extract d string)) (symbol (extract d symbol)) (real (extract d real)))))
-            ((rf-string? x) (set program-literals (product (char (extract d char)) (string (add-literal x (extract d string))) (symbol (extract d symbol)) (real (extract d real)))))
-            ((rf-symbol? x) (set program-literals (product (char (extract d char)) (string (extract d string)) (symbol (add-literal x (extract d symbol))) (real (extract d real)))))
-            ((real-value? x) (set program-literals (product (char (extract d char)) (string (extract d string)) (symbol (extract d symbol)) (real (add-literal x (extract d real))))))
+      (cond ((rf-char? x) (set program-literals (product (#:char (add-literal x (extract d #:char))) (#:string (extract d #:string)) (#:symbol (extract d #:symbol)) (#:real (extract d #:real)))))
+            ((rf-string? x) (set program-literals (product (#:char (extract d #:char)) (#:string (add-literal x (extract d #:string))) (#:symbol (extract d #:symbol)) (#:real (extract d #:real)))))
+            ((rf-symbol? x) (set program-literals (product (#:char (extract d #:char)) (#:string (extract d #:string)) (#:symbol (add-literal x (extract d #:symbol))) (#:real (extract d #:real)))))
+            ((real-value? x) (set program-literals (product (#:char (extract d #:char)) (#:string (extract d #:string)) (#:symbol (extract d #:symbol)) (#:real (add-literal x (extract d #:real))))))
             (else #u))))))
 "The literals of an expression: its characters, strings and flonums, and
 the symbols it quotes."
@@ -492,10 +492,10 @@ the symbols it quotes."
 (define domain (subr rf-st (symbol) rf-vals)
   (lambda (kind)
     (let ((d (get program-literals)))
-      (cond ((eq? kind 'char) (add-extra (sum char #\a) (extract d char)))
-            ((eq? kind 'string) (add-extra (rf-str "a") (add-extra (rf-str "") (extract d string))))
-            ((eq? kind 'symbol) (add-extra (q 'ratfink-other) (extract d symbol)))
-            (else (add-extra (sum real -0.5) (add-extra (sum real 1.0) (add-extra (sum real 0.0) (extract d real)))))))))
+      (cond ((eq? kind 'char) (add-extra (sum #:char #\a) (extract d #:char)))
+            ((eq? kind 'string) (add-extra (rf-str "a") (add-extra (rf-str "") (extract d #:string))))
+            ((eq? kind 'symbol) (add-extra (q 'ratfink-other) (extract d #:symbol)))
+            (else (add-extra (sum #:real -0.5) (add-extra (sum #:real 1.0) (add-extra (sum #:real 0.0) (extract d #:real)))))))))
 
 "A local procedure with a specification ((letrec ((name type lambda)) …)):
 callers see a stub, which asserts what it requires and gives a value of
@@ -524,11 +524,11 @@ is added to checks)."
     (if (not (= (rf-length b) 3)) (rewrite-local-specs b)
         (let ((name (rf-car b)) (type (rf-cadr b)) (lam (rewrite-local-specs (rf-caddr b))))
           (tagcase (spec-of type)
-            (none u (F3 name type lam))
-            (some sp
-              (let* ((ps (extract sp params))
-                     (values (map (lambda ((p param)) (type-value (extract p type))) ps))
-                     (result (type-value (extract sp result))))
+            (#:none u (F3 name type lam))
+            (#:some sp
+              (let* ((ps (extract sp #:params))
+                     (values (map (lambda ((p param)) (type-value (extract p #:type))) ps))
+                     (result (type-value (extract sp #:result))))
                 (if (or (not (specified? sp)) (memq-val? rf-false values) (rf-false? result))
                     (F3 name type lam)
                     (begin
@@ -541,10 +541,10 @@ is added to checks)."
 "(if (any-boolean) (let* ((x v) …) (assume req) … (let ((r (lam x …))) (assert ens label) …)) #u)"
 (hide (define local-verification (subr rf-eff (rf-value spec rf-value rf-vals) rf-value)
   (lambda (name sp lam values)
-    (let* ((names (map (lambda ((p param)) (extract p name)) (extract sp params)))
-           (r (extract sp result-name))
-           (assumes (map (lambda ((e rf-value)) (F2 (q 'assume) e)) (extract sp requires)))
-           (asserts (map (lambda ((e rf-value)) (F3 (q 'assert) e (spec-label name "postcondition" e))) (extract sp ensures)))
+    (let* ((names (map (lambda ((p param)) (extract p #:name)) (extract sp #:params)))
+           (r (extract sp #:result-name))
+           (assumes (map (lambda ((e rf-value)) (F2 (q 'assume) e)) (extract sp #:requires)))
+           (asserts (map (lambda ((e rf-value)) (F3 (q 'assert) e (spec-label name "postcondition" e))) (extract sp #:ensures)))
            (call (rf-cons lam (rf-list names)))
            (check (rf-list (list (q 'let) (rf-list1 (F2 r call)) (rf-cons (q 'begin) (rf-list (vals-append asserts (list rf-unspecified))))))))
       (rf-list (list (q 'if) (rf-list1 (q 'any-boolean))
@@ -555,29 +555,29 @@ is added to checks)."
 "(lambda (x …) (assert req label) … (let ((r v)) (assume ens) … r))"
 (hide (define local-stub (subr rf-eff (rf-value spec rf-value) rf-value)
   (lambda (name sp result)
-    (let* ((names (map (lambda ((p param)) (extract p name)) (extract sp params)))
-           (r (extract sp result-name))
-           (asserts (map (lambda ((e rf-value)) (F3 (q 'assert) e (spec-label name "precondition" e))) (extract sp requires)))
-           (assumes (map (lambda ((e rf-value)) (F2 (q 'assume) e)) (extract sp ensures)))
+    (let* ((names (map (lambda ((p param)) (extract p #:name)) (extract sp #:params)))
+           (r (extract sp #:result-name))
+           (asserts (map (lambda ((e rf-value)) (F3 (q 'assert) e (spec-label name "precondition" e))) (extract sp #:requires)))
+           (assumes (map (lambda ((e rf-value)) (F2 (q 'assume) e)) (extract sp #:ensures)))
            (give (rf-list (list (q 'let) (rf-list1 (F2 r result)) (rf-cons (q 'begin) (rf-list (vals-append assumes (list r))))))))
       (rf-list (list (q 'lambda) (rf-list names) (rf-cons (q 'begin) (rf-list (vals-append asserts (list give))))))))))
 
 "A harness: of unit result, its body asserting."
 (hide (define harness? (subr rf-st (spec rf-value) bool)
   (lambda (sp v)
-    (and (rf-eqv? (expand-type (extract sp result)) (q 'unit))
+    (and (rf-eqv? (expand-type (extract sp #:result)) (q 'unit))
          (rf-pair? v) (rf-eqv? (rf-car v) (q 'lambda)) (mentions? (q 'assert) v)))))
 (define mentions? (subr rf-st (rf-value rf-value) bool)
   (lambda (s x) (cond ((rf-eqv? s x) #t) ((rf-pair? x) (or (mentions? s (rf-car x)) (mentions? s (rf-cdr x)))) (else #f))))
 
 (hide (define contract-forms (subr rf-eff (rf-value spec rf-value) rf-vals)
   (lambda (name sp e)
-    (let* ((names (map (lambda ((p param)) (extract p name)) (extract sp params)))
-           (shape (type-shape (extract sp result) result-list-bound)))
+    (let* ((names (map (lambda ((p param)) (extract p #:name)) (extract sp #:params)))
+           (shape (type-shape (extract sp #:result) result-list-bound)))
       (list (rf-list (vals-append (list (q 'define/contract) (rf-cons name (rf-list names)))
-                                  (vals-append (if (pair? (extract sp requires)) (list (rf-cons (q 'requires) (rf-list (extract sp requires)))) nil)
-                                               (vals-append (if (pair? (extract sp ensures))
-                                                                (list (rf-cons (q 'ensures) (rf-cons (rf-list1 (extract sp result-name)) (rf-list (extract sp ensures)))))
+                                  (vals-append (if (pair? (extract sp #:requires)) (list (rf-cons (q 'requires) (rf-list (extract sp #:requires)))) nil)
+                                               (vals-append (if (pair? (extract sp #:ensures))
+                                                                (list (rf-cons (q 'ensures) (rf-cons (rf-list1 (extract sp #:result-name)) (rf-list (extract sp #:ensures)))))
                                                                 nil)
                                                             (vals-append (if (rf-false? shape) nil (list (F2 (q 'returns-typed) shape)))
                                                                          (list (rf-cons e (rf-list names)))))))))))))
@@ -586,7 +586,7 @@ is added to checks)."
 contract, if for-contract?); none if a type has none."
 (hide (define proof-forms (subr rf-eff (rf-value spec bool) rf-vals)
   (lambda (name sp for-contract?)
-    (let ((values (map (lambda ((p param)) (type-value (extract p type))) (extract sp params))))
+    (let ((values (map (lambda ((p param)) (type-value (extract p #:type))) (extract sp #:params))))
       (if (memq-val? rf-false values) nil
           ;; (define-proof (name …) (begin (fx26-inputs-begin) (let* ((x v) …) (fx26-inputs-end (x T) …) (name x …))))
           (list (rf-list (list (q 'define-proof)
@@ -594,9 +594,9 @@ contract, if for-contract?); none if a type has none."
                                (F3 (q 'begin)
                                    (rf-list1 (q 'fx26-inputs-begin))
                                    (rf-list (list (q 'let*)
-                                                  (rf-list (map2 (lambda ((p param) (v rf-value)) (F2 (extract p name) v)) (extract sp params) values))
-                                                  (rf-cons (q 'fx26-inputs-end) (rf-list (map (lambda ((p param)) (F2 (extract p name) (extract p type))) (extract sp params))))
-                                                  (rf-cons name (rf-list (map (lambda ((p param)) (extract p name)) (extract sp params)))))))))))))))
+                                                  (rf-list (map2 (lambda ((p param) (v rf-value)) (F2 (extract p #:name) v)) (extract sp #:params) values))
+                                                  (rf-cons (q 'fx26-inputs-end) (rf-list (map (lambda ((p param)) (F2 (extract p #:name) (extract p #:type))) (extract sp #:params))))
+                                                  (rf-cons name (rf-list (map (lambda ((p param)) (extract p #:name)) (extract sp #:params)))))))))))))))
 
 "Collect the program's type definitions (of forms read): (define-type
 name type), a family's (define-type (name (p kind) …) type), and a
@@ -622,10 +622,10 @@ labelled 1, 2, …."
               (filter rf-pair? forms)))))
 (hide (define note-type! (subr rf-st (rf-value rf-value) unit)
   (lambda (head t)
-    (cond ((rf-symbol? head) (set type-names (cons (product (name head) (type t)) (get type-names))))
+    (cond ((rf-symbol? head) (set type-names (cons (product (#:name head) (#:type t)) (get type-names))))
           ((and (rf-pair? head) (rf-symbol? (rf-car head)))
-           (set type-names (cons (product (name (rf-car head))
-                                          (type (F3 (q 'fx26-family) (rf-list (map (lambda ((p rf-value)) (if (rf-pair? p) (rf-car p) p)) (rf-elements (rf-cdr head)))) t)))
+           (set type-names (cons (product (#:name (rf-car head))
+                                          (#:type (F3 (q 'fx26-family) (rf-list (map (lambda ((p rf-value)) (if (rf-pair? p) (rf-car p) p)) (rf-elements (rf-cdr head)))) t)))
                                  (get type-names))))
           (else #u)))))
 
@@ -746,11 +746,11 @@ shakedown's prelude is)."
 (define (eqtable-delete! t k) (hashtable-delete! t k))
 (define (eqtable-count t) (hashtable-count t))
 "))
-(hide (define fx26-prelude-cache (ref (sumof (none unit) (some rf-vals)) @rf) (new (sum none #u))))
+(hide (define fx26-prelude-cache (ref (sumof (#:none unit) (#:some rf-vals)) @rf) (new (sum #:none #u))))
 (hide (define fx26-prelude (subr rf-eff () rf-vals)
   (lambda ()
     (tagcase (get fx26-prelude-cache)
-      (some fs fs)
-      (none u (let ((fs (read-text* fx26-prelude-text "fx26-prelude" #f #f))) (begin (set fx26-prelude-cache (sum some fs)) fs)))))))
+      (#:some fs fs)
+      (#:none u (let ((fs (read-text* fx26-prelude-text "fx26-prelude" #f #f))) (begin (set fx26-prelude-cache (sum #:some fs)) fs)))))))
 (hide (define fx-append-all (subr rf-st ((listof rf-vals acyclic)) rf-vals)
   (lambda (ls) (if (null? ls) nil (vals-append (car ls) (fx-append-all (cdr ls)))))))

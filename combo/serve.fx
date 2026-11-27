@@ -40,7 +40,7 @@
 
 (define-effect serve-eff (maxeff cb-eff (io stdout) (io stdin)))
 
-(hide (define* serve-say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u)))))
+(hide (define* serve-say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (#:done u #u) (#:failed e #u)))))
 
 "`s` with backslashes, newlines and tabs escaped."
 (define* escape (subr spin (string) string)
@@ -65,7 +65,7 @@
         (reverse-list->string (go 0 nil))))))
 
 "A request's word, and its fields, unescaped."
-(define-type request (productof (word string) (fields strings)))
+(define-type request (productof (#:word string) (#:fields strings)))
 (hide (define* parse-request (subr spin (string) request)
   (lambda (line)
     (let* ((n (string-length line))
@@ -78,7 +78,7 @@
                    (cond ((>= i (string-length rest)) (reverse (cons (unescape (substring rest start i)) acc)))
                          ((char=? (string-ref rest i) #\tab) (split (+ i 1) (+ i 1) (cons (unescape (substring rest start i)) acc)))
                          (else (split (+ i 1) start acc))))))
-        (product (word word) (fields (if (< sp 0) nil (split 0 0 nil)))))))))
+        (product (#:word word) (#:fields (if (< sp 0) nil (split 0 0 nil)))))))))
 (define* field (subr spin (strings int) string)
   (lambda (l i) (cond ((null? l) "") ((= i 0) (car l)) (else (field (cdr l) (- i 1))))))
 "An answer whose fields are `fields`, each escaped, separated by tabs."
@@ -91,32 +91,32 @@
 
 ;;; ------------------------------------------------------------ sessions
 
-(define-type named-session (productof (name string) (session session) (reader sexp-reader)))
+(define-type named-session (productof (#:name string) (#:session session) (#:reader sexp-reader)))
 (hide (define sessions (ref (listof named-session acyclic) @cb) (new nil)))
 
 (hide (define* find-session (subr cb-eff (string) named-session)
   (lambda (name)
     (loop go cb-eff ((l (listof named-session acyclic) (get sessions))) named-session
       (cond ((null? l)
-             (let ((ns (product (name name) (session (make-session)) (reader (make-sexp-reader)))))
+             (let ((ns (product (#:name name) (#:session (make-session)) (#:reader (make-sexp-reader)))))
                (begin (set sessions (cons ns (get sessions))) ns)))
-            ((string=? (extract (car l) name) name) (car l))
+            ((string=? (extract (car l) #:name) name) (car l))
             (else (go (cdr l))))))))
 (hide (define* forget-session! (subr cb-eff (string) unit)
   (lambda (name)
     (set sessions (loop go cb-eff ((l (listof named-session acyclic) (get sessions))) (listof named-session acyclic)
-                    (cond ((null? l) nil) ((string=? (extract (car l) name) name) (cdr l)) (else (cons (car l) (go (cdr l))))))))))
+                    (cond ((null? l) nil) ((string=? (extract (car l) #:name) name) (cdr l)) (else (cons (car l) (go (cdr l))))))))))
 
 "Request `line` done."
 (hide (define* serve-request! (subr serve-eff (string) unit)
   (lambda (line)
-    (let* ((r (parse-request line)) (w (extract r word)) (f (extract r fields)))
+    (let* ((r (parse-request line)) (w (extract r #:word)) (f (extract r #:fields)))
       (cond
        ((string=? w "smt")
-        (let* ((name (field f 0)) (ns (find-session name)) (s (extract ns session)))
+        (let* ((name (field f 0)) (ns (find-session name)) (s (extract ns #:session)))
           (begin
-            (sexp-feed! (extract ns reader) (field f 1))
-            (let* ((status (smtlib-run! s (extract ns reader))) (out (session-take-output! s)))
+            (sexp-feed! (extract ns #:reader) (field f 1))
+            (let* ((status (smtlib-run! s (extract ns #:reader))) (out (session-take-output! s)))
               (begin
                 (session-take-errors! s)
                 (if (= status run-more) #u (forget-session! name))
@@ -130,4 +130,4 @@
     (begin
       (answer "ready" nil)
       (loop go serve-eff () int
-        (tagcase (read-line) (line l (begin (serve-request! l) (go))) (else y 0))))))
+        (tagcase (read-line) (#:line l (begin (serve-request! l) (go))) (else y 0))))))

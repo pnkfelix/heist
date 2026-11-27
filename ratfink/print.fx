@@ -81,9 +81,9 @@
 (define number->string-radix (subr rf-st (rf-value int) string)
   (lambda (v radix)
     (tagcase v
-      (int i (int->string-radix i radix))
-      (ratio q (string-append (int->string-radix (extract q num) radix) "/" (int->string-radix (extract q den) radix)))
-      (real r (flonum->string r))
+      (#:int i (int->string-radix i radix))
+      (#:ratio q (string-append (int->string-radix (extract q #:num) radix) "/" (int->string-radix (extract q #:den) radix)))
+      (#:real r (flonum->string r))
       (else x ""))))
 (define number->string (subr rf-st (rf-value) string) (lambda (v) (number->string-radix v 10)))
 
@@ -151,10 +151,10 @@ itself."
 (define abbreviation (subr rf-st (rf-value) string)
   (lambda (v)
     (tagcase v
-      (pair p
+      (#:pair p
         (if (and (rf-pair? (array-ref p 1)) (rf-null? (rf-cdr (array-ref p 1))))
             (tagcase (array-ref p 0)
-              (sym s (cond ((eq? s 'quote) "'") ((eq? s 'quasiquote) "`") ((eq? s 'unquote) ",")
+              (#:sym s (cond ((eq? s 'quote) "'") ((eq? s 'quasiquote) "`") ((eq? s 'unquote) ",")
                            ((eq? s 'unquote-splicing) ",@") (else "")))
               (else x ""))
             ""))
@@ -170,28 +170,28 @@ show writes pairs itself, without."
                ;; v's text, before acc.
                (lambda (v acc)
                  (tagcase v
-                   (null u (cons "()" acc))
-                   (bool b (cons (if b "#t" "#f") acc))
-                   (int i (cons (int->string i) acc))
-                   (ratio q (cons (number->string v) acc))
-                   (real r (cons (flonum->string r) acc))
-                   (char c (cons (if display? (char->string c) (write-char-string c)) acc))
-                   (str s (cons (if display? s (write-string-literal s)) acc))
-                   (sym s (cons (if display? (symbol->string s) (write-symbol-string s)) acc))
-                   (eof u (cons "#<EOF>" acc))
-                   (pair p
+                   (#:null u (cons "()" acc))
+                   (#:bool b (cons (if b "#t" "#f") acc))
+                   (#:int i (cons (int->string i) acc))
+                   (#:ratio q (cons (number->string v) acc))
+                   (#:real r (cons (flonum->string r) acc))
+                   (#:char c (cons (if display? (char->string c) (write-char-string c)) acc))
+                   (#:str s (cons (if display? s (write-string-literal s)) acc))
+                   (#:sym s (cons (if display? (symbol->string s) (write-symbol-string s)) acc))
+                   (#:eof u (cons "#<EOF>" acc))
+                   (#:pair p
                      (let ((prefix (if abbreviate? (abbreviation v) "")))
                        (if (not (string=? prefix ""))
                            (cons prefix (walk (rf-cadr v) acc))
                            (cons "(" (walk (array-ref p 0) (tail (array-ref p 1) acc))))))
-                   (vec a (cons "#(" (elements a 0 acc)))
+                   (#:vec a (cons "#(" (elements a 0 acc)))
                    (else x (cons (other v) acc)))))
              ;; The rest of a list after its first element, and ")".
              (tail (subr rf-eff (rf-value strings) strings)
                (lambda (v acc)
                  (tagcase v
-                   (null u (cons ")" acc))
-                   (pair p (cons " " (walk (array-ref p 0) (tail (array-ref p 1) acc))))
+                   (#:null u (cons ")" acc))
+                   (#:pair p (cons " " (walk (array-ref p 0) (tail (array-ref p 1) acc))))
                    (else x (cons " . " (walk v (cons ")" acc)))))))
              (elements (subr rf-eff (rf-slots int strings) strings)
                (lambda (a i acc)
@@ -205,9 +205,9 @@ show writes pairs itself, without."
 (define larceny-record-text (subr rf-st (rf-value) string)
   (lambda (v)
     (tagcase v
-      (term t "#<record term>") (choice c "#<record symbol-choice>") (union u "#<record union>")
-      (multiple m "#<record multiple>") (closure c "#<record closure>") (prim p "#<record primitive>")
-      (rtd r "#<record record-type>") (inst i "#<record instance>") (port p "#<record port>")
-      (table t "#<record table>") (unspec u "#<record unspecified-type>") (unbound u "#<record unbound-type>")
-      (unassigned u "#<record unassigned-type>") (deleted u "#<record deleted-type>") (frame f "#<frame>")
+      (#:term t "#<record term>") (#:choice c "#<record symbol-choice>") (#:union u "#<record union>")
+      (#:multiple m "#<record multiple>") (#:closure c "#<record closure>") (#:prim p "#<record primitive>")
+      (#:rtd r "#<record record-type>") (#:inst i "#<record instance>") (#:port p "#<record port>")
+      (#:table t "#<record table>") (#:unspec u "#<record unspecified-type>") (#:unbound u "#<record unbound-type>")
+      (#:unassigned u "#<record unassigned-type>") (#:deleted u "#<record deleted-type>") (#:frame f "#<frame>")
       (else x "#<value>"))))

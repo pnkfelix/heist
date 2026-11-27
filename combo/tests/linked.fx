@@ -17,7 +17,7 @@
 (import m-arith num mk-add mk-le mk-ge mk-arith-eq)
 (import m-smt make-smt smt-assert! smt-check smt-value smt-push! smt-pop!)
 
-(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u))))
+(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (#:done u #u) (#:failed e #u))))
 (define* answer (subr pure (int) string) (lambda (a) (cond ((= a sat-sat) "sat") ((= a sat-unsat) "unsat") (else "unknown"))))
 
 (define main (subr (maxeff cb-eff (io stdout)) () int)

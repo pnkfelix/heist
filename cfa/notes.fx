@@ -3,7 +3,7 @@
 ;;; can call, where that is more than one primitive -- each a note `start
 ;;; end text`, in the order of the file.
 
-(define-type cf-note (productof (start int) (end int) (text string)))
+(define-type cf-note (productof (#:start int) (#:end int) (#:text string)))
 (define-type cf-notes (listof cf-note acyclic))
 
 
@@ -12,13 +12,13 @@
   (lambda (v)
     (cond ((= v cf-unknown) "?")
           ((closure-val? v)
-           (let ((name (extract (array-ref (get cf-lambda-array) (closure-lambda (quotient v 4))) name)))
+           (let ((name (extract (array-ref (get cf-lambda-array) (closure-lambda (quotient v 4))) #:name)))
              (if (string=? name "") "λ" name)))
           ((site-val? v)
            (let ((info (site-info-of (quotient v 4))))
-             (cond ((string=? (extract info kind) "sum") (string-append "(" (extract info tag) ")"))
-                   ((and (string=? (extract info kind) "record") (not (string=? (extract info tag) ""))) (extract info tag))
-                   (else (extract info kind)))))
+             (cond ((string=? (extract info #:kind) "sum") (string-append "(" (extract info #:tag) ")"))
+                   ((and (string=? (extract info #:kind) "record") (not (string=? (extract info #:tag) ""))) (extract info #:tag))
+                   (else (extract info #:kind)))))
           ((kind-val? v) (cf-kind-name (quotient v 4)))
           (else (prim-name v)))))
 "Values `s`, said: each once (a lambda made in several contours is one)."
@@ -27,8 +27,8 @@
     (string-join (delete-duplicates (map cf-say-val s) string=?) " | ")))
 
 (define* note< (subr pure (cf-note cf-note) bool)
-  (lambda (a b) (or (< (extract a start) (extract b start))
-                    (and (= (extract a start) (extract b start)) (< (extract a end) (extract b end))))))
+  (lambda (a b) (or (< (extract a #:start) (extract b #:start))
+                    (and (= (extract a #:start) (extract b #:start)) (< (extract a #:end) (extract b #:end))))))
 (define* insert-note (subr spin (cf-note cf-notes) cf-notes)
   (lambda (n l) (if (or (null? l) (note< n (car l))) (cons n l) (cons (car l) (insert-note n (cdr l))))))
 (define* sort-notes (subr spin (cf-notes) cf-notes)
@@ -43,10 +43,10 @@ name if none reach it."
 (define* cf-say-effect (subr cf-eff (int) string)
   (lambda (l)
     (letrec ((find (subr spin ((listof cf-effect acyclic)) (listof cf-token acyclic))
-               (lambda (es) (cond ((null? es) nil) ((= (extract (car es) lambda) l) (extract (car es) tokens)) (else (find (cdr es))))))
+               (lambda (es) (cond ((null? es) nil) ((= (extract (car es) #:lambda) l) (extract (car es) #:tokens)) (else (find (cdr es))))))
              (say (subr cf-eff ((listof cf-token acyclic)) strings)
                (lambda (ts) (if (null? ts) nil
-                                (cons (tagcase (car ts) (t-text (s) s) (t-var (v n) (cf-say-var v n))) (say (cdr ts)))))))
+                                (cons (tagcase (car ts) (#:t-text (s) s) (#:t-var (v n) (cf-say-var v n))) (say (cdr ts)))))))
       (string-join (say (find (get cf-effects))) ""))))
 "The effects of the lambdas in callees `s`, each once, said."
 (define* cf-say-effects (subr cf-eff (vals) string)
@@ -71,13 +71,13 @@ another file's `file:N`); the empty one, `top`."
                                                                                (lambda (cs k) (if (or (null? (cdr cs)) (= k 0)) (car cs) (nth (cdr cs) (- k 1))))))
                                                                  ;; `cf-calls` is newest first: call i is (n-1-i)th.
                                                                  (nth calls (- (- n 1) (car l)))))
-                                                         (sp (extract info span))
-                                                         (where (string-append (if (= (extract sp file) file) "line "
-                                                                                   (string-append (let ((p (cf-file-name (extract sp file))))
+                                                         (sp (extract info #:span))
+                                                         (where (string-append (if (= (extract sp #:file) file) "line "
+                                                                                   (string-append (let ((p (cf-file-name (extract sp #:file))))
                                                                                                     (iterate b spin ((i int (- (string-length p) 1))) string
                                                                                                       (cond ((< i 0) p) ((char=? (string-ref p i) #\/) (substring p (+ i 1) (string-length p))) (else (b (- i 1))))))
                                                                                                   ":"))
-                                                                               (int->string (cf-line-of (extract sp file) (extract sp start))))))
+                                                                               (int->string (cf-line-of (extract sp #:file) (extract sp #:start))))))
                                                     (cons where (go (cdr l))))))))
                        (go (table-ref (get cf-contour-calls) c nil))) " < ")))))
 "The context notes of file `file`: at each reference and call evaluated in
@@ -95,8 +95,8 @@ joined by ` ; `."
                      (unless (or (null? cs) (null? (cdr cs))
                                  (iterate same spin ((l strings says)) bool
                                    (or (null? (cdr l)) (and (string=? (car l) (car (cdr l))) (same (cdr l))))))
-                       (set acc (cons (product (start (extract sp start)) (end (extract sp end))
-                                               (text (string-append prefix
+                       (set acc (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end))
+                                               (#:text (string-append prefix
                                                                     (string-join (iterate go cf-eff ((l ints cs) (ss strings says)) strings
                                                                                    (if (null? l) nil
                                                                                        (cons (string-append "in " (cf-say-contour file (car l)) ": " (car ss))
@@ -105,25 +105,25 @@ joined by ` ; `."
         (begin
           (iterate go cf-eff ((rs (listof ref-info acyclic) (get cf-refs)) (i int (- (length (get cf-refs)) 1))) unit
             (unless (null? rs)
-              (when (= (extract (extract (car rs) span) file) file)
-                (one (get cf-ref-ctx) (get cf-ref-contours) i (extract (car rs) span) (string-append (extract (car rs) name) ": ")))
+              (when (= (extract (extract (car rs) #:span) #:file) file)
+                (one (get cf-ref-ctx) (get cf-ref-contours) i (extract (car rs) #:span) (string-append (extract (car rs) #:name) ": ")))
          (go (cdr rs) (- i 1))))
           (iterate go cf-eff ((cs (listof call-info acyclic) (get cf-calls)) (i int (- (length (get cf-calls)) 1))) unit
             (unless (null? cs)
-              (when (= (extract (extract (car cs) operator) file) file)
-                (one (get cf-call-ctx) (get cf-call-contours) i (extract (car cs) operator) "calls: "))
+              (when (= (extract (extract (car cs) #:operator) #:file) file)
+                (one (get cf-call-ctx) (get cf-call-contours) i (extract (car cs) #:operator) "calls: "))
          (go (cdr cs) (- i 1))))
           ;; A variable's at a call's operator is said by the call's.
           (sort-notes (let ((all (get acc)))
                         (letrec ((call-at? (subr spin (cf-notes int int) bool)
-                                   (lambda (l a e) (and (pair? l) (or (and (= (extract (car l) start) a) (= (extract (car l) end) e)
-                                                                           (>= (string-length (extract (car l) text)) 6)
-                                                                           (string=? (substring (extract (car l) text) 0 6) "calls:"))
+                                   (lambda (l a e) (and (pair? l) (or (and (= (extract (car l) #:start) a) (= (extract (car l) #:end) e)
+                                                                           (>= (string-length (extract (car l) #:text)) 6)
+                                                                           (string=? (substring (extract (car l) #:text) 0 6) "calls:"))
                                                                       (call-at? (cdr l) a e)))))
                                  (keep (subr spin (cf-notes) cf-notes)
                                    (lambda (l) (cond ((null? l) nil)
-                                                     ((and (not (and (>= (string-length (extract (car l) text)) 6) (string=? (substring (extract (car l) text) 0 6) "calls:")))
-                                                           (call-at? all (extract (car l) start) (extract (car l) end)))
+                                                     ((and (not (and (>= (string-length (extract (car l) #:text)) 6) (string=? (substring (extract (car l) #:text) 0 6) "calls:")))
+                                                           (call-at? all (extract (car l) #:start) (extract (car l) #:end)))
                                                       (keep (cdr l)))
                                                      (else (cons (car l) (keep (cdr l))))))))
                           (keep all)))))))))
@@ -139,29 +139,29 @@ them now."
         (iterate go cf-eff ((cs (listof call-info acyclic) (get cf-calls)) (i int (- (length (get cf-calls)) 1))) unit
           (unless (null? cs)
             (when (cf-calls-worth? (table-ref (get cf-callees) i nil))
-              (set operators (cons (extract (car cs) operator) (get operators))))
+              (set operators (cons (extract (car cs) #:operator) (get operators))))
        (go (cdr cs) (- i 1))))
         ;; References, numbered newest first in `cf-refs`.
         (iterate go cf-eff ((rs (listof ref-info acyclic) (get cf-refs)) (i int (- (length (get cf-refs)) 1))) unit
           (unless (null? rs)
-            (let ((sp (extract (car rs) span)) (s (table-ref (get cf-ref-vals) i nil)))
+            (let ((sp (extract (car rs) #:span)) (s (table-ref (get cf-ref-vals) i nil)))
               (begin
-                (when (and (= (extract sp file) file) (pair? s)
+                (when (and (= (extract sp #:file) file) (pair? s)
                            (not (iterate at spin ((l (listof cf-span acyclic) (get operators))) bool
-                                  (and (pair? l) (or (and (= (extract (car l) file) file) (= (extract (car l) start) (extract sp start))
-                                                            (= (extract (car l) end) (extract sp end)))
+                                  (and (pair? l) (or (and (= (extract (car l) #:file) file) (= (extract (car l) #:start) (extract sp #:start))
+                                                            (= (extract (car l) #:end) (extract sp #:end)))
                                                        (at (cdr l)))))))
-                  (set acc (cons (product (start (extract sp start)) (end (extract sp end))
-                                          (text (string-append (extract (car rs) name) ": " (cf-say s))))
+                  (set acc (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end))
+                                          (#:text (string-append (extract (car rs) #:name) ": " (cf-say s))))
                                  (get acc))))
                 (go (cdr rs) (- i 1))))))
         (iterate go cf-eff ((cs (listof call-info acyclic) (get cf-calls)) (i int (- (length (get cf-calls)) 1))) unit
           (unless (null? cs)
-            (let ((sp (extract (car cs) operator)) (s (table-ref (get cf-callees) i nil)))
+            (let ((sp (extract (car cs) #:operator)) (s (table-ref (get cf-callees) i nil)))
               (begin
-                (when (and (= (extract sp file) file) (cf-calls-worth? s))
-                  (set acc (cons (product (start (extract sp start)) (end (extract sp end))
-                                          (text (let ((e (cf-say-effects s)))
+                (when (and (= (extract sp #:file) file) (cf-calls-worth? s))
+                  (set acc (cons (product (#:start (extract sp #:start)) (#:end (extract sp #:end))
+                                          (#:text (let ((e (cf-say-effects s)))
                                                   (string-append "calls " (cf-say s) (if (string=? e "") "" (string-append "; effect " e))))))
                                  (get acc))))
                 (go (cdr cs) (- i 1))))))

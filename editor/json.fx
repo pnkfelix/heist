@@ -11,49 +11,49 @@
       (import-with-syntax kit-macros (only loop)))
 
 (define-type json
-  (sumof (null unit) (bool bool) (number string) (string string)
-         (array (listof json acyclic))
-         (object (listof (productof (key string) (value json)) acyclic))))
-(define-type json-member (productof (key string) (value json)))
+  (sumof (#:null unit) (#:bool bool) (#:number string) (#:string string)
+         (#:array (listof json acyclic))
+         (#:object (listof (productof (#:key string) (#:value json)) acyclic))))
+(define-type json-member (productof (#:key string) (#:value json)))
 (define-type json-members (listof json-member acyclic))
 (define-type jsons (listof json acyclic))
 (define-type strings (listof string acyclic))
 
 ;;; ------------------------------------------------------------ making
 
-(define* json-str (subr pure (string) json) (lambda (s) (sum string s)))
-(define* json-int (subr pure (int) json) (lambda (n) (sum number (int->string n))))
-(define* json-bool (subr pure (bool) json) (lambda (b) (sum bool b)))
-(define json-null json (sum null #u))
-(define* json-array (subr pure (jsons) json) (lambda (l) (sum array l)))
-(define* json-object (subr pure (json-members) json) (lambda (l) (sum object l)))
-(define* json-field (subr pure (string json) json-member) (lambda (k v) (product (key k) (value v))))
+(define* json-str (subr pure (string) json) (lambda (s) (sum #:string s)))
+(define* json-int (subr pure (int) json) (lambda (n) (sum #:number (int->string n))))
+(define* json-bool (subr pure (bool) json) (lambda (b) (sum #:bool b)))
+(define json-null json (sum #:null #u))
+(define* json-array (subr pure (jsons) json) (lambda (l) (sum #:array l)))
+(define* json-object (subr pure (json-members) json) (lambda (l) (sum #:object l)))
+(define* json-field (subr pure (string json) json-member) (lambda (k v) (product (#:key k) (#:value v))))
 
 ;;; ------------------------------------------------------------ looking in
 
 "Member `key` of object `j`: the first of that name."
-(define* json-ref (subr spin (json string) (sumof (none unit) (some json)))
+(define* json-ref (subr spin (json string) (sumof (#:none unit) (#:some json)))
   (lambda (j key)
     (tagcase j
-      (object ms (loop go spin ((ms json-members ms)) (sumof (none unit) (some json))
-                   (cond ((null? ms) (sum none #u))
-                         ((string=? (extract (car ms) key) key) (sum some (extract (car ms) value)))
+      (#:object ms (loop go spin ((ms json-members ms)) (sumof (#:none unit) (#:some json))
+                   (cond ((null? ms) (sum #:none #u))
+                         ((string=? (extract (car ms) #:key) key) (sum #:some (extract (car ms) #:value)))
                          (else (go (cdr ms))))))
-      (else y (sum none #u)))))
+      (else y (sum #:none #u)))))
 
 "Member `key` of `j` as a string; \"\" if it has none, or one of another kind."
 (define* json-ref-string (subr spin (json string) string)
   (lambda (j key)
     (tagcase (json-ref j key)
-      (some v (tagcase v (string s s) (number n n) (else y "")))
-      (none u ""))))
+      (#:some v (tagcase v (#:string s s) (#:number n n) (else y "")))
+      (#:none u ""))))
 
 "Member `key` of `j` as an int; `default` if it has none that reads as one."
 (define* json-ref-int (subr spin (json string int) int)
   (lambda (j key default)
     (tagcase (json-ref j key)
-      (some v (tagcase v
-                (number n (let ((k (string-length n)))
+      (#:some v (tagcase v
+                (#:number n (let ((k (string-length n)))
                             (if (= k 0) default
                                 (loop go spin ((i int (if (char=? (string-ref n 0) #\-) 1 0)) (acc int 0)) int
                                   (cond ((>= i k) (if (char=? (string-ref n 0) #\-) (- 0 acc) acc))
@@ -61,11 +61,11 @@
                                          (go (+ i 1) (+ (* 10 acc) (- (char->integer (string-ref n i)) 48))))
                                         (else default))))))
                 (else y default)))
-      (none u default))))
+      (#:none u default))))
 
 "The elements of `j`, an array; none if it is not one."
 (define* json-elements (subr pure (json) jsons)
-  (lambda (j) (tagcase j (array l l) (else y nil))))
+  (lambda (j) (tagcase j (#:array l l) (else y nil))))
 
 ;;; ------------------------------------------------------------ writing
 
@@ -104,18 +104,18 @@ onto `acc`: its runs of plain characters taken whole."
 (hide (define* written-onto (subr spin (json strings) strings)
   (lambda (j acc)
     (tagcase j
-      (null u (cons "null" acc))
-      (bool b (cons (if b "true" "false") acc))
-      (number n (cons n acc))
-      (string s (quoted-onto s acc))
-      (array l (cons "]" (loop go spin ((l jsons l) (acc strings (cons "[" acc)) (first bool #t)) strings
+      (#:null u (cons "null" acc))
+      (#:bool b (cons (if b "true" "false") acc))
+      (#:number n (cons n acc))
+      (#:string s (quoted-onto s acc))
+      (#:array l (cons "]" (loop go spin ((l jsons l) (acc strings (cons "[" acc)) (first bool #t)) strings
                            (if (null? l) acc
                                (go (cdr l) (written-onto (car l) (if first acc (cons "," acc))) #f)))))
-      (object ms (cons "}" (loop go spin ((ms json-members ms) (acc strings (cons "{" acc)) (first bool #t)) strings
+      (#:object ms (cons "}" (loop go spin ((ms json-members ms) (acc strings (cons "{" acc)) (first bool #t)) strings
                              (if (null? ms) acc
                                  (go (cdr ms)
-                                     (written-onto (extract (car ms) value)
-                                                   (cons ":" (quoted-onto (extract (car ms) key) (if first acc (cons "," acc)))))
+                                     (written-onto (extract (car ms) #:value)
+                                                   (cons ":" (quoted-onto (extract (car ms) #:key) (if first acc (cons "," acc)))))
                                      #f)))))))))
 
 "`j` written as JSON, with no spaces."
@@ -126,12 +126,12 @@ onto `acc`: its runs of plain characters taken whole."
 
 "What reading from a place gives: a value and where it ended, or why not
 and where."
-(define-type json-read (sumof (ok (productof (value json) (end int))) (bad (productof (at int) (why string)))))
+(define-type json-read (sumof (#:ok (productof (#:value json) (#:end int))) (#:bad (productof (#:at int) (#:why string)))))
 
 (hide (define* bad-at (subr pure (int string) json-read)
-  (lambda (i why) (sum bad (product (at i) (why why))))))
+  (lambda (i why) (sum #:bad (product (#:at i) (#:why why))))))
 (hide (define* ok-at (subr pure (json int) json-read)
-  (lambda (v i) (sum ok (product (value v) (end i))))))
+  (lambda (v i) (sum #:ok (product (#:value v) (#:end i))))))
 
 "Where the whitespace from `i` in `s` ends."
 (hide (define* skip-space (subr spin (string int) int)
@@ -210,9 +210,9 @@ and where."
                      (if (and (< j n) (char=? (string-ref s j) #\])) (ok-at (json-array nil) (+ j 1))
                          (loop go spin ((j int j) (acc jsons nil)) json-read
                            (tagcase (json-read-at s j)
-                             (bad b (sum bad b))
-                             (ok r (let ((k (skip-space s (extract r end)))
-                                         (acc2 (cons (extract r value) acc)))
+                             (#:bad b (sum #:bad b))
+                             (#:ok r (let ((k (skip-space s (extract r #:end)))
+                                         (acc2 (cons (extract r #:value) acc)))
                                      (cond ((>= k n) (bad-at k "The array does not end"))
                                            ((char=? (string-ref s k) #\,) (go (+ k 1) acc2))
                                            ((char=? (string-ref s k) #\]) (ok-at (json-array (the jsons (reverse acc2))) (+ k 1)))
@@ -224,15 +224,15 @@ and where."
                            (let ((j (skip-space s j)))
                              (if (or (>= j n) (not (char=? (string-ref s j) #\"))) (bad-at j "A member's name is expected")
                                  (tagcase (read-string-at s (+ j 1))
-                                   (bad b (sum bad b))
-                                   (ok kr
-                                     (let ((k (skip-space s (extract kr end)))
-                                           (key (tagcase (extract kr value) (string t t) (else y ""))))
+                                   (#:bad b (sum #:bad b))
+                                   (#:ok kr
+                                     (let ((k (skip-space s (extract kr #:end)))
+                                           (key (tagcase (extract kr #:value) (#:string t t) (else y ""))))
                                        (if (or (>= k n) (not (char=? (string-ref s k) #\:))) (bad-at k "A : is expected")
                                            (tagcase (json-read-at s (+ k 1))
-                                             (bad b (sum bad b))
-                                             (ok r (let ((m (skip-space s (extract r end)))
-                                                         (acc2 (cons (json-field key (extract r value)) acc)))
+                                             (#:bad b (sum #:bad b))
+                                             (#:ok r (let ((m (skip-space s (extract r #:end)))
+                                                         (acc2 (cons (json-field key (extract r #:value)) acc)))
                                                      (cond ((>= m n) (bad-at m "The object does not end"))
                                                            ((char=? (string-ref s m) #\,) (go (+ m 1) acc2))
                                                            ((char=? (string-ref s m) #\}) (ok-at (json-object (the json-members (reverse acc2))) (+ m 1)))
@@ -243,14 +243,14 @@ and where."
                   ((or (char-numeric? c) (char=? c #\-))
                    (let ((e (loop go spin ((j int i)) int
                               (if (and (< j n) (char-in? (string-ref s j) "0123456789+-.eE")) (go (+ j 1)) j))))
-                     (ok-at (sum number (substring s i e)) e)))
+                     (ok-at (sum #:number (substring s i e)) e)))
                   (else (bad-at i "A value is expected"))))))))
 
 "Text `s`, all of it, read as one JSON value; or why not."
-(define* json-parse (subr spin (string) (sumof (ok json) (bad string)))
+(define* json-parse (subr spin (string) (sumof (#:ok json) (#:bad string)))
   (lambda (s)
     (tagcase (json-read-at s 0)
-      (bad b (sum bad (string-append (extract b why) " at " (int->string (extract b at)))))
-      (ok r (if (< (skip-space s (extract r end)) (string-length s))
-                (sum bad (string-append "Text after the value at " (int->string (extract r end))))
-                (sum ok (extract r value)))))))
+      (#:bad b (sum #:bad (string-append (extract b #:why) " at " (int->string (extract b #:at)))))
+      (#:ok r (if (< (skip-space s (extract r #:end)) (string-length s))
+                (sum #:bad (string-append "Text after the value at " (int->string (extract r #:end))))
+                (sum #:ok (extract r #:value)))))))

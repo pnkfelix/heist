@@ -110,6 +110,11 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
    - A `(module …)` is a record of what it defines, so what is given
      the module is given its definitions: `(make-session api)` lets
      `api`'s procedures escape, and their parameters are `?`.
+2b. **Labels as keywords** (FX-26, 2026-11-27): `#:n` is the label `n`
+   wherever a label is read (`fx-label`: a product's field, `extract`,
+   a sum's tag, a `tagcase` arm, a `define-datatype` variant), as Fixpt
+   takes it; a keyword elsewhere is not a name. Not yet: a keyword at a
+   list's head as a sum's construction, `(#:ok v)`.
 2a. **Macros** (FX-26), not expanded: Fixpt's expander cannot yet be
    used by a program (docs/requests/fixpt-expand.md).
    - kit's `loop` and `iterate` are read as named lets, `when` and

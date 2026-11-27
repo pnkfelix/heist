@@ -7,10 +7,10 @@
   (lambda (s fs)
     (if (null? fs) ""
         (let ((x (car fs)))
-          (string-append (symbol->string (extract x face)) ":" (substring s (extract x start) (extract x end)) " "
+          (string-append (symbol->string (extract x #:face)) ":" (substring s (extract x #:start) (extract x #:end)) " "
                          (show-face s (cdr fs)))))))
 (define* show-defs (subr spin (definitions) string)
-  (lambda (ds) (if (null? ds) "" (string-append (extract (car ds) name) " " (show-defs (cdr ds))))))
+  (lambda (ds) (if (null? ds) "" (string-append (extract (car ds) #:name) " " (show-defs (cdr ds))))))
 (define* expect (subr (io stdout) (string string string) unit)
   (lambda (what want got)
     (if (string=? want got) #u (begin (write-out (string-append "FAIL " what ": want [" want "] got [" got "]\n")) #u))))
@@ -20,7 +20,7 @@
       (begin
         (expect "faces"
                 "comment:; a comment keyword:define* function-name:f type:subr keyword:lambda string:\"s;\" keyword:define-type function-name:t error:( "
-                (show-face sample (extract a faces)))
-        (expect "definitions" "f t " (show-defs (extract a definitions)))
-        (expect "problem" "a form is not closed" (extract a problem))))))
+                (show-face sample (extract a #:faces)))
+        (expect "definitions" "f t " (show-defs (extract a #:definitions)))
+        (expect "problem" "a form is not closed" (extract a #:problem))))))
 (test)

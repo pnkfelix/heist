@@ -44,20 +44,20 @@ analysis in another process can be sent one."
       (let ((ha (rope-height a)) (hb (rope-height b)))
         (cond ((> ha (+ hb 1))
                (tagcase a
-                 (branch (al ar n nl h)
+                 (#:branch (al ar n nl h)
                    (if (>= (rope-height al) (rope-height ar))
                        (node al (node ar b))
                        (tagcase ar
-                         (branch (arl arr n2 nl2 h2) (node (node al arl) (node arr b)))
+                         (#:branch (arl arr n2 nl2 h2) (node (node al arl) (node arr b)))
                          (else y (node a b)))))
                  (else y (node a b))))
               ((> hb (+ ha 1))
                (tagcase b
-                 (branch (bl br n nl h)
+                 (#:branch (bl br n nl h)
                    (if (>= (rope-height br) (rope-height bl))
                        (node (node a bl) br)
                        (tagcase bl
-                         (branch (bll blr n2 nl2 h2) (node (node a bll) (node blr br)))
+                         (#:branch (bll blr n2 nl2 h2) (node (node a bll) (node blr br)))
                          (else y (node a b)))))
                  (else y (node a b))))
               (else (node a b)))))))
@@ -65,13 +65,13 @@ analysis in another process can be sent one."
 (define empty-rope rope (leaf "" 0))
 
 (define rope-length (subr pure (rope) int)
-  (lambda (r) (tagcase r (leaf (s nl) (string-length s)) (branch (l rt n nl h) n))))
+  (lambda (r) (tagcase r (#:leaf (s nl) (string-length s)) (#:branch (l rt n nl h) n))))
 
 (hide (define rope-newlines (subr pure (rope) int)
-  (lambda (r) (tagcase r (leaf (s nl) nl) (branch (l rt n nl h) nl)))))
+  (lambda (r) (tagcase r (#:leaf (s nl) nl) (#:branch (l rt n nl h) nl)))))
 
 (define rope-height (subr pure (rope) int)
-  (lambda (r) (tagcase r (leaf (s nl) 0) (branch (l rt n nl h) h))))
+  (lambda (r) (tagcase r (#:leaf (s nl) 0) (#:branch (l rt n nl h) h))))
 
 "A rope of string `s`, balanced."
 (define string->rope (subr spin (string) rope)
@@ -90,63 +90,63 @@ analysis in another process can be sent one."
             ((is-empty? r) l)
             (else
              (tagcase l
-               (leaf (ls lnl)
+               (#:leaf (ls lnl)
                  (tagcase r
-                   (leaf (rs rnl)
+                   (#:leaf (rs rnl)
                      (if (<= (+ (string-length ls) (string-length rs)) leaf-size)
                          (leaf (string-append ls rs) (+ lnl rnl))
                          (node l r)))
-                   (branch (rl rr n nl h)
+                   (#:branch (rl rr n nl h)
                      (if (> h 1) (balance (join l rl) rr) (node l r)))))
-               (branch (ll lr ln lnl lh)
+               (#:branch (ll lr ln lnl lh)
                  (cond ((> lh (+ (rope-height r) 1)) (balance ll (join lr r)))
                        ((> (rope-height r) (+ lh 1))
                         (tagcase r
-                          (branch (rl rr n nl h) (balance (join l rl) rr))
+                          (#:branch (rl rr n nl h) (balance (join l rl) rr))
                           (else y (node l r))))
                        (else (node l r)))))))))))
 
 "The text before `pos` and after it."
-(hide (define rope-split (subr spin (rope int) (productof (before rope) (after rope)))
+(hide (define rope-split (subr spin (rope int) (productof (#:before rope) (#:after rope)))
   (lambda (r pos)
-    (loop split spin ((r rope r) (pos int pos)) (productof (before rope) (after rope))
-      (cond ((<= pos 0) (product (before empty-rope) (after r)))
-            ((>= pos (rope-length r)) (product (before r) (after empty-rope)))
+    (loop split spin ((r rope r) (pos int pos)) (productof (#:before rope) (#:after rope))
+      (cond ((<= pos 0) (product (#:before empty-rope) (#:after r)))
+            ((>= pos (rope-length r)) (product (#:before r) (#:after empty-rope)))
             (else
              (tagcase r
-               (leaf (s nl)
-                 (product (before (make-leaf (substring s 0 pos)))
-                          (after (make-leaf (substring s pos (string-length s))))))
-               (branch (l rt n nl h)
+               (#:leaf (s nl)
+                 (product (#:before (make-leaf (substring s 0 pos)))
+                          (#:after (make-leaf (substring s pos (string-length s))))))
+               (#:branch (l rt n nl h)
                  (let ((ln (rope-length l)))
                    (cond ((< pos ln)
                           (let ((p (split l pos)))
-                            (product (before (extract p before))
-                                     (after (rope-append (extract p after) rt)))))
-                         ((= pos ln) (product (before l) (after rt)))
+                            (product (#:before (extract p #:before))
+                                     (#:after (rope-append (extract p #:after) rt)))))
+                         ((= pos ln) (product (#:before l) (#:after rt)))
                          (else
                           (let ((p (split rt (- pos ln))))
-                            (product (before (rope-append l (extract p before)))
-                                     (after (extract p after)))))))))))))))
+                            (product (#:before (rope-append l (extract p #:before)))
+                                     (#:after (extract p #:after)))))))))))))))
 
 (define rope-insert (subr spin (rope int string) rope)
   (lambda (r pos s)
     (let ((p (rope-split r pos)))
-      (rope-append (rope-append (extract p before) (string->rope s)) (extract p after)))))
+      (rope-append (rope-append (extract p #:before) (string->rope s)) (extract p #:after)))))
 
 (define rope-delete (subr spin (rope int int) rope)
   (lambda (r start end)
     (let* ((p (rope-split r start))
-           (q (rope-split (extract p after) (- end start))))
-      (rope-append (extract p before) (extract q after)))))
+           (q (rope-split (extract p #:after) (- end start))))
+      (rope-append (extract p #:before) (extract q #:after)))))
 
 "The character at `i`, which must be within the text."
 (define rope-ref (subr pure (rope int) char)
   (lambda (r i)
     (loop go pure ((r rope r) (i int i)) char
       (tagcase r
-        (leaf (s nl) (string-ref s i))
-        (branch (l rt n nl h)
+        (#:leaf (s nl) (string-ref s i))
+        (#:branch (l rt n nl h)
           (let ((ln (rope-length l)))
             (if (< i ln) (go l i) (go rt (- i ln)))))))))
 
@@ -159,8 +159,8 @@ analysis in another process can be sent one."
                  (if (>= start end)
                      acc
                      (tagcase r
-                       (leaf (s nl) (cons (substring s start end) acc))
-                       (branch (l rt n nl h)
+                       (#:leaf (s nl) (cons (substring s start end) acc))
+                       (#:branch (l rt n nl h)
                          (let ((ln (rope-length l)))
                            (walk rt (max 0 (- start ln)) (- end ln)
                                  (walk l start (min end ln) acc)))))))))
@@ -180,12 +180,12 @@ not so many."
             ((> n (rope-newlines r)) (rope-length r))
             (else
              (tagcase r
-               (leaf (s nl)
+               (#:leaf (s nl)
                  (loop scan spin ((i int 0) (n int n)) int
                    (if (char=? (string-ref s i) #\newline)
                        (if (= n 1) (+ i 1) (scan (+ i 1) (- n 1)))
                        (scan (+ i 1) n))))
-               (branch (l rt ln lnl h)
+               (#:branch (l rt ln lnl h)
                  (if (<= n (rope-newlines l))
                      (go l n)
                      (+ (rope-length l) (go rt (- n (rope-newlines l))))))))))))
@@ -204,8 +204,8 @@ not so many."
       (if (<= pos 0)
           0
           (tagcase r
-            (leaf (s nl) (count-newlines s 0 (min pos (string-length s))))
-            (branch (l rt n nl h)
+            (#:leaf (s nl) (count-newlines s 0 (min pos (string-length s))))
+            (#:branch (l rt n nl h)
               (let ((ln (rope-length l)))
                 (if (<= pos ln)
                     (go l pos)

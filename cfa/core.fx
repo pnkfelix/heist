@@ -43,7 +43,7 @@ these classes (`keep`), or none of them. A class: a kind's name (`number`,
 unknown is kept either way. Not narrowed: a variable assigned after it is
 bound (`cf-assigned`), or a path through a label some store writes
 (`cf-stored`) -- a call between test and use could change it."
-(define-type cf-narrowing (productof (var int) (path (listof string acyclic)) (classes (listof string acyclic)) (keep bool)))
+(define-type cf-narrowing (productof (#:var int) (#:path (listof string acyclic)) (#:classes (listof string acyclic)) (#:keep bool)))
 (define-datatype core
   (k-none (listof core acyclic))                ; evaluate these; the value is of no interest
   (k-const int)                                  ; a datum of a kind, by number (`cf-kind`)
@@ -62,11 +62,11 @@ bound (`cf-assigned`), or a path through a label some store writes
   (k-inst core (listof core acyclic))            ; instantiated: the value; its binders given these (`cf-poly`)
   (k-if core (listof cf-narrowing acyclic) core (listof cf-narrowing acyclic) core)  ; a test, and each branch with what it narrows
   (k-narrow (listof cf-narrowing acyclic) core))  ; evaluated knowing these (after a test whose other branch cannot return)
-(define-type field-init (productof (label string) (value core)))
+(define-type field-init (productof (#:label string) (#:value core)))
 "A case's arm: its tag (\"\" for any), the variables it binds -- the
 payload; or (`fields`) its product's fields by position, labels `1`, `2`,
 … -- and its body."
-(define-type arm (productof (tag string) (vars (listof int acyclic)) (fields bool) (body core)))
+(define-type arm (productof (#:tag string) (#:vars (listof int acyclic)) (#:fields bool) (#:body core)))
 (define-type cores (listof core acyclic))
 
 ;;; ------------------------------------------------------------ languages
@@ -79,7 +79,7 @@ payload; or (`fields`) its product's fields by position, labels `1`, `2`,
   (a-union (listof cf-arg acyclic))
   (a-many cf-arg))              ; as many arguments, each this, as any lambda may take
 "What a primitive calls (`m-calls`): its argument `proc`, given `args`."
-(define-type cf-callspec (productof (proc int) (args (listof cf-arg acyclic))))
+(define-type cf-callspec (productof (#:proc int) (#:args (listof cf-arg acyclic))))
 
 "What calling a primitive does, as its language says:
   m-data: its result is data of these kinds (by name; \"unknown\": anything),
@@ -102,18 +102,18 @@ payload; or (`fields`) its product's fields by position, labels `1`, `2`,
   (m-apply)
   (m-calls (listof cf-callspec acyclic) cf-arg (listof cf-arg acyclic)))
 "A language: its name, and what each of its primitives does."
-(define-type cf-lang (productof (name string) (model (subr (maxeff spin (read @globals)) (string) cf-model))))
+(define-type cf-lang (productof (#:name string) (#:model (subr (maxeff spin (read @globals)) (string) cf-model))))
 
 ;;; ------------------------------------------------------------ numbering
 
 "Where a node is: a file of the world, by number, and characters."
-(define-type cf-span (productof (file int) (start int) (end int)))
-(define-type lambda-info (productof (span cf-span) (name string) (params ints) (rest int) (body core)))
-(define-type call-info (productof (span cf-span) (operator cf-span)))
-(define-type site-info (productof (span cf-span) (kind string) (tag string)))
-(define-type ref-info (productof (span cf-span) (name string)))
+(define-type cf-span (productof (#:file int) (#:start int) (#:end int)))
+(define-type lambda-info (productof (#:span cf-span) (#:name string) (#:params ints) (#:rest int) (#:body core)))
+(define-type call-info (productof (#:span cf-span) (#:operator cf-span)))
+(define-type site-info (productof (#:span cf-span) (#:kind string) (#:tag string)))
+(define-type ref-info (productof (#:span cf-span) (#:name string)))
 
-(define cf-no-span cf-span (product (file -1) (start 0) (end 0)))
+(define cf-no-span cf-span (product (#:file -1) (#:start 0) (#:end 0)))
 
 (define cf-vars (ref int @cf) (new 0))
 (define cf-lambdas (ref (listof lambda-info acyclic) @cf) (new nil))   ; newest first
@@ -127,13 +127,13 @@ payload; or (`fields`) its product's fields by position, labels `1`, `2`,
 (define cf-global-count (ref int @cf) (new 0))
 "The type binders of lambdas and sites made by a `plambda`'s body: each
 lambda's (site's) number, and the binders' variables."
-(define-type cf-poly (productof (number int) (binders (listof int acyclic))))
+(define-type cf-poly (productof (#:number int) (#:binders (listof int acyclic))))
 (define cf-poly-lambdas (ref (listof cf-poly acyclic) @cf) (new nil))
 (define cf-poly-sites (ref (listof cf-poly acyclic) @cf) (new nil))
 "A lambda's declared effect, as its definition says it: text, and the
 variables of the type binders it names, to be said by what reaches them."
 (define-datatype cf-token (t-text string) (t-var int string))
-(define-type cf-effect (productof (lambda int) (tokens (listof cf-token acyclic))))
+(define-type cf-effect (productof (#:lambda int) (#:tokens (listof cf-token acyclic))))
 (define cf-effects (ref (listof cf-effect acyclic) @cf) (new nil))
 "The world's files, by number."
 (define cf-files (ref strings @cf) (new nil))
@@ -147,21 +147,21 @@ an instantiation gives (`@ed`) -- each numbered as first met."
 "The definition being read, to name the lambdas in it: `go/λ`."
 (define cf-definition (ref string @cf) (new ""))
 
-(define-type cf-rest (productof (lambda int) (site int)))
+(define-type cf-rest (productof (#:lambda int) (#:site int)))
 "The variables assigned after they are bound (Scheme's `set!`); the field
 labels some store writes (`set-car!`, a record's modifier)."
 (define cf-assigned (ref (listof int acyclic) @cf) (new nil))
 (define cf-stored (ref (listof string acyclic) @cf) (new nil))
 "Kinds widened past a number in one cell (quoted symbols, past 8, to
 `symbol`, as yank caps them): each kind's number, and its widening's."
-(define cf-widen (ref (listof (productof (kind int) (to int)) acyclic) @cf) (new nil))
+(define cf-widen (ref (listof (productof (#:kind int) (#:to int)) acyclic) @cf) (new nil))
 (define cf-rest-sites (ref (listof cf-rest acyclic) @cf) (new nil))
 (define cf-null-kind (ref string @cf) (new "null"))
 "Calls of a primitive making a list position by position (`map`): each
 call's sites (`cf-spine-sites!`), the list it gives."
-(define cf-call-results (ref (listof (productof (call int) (site int)) acyclic) @cf) (new nil))
-(define* cf-call-result (subr spin ((listof (productof (call int) (site int)) acyclic) int) int)
-  (lambda (l n) (cond ((null? l) -1) ((= (extract (car l) call) n) (extract (car l) site)) (else (cf-call-result (cdr l) n)))))
+(define cf-call-results (ref (listof (productof (#:call int) (#:site int)) acyclic) @cf) (new nil))
+(define* cf-call-result (subr spin ((listof (productof (#:call int) (#:site int)) acyclic) int) int)
+  (lambda (l n) (cond ((null? l) -1) ((= (extract (car l) #:call) n) (extract (car l) #:site)) (else (cf-call-result (cdr l) n)))))
 "Everything numbered forgotten: a world to be read."
 (define* cf-reset! (subr cf-eff () unit)
   (lambda ()
@@ -186,9 +186,9 @@ past 8 in a cell."
   (lambda (name)
     (let* ((k (cf-kind (string-append "'" name))) (to (cf-kind "symbol")))
       (begin
-        (unless (iterate has spin ((l (listof (productof (kind int) (to int)) acyclic) (get cf-widen))) bool
-                  (and (pair? l) (or (= (extract (car l) kind) k) (has (cdr l)))))
-          (set cf-widen (cons (product (kind k) (to to)) (get cf-widen))))
+        (unless (iterate has spin ((l (listof (productof (#:kind int) (#:to int)) acyclic) (get cf-widen))) bool
+                  (and (pair? l) (or (= (extract (car l) #:kind) k) (has (cdr l)))))
+          (set cf-widen (cons (product (#:kind k) (#:to to)) (get cf-widen))))
         k))))
 (define* cf-kind-name (subr cf-eff (int) string)
   (lambda (k) (iterate go cf-eff ((l strings (get cf-kinds)) (i int (- (- (get cf-kind-count) 1) k))) string
@@ -219,22 +219,22 @@ past 8 in a cell."
 last the rest; each `cdr` the next, or the end of a list (the kind the
 language names `cf-null-kind`)."
 (define* cf-rest-site (subr spin ((listof cf-rest acyclic) int) int)
-  (lambda (l n) (cond ((null? l) -1) ((= (extract (car l) lambda) n) (extract (car l) site)) (else (cf-rest-site (cdr l) n)))))
+  (lambda (l n) (cond ((null? l) -1) ((= (extract (car l) #:lambda) n) (extract (car l) #:site)) (else (cf-rest-site (cdr l) n)))))
 "`cf-max-spine` sites in a row, each a list's pair, at `span`: the first's
 number. A list is a site a place, up to this many (yank's `max-spine`); the
 last holds the rest."
 (define cf-max-spine int 32)
 (define* cf-spine-sites! (subr cf-eff (cf-span) int)
   (lambda (span)
-    (let ((first (cf-add-site (product (span span) (kind "pair") (tag "")))))
-      (letrec ((go (subr cf-eff (int) unit) (lambda (i) (unless (>= i cf-max-spine) (cf-add-site (product (span span) (kind "pair") (tag ""))) (go (+ i 1))))))
+    (let ((first (cf-add-site (product (#:span span) (#:kind "pair") (#:tag "")))))
+      (letrec ((go (subr cf-eff (int) unit) (lambda (i) (unless (>= i cf-max-spine) (cf-add-site (product (#:span span) (#:kind "pair") (#:tag ""))) (go (+ i 1))))))
         (begin (go 1) first)))))
 (define* cf-add-lambda (subr cf-eff (lambda-info) int)
   (lambda (info)
     (let ((n (begin (set cf-lambdas (cons info (get cf-lambdas))) (cf-next-number 0))))
       (begin
-        (when (>= (extract info rest) 0)
-          (set cf-rest-sites (cons (product (lambda n) (site (cf-spine-sites! (extract info span)))) (get cf-rest-sites))))
+        (when (>= (extract info #:rest) 0)
+          (set cf-rest-sites (cons (product (#:lambda n) (#:site (cf-spine-sites! (extract info #:span)))) (get cf-rest-sites))))
         n))))
 "A list of elements `es`, at `span`: a pair site an element, up to
 `cf-max-spine`, the last the rest (its `cdr` itself too); the end of a
@@ -244,34 +244,34 @@ list the kind `null`."
     (iterate go cf-eff ((i int 0) (es (listof core acyclic) es)) core
       (cond ((null? es) (k-const (cf-kind null)))
             ((= i (- cf-max-spine 1))
-             (let ((s (cf-add-site (product (span span) (kind "pair") (tag "")))))
-               (k-alloc s (list (product (label "car") (value (k-alt es)))
-                                (product (label "cdr") (value (k-alt (list (k-const (cf-kind null)) (k-alloc s nil)))))))))
-            (else (let* ((s (cf-add-site (product (span span) (kind "pair") (tag "")))) (rest (go (+ i 1) (cdr es))))
-                    (k-alloc s (list (product (label "car") (value (car es))) (product (label "cdr") (value rest))))))))))
+             (let ((s (cf-add-site (product (#:span span) (#:kind "pair") (#:tag "")))))
+               (k-alloc s (list (product (#:label "car") (#:value (k-alt es)))
+                                (product (#:label "cdr") (#:value (k-alt (list (k-const (cf-kind null)) (k-alloc s nil)))))))))
+            (else (let* ((s (cf-add-site (product (#:span span) (#:kind "pair") (#:tag "")))) (rest (go (+ i 1) (cdr es))))
+                    (k-alloc s (list (product (#:label "car") (#:value (car es))) (product (#:label "cdr") (#:value rest))))))))))
 (define* cf-add-ref (subr cf-eff (ref-info) int)
   (lambda (info) (begin (set cf-refs (cons info (get cf-refs))) (cf-next-number 3))))
 "A use of variable `v`, named `name`, at `span`."
 (define* cf-ref (subr cf-eff (int string cf-span) core)
-  (lambda (v name span) (k-var v (cf-add-ref (product (span span) (name name))))))
+  (lambda (v name span) (k-var v (cf-add-ref (product (#:span span) (#:name name))))))
 
 "Core `x`, a `plambda`'s body, bound by `binders`: the lambda or site it
 makes, if it makes one, so said."
 (define* cf-poly! (subr cf-eff (core ints) unit)
   (lambda (x binders)
     (tagcase x
-      (k-lam (l) (set cf-poly-lambdas (cons (product (number l) (binders binders)) (get cf-poly-lambdas))))
-      (k-alloc (s inits) (set cf-poly-sites (cons (product (number s) (binders binders)) (get cf-poly-sites))))
-      (k-seq (xs) (when (pair? xs) (cf-poly! (last xs) binders)))
+      (#:k-lam (l) (set cf-poly-lambdas (cons (product (#:number l) (#:binders binders)) (get cf-poly-lambdas))))
+      (#:k-alloc (s inits) (set cf-poly-sites (cons (product (#:number s) (#:binders binders)) (get cf-poly-sites))))
+      (#:k-seq (xs) (when (pair? xs) (cf-poly! (last xs) binders)))
       (else y #u))))
 "The lambda core `x` makes, if it makes one (-1: none)."
 (define* cf-lambda-of (subr spin (core) int)
   (lambda (x) (tagcase x
-                (k-lam (l) l)
-                (k-seq (xs) (if (pair? xs) (cf-lambda-of (last xs)) -1))
+                (#:k-lam (l) l)
+                (#:k-seq (xs) (if (pair? xs) (cf-lambda-of (last xs)) -1))
                 (else y -1))))
 (define* cf-poly-binders (subr spin ((listof cf-poly acyclic) int) ints)
-  (lambda (l n) (cond ((null? l) nil) ((= (extract (car l) number) n) (extract (car l) binders)) (else (cf-poly-binders (cdr l) n)))))
+  (lambda (l n) (cond ((null? l) nil) ((= (extract (car l) #:number) n) (extract (car l) #:binders)) (else (cf-poly-binders (cdr l) n)))))
 
 "File `path`'s number in the world, made on first use."
 (define* cf-file (subr cf-eff (string) int)

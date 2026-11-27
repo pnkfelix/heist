@@ -30,22 +30,22 @@
       (import kit-strings string-split))
 
 "Each visited buffer's file and text, for the analysis."
-(define* buffer-texts (subr turn-eff (buffer-infos) (listof (productof (file string) (text string)) acyclic))
+(define* buffer-texts (subr turn-eff (buffer-infos) (listof (productof (#:file string) (#:text string)) acyclic))
   (lambda (bs)
     (if (null? bs) nil
-        (let ((st (actor-state (extract (car bs) actor))))
-          (if (string=? (extract (car bs) file) "")
+        (let ((st (actor-state (extract (car bs) #:actor))))
+          (if (string=? (extract (car bs) #:file) "")
               (buffer-texts (cdr bs))
-              (cons (product (file (extract (car bs) file)) (text (rope->string (extract st text))))
+              (cons (product (#:file (extract (car bs) #:file)) (#:text (rope->string (extract st #:text))))
                     (buffer-texts (cdr bs))))))))
 
 "A place, `file` at `start`, as an *xref* line: `file:line: text of the
 line`; the text the buffers have (`texts`), else the file's."
-(define* place-line (subr (maxeff (io fs-read) spin) (string int (listof (productof (file string) (text string)) acyclic) string) string)
+(define* place-line (subr (maxeff (io fs-read) spin) (string int (listof (productof (#:file string) (#:text string)) acyclic) string) string)
   (lambda (file start texts what)
-    (let* ((t (string->rope (loop go (maxeff (io fs-read) spin) ((ts (listof (productof (file string) (text string)) acyclic) texts)) string
+    (let* ((t (string->rope (loop go (maxeff (io fs-read) spin) ((ts (listof (productof (#:file string) (#:text string)) acyclic) texts)) string
                               (cond ((null? ts) (text-of-file file))
-                                    ((string=? (extract (car ts) file) file) (extract (car ts) text))
+                                    ((string=? (extract (car ts) #:file) file) (extract (car ts) #:text))
                                     (else (go (cdr ts)))))))
            (line (rope-line-of t start))
            (end (rope-line-end t line))
@@ -62,31 +62,31 @@ line`; the text the buffers have (`texts`), else the file's."
   (lambda (fr text)
     (lambda ((f frame))
       (let ((name "*xref*"))
-        (tagcase (find-buffer (extract f buffers) name)
-          (found info (reply-with f (list (tell (extract info actor) (replace-text (string->rope text)))
-                                          (tell fr (lambda ((f frame)) (show-buffer fr f (extract info actor)))))))
-          (none u (let ((b (spawn-actor name (new-buffer name "" (string->rope text)))))
+        (tagcase (find-buffer (extract f #:buffers) name)
+          (#:found info (reply-with f (list (tell (extract info #:actor) (replace-text (string->rope text)))
+                                          (tell fr (lambda ((f frame)) (show-buffer fr f (extract info #:actor)))))))
+          (#:none u (let ((b (spawn-actor name (new-buffer name "" (string->rope text)))))
                     (reply-with f (list (lambda () (tell! fr (buffer-made fr name "" b))))))))))))
 
 "Message for the frame: visit `file` at `pos`."
 (define* visit-position (subr pure ((actor frame) string int) (msg frame))
   (lambda (fr file pos)
     (lambda ((f frame))
-      (tagcase (find-file-buffer (extract f buffers) file)
-        (found info (go-to-place fr f (product (buffer (extract info actor)) (point pos))))
-        (none u
-          (let ((bname (unique-name (extract f buffers) (base-name file))))
+      (tagcase (find-file-buffer (extract f #:buffers) file)
+        (#:found info (go-to-place fr f (product (#:buffer (extract info #:actor)) (#:point pos))))
+        (#:none u
+          (let ((bname (unique-name (extract f #:buffers) (base-name file))))
             (reply-with f (list (lambda ()
                                   (let* ((got (file-text file))
-                                         (b (spawn-actor bname (new-buffer bname file (extract got text)))))
+                                         (b (spawn-actor bname (new-buffer bname file (extract got #:text)))))
                                     (begin (tell! fr (buffer-made fr bname file b))
                                       (tell! b (in-buffer fr (goto-position pos))))))))))))))
 
 "RET in *xref*: visit the place on the line point is on."
 (define-frame-command (xref-visit) (fr f)
-  (let* ((st (actor-state (extract (selected-window f) buffer)))
-         (t (extract st text))
-         (n (rope-line-of t (extract st point)))
+  (let* ((st (actor-state (extract (selected-window f) #:buffer)))
+         (t (extract st #:text))
+         (n (rope-line-of t (extract st #:point)))
          (line (rope-substring t (rope-line-start t n) (rope-line-end t n)))
          (c1 (string-search line ":" 0))
          (c2 (if (< c1 0) -1 (string-search line ":" (+ c1 1)))))
@@ -105,29 +105,29 @@ line`; the text the buffers have (`texts`), else the file's."
                          (digits (+ c1 1) 0))))
           (reply-with f (list (lambda ()
                                 (let* ((got (file-text file))
-                                       (pos (rope-line-start (extract got text) (max 0 (- lineno 1)))))
+                                       (pos (rope-line-start (extract got #:text) (max 0 (- lineno 1)))))
                                   (tell! fr (visit-position fr file pos))))))))))
 
 "M-?: the uses of the binder at point (or that the name at point refers
 to) marked, as xref-mark-references does, and listed in *xref*, in
 another window (Yank's *Uses*)."
 (hide (define-frame-command (find-references) (fr f)
-  (let* ((b (extract (selected-window f) buffer))
+  (let* ((b (extract (selected-window f) #:buffer))
          (st (actor-state b))
          (at (binder-at st))
          (marked (reply-with f (list (tell b (in-buffer fr (show-uses)))))))
     (if (< at 0)
         marked
-        (let* ((file (extract st file))
-               (t (extract st text))
+        (let* ((file (extract st #:file))
+               (t (extract st #:text))
                (name (rope-substring t at (min (rope-length t) (let ((ms (uses-of st at)))
                                                                  (letrec ((end (subr spin (text-faces) int)
                                                                                  (lambda (ms) (cond ((null? ms) at)
-                                                                                                    ((= (extract (car ms) start) at) (extract (car ms) end))
+                                                                                                    ((= (extract (car ms) #:start) at) (extract (car ms) #:end))
                                                                                                     (else (end (cdr ms)))))))
                                                                    (end ms))))))
-               (starts (map (lambda ((m text-face)) (extract m start)) (uses-of st at)))
-               (texts (buffer-texts (extract f buffers))))
+               (starts (map (lambda ((m text-face)) (extract m #:start)) (uses-of st at)))
+               (texts (buffer-texts (extract f #:buffers))))
           (if (string=? file "")
               marked
               (and-then fr marked
@@ -142,8 +142,8 @@ another window (Yank's *Uses*)."
                                                                                              (map (lambda ((p int)) (place-line file p texts ""))
                                                                                                   starts))))))))))))))))))
 
-(define-command! "xref-visit" (sum on-frame (xref-visit)))
-(define-command! "xref-find-references" (sum on-frame (find-references)))
+(define-command! "xref-visit" (sum #:on-frame (xref-visit)))
+(define-command! "xref-find-references" (sum #:on-frame (find-references)))
 (define-key! "M-?" "xref-find-references")
 (define-buffer-key! "*xref*" "RET" "xref-visit")
 (define-buffer-key! "*xref*" "n" "next-line")
@@ -165,39 +165,39 @@ among them; else `file` alone."
 
 "Message for a buffer: `a`..`e` marked, in face `face`, alone."
 (hide (define-buffer-command (mark-span (a int) (e int) (fc face)) (b)
-  (done (with-marks b (list (product (start a) (end e) (face fc)))))))
+  (done (with-marks b (list (product (#:start a) (#:end e) (#:face fc)))))))
 
 "C-c t: the type the checker gives the expression at point, shown and
 said; or why the program does not check."
 (define-frame-command (type-at-point) (fr f)
-  (let* ((b (extract (selected-window f) buffer))
+  (let* ((b (extract (selected-window f) #:buffer))
          (st (actor-state b))
-         (file (extract st file))
-         (p (extract st point))
-         (texts (buffer-texts (extract f buffers))))
+         (file (extract st #:file))
+         (p (extract st #:point))
+         (texts (buffer-texts (extract f #:buffers))))
     (if (not (fx26-file? file))
         (draw (with-echo f "Not an FX-26 file"))
         (reply-with f
                     (list (lambda ()
                             (let* ((files (program-files-of file))
                                    (text-for (lambda ((name string))
-                                               (letrec ((go (->* ((listof (productof (file string) (text string)) acyclic)) string)
+                                               (letrec ((go (->* ((listof (productof (#:file string) (#:text string)) acyclic)) string)
                                                           (lambda (ts) (cond ((null? ts) (text-of-file name))
-                                                                             ((string=? (extract (car ts) file) name) (extract (car ts) text))
+                                                                             ((string=? (extract (car ts) #:file) name) (extract (car ts) #:text))
                                                                              (else (go (cdr ts)))))))
                                                  (go texts))))
                                    ;; The program's text, each file's after a newline, and where this file starts in it.
                                    (joined (letrec ((go (->* (strings int strings int)
-                                                             (productof (pieces strings) (offset int)))
+                                                             (productof (#:pieces strings) (#:offset int)))
                                                       (lambda (fs at acc offset)
                                                         (if (null? fs)
-                                                            (product (pieces (reverse acc)) (offset offset))
+                                                            (product (#:pieces (reverse acc)) (#:offset offset))
                                                             (let ((t (string-append (text-for (car fs)) "\n")))
                                                               (go (cdr fs) (+ at (string-length t)) (cons t acc)
                                                                   (if (string=? (car fs) file) at offset)))))))
                                              (go files 0 nil 0)))
-                                   (offset (extract joined offset))
-                                   (answer (type-at (apply string-append (extract joined pieces)) (+ offset p)))
+                                   (offset (extract joined #:offset))
+                                   (answer (type-at (apply string-append (extract joined #:pieces)) (+ offset p)))
                                    (sp1 (string-search answer " " 0))
                                    (sp2 (string-search answer " " (+ sp1 1)))
                                    (sp3 (string-search answer " " (+ sp2 1)))
@@ -217,5 +217,5 @@ said; or why the program does not check."
                                     (begin (tell! b (in-buffer fr (mark-span a e 'use)))
                                       (tell! fr (echo ty))))))))))))
 
-(define-command! "type-at-point" (sum on-frame (type-at-point)))
+(define-command! "type-at-point" (sum #:on-frame (type-at-point)))
 (define-key! "C-c t" "type-at-point")

@@ -16,10 +16,10 @@
 (check "length" (= (rope-length t0) (string-length text)))
 
 ;; Many inserts and deletes at scattered places, mirrored on a string.
-(define* step (subr spin (int rope string) (productof (r rope) (s string)))
+(define* step (subr spin (int rope string) (productof (#:r rope) (#:s string)))
   (lambda (i r s)
     (if (= i 0)
-        (product (r r) (s s))
+        (product (#:r r) (#:s s))
         (let* ((pos (remainder (* i 7919) (+ 1 (string-length s))))
                (r2 (if (= (remainder i 3) 0)
                        (rope-delete r pos (min (string-length s) (+ pos 5)))
@@ -29,8 +29,8 @@
                        (string-append (substring s 0 pos) "ab\ncd" (substring s pos (string-length s))))))
           (step (- i 1) r2 s2)))))
 (define after (step 3000 t0 text))
-(define r1 rope (extract after r))
-(define s1 string (extract after s))
+(define r1 rope (extract after #:r))
+(define s1 string (extract after #:s))
 (check "after edits" (string=? (rope->string r1) s1))
 (check "ref" (char=? (rope-ref r1 1234) (string-ref s1 1234)))
 (check "substring" (string=? (rope-substring r1 100 4000) (substring s1 100 4000)))

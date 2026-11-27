@@ -122,11 +122,11 @@
               (vector-set! v i (car l))
               (loop (+ i 1) (cdr l)))))"))
 
-(hide (define prelude-cache (ref (sumof (none unit) (some rf-vals)) @rf) (new (sum none #u))))
+(hide (define prelude-cache (ref (sumof (#:none unit) (#:some rf-vals)) @rf) (new (sum #:none #u))))
 "The prelude's forms (read once: the same forms each time)."
 (define prelude-forms (subr rf-eff () rf-vals)
   (lambda ()
     (tagcase (get prelude-cache)
-      (some fs fs)
-      (none u (let ((fs (read-text* prelude-text "prelude" #f #f)))
-                (begin (set prelude-cache (sum some fs)) fs))))))
+      (#:some fs fs)
+      (#:none u (let ((fs (read-text* prelude-text "prelude" #f #f)))
+                (begin (set prelude-cache (sum #:some fs)) fs))))))

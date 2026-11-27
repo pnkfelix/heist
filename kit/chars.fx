@@ -40,19 +40,19 @@ line."
     (or (char-whitespace? c) (char=? c #\() (char=? c #\)) (char=? c #\") (char=? c #\;) (char=? c #\|))))
 
 "R7RS's character names, and their characters' code points."
-(define char-names (listof (productof (name string) (code int)) acyclic)
-  (list (product (name "alarm") (code 7)) (product (name "backspace") (code 8))
-        (product (name "delete") (code 127)) (product (name "escape") (code 27))
-        (product (name "newline") (code 10)) (product (name "null") (code 0))
-        (product (name "return") (code 13)) (product (name "space") (code 32))
-        (product (name "tab") (code 9))))
+(define char-names (listof (productof (#:name string) (#:code int)) acyclic)
+  (list (product (#:name "alarm") (#:code 7)) (product (#:name "backspace") (#:code 8))
+        (product (#:name "delete") (#:code 127)) (product (#:name "escape") (#:code 27))
+        (product (#:name "newline") (#:code 10)) (product (#:name "null") (#:code 0))
+        (product (#:name "return") (#:code 13)) (product (#:name "space") (#:code 32))
+        (product (#:name "tab") (#:code 9))))
 
 "`c`'s R7RS name (#\\space's \"space\"), or #f."
 (define char-name (subr pure (char) (oneof false string))
   (lambda (c)
     (let ((k (char->integer c)))
-      (letrec ((go (subr pure ((listof (productof (name string) (code int)) acyclic)) (oneof false string))
-                 (lambda (l) (cond ((null? l) #f) ((= (extract (car l) code) k) (extract (car l) name)) (else (go (cdr l)))))))
+      (letrec ((go (subr pure ((listof (productof (#:name string) (#:code int)) acyclic)) (oneof false string))
+                 (lambda (l) (cond ((null? l) #f) ((= (extract (car l) #:code) k) (extract (car l) #:name)) (else (go (cdr l)))))))
         (go char-names)))))
 
 "The value of hex digit `c`, or -1."
@@ -69,9 +69,9 @@ line."
 (define name->char (subr pure (string) (oneof false char))
   (lambda (text)
     (let ((n (string-length text)))
-      (letrec ((named (subr pure ((listof (productof (name string) (code int)) acyclic)) (oneof false char))
+      (letrec ((named (subr pure ((listof (productof (#:name string) (#:code int)) acyclic)) (oneof false char))
                  (lambda (l) (cond ((null? l) #f)
-                                   ((string=? (extract (car l) name) text) (integer->char (extract (car l) code)))
+                                   ((string=? (extract (car l) #:name) text) (integer->char (extract (car l) #:code)))
                                    (else (named (cdr l))))))
                (hex (subr pure (int int) (oneof false char))
                  (lambda (i acc)

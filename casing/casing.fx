@@ -28,25 +28,25 @@ leaves a form it cannot read by an escape."
           (read @c) (write @c) (alloc @c) (read @e) (goto @e) (comefrom @e)))
 (define-effect main-eff (maxeff cb-eff reader-eff (io stdout) (io stderr) (io fs-read) (io args) (alloc @a) (read @a)))
 
-(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (done u #u) (failed e #u))))
-(define* say-err (subr (io stderr) (string) unit) (lambda (s) (tagcase (write-err s) (done u #u) (failed e #u))))
+(define* say (subr (io stdout) (string) unit) (lambda (s) (tagcase (write-out s) (#:done u #u) (#:failed e #u))))
+(define* say-err (subr (io stderr) (string) unit) (lambda (s) (tagcase (write-err s) (#:done u #u) (#:failed e #u))))
 
 "A file's forms, or why they could not be read."
-(define* read-forms (subr main-eff (string) (sumof (forms datums) (failed string)))
+(define* read-forms (subr main-eff (string) (sumof (#:forms datums) (#:failed string)))
   (lambda (file)
-    (tagcase (the (sumof (data (bytevectorof @cb)) (failed io-error)) (read-file file))
-      (failed e (sum failed (string-append "casing: cannot read " file)))
-      (data b
+    (tagcase (the (sumof (#:data (bytevectorof @cb)) (#:failed io-error)) (read-file file))
+      (#:failed e (sum #:failed (string-append "casing: cannot read " file)))
+      (#:data b
         (tagcase (bytes->utf8 b)
-          (bad k (sum failed (string-append "casing: not UTF-8: " file)))
-          (text t
+          (#:bad k (sum #:failed (string-append "casing: not UTF-8: " file)))
+          (#:text t
             (let ((st (eager-feed (eager-feed-string (eager-start-fx26) (utf8->string t)) #\newline)))
               (case (eager-status st)
                 ((complete)
-                 (sum forms (loop go spin ((l (listof datum acyclic) (eager-state-data st))) datums
+                 (sum #:forms (loop go spin ((l (listof datum acyclic) (eager-state-data st))) datums
                               (if (null? l) nil (cons (car l) (go (cdr l)))))))
-                ((error) (sum failed (string-append file (string-append ": " (eager-state-message st)))))
-                (else (sum failed (string-append file ": a form is not closed")))))))))))
+                ((error) (sum #:failed (string-append file (string-append ": " (eager-state-message st)))))
+                (else (sum #:failed (string-append file ": a form is not closed")))))))))))
 
 "A whole number written in decimal, or -1."
 (define* whole (subr spin (string) int)
@@ -59,12 +59,12 @@ leaves a form it cannot read by an escape."
       (if (= (string-length s) 0) -1 (go 0 0)))))
 
 "The command line: its settings and its one file, or why not."
-(define-type invocation (productof (settings settings) (file string) (bad string)))
+(define-type invocation (productof (#:settings settings) (#:file string) (#:bad string)))
 (hide (define* invoked (subr (maxeff spin (read @a) (read @globals)) ((listof string @a)) invocation)
   (lambda (as)
     (loop go (maxeff spin (read @a) (read @globals)) ((l (listof string @a) as) (s settings default-settings) (file string "")) invocation
-      (let ((bad (lambda ((why string)) (product (settings s) (file file) (bad why)))))
-        (cond ((null? l) (if (string=? file "") (bad "no model named") (product (settings s) (file file) (bad ""))))
+      (let ((bad (lambda ((why string)) (product (#:settings s) (#:file file) (#:bad why)))))
+        (cond ((null? l) (if (string=? file "") (bad "no model named") (product (#:settings s) (#:file file) (#:bad ""))))
               ((string=? (car l) "--count") (go (cdr l) (with-count s) file))
               ((string=? (car l) "--check-symmetry") (go (cdr l) (with-check s) file))
               ((or (string=? (car l) "--instances") (string=? (car l) "--symmetry") (string=? (car l) "--limit"))
@@ -82,13 +82,13 @@ leaves a form it cannot read by an escape."
 (define* main (subr main-eff () int)
   (lambda ()
     (let ((inv (invoked (the (listof string @a) (args)))))
-      (if (not (string=? (extract inv bad) ""))
-          (begin (say-err (string-append "casing: " (string-append (extract inv bad)
+      (if (not (string=? (extract inv #:bad) ""))
+          (begin (say-err (string-append "casing: " (string-append (extract inv #:bad)
                             "\nusage: casing [--instances N] [--count] [--limit N] [--symmetry N] FILE\n"))) 2)
-          (tagcase (read-forms (extract inv file))
-            (failed why (begin (say-err (string-append why "\n")) 1))
-            (forms ds
+          (tagcase (read-forms (extract inv #:file))
+            (#:failed why (begin (say-err (string-append why "\n")) 1))
+            (#:forms ds
               (begin
-                (loop go main-eff ((l strings (run-model-with (read-model ds) (extract inv settings)))) unit
+                (loop go main-eff ((l strings (run-model-with (read-model ds) (extract inv #:settings)))) unit
                   (if (null? l) #u (begin (say (string-append (car l) "\n")) (go (cdr l)))))
                 0)))))))

@@ -68,35 +68,35 @@
                        (let ((c (string-ref s i)))
                          (cond ((char=? c #\;)
                                 (let ((j (line-end i)))
-                                  (go j (cons (product (start i) (end j) (face 'comment)) acc))))
+                                  (go j (cons (product (#:start i) (#:end j) (#:face 'comment)) acc))))
                                ((char=? c #\")
                                 (let ((j (string-end (+ i 1))))
-                                  (go j (cons (product (start i) (end j) (face 'string)) acc))))
+                                  (go j (cons (product (#:start i) (#:end j) (#:face 'string)) acc))))
                                ;; A character literal: #\; and #\" are not a comment or a string.
                                ((and (char=? c #\#) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\\))
                                 (go (+ i 3) acc))
                                (else (go (+ i 1) acc))))))))
         (go 0 nil))))))
 
-(define-type found (productof (faces text-faces) (definitions definitions)))
+(define-type found (productof (#:faces text-faces) (#:definitions definitions)))
 
 "What a definition's second item defines: a name, `(name …)` (a type
 with parameters, Scheme's procedure form), or nothing (\"\")."
 (define* defined-name (subr spin (syn) definition)
   (lambda (x)
     (tagcase x
-      (atom (d a b xpn) (typecase d (symbol s (product (name (symbol->string s)) (start a) (end b)))
-                      (else y (product (name "") (start 0) (end 0)))))
-      (lst (items d a b xpn) (if (pair? items) (defined-name (car items)) (product (name "") (start 0) (end 0))))
-      (else y (product (name "") (start 0) (end 0))))))
+      (#:atom (d a b xpn) (typecase d (symbol s (product (#:name (symbol->string s)) (#:start a) (#:end b)))
+                      (else y (product (#:name "") (#:start 0) (#:end 0)))))
+      (#:lst (items d a b xpn) (if (pair? items) (defined-name (car items)) (product (#:name "") (#:start 0) (#:end 0))))
+      (else y (product (#:name "") (#:start 0) (#:end 0))))))
 
 (hide (define* add-face (subr pure (found int int face) found)
   (lambda (acc a b f)
-    (product (faces (cons (product (start a) (end b) (face f)) (extract acc faces)))
-             (definitions (extract acc definitions))))))
+    (product (#:faces (cons (product (#:start a) (#:end b) (#:face f)) (extract acc #:faces)))
+             (#:definitions (extract acc #:definitions))))))
 
 (hide (define* add-definition (subr pure (found definition) found)
-  (lambda (acc d) (product (faces (extract acc faces)) (definitions (cons d (extract acc definitions)))))))
+  (lambda (acc d) (product (#:faces (extract acc #:faces)) (#:definitions (cons d (extract acc #:definitions)))))))
 
 ;; Keywords, type words and defined names, from the syntax read; and the
 ;; definitions, at the top level or one in (a module's, a `hide`'s). Faces
@@ -111,25 +111,25 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
   (syn-faces (->* (syn int found) found)
     (lambda (x depth acc)
       (tagcase x
-        (lst (items d a b xpn)
+        (#:lst (items d a b xpn)
           (let ((head (if (pair? items)
                           (tagcase (car items)
-                            (atom (hd ha hb xpn)
-                              (typecase hd (symbol h (product (name (symbol->string h)) (start ha) (end hb)))
-                                (else y (product (name "") (start 0) (end 0)))))
-                            (else y (product (name "") (start 0) (end 0))))
-                          (product (name "") (start 0) (end 0)))))
-            (let* ((name (extract head name))
+                            (#:atom (hd ha hb xpn)
+                              (typecase hd (symbol h (product (#:name (symbol->string h)) (#:start ha) (#:end hb)))
+                                (else y (product (#:name "") (#:start 0) (#:end 0)))))
+                            (else y (product (#:name "") (#:start 0) (#:end 0))))
+                          (product (#:name "") (#:start 0) (#:end 0)))))
+            (let* ((name (extract head #:name))
                    (acc (cond ((member? name keywords string=?)
-                               (add-face acc (extract head start) (extract head end) 'keyword))
+                               (add-face acc (extract head #:start) (extract head #:end) 'keyword))
                               ((member? name type-words string=?)
-                               (add-face acc (extract head start) (extract head end) 'type))
+                               (add-face acc (extract head #:start) (extract head #:end) 'type))
                               (else acc)))
                    (acc (if (and (member? name definers string=?) (pair? items) (pair? (cdr items)))
                             (let ((defined (defined-name (car (cdr items)))))
-                              (if (string=? (extract defined name) "")
+                              (if (string=? (extract defined #:name) "")
                                   acc
-                                  (let ((acc (add-face acc (extract defined start) (extract defined end) 'function-name)))
+                                  (let ((acc (add-face acc (extract defined #:start) (extract defined #:end) 'function-name)))
                                     (if (<= depth 1) (add-definition acc defined) acc))))
                             acc))
                    ;; `(define-rec (name T init) …)`: each item's name.
@@ -138,17 +138,17 @@ with parameters, Scheme's procedure form), or nothing (\"\")."
                               (if (null? is) acc
                                   (go (cdr is)
                                       (tagcase (car is)
-                                        (lst (its d a b xpn)
+                                        (#:lst (its d a b xpn)
                                           (let ((defined (defined-name (car is))))
-                                            (if (string=? (extract defined name) "") acc
-                                                (let ((acc (add-face acc (extract defined start) (extract defined end) 'function-name)))
+                                            (if (string=? (extract defined #:name) "") acc
+                                                (let ((acc (add-face acc (extract defined #:start) (extract defined #:end) 'function-name)))
                                                   (if (<= depth 1) (add-definition acc defined) acc)))))
                                         (else y acc)))))
                             acc)))
               (tree-faces (if (pair? items) (cdr items) items) (+ depth 1) acc))))
-        (dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc)))
-        (vec (items d a b xpn) (tree-faces items (+ depth 1) acc))
-        (atom (d a b xpn) acc))))))
+        (#:dotted (items tail d a b xpn) (syn-faces tail (+ depth 1) (tree-faces items (+ depth 1) acc)))
+        (#:vec (items d a b xpn) (tree-faces items (+ depth 1) acc))
+        (#:atom (d a b xpn) acc))))))
 
 "Two sorted lists of faces as one, a face of `a` before one of `b` that
 starts where it does."
@@ -156,7 +156,7 @@ starts where it does."
   (lambda (a b)
     (cond ((null? a) b)
           ((null? b) a)
-          ((<= (extract (car a) start) (extract (car b) start)) (cons (car a) (merge-faces (cdr a) b)))
+          ((<= (extract (car a) #:start) (extract (car b) #:start)) (cons (car a) (merge-faces (cdr a) b)))
           (else (cons (car b) (merge-faces a (cdr b)))))))
 
 "Where the outermost construct still open in a read starts, from the
@@ -177,12 +177,12 @@ if none is."
 "A reader's state partway through a text, at `at`: since the reader
 changes nothing (its states are values), it can be resumed from there for
 any text that is the same before `at`."
-(define-type checkpoint (productof (at int) (state state)))
+(define-type checkpoint (productof (#:at int) (#:state state)))
 (define-type checkpoints (listof checkpoint acyclic))
 "What a syntax actor keeps between reads: the text read last, and the
 checkpoints in it, in order."
-(define-type memory (productof (text string) (checkpoints checkpoints)))
-(define no-memory memory (product (text "") (checkpoints nil)))
+(define-type memory (productof (#:text string) (#:checkpoints checkpoints)))
+(define no-memory memory (product (#:text "") (#:checkpoints nil)))
 
 "Where `a` and `b` first differ (the shorter's length if one is the start
 of the other)."
@@ -196,7 +196,7 @@ of the other)."
 (hide (define* checkpoints-before (subr spin (checkpoints int) checkpoints)
   (lambda (cs d)
     (cond ((null? cs) nil)
-          ((> (extract (car cs) at) d) nil)
+          ((> (extract (car cs) #:at) d) nil)
           (else (cons (car cs) (checkpoints-before (cdr cs) d)))))))
 
 
@@ -205,7 +205,7 @@ the end, and a checkpoint at each line after `from`, newest first, onto
 `acc`. Any position would do; a state there is good for any text that is
 the same before it."
 (hide (define* read-from (subr (maxeff reader-eff spin) (string int state checkpoints)
-                         (productof (state state) (checkpoints checkpoints)))
+                         (productof (#:state state) (#:checkpoints checkpoints)))
   (lambda (s from st acc)
     (let ((n (string-length s)))
       (letrec ((boundary (subr spin (int) int)        ; the next line start after i; or n
@@ -213,13 +213,13 @@ the same before it."
                    (cond ((>= i n) n)
                          ((char=? (string-ref s (- i 1)) #\newline) i)
                          (else (boundary (+ i 1))))))
-               (go (subr (maxeff reader-eff spin) (int state checkpoints) (productof (state state) (checkpoints checkpoints)))
+               (go (subr (maxeff reader-eff spin) (int state checkpoints) (productof (#:state state) (#:checkpoints checkpoints)))
                  (lambda (i st acc)
                    (if (>= i n)
-                       (product (state st) (checkpoints acc))
+                       (product (#:state st) (#:checkpoints acc))
                        (let* ((j (boundary (+ i 1)))
                               (st2 (eager-feed-string st (substring s i j))))
-                         (go j st2 (if (< j n) (cons (product (at j) (state st2)) acc) acc)))))))
+                         (go j st2 (if (< j n) (cons (product (#:at j) (#:state st2)) acc) acc)))))))
         (go from st acc))))))
 
 
@@ -228,8 +228,8 @@ the same before it."
     (if (null? ds)
         (loop go spin ((ls links ls)) definitions
           (if (null? ls) nil
-              (cons (product (name (extract (car ls) name)) (start (extract (car ls) start))
-                             (end (extract (car ls) end)))
+              (cons (product (#:name (extract (car ls) #:name)) (#:start (extract (car ls) #:start))
+                             (#:end (extract (car ls) #:end)))
                     (go (cdr ls)))))
         (cons (car ds) (append-definitions (cdr ds) ls))))))
 
@@ -238,7 +238,7 @@ end."
 (hide (define* annotation-of (subr (maxeff reader-eff spin) (string int state) annotation)
   (lambda (s rev st)
     (let* ((status (eager-status st))
-           (found (tree-faces (eager-state-syntax st) 0 (product (faces nil) (definitions nil))))
+           (found (tree-faces (eager-state-syntax st) 0 (product (#:faces nil) (#:definitions nil))))
            (problem (case status
                       ((error) (eager-state-message st))
                       ((incomplete) "a form is not closed")
@@ -247,51 +247,51 @@ end."
                  ((error) (min (eager-state-position st) (max 0 (- (string-length s) 1))))
                  ((incomplete) (max 0 (open-start (eager-context st))))
                  (else -1)))
-           (tree (reverse (extract found faces)))
+           (tree (reverse (extract found #:faces)))
            (links (m-resolve::import-links (eager-state-syntax st)))
            (marked (if (< at 0) tree
-                       (merge-faces tree (list (product (start at) (end (+ at 1)) (face 'error)))))))
-      (product (revision rev) (faces (merge-faces (lexical-faces s) marked))
+                       (merge-faces tree (list (product (#:start at) (#:end (+ at 1)) (#:face 'error)))))))
+      (product (#:revision rev) (#:faces (merge-faces (lexical-faces s) marked))
                ;; The names imported count as definitions too: M-. from another
                ;; file lands on the import, and goes on from there.
-               (definitions (append-definitions (reverse (extract found definitions)) links))
-               (references (m-resolve::resolve-text (eager-state-syntax st)))
-               (links links)
-               (problem problem) (problem-at at))))))
+               (#:definitions (append-definitions (reverse (extract found #:definitions)) links))
+               (#:references (m-resolve::resolve-text (eager-state-syntax st)))
+               (#:links links)
+               (#:problem problem) (#:problem-at at))))))
 
 "Text `s`, of revision `rev`, read -- from the last checkpoint before where
 it first differs from the text read last -- and what it is; and the
 memory for next time."
-(define* analyze-incremental (subr (maxeff reader-eff spin) (string int memory) (productof (annotation annotation) (memory memory)))
+(define* analyze-incremental (subr (maxeff reader-eff spin) (string int memory) (productof (#:annotation annotation) (#:memory memory)))
   (lambda (s rev mem)
-    (let* ((d (first-difference (extract mem text) s))
-           (kept (checkpoints-before (extract mem checkpoints) d))
-           (base (if (null? kept) (product (at 0) (state (eager-start-fx26))) (last kept)))
-           (read (read-from s (extract base at) (extract base state) (reverse kept)))
-           (st (eager-feed (extract read state) #\newline)))
-      (product (annotation (annotation-of s rev st))
-               (memory (product (text s) (checkpoints (reverse (extract read checkpoints)))))))))
+    (let* ((d (first-difference (extract mem #:text) s))
+           (kept (checkpoints-before (extract mem #:checkpoints) d))
+           (base (if (null? kept) (product (#:at 0) (#:state (eager-start-fx26))) (last kept)))
+           (read (read-from s (extract base #:at) (extract base #:state) (reverse kept)))
+           (st (eager-feed (extract read #:state) #\newline)))
+      (product (#:annotation (annotation-of s rev st))
+               (#:memory (product (#:text s) (#:checkpoints (reverse (extract read #:checkpoints)))))))))
 
 "Text `s`, of revision `rev`, read whole, and what it is."
 (define* analyze (subr (maxeff reader-eff spin (read @globals)) (string int) annotation)
-  (lambda (s rev) (extract (analyze-incremental s rev no-memory) annotation)))
+  (lambda (s rev) (extract (analyze-incremental s rev no-memory) #:annotation)))
 
-(define-type syntax-state (productof (buffer (actor buffer)) (revision int) (memory (ref memory @ed))))
+(define-type syntax-state (productof (#:buffer (actor buffer)) (#:revision int) (#:memory (ref memory @ed))))
 
 "Message for a syntax actor: a snapshot of its buffer, read after the turn
 unless it is of the revision read last."
 (hide (define* syntax-snapshot (subr pure (snapshot) (msg syntax-state))
   (lambda (snap)
     (lambda ((st syntax-state))
-      (let ((rev (extract snap revision)) (b (extract st buffer)))
-        (if (= rev (extract st revision))
+      (let ((rev (extract snap #:revision)) (b (extract st #:buffer)))
+        (if (= rev (extract st #:revision))
             (same st)
-            (let ((text (extract snap text)) (cell (extract st memory)))
-              (reply-with (product (buffer b) (revision rev) (memory cell))
+            (let ((text (extract snap #:text)) (cell (extract st #:memory)))
+              (reply-with (product (#:buffer b) (#:revision rev) (#:memory cell))
                           (list (lambda ()
                                   (let ((r (analyze-incremental (rope->string text) rev (get cell))))
-                                    (begin (set cell (extract r memory))
-                                      (tell! b (annotate (extract r annotation)))))))))))))))
+                                    (begin (set cell (extract r #:memory))
+                                      (tell! b (annotate (extract r #:annotation)))))))))))))))
 
 "Whether a file is FX-26: its name ends in `.fx`."
 
@@ -312,11 +312,11 @@ and subscribe it; for a Scheme one, what `scheme-attach` gives; for
 another, none."
 (define* attach-syntax (subr (maxeff (alloc @ed) (read @ed) (read @globals) spin) ((actor buffer) string) cmds)
   (lambda (b name)
-    (if (and (string=? (extract (actor-state b) kind) "<scheme>") (pair? (get scheme-attach)))
+    (if (and (string=? (extract (actor-state b) #:kind) "<scheme>") (pair? (get scheme-attach)))
         ((car (get scheme-attach)) b name)
-    (if (string=? (extract (actor-state b) kind) "<fx26>")
+    (if (string=? (extract (actor-state b) #:kind) "<fx26>")
         (let ((sx (spawn-actor (string-append "syntax of " name)
-                               (product (buffer b) (revision -1) (memory (the (ref memory @ed) (new no-memory)))))))
+                               (product (#:buffer b) (#:revision -1) (#:memory (the (ref memory @ed) (new no-memory)))))))
           (list (lambda () (set-class! sx idle))
                 (tell b (subscribe -1 (lambda ((s snapshot)) (tell-latest sx "snapshot" (syntax-snapshot s)))))))
         nil))))

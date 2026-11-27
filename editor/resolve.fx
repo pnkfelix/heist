@@ -28,28 +28,28 @@
 (hide (define* atom-symbol (subr spin (syn) string)
   (lambda (x)
     (tagcase x
-      (atom (d a b xpn) (typecase d (symbol s (symbol->string s)) (else y "")))
+      (#:atom (d a b xpn) (typecase d (symbol s (symbol->string s)) (else y "")))
       (else y "")))))
 
 (hide (define* syn-start (subr pure (syn) int)
-  (lambda (x) (tagcase x (atom (d a b xpn) a) (lst (i d a b xpn) a) (dotted (i t d a b xpn) a) (vec (i d a b xpn) a)))))
+  (lambda (x) (tagcase x (#:atom (d a b xpn) a) (#:lst (i d a b xpn) a) (#:dotted (i t d a b xpn) a) (#:vec (i d a b xpn) a)))))
 (hide (define* syn-end (subr pure (syn) int)
-  (lambda (x) (tagcase x (atom (d a b xpn) b) (lst (i d a b xpn) b) (dotted (i t d a b xpn) b) (vec (i d a b xpn) b)))))
+  (lambda (x) (tagcase x (#:atom (d a b xpn) b) (#:lst (i d a b xpn) b) (#:dotted (i t d a b xpn) b) (#:vec (i d a b xpn) b)))))
 
 (define* items-of (subr pure (syn) syns-a)
-  (lambda (x) (tagcase x (lst (i d a b xpn) i) (else y nil))))
+  (lambda (x) (tagcase x (#:lst (i d a b xpn) i) (else y nil))))
 
 ;; The binder an atom names, if it is a symbol.
 (hide (define* binder-of (subr spin (syn binders) binders)
   (lambda (x acc)
     (let ((n (atom-symbol x)))
-      (if (string=? n "") acc (cons (product (name n) (start (syn-start x)) (end (syn-end x))) acc))))))
+      (if (string=? n "") acc (cons (product (#:name n) (#:start (syn-start x)) (#:end (syn-end x))) acc))))))
 
 ;; A parameter: `x`, or `(x type)`.
 (hide (define* param-binder (subr spin (syn binders) binders)
   (lambda (p acc)
     (tagcase p
-      (lst (items d a b xpn) (if (pair? items) (binder-of (car items) acc) acc))
+      (#:lst (items d a b xpn) (if (pair? items) (binder-of (car items) acc) acc))
       (else y (binder-of p acc))))))
 
 (hide (define* params-binders (subr spin (syns-a binders) binders)
@@ -59,11 +59,11 @@
 (define* second (subr pure (syns-a) syns-a)
   (lambda (xs) (if (and (pair? xs) (pair? (cdr xs))) (cdr xs) nil)))
 
-(define* lookup (subr spin (string binders) (sumof (none unit) (found binder)))
+(define* lookup (subr spin (string binders) (sumof (#:none unit) (#:found binder)))
   (lambda (n env)
-    (tagcase (find (lambda ((b binder)) (string=? (extract b name) n)) env)
-      (some b (sum found b))
-      (none u (sum none #u)))))
+    (tagcase (find (lambda ((b binder)) (string=? (extract b #:name) n)) env)
+      (#:some b (sum #:found b))
+      (#:none u (sum #:none #u)))))
 
 "The names a definition-like form defines, onto `acc`: `(define x …)`,
 `(define* x …)`, `(define-type t …)` or `(define-type (t p …) …)`,
@@ -81,13 +81,13 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
                                   "define-updater") string=?)
              (if (pair? rest)
                  (tagcase (car rest)
-                   (lst (is d a b xpn) (if (pair? is) (binder-of (car is) acc) acc))
+                   (#:lst (is d a b xpn) (if (pair? is) (binder-of (car is) acc) acc))
                    (else y (binder-of (car rest) acc)))
                  acc))
             ((string=? head "define-datatype")
              (if (pair? rest)
                  (loop variants spin ((vs syns-a (cdr rest)) (acc binders (tagcase (car rest)
-                                                                            (lst (is d a b xpn) (if (pair? is) (binder-of (car is) acc) acc))
+                                                                            (#:lst (is d a b xpn) (if (pair? is) (binder-of (car is) acc) acc))
                                                                             (else y (binder-of (car rest) acc))))) binders
                    (if (null? vs) acc
                        (variants (cdr vs)
@@ -106,7 +106,7 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
                (if (null? xs) acc
                    (go (cdr xs)
                        (tagcase (car xs)
-                         (lst (is d a b xpn) (go (if (pair? is) (cdr is) nil) acc))
+                         (#:lst (is d a b xpn) (go (if (pair? is) (cdr is) nil) acc))
                          (else y (binder-of (car xs) acc)))))))
             ((string=? head "hide")
              (loop go spin ((xs syns-a rest) (acc binders acc)) binders
@@ -126,17 +126,17 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
   (resolve-syn (->* (syn binders references) references)
     (lambda (x env acc)
       (tagcase x
-        (atom (d a b xpn)
+        (#:atom (d a b xpn)
           (let ((n (atom-symbol x)))
             (if (string=? n "")
                 acc
                 (tagcase (lookup n env)
-                  (found bd (cons (product (start a) (end b) (binder-start (extract bd start)) (binder-end (extract bd end)))
+                  (#:found bd (cons (product (#:start a) (#:end b) (#:binder-start (extract bd #:start)) (#:binder-end (extract bd #:end)))
                                   acc))
-                  (none u (cons (product (start a) (end b) (binder-start -1) (binder-end -1)) acc))))))
-        (dotted (items tail d a b xpn) (resolve-syn tail env (resolve-all items env acc)))
-        (vec (items d a b xpn) acc)
-        (lst (items d a b xpn)
+                  (#:none u (cons (product (#:start a) (#:end b) (#:binder-start -1) (#:binder-end -1)) acc))))))
+        (#:dotted (items tail d a b xpn) (resolve-syn tail env (resolve-all items env acc)))
+        (#:vec (items d a b xpn) acc)
+        (#:lst (items d a b xpn)
           (let ((head (if (pair? items) (atom-symbol (car items)) ""))
                 (rest (if (pair? items) (cdr items) nil)))
             (resolve-form head rest items env acc))))))
@@ -191,7 +191,7 @@ the names `define-frame-command` (frame.fx), `define-buffer-command` and
                      (arms (cdr as)
                            (if (and (pair? is) (pair? (cdr is)))
                                (let ((names (tagcase (car (cdr is))
-                                              (lst (ns d a b xpn) (params-binders ns env))
+                                              (#:lst (ns d a b xpn) (params-binders ns env))
                                               (else y (binder-of (car (cdr is)) env)))))
                                  (resolve-all (cdr (cdr is)) names acc))
                                acc)))))
@@ -286,7 +286,7 @@ in it, or \"\"."
       (if (and (pair? is) (member? (atom-symbol (car is)) (list "load-module" "load-moduleof" "load-input") string=?)
                (pair? (cdr is)))
           (tagcase (car (cdr is))
-            (atom (d a b xpn) (typecase d (string s s) (else y "")))
+            (#:atom (d a b xpn) (typecase d (string s s) (else y "")))
             (else y ""))
           (loop go spin ((xs (listof syn acyclic) is)) string
             (if (null? xs) ""
@@ -311,9 +311,9 @@ a module, to the module's file. At the top level, or in a `hide`."
                ;; The module named by atom `x`, of file `f`, as a link.
                (lambda (x f)
                  (tagcase x
-                   (atom (d a b xpn)
+                   (#:atom (d a b xpn)
                      (let ((n (atom-symbol x)))
-                       (if (or (string=? n "") (string=? f "")) nil (list (product (name n) (start a) (end b) (file f))))))
+                       (if (or (string=? n "") (string=? f "")) nil (list (product (#:name n) (#:start a) (#:end b) (#:file f))))))
                    (else y nil))))
              (modules (subr spin ((listof syn acyclic)) links)
                (lambda (xs)
@@ -334,17 +334,17 @@ a module, to the module's file. At the top level, or in a `hide`."
                         (modules (cdr xs)))))))
              (file-of (subr spin (string links) string)
                (lambda (m ms) (cond ((null? ms) "")
-                                    ((string=? (extract (car ms) name) m) (extract (car ms) file))
+                                    ((string=? (extract (car ms) #:name) m) (extract (car ms) #:file))
                                     (else (file-of m (cdr ms))))))
              (names (subr spin ((listof syn acyclic) string links) links)
                (lambda (xs f acc)
                  (if (null? xs) acc
                      (names (cdr xs) f
                             (tagcase (car xs)
-                              (lst (is d a b xpn) (names (if (pair? is) (cdr is) nil) f acc))
-                              (atom (d a b xpn)
+                              (#:lst (is d a b xpn) (names (if (pair? is) (cdr is) nil) f acc))
+                              (#:atom (d a b xpn)
                                 (let ((n (atom-symbol (car xs))))
-                                  (if (string=? n "") acc (cons (product (name n) (start a) (end b) (file f)) acc))))
+                                  (if (string=? n "") acc (cons (product (#:name n) (#:start a) (#:end b) (#:file f)) acc))))
                               (else y acc))))))
              (imports (subr spin ((listof syn acyclic) links links) links)
                (lambda (xs ms acc)

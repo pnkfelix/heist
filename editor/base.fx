@@ -83,7 +83,7 @@ may be another's with `<2>` after it."
 (define* text-of-file (subr (maxeff (io fs-read) spin) (string) string)
   (lambda (f)
     (tagcase (read-file f)
-      (data d (tagcase (bytes->utf8 d) (text u (utf8->string u)) (else y "")))
+      (#:data d (tagcase (bytes->utf8 d) (#:text u (utf8->string u)) (else y "")))
       (else y ""))))
 
 "The words of `s`: what is between its spaces, none empty."

@@ -14,23 +14,23 @@
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
 
-(define-type matrix (productof (arity int) (cells ivec)))
+(define-type matrix (productof (#:arity int) (#:cells ivec)))
 
 (define* power (subr spin (int int) int) (lambda (n k) (if (<= k 0) 1 (* n (power n (- k 1))))))
-(define* m-size (subr (read @cb) (matrix) int) (lambda (m) (array-length (extract m cells))))
-(define* m-arity (subr pure (matrix) int) (lambda (m) (extract m arity)))
-(define* m-ref (subr (read @cb) (matrix int) int) (lambda (m i) (array-ref (extract m cells) i)))
+(define* m-size (subr (read @cb) (matrix) int) (lambda (m) (array-length (extract m #:cells))))
+(define* m-arity (subr pure (matrix) int) (lambda (m) (extract m #:arity)))
+(define* m-ref (subr (read @cb) (matrix int) int) (lambda (m i) (array-ref (extract m #:cells) i)))
 
 "A matrix of arity `k` over `n` atoms, every cell `x`."
 (hide (define* m-fill (subr cb-eff (int int int) matrix)
-  (lambda (n k x) (product (arity k) (cells (the ivec (make-array (power n k) x)))))))
+  (lambda (n k x) (product (#:arity k) (#:cells (the ivec (make-array (power n k) x)))))))
 
 "A matrix whose cell i is `(f i)`."
 (define* m-build (subr cb-eff (int int (subr cb-eff (int) int)) matrix)
   (lambda (n k f)
     (let ((v (the ivec (make-array (power n k) c-false))))
       (loop go cb-eff ((i int 0)) matrix
-        (if (>= i (array-length v)) (product (arity k) (cells v))
+        (if (>= i (array-length v)) (product (#:arity k) (#:cells v))
             (begin (array-set! v i (f i)) (go (+ i 1))))))))
 
 "Cell by cell."
@@ -38,7 +38,7 @@
   (lambda (a b f)
     (let* ((s (m-size a)) (v (the ivec (make-array s c-false))))
       (loop go cb-eff ((i int 0)) matrix
-        (if (>= i s) (product (arity (m-arity a)) (cells v))
+        (if (>= i s) (product (#:arity (m-arity a)) (#:cells v))
             (begin (array-set! v i (f (m-ref a i) (m-ref b i))) (go (+ i 1)))))))))
 
 (define* m-union (subr cb-eff (circuit matrix matrix) matrix)
@@ -225,7 +225,7 @@ operation that wraps, and only when asked."
 "a / b, truncated toward zero, and its remainder, of a's sign (as Alloy's
 and Java's): by restoring division of the magnitudes. For b = 0 the
 result is not said (the caller says it)."
-(define-type quot-rem (productof (q bits) (r bits)))
+(define-type quot-rem (productof (#:q bits) (#:r bits)))
 (define* i-divrem (subr cb-eff (circuit bits bits) quot-rem)
   (lambda (c a b)
     (let* ((ua (i-abs c a)) (ub (i-abs c b))
@@ -233,7 +233,7 @@ result is not said (the caller says it)."
            (d (not-bits (i-ext ub w))))
       (letrec ((go (subr cb-eff (bits bits bits) quot-rem)    ; n's bits, most significant first
                  (lambda (ns r q)
-                   (if (null? ns) (product (q (i-trim (append q (list c-false)))) (r (i-trim r)))
+                   (if (null? ns) (product (#:q (i-trim (append q (list c-false)))) (#:r (i-trim r)))
                        (let* ((r2 (cons (car ns) (take-bits r (- w 1))))       ; r·2 + n_i
                               (t (add-bits c r2 d c-true))                     ; r2 - |b|
                               (ge (c-not (i-sign t))))
@@ -242,8 +242,8 @@ result is not said (the caller says it)."
                                (if (null? x) nil (cons (c-ite c ge (car x) (car y)) (pick (cdr x) (cdr y)))))
                              (cons ge q)))))))
         (let ((qr (go (reverse ua) (repeat c-false w) nil)))
-          (product (q (i-ite c (c-not (c-iff c (i-sign a) (i-sign b))) (i-neg c (extract qr q)) (extract qr q)))
-                   (r (i-ite c (i-sign a) (i-neg c (extract qr r)) (extract qr r)))))))))
+          (product (#:q (i-ite c (c-not (c-iff c (i-sign a) (i-sign b))) (i-neg c (extract qr #:q)) (extract qr #:q)))
+                   (#:r (i-ite c (i-sign a) (i-neg c (extract qr #:r)) (extract qr #:r)))))))))
 
 "How many of `a`'s tuples there are."
 (define* m-count (subr cb-eff (circuit matrix) bits)

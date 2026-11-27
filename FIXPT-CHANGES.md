@@ -8,7 +8,22 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 23af3a07 (2026-11-26), pulled from GitHub: a module
+- Fixpt `main` at c9dc9a69 (2026-11-27), pulled from GitHub: a sum's
+  label written bare is warned of (ec31a434: `(sumof (ok T) …)`, `(sum
+  ok v)`; a future version takes it only as a keyword), the arm64
+  remembered set's budget (§276, §314), `made-code/` split by
+  architecture, and a file's `;; fixpt-tidy:` opt-out. Heist had to
+  change: every label written as a keyword, in every program, kit and
+  their test programs, by `bin/fx26-keyword-labels` (14,534 rewrites in
+  110 files: `sumof`, `sum`, `tagcase` arms, `productof`, `product`,
+  `extract`; not quoted data, macro definitions, macro uses, numeric
+  labels, nor `define-datatype` variants); the CFA reads a keyword label
+  as its name (`fx-label`), and ratfink's reader, in FX-26 syntax, reads
+  `#:n` as the label `n`. `fixpt/` is Fixpt's tree exactly. After `fixpt
+  prewarm` and `bin/heist-compile --force all` (nothing stale or warned
+  after), the tests but `conformance::`: 222 run, 219 pass, with dumps
+  (16.6 s) and without (28.4 s), the 3 failing as before.
+- Before: Fixpt `main` at 23af3a07 (2026-11-26), pulled from GitHub: a module
   parameter is marked, `(m T #:qualified)` (not included: its names
   reached as `m::name`, by `with` or `import`) or `(m T #:unqualified)`
   (included, hidden, as every parameter was); one with no mark behaves

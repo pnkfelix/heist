@@ -42,7 +42,7 @@ start); 0 if none."
 "What a scan from a form's start finds at a position: the lists open there
 (their opening positions, innermost first), and whether it is in a string
 (from where) or a comment."
-(define-type scan-state (productof (opens ints) (string-at int) (comment bool)))
+(define-type scan-state (productof (#:opens ints) (#:string-at int) (#:comment bool)))
 
 "The text `s` (of the buffer from `base`) scanned from its start to `to`."
 (hide (define scan-to (->* (string int int) scan-state)
@@ -51,7 +51,7 @@ start); 0 if none."
       (letrec ((go (->* (int ints int bool) scan-state)
                  (lambda (i opens str comment)
                    (if (>= i n)
-                       (product (opens opens) (string-at str) (comment comment))
+                       (product (#:opens opens) (#:string-at str) (#:comment comment))
                        (let ((c (string-ref s i)))
                          (cond (comment (go (+ i 1) opens -1 (not (char=? c #\newline))))
                                ((>= str 0)
@@ -131,7 +131,7 @@ does: a close paren there, or the end of the text, or an unclosed list."
 
 "The sexps of the list opening at `open` (or, -1, of the top level from
 `from`): each one's start and end, in order, up to `limit`."
-(define-type sexp-span (productof (start int) (end int)))
+(define-type sexp-span (productof (#:start int) (#:end int)))
 (define-type sexp-spans (listof sexp-span acyclic))
 (define children (->* (rope int int) sexp-spans)
   (lambda (t from limit)
@@ -142,7 +142,7 @@ does: a close paren there, or the end of the text, or an unclosed list."
                      (if (or (>= j n) (>= j limit) (char-in? (rope-ref t j) ")]"))
                          nil
                          (let ((e (sexp-end t j)))
-                           (if (< e 0) nil (cons (product (start j) (end e)) (go e)))))))))
+                           (if (< e 0) nil (cons (product (#:start j) (#:end e)) (go e)))))))))
         (go from)))))
 
 "Where the items around `pos` start being read: just inside the innermost
@@ -150,14 +150,14 @@ list open there, or the top-level form's start."
 (hide (define items-from (->* (rope int) int)
   (lambda (t pos)
     (let ((st (scan-at t pos)))
-      (if (pair? (extract st opens)) (+ 1 (car (extract st opens))) (top-start t pos))))))
+      (if (pair? (extract st #:opens)) (+ 1 (car (extract st #:opens))) (top-start t pos))))))
 
 ;;; ------------------------------------------------------------ motion
 
 (define-type motion (subr (maxeff spin (read @globals)) (rope int) int))
 "A command moving point by `m`, which gives -1 where it cannot."
 (define-buffer-command (sexp-motion (m motion) (why string)) (b)
-  (let ((to (m (extract b text) (extract b point))))
+  (let ((to (m (extract b #:text) (extract b #:point))))
     (if (< to 0) (say b why) (done (with-point b to)))))
 
 "C-M-f: past the next sexp."
@@ -169,13 +169,13 @@ list open there, or the top-level form's start."
   (lambda (t p)
     (letrec ((last (->* (sexp-spans int) int)
                (lambda (cs best) (cond ((null? cs) best)
-                                       ((< (extract (car cs) start) p) (last (cdr cs) (extract (car cs) start)))
+                                       ((< (extract (car cs) #:start) p) (last (cdr cs) (extract (car cs) #:start)))
                                        (else best)))))
       (last (children t (items-from t p) p) -1))))
 
 "C-M-u: to the open paren of the list point is in."
 (define up-list (->* (rope int) int)
-  (lambda (t p) (let ((st (scan-at t p))) (if (pair? (extract st opens)) (car (extract st opens)) -1))))
+  (lambda (t p) (let ((st (scan-at t p))) (if (pair? (extract st #:opens)) (car (extract st #:opens)) -1))))
 
 "C-M-d: into the next list, after its open paren."
 (define down-list (->* (rope int) int)
@@ -192,16 +192,16 @@ list open there, or the top-level form's start."
 
 "C-M-k: the next sexp killed."
 (define-buffer-command (kill-sexp) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (e (forward-sexp t p)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (e (forward-sexp t p)))
     (if (< e 0)
         (say b "No sexp after point")
         (let ((b2 (with-text b (rope-delete t p e) p)))
-          (product (buffer b2) (cmds (list (kill-push b b2 (rope-substring t p e) #f))) (message ""))))))
+          (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring t p e) #f))) (#:message ""))))))
 
 "Whether `pos` is in a string or a comment."
 (hide (define in-text? (->* (rope int) bool)
   (lambda (t pos)
-    (let ((st (scan-at t pos))) (or (>= (extract st string-at) 0) (extract st comment))))))
+    (let ((st (scan-at t pos))) (or (>= (extract st #:string-at) 0) (extract st #:comment))))))
 
 "The match of the paren next to point, for showing: before point a close,
 its open; at point an open, its close. -1 if neither."
@@ -210,7 +210,7 @@ its open; at point an open, its close. -1 if neither."
     (let ((n (rope-length t)))
       (cond ((and (> p 0) (char-in? (rope-ref t (- p 1)) ")]") (not (in-text? t (- p 1))))
              (let ((st (scan-at t (- p 1))))
-               (if (pair? (extract st opens)) (car (extract st opens)) -1)))
+               (if (pair? (extract st #:opens)) (car (extract st #:opens)) -1)))
             ((and (< p n) (char-in? (rope-ref t p) "([") (not (in-text? t p)))
              (let ((e (sexp-end t p))) (if (< e 0) -1 (- e 1))))
             (else -1)))))
@@ -221,19 +221,19 @@ its open; at point an open, its close. -1 if neither."
 (hide (define* edit-text (subr spin (buffer int int string int) outcome)
   ;; `b` with `from`..`to` replaced by `s`, point at `p`.
   (lambda (b from to s p)
-    (let ((t (extract b text)))
+    (let ((t (extract b #:text)))
       (done (with-text b (rope-insert (rope-delete t from to) from s) p))))))
 
 "(: a pair, point between; in a string or comment, just the character."
 (define-buffer-command (paredit-open) (b)
-  (let ((t (extract b text)) (p (extract b point)))
+  (let ((t (extract b #:text)) (p (extract b #:point)))
     (if (in-text? t p)
         (edit-text b p p "(" (+ p 1))
         (edit-text b p p "()" (+ p 1)))))
 
 "): past the close of the list point is in, the spaces before it gone."
 (define-buffer-command (paredit-close) (b)
-  (let* ((t (extract b text)) (p (extract b point)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)))
     (if (in-text? t p)
         (edit-text b p p ")" (+ p 1))
         (let ((open (up-list t p)))
@@ -253,9 +253,9 @@ its open; at point an open, its close. -1 if neither."
 
 "\": a pair; in a string, past its end if at it, else an escaped quote."
 (define-buffer-command (paredit-doublequote) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (st (scan-at t p)))
-    (cond ((extract st comment) (edit-text b p p "\"" (+ p 1)))
-          ((>= (extract st string-at) 0)
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (st (scan-at t p)))
+    (cond ((extract st #:comment) (edit-text b p p "\"" (+ p 1)))
+          ((>= (extract st #:string-at) 0)
            (if (and (< p (rope-length t)) (char=? (rope-ref t p) #\"))
                (done (with-point b (+ p 1)))
                (edit-text b p p "\\\"" (+ p 2))))
@@ -264,7 +264,7 @@ its open; at point an open, its close. -1 if neither."
 "DEL keeping the balance: an empty pair goes as one; a delimiter of a pair
 that is not empty is gone back over."
 (define-buffer-command (paredit-backward-delete) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (n (rope-length t)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (n (rope-length t)))
     (if (= p 0)
         (say b "Beginning of buffer")
         (let ((c (rope-ref t (- p 1))) (after (if (< p n) (rope-ref t p) #\space)))
@@ -282,7 +282,7 @@ that is not empty is gone back over."
 
 "C-d keeping the balance, as DEL does backwards."
 (define-buffer-command (paredit-forward-delete) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (n (rope-length t)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (n (rope-length t)))
     (if (>= p n)
         (say b "End of buffer")
         (let ((c (rope-ref t p)) (before (if (> p 0) (rope-ref t (- p 1)) #\space)))
@@ -294,7 +294,7 @@ that is not empty is gone back over."
 "C-k keeping the balance: to the end of the line, or of the list point is
 in if it closes first."
 (define-buffer-command (paredit-kill) (b)
-  (let* ((t (extract b text)) (p (extract b point))
+  (let* ((t (extract b #:text)) (p (extract b #:point))
          (eol (rope-line-end t (rope-line-of t p)))
          (open (up-list t p))
          (close (if (< open 0) -1 (- (sexp-end t open) 1)))
@@ -309,13 +309,13 @@ in if it closes first."
     (if (<= to p)
         (say b "Nothing to kill here")
         (let ((b2 (with-text b (rope-delete t p to) p)))
-          (product (buffer b2) (cmds (list (kill-push b b2 (rope-substring t p to) #f))) (message ""))))))
+          (product (#:buffer b2) (#:cmds (list (kill-push b b2 (rope-substring t p to) #f))) (#:message ""))))))
 
 ;;; ------------------------------------------------------------ structural edits
 
 "C-right: the list point is in takes in the sexp after it."
 (define-buffer-command (slurp-forward) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (open (up-list t p)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (open (up-list t p)))
     (if (< open 0) (say b "Not in a list")
         (let* ((e (sexp-end t open)) (next (if (< e 0) -1 (forward-sexp t e))))
           (if (< next 0) (say b "Nothing after the list to take in")
@@ -325,7 +325,7 @@ in if it closes first."
 
 "C-left: the list point is in gives out its last sexp."
 (define-buffer-command (barf-forward) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (open (up-list t p)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (open (up-list t p)))
     (if (< open 0) (say b "Not in a list")
         (let* ((e (sexp-end t open)) (cs (children t (+ open 1) (if (< e 0) (rope-length t) e))))
           (if (or (< e 0) (null? cs)) (say b "Nothing in the list to give out")
@@ -333,14 +333,14 @@ in if it closes first."
                              (l cs)))
                      (before (letrec ((back (->* (int) int)
                                         (lambda (i) (if (and (> i (+ open 1)) (char-whitespace? (rope-ref t (- i 1)))) (back (- i 1)) i))))
-                               (back (extract last start))))
+                               (back (extract last #:start))))
                      (close (rope-substring t (- e 1) e))
                      (t2 (rope-insert (rope-delete t (- e 1) e) before close)))
                 (done (with-text b t2 (min p before)))))))))
 
 "M-s: the list point is in, its parens taken away."
 (define-buffer-command (splice-sexp) (b)
-  (let* ((t (extract b text)) (p (extract b point)) (open (up-list t p)))
+  (let* ((t (extract b #:text)) (p (extract b #:point)) (open (up-list t p)))
     (if (< open 0) (say b "Not in a list")
         (let ((e (sexp-end t open)))
           (if (< e 0) (say b "The list is not closed")
@@ -348,7 +348,7 @@ in if it closes first."
 
 "M-r: the sexp at point in place of the list it is in."
 (define-buffer-command (raise-sexp) (b)
-  (let* ((t (extract b text)) (p (skip-space (extract b text) (extract b point))) (open (up-list t p)))
+  (let* ((t (extract b #:text)) (p (skip-space (extract b #:text) (extract b #:point))) (open (up-list t p)))
     (if (< open 0) (say b "Not in a list")
         (let ((e (sexp-end t open)) (here (sexp-end t p)))
           (if (or (< e 0) (< here 0)) (say b "Nothing to raise")
@@ -356,7 +356,7 @@ in if it closes first."
 
 "M-(: the sexp after point wrapped in a list, point inside before it."
 (define-buffer-command (wrap-round) (b)
-  (let* ((t (extract b text)) (p (skip-space (extract b text) (extract b point))) (e (sexp-end t p)))
+  (let* ((t (extract b #:text)) (p (skip-space (extract b #:text) (extract b #:point))) (e (sexp-end t p)))
     (if (< e 0)
         (edit-text b p p "()" (+ p 1))
         (done (with-text b (rope-insert (rope-insert t e ")") p "(") (+ p 1))))))
@@ -381,29 +381,29 @@ them (`(yank scheme indent)`): that many arguments, if they start a line,
 are indented by four, and the body after them by two -- `(let` with its
 bindings on the next line. A form in `body-forms` not here has none; so
 has any other whose name begins `def`."
-(hide (define indent-specs (listof (productof (name string) (count int)) acyclic)
-  (list (product (name "lambda") (count 1)) (product (name "frame-lambda") (count 1)) (product (name "named-lambda") (count 2))
-        (product (name "let") (count 1)) (product (name "let*") (count 1)) (product (name "letrec") (count 1))
-        (product (name "letrec*") (count 1)) (product (name "let-values") (count 1)) (product (name "let*-values") (count 1))
-        (product (name "let-syntax") (count 1)) (product (name "letrec-syntax") (count 1))
-        (product (name "define-values") (count 1)) (product (name "receive") (count 2))
-        (product (name "when") (count 1)) (product (name "unless") (count 1)) (product (name "do") (count 2))
-        (product (name "case") (count 1)) (product (name "syntax-rules") (count 1)) (product (name "define-syntax") (count 1))
-        (product (name "define-library") (count 1)) (product (name "define-record-type") (count 2))
-        (product (name "guard") (count 1)) (product (name "parameterize") (count 1))
-        (product (name "call-with-port") (count 1)) (product (name "call-with-input-file") (count 1))
-        (product (name "call-with-output-file") (count 1)) (product (name "with-input-from-file") (count 1))
-        (product (name "with-output-to-file") (count 1)))))
+(hide (define indent-specs (listof (productof (#:name string) (#:count int)) acyclic)
+  (list (product (#:name "lambda") (#:count 1)) (product (#:name "frame-lambda") (#:count 1)) (product (#:name "named-lambda") (#:count 2))
+        (product (#:name "let") (#:count 1)) (product (#:name "let*") (#:count 1)) (product (#:name "letrec") (#:count 1))
+        (product (#:name "letrec*") (#:count 1)) (product (#:name "let-values") (#:count 1)) (product (#:name "let*-values") (#:count 1))
+        (product (#:name "let-syntax") (#:count 1)) (product (#:name "letrec-syntax") (#:count 1))
+        (product (#:name "define-values") (#:count 1)) (product (#:name "receive") (#:count 2))
+        (product (#:name "when") (#:count 1)) (product (#:name "unless") (#:count 1)) (product (#:name "do") (#:count 2))
+        (product (#:name "case") (#:count 1)) (product (#:name "syntax-rules") (#:count 1)) (product (#:name "define-syntax") (#:count 1))
+        (product (#:name "define-library") (#:count 1)) (product (#:name "define-record-type") (#:count 2))
+        (product (#:name "guard") (#:count 1)) (product (#:name "parameterize") (#:count 1))
+        (product (#:name "call-with-port") (#:count 1)) (product (#:name "call-with-input-file") (#:count 1))
+        (product (#:name "call-with-output-file") (#:count 1)) (product (#:name "with-input-from-file") (#:count 1))
+        (product (#:name "with-output-to-file") (#:count 1)))))
 
 "How many distinguished arguments `head` has, if it is a form indented as
 a body: -1 if it is not."
 (hide (define* indent-spec (subr spin (string) int)
   (lambda (head)
-    (loop go spin ((l (listof (productof (name string) (count int)) acyclic) indent-specs)) int
+    (loop go spin ((l (listof (productof (#:name string) (#:count int)) acyclic) indent-specs)) int
       (cond ((null? l) (if (or (member? head body-forms string=?)
                                (and (>= (string-length head) 3) (string=? (substring head 0 3) "def")))
                            0 -1))
-            ((string=? (extract (car l) name) head) (extract (car l) count))
+            ((string=? (extract (car l) #:name) head) (extract (car l) #:count))
             (else (go (cdr l))))))))
 
 "The column of position `p` in `t` (characters since its line's start)."
@@ -415,13 +415,13 @@ leave it (in a string)."
 (hide (define* line-indentation (subr spin (rope int) int)
   (lambda (t n)
     (let* ((ls (rope-line-start t n)) (st (scan-at t ls)))
-      (cond ((>= (extract st string-at) 0) -1)
-            ((null? (extract st opens)) 0)
+      (cond ((>= (extract st #:string-at) 0) -1)
+            ((null? (extract st #:opens)) 0)
             (else
-             (let* ((o (car (extract st opens)))
+             (let* ((o (car (extract st #:opens)))
                     (col (column-at t o))
                     (cs (children t (+ o 1) ls))
-                    (head (if (pair? cs) (rope-substring t (extract (car cs) start) (extract (car cs) end)) "")))
+                    (head (if (pair? cs) (rope-substring t (extract (car cs) #:start) (extract (car cs) #:end)) "")))
                (cond ((null? cs) (+ col 1))
                      ;; A form with a body: a distinguished argument by four,
                      ;; the rest by two.
@@ -429,33 +429,33 @@ leave it (in a string)."
                       (if (< (- (length cs) 1) (indent-spec head)) (+ col 4) (+ col 2)))
                      ;; An arm of a `tagcase` or `typecase`, `(tag x body …)`:
                      ;; its body by two.
-                     ((and (pair? (cdr (extract st opens)))
-                           (let* ((po (car (cdr (extract st opens))))
+                     ((and (pair? (cdr (extract st #:opens)))
+                           (let* ((po (car (cdr (extract st #:opens))))
                                   (pcs (children t (+ po 1) o)))
                              (and (pair? pcs) (pair? (cdr pcs))
-                                  (member? (rope-substring t (extract (car pcs) start) (extract (car pcs) end)) (list "tagcase" "typecase") string=?))))
+                                  (member? (rope-substring t (extract (car pcs) #:start) (extract (car pcs) #:end)) (list "tagcase" "typecase") string=?))))
                       (+ col 2))
                      ;; A binding with a type, `(go (subr …)` and its value
                      ;; below: by two, as a definition's.
                      ((and (pair? (cdr cs))
-                           (let* ((a (extract (car (cdr cs)) start))
-                                  (second (rope-substring t a (min (extract (car (cdr cs)) end) (+ a 7)))))
+                           (let* ((a (extract (car (cdr cs)) #:start))
+                                  (second (rope-substring t a (min (extract (car (cdr cs)) #:end) (+ a 7)))))
                              (loop starts spin ((l strings (list "(subr " "(->* " "(-> " "(poly " "(vsubr "))) bool
                                (and (pair? l)
                                     (or (= (string-search second (car l) 0) 0) (starts (cdr l)))))))
                       (+ col 2))
                      ;; `(cond` with its first clause on the next line: by two.
                      ((and (string=? head "cond")
-                           (or (null? (cdr cs)) (not (= (rope-line-of t (extract (car (cdr cs)) start)) (rope-line-of t o)))))
+                           (or (null? (cdr cs)) (not (= (rope-line-of t (extract (car (cdr cs)) #:start)) (rope-line-of t o)))))
                       (+ col 2))
                      ;; A head that is a symbol, its first argument on its
                      ;; line: aligned with that argument.
                      ((and (pair? (cdr cs)) (not (char=? (string-ref head 0) #\())
-                           (= (rope-line-of t (extract (car (cdr cs)) start)) (rope-line-of t o)))
-                      (column-at t (extract (car (cdr cs)) start)))
+                           (= (rope-line-of t (extract (car (cdr cs)) #:start)) (rope-line-of t o)))
+                      (column-at t (extract (car (cdr cs)) #:start)))
                      ;; A list whose head is a list, or no argument after it on
                      ;; its line: under the head.
-                     (else (column-at t (extract (car cs) start)))))))))))
+                     (else (column-at t (extract (car cs) #:start)))))))))))
 
 (hide (define* make-spaces (subr spin (int) string)
   (lambda (n) (if (<= n 0) "" (string-append " " (make-spaces (- n 1)))))))
@@ -464,37 +464,37 @@ leave it (in a string)."
 text, or at the indentation if it was in the old."
 (hide (define* indent-line-of (subr spin (buffer int) buffer)
   (lambda (b n)
-    (let* ((t (extract b text)) (want (line-indentation t n)))
+    (let* ((t (extract b #:text)) (want (line-indentation t n)))
       (if (< want 0)
           b
           (let* ((ls (rope-line-start t n)) (le (rope-line-end t n))
                  (first (loop go spin ((i int ls)) int
                           (if (and (< i le) (char-in? (rope-ref t i) " \t")) (go (+ i 1)) i)))
                  (have (- first ls))
-                 (p (extract b point))
+                 (p (extract b #:point))
                  (p2 (if (< p first) (+ ls want) (+ p (- want have)))))
             (if (and (= have want) (not (char-in? #\tab (rope-substring t ls first))))
                 (if (< p first) (with-point b (+ ls want)) b)
                 (with-text b (rope-insert (rope-delete t ls first) ls (make-spaces want)) p2))))))))
 
 (hide (define* fx26-buffer? (subr spin (buffer) bool)
-  (lambda (b) (string=? (extract b kind) "<fx26>"))))
+  (lambda (b) (string=? (extract b #:kind) "<fx26>"))))
 "Whether `b` holds Lisp, indented as Lisp is: FX-26, or Scheme (a file's,
 or *s7st*)."
 (hide (define* lisp-buffer? (subr spin (buffer) bool)
-  (lambda (b) (or (fx26-buffer? b) (string=? (extract b kind) "<scheme>") (string=? (extract b name) "*s7st*")))))
+  (lambda (b) (or (fx26-buffer? b) (string=? (extract b #:kind) "<scheme>") (string=? (extract b #:name) "*s7st*")))))
 
 "TAB: in a Lisp buffer, the line indented; elsewhere, a tab."
 (define-buffer-command (indent-for-tab) (b)
   (if (lisp-buffer? b)
-      (done (indent-line-of b (rope-line-of (extract b text) (extract b point))))
-      (done (with-text b (rope-insert (extract b text) (extract b point) "\t") (+ 1 (extract b point))))))
+      (done (indent-line-of b (rope-line-of (extract b #:text) (extract b #:point))))
+      (done (with-text b (rope-insert (extract b #:text) (extract b #:point) "\t") (+ 1 (extract b #:point))))))
 
 "RET: a newline; in a Lisp buffer, the new line indented."
 (define-buffer-command (newline-and-indent) (b)
-  (let* ((p (extract b point))
-         (b2 (with-text b (rope-insert (extract b text) p "\n") (+ p 1))))
-    (done (if (lisp-buffer? b2) (indent-line-of b2 (rope-line-of (extract b2 text) (+ p 1))) b2))))
+  (let* ((p (extract b #:point))
+         (b2 (with-text b (rope-insert (extract b #:text) p "\n") (+ p 1))))
+    (done (if (lisp-buffer? b2) (indent-line-of b2 (rope-line-of (extract b2 #:text) (+ p 1))) b2))))
 
 ;; The view's paren matching (buffer.fx's `matching-paren`): this file's.
 (set-paren-matcher! paren-match)

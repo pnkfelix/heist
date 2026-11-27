@@ -9,8 +9,8 @@
   (lambda (s rs)
     (if (null? rs) ""
         (let ((r (car rs)))
-          (string-append (substring s (extract r start) (extract r end)) "@" (int->string (extract r start))
-                         "->" (int->string (extract r binder-start)) " " (show-refs s (cdr rs)))))))
+          (string-append (substring s (extract r #:start) (extract r #:end)) "@" (int->string (extract r #:start))
+                         "->" (int->string (extract r #:binder-start)) " " (show-refs s (cdr rs)))))))
 (define want string
   (string-append
    ;; f: its parameter's type names are from elsewhere; x is the parameter

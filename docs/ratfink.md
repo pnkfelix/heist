@@ -110,7 +110,8 @@ the same reports for both.
 
 ## The FX-26 front end (`ratfink/fx26.fx`)
 
-An `.fx` file is read with Fixpt's syntax (`#u`), the module files its
+An `.fx` file is read with Fixpt's syntax (`#u`, and `#:n`, read as the
+symbol `n`: a checked program writes keywords only as labels), the module files its
 `load-module`s name followed (Fixpt's `fx26:` modules and
 `ratfink/proof.fx` are ratfink's own, in Scheme), types erased: FX-26's
 forms are special forms of the compiler in FX-26 mode (`eval.fx`,
