@@ -20,7 +20,7 @@
                      (= (extract (car a) start) (extract (car b) start))
                      (same-definitions? (cdr a) (cdr b)))))))
 (define* text-of (subr (maxeff (io fs-read) spin) (string) string)
-  (lambda (f) (tagcase (read-file f) (data d (tagcase (utf8->string d) (text s s) (else y ""))) (else y ""))))
+  (lambda (f) (tagcase (read-file f) (data d (tagcase (bytes->utf8 d) (text u (utf8->string u)) (else y ""))) (else y ""))))
 (define* test-main (subr (maxeff reader-eff spin (io stdout) (io clock) (io fs-read) (io args) (alloc @a) (read @globals)) () int)
   (lambda ()
     (let* ((s (text-of (car (the (listof string @a) (args)))))

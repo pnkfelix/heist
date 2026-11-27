@@ -79,7 +79,7 @@ the echo area (\"\" for none)."
 arguments `x ...`, which runs `body` with `b` the buffer."
 (define-syntax define-buffer-command
   (macro (_ (name @ bvar (x @ bvar desc) ...) (b @ bvar) body @ expr) (defn name)
-    (bind b in body) (bind (x ...) in body) (bind name in body))
+    (bind name (x ...) b in body))
   (syntax-rules
     ((_ (name (x t) ...) (b) body)
      (define* name (subr pure (t ...) command) (lambda (x ...) (lambda ((b buffer)) body))))))
@@ -87,7 +87,7 @@ arguments `x ...`, which runs `body` with `b` the buffer."
 buffer of arguments `x ...`, which runs `body` with `b` the buffer."
 (define-syntax define-buffer-msg
   (macro (_ (name @ bvar (x @ bvar desc) ...) (b @ bvar) body @ expr) (defn name)
-    (bind b in body) (bind (x ...) in body) (bind name in body))
+    (bind name (x ...) b in body))
   (syntax-rules
     ((_ (name (x t) ...) (b) body)
      (define* name (subr pure (t ...) (msg buffer)) (lambda (x ...) (lambda ((b buffer)) body))))))

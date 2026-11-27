@@ -45,7 +45,7 @@
 ;;; that changes its world stops it, and it starts again.
 
 (define* cf-text-of-file (subr (maxeff (io fs-read) spin) (string) string)
-  (lambda (f) (tagcase (read-file f) (data d (tagcase (utf8->string d) (text s s) (else y ""))) (else y ""))))
+  (lambda (f) (tagcase (read-file f) (data d (tagcase (bytes->utf8 d) (text u (utf8->string u)) (else y ""))) (else y ""))))
 "The number `s` writes in decimal (0 if none)."
 (define* cf-decimal (subr spin (string) int)
   (lambda (s) (iterate go spin ((i int 0) (acc int 0)) int

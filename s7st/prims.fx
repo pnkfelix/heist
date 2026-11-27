@@ -629,7 +629,7 @@ and when what runs ends."
   (lambda (p)
     (if (or (extract p input) (string=? (extract p file) "")) ""
         (tagcase (write-file (extract p file) (if (extract p binary) (s7-chars->bytes (s7-port-text p))
-                                                  (the (bytevectorof @sc) (string->utf8 (s7-port-text p)))))
+                                                  (the (bytevectorof @sc) (utf8->bytes (string->utf8 (s7-port-text p))))))
           (done u "")
           (else y (string-append "cannot write " (extract p file)))))))
 "Every file port still open, written: what runs has ended."
@@ -982,15 +982,15 @@ and when what runs ends."
                              (lambda (i) (unless (>= i (extract r end))
                                            (bytevector-u8-set! bv (- i (extract r start)) (int->u8 (array-ref v i))) (fill (+ i 1))))))
                 (begin (fill (extract r start))
-                  (tagcase (utf8->string bv)
-                    (text s (sum ok (s7-string s)))
+                  (tagcase (bytes->utf8 bv)
+                    (text s (sum ok (s7-string (utf8->string s))))
                     (else y (s7-fail "utf8->string: not UTF-8" (list (car a))))))))))))
       (def-prim "string->utf8" 1 3 (a)
         (want "string->utf8" str s0 (car a) "a string"
           (tagcase (s7-range "string->utf8" (s7-opt a 1 s7-undefined) (s7-opt a 2 s7-undefined) (string-length (get s0)))
            (bad e e)
            (ok r
-         (let ((bv (the (bytevectorof @sc) (string->utf8 (substring (get s0) (extract r start) (extract r end))))))
+         (let ((bv (the (bytevectorof @sc) (utf8->bytes (string->utf8 (substring (get s0) (extract r start) (extract r end)))))))
            (letrec ((go (subr s7-eff (int (listof int acyclic)) (listof int acyclic))
                       (lambda (i acc) (if (< i 0) acc (go (- i 1) (cons (u8->int (bytevector-u8-ref bv i)) acc))))))
              (sum ok (sum bytes (list->array (go (- (bytevector-length bv) 1) nil)))))))))))))

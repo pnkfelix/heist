@@ -28,7 +28,7 @@ cannot be in a union."
 (define* text-of-file (subr (maxeff (io fs-read) spin) (string) string)
   (lambda (f)
     (tagcase (read-file f)
-      (data d (tagcase (utf8->string d) (text s s) (else y "")))
+      (data d (tagcase (bytes->utf8 d) (text u (utf8->string u)) (else y "")))
       (else y ""))))
 
 "Message for the index: the file read, and its definitions; then the next."

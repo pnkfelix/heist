@@ -20,14 +20,14 @@ innermost scope first: `go` is in scope of the first values and of the
 body, the variables of the body alone."
 (define-syntax loop
   (macro (_ go @ bvar desc cs @ ((x @ bvar desc expr) ...) desc body @ expr) expr
-    (bind go in cs) (bind (x ...) in body) (bind go in body))
+    (bind go in cs) (bind go (x ...) in body))
   (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
 
 "`loop` by another name, for a file where `loop` is a name already."
 (define-syntax iterate
   (macro (_ go @ bvar desc cs @ ((x @ bvar desc expr) ...) desc body @ expr) expr
-    (bind go in cs) (bind (x ...) in body) (bind go in body))
+    (bind go in cs) (bind go (x ...) in body))
   (syntax-rules
     ((_ go eff ((x t i) ...) r body) (letrec ((go (subr eff (t ...) r) (lambda (x ...) body))) (go i ...)))))
 

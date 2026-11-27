@@ -79,7 +79,7 @@
 (hide (define flush-log (subr rf-eff (z3-state) unit)
   (lambda (s)
     (if (string=? (extract s log-file) "") #u
-        (tagcase (write-file (extract s log-file) (the (bytevectorof @rf) (string->utf8 (string-concatenate (the strings (reverse (get (extract s log))))))))
+        (tagcase (write-file (extract s log-file) (the (bytevectorof @rf) (utf8->bytes (string->utf8 (string-concatenate (the strings (reverse (get (extract s log)))))))))
           (done u #u) (failed e #u))))))
 
 (hide (define now-ms (subr rf-eff () int) (lambda () (quotient (i64->int (clock)) 1000000))))

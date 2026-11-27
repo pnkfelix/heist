@@ -758,7 +758,7 @@ proof-library, or #f) of the program forms, which loaded libraries."
                            (L1 (if (rf-false? proof-library) (proof-procedure (rf-sym proof-name)) (mangle proof-library (proof-procedure (rf-sym proof-name))))))
                        (rd "(ratfink-report \"playback: PASSED: the failure did not happen\")")
                        (rd "(exit 0)"))))
-          (tagcase (write-file path (the (bytevectorof @rf) (string->utf8 (string-concatenate (the strings (reverse (get text)))))))
+          (tagcase (write-file path (the (bytevectorof @rf) (utf8->bytes (string->utf8 (string-concatenate (the strings (reverse (get text))))))))
             (done u #u) (failed e #u)))))))
 
 "Run the playback program at path with Larceny; its last line starting

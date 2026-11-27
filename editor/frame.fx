@@ -66,7 +66,7 @@ actor and `f` the frame."
   (macro (letrec-shape ((pair (p (fr @ bvar f @ bvar) (export fr f))))
            (_ (name @ bvar (x @ bvar desc) ...) ps @ pair body @ expr))
          (defn name)
-    (bind ps in body) (bind (x ...) in body) (bind name in body))
+    (bind name (x ...) ps in body))
   (syntax-rules
     ((_ (name (x t) ...) (fr f) body)
      (define* name (subr pure (t ...) frame-action)
@@ -489,8 +489,8 @@ fx26-for-yank.md, R7.)"
 (define* file-text (subr (maxeff (io fs-read) spin) (string) (productof (text rope) (found bool)))
   (lambda (file)
     (tagcase (read-file file)
-      (data d (tagcase (utf8->string d)
-                (text s (product (text (string->rope s)) (found #t)))
+      (data d (tagcase (bytes->utf8 d)
+                (text s (product (text (string->rope (utf8->string s))) (found #t)))
                 (else y (product (text empty-rope) (found #t)))))
       (else y (product (text empty-rope) (found #f))))))
 
@@ -1096,7 +1096,7 @@ failed, told why, and the buffer left modified."
         (if (string=? file "")
             (reply-with b (list (tell fr (echo "This buffer has no file"))))
             (reply-with b (list (lambda ()
-                                  (tagcase (write-file file (string->utf8 text))
+                                  (tagcase (write-file file (utf8->bytes (string->utf8 text)))
                                     (done u (begin (tell! self (marked-saved rev))
                                               (tell! fr (echo (string-append "Wrote " file)))))
                                     (failed e (tell! fr (echo (string-append "Could not write " file ": "

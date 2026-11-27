@@ -41,7 +41,7 @@
   (lambda () (begin (say-err "usage: combo --dimacs FILE [--proof PROOF] [--stats] [--no-elim] | --icnf FILE | --serve | [-in] [FILE.smt2]\n") 2)))
 
 "The text of file `f` (\"-\": not read from here), as bytes."
-(hide (define* file-bytes (subr main-eff (string) (sumof (bytes bytes) (failed string)))
+(hide (define* file-bytes (subr main-eff (string) (sumof (bytes cb-bytes) (failed string)))
   (lambda (f)
     (tagcase (the (sumof (data (bytevectorof @cb)) (failed io-error)) (read-file f))
       (data d (sum bytes d))
@@ -79,7 +79,7 @@
                   (begin
                     (if (= answer sat-sat) (extend-model! (extract el stack) (sat-model s)) #u)
                     (if proof?
-                        (tagcase (write-file proof-file (the (bytevectorof @cb) (string->utf8 (string-concatenate (append (reverse (extract el proof)) (reverse (sat-proof-lines s)))))))
+                        (tagcase (write-file proof-file (the (bytevectorof @cb) (utf8->bytes (string->utf8 (string-concatenate (append (reverse (extract el proof)) (reverse (sat-proof-lines s))))))))
                           (done u #u)
                           (failed e (say-err (string-append "combo: cannot write " (string-append proof-file "\n")))))
                         #u)
@@ -135,11 +135,11 @@
     (tagcase (file-bytes file)
       (failed why (begin (say-err (string-append why "\n")) 1))
       (bytes b
-        (tagcase (utf8->string b)
+        (tagcase (bytes->utf8 b)
           (bad k (begin (say-err (string-append "combo: not UTF-8: " file "\n")) 1))
           (text t
             (let ((s (make-session)) (r (make-sexp-reader)))
-              (begin (sexp-feed! r t) (sexp-close! r) (run-and-say! s r)
+              (begin (sexp-feed! r (utf8->string t)) (sexp-close! r) (run-and-say! s r)
                      (if (session-errors? s) 1 0))))))))))
 
 "SMT-LIB2 commands from the standard input, a line at a time: each

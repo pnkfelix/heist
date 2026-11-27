@@ -37,10 +37,10 @@ leaves a form it cannot read by an escape."
     (tagcase (the (sumof (data (bytevectorof @cb)) (failed io-error)) (read-file file))
       (failed e (sum failed (string-append "casing: cannot read " file)))
       (data b
-        (tagcase (utf8->string b)
+        (tagcase (bytes->utf8 b)
           (bad k (sum failed (string-append "casing: not UTF-8: " file)))
           (text t
-            (let ((st (eager-feed (eager-feed-string (eager-start-fx26) t) #\newline)))
+            (let ((st (eager-feed (eager-feed-string (eager-start-fx26) (utf8->string t)) #\newline)))
               (case (eager-status st)
                 ((complete)
                  (sum forms (loop go spin ((l (listof datum acyclic) (eager-state-data st))) datums

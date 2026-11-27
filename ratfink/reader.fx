@@ -386,7 +386,7 @@ fold-case, its symbols and character names folded to lower case."
 (define file-text (subr rf-eff (string) (sumof (none unit) (some string)))
   (lambda (file)
     (tagcase (the (sumof (data (bytevectorof @rf)) (failed io-error)) (read-file file))
-      (data d (tagcase (utf8->string d) (text s (sum some s)) (else y (sum none #u))))
+      (data d (tagcase (bytes->utf8 d) (text u (sum some (utf8->string u))) (else y (sum none #u))))
       (else y (sum none #u)))))
 (define file-exists? (subr rf-eff (string) bool)
   (lambda (file) (tagcase (file-text file) (some s #t) (none u #f))))

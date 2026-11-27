@@ -530,8 +530,8 @@ client sets it (the editor: the buffer's directory)."
 (define* s7-file-text (subr (maxeff (io fs-read) (read @sc) spin) (string) (sumof (text string) (failed string)))
   (lambda (file)
     (tagcase (read-file (s7-path file))
-      (data d (tagcase (utf8->string d)
-                (text s (sum text s))
+      (data d (tagcase (bytes->utf8 d)
+                (text s (sum text (utf8->string s)))
                 (else y (sum failed (string-append file ": not UTF-8")))))
       (else y (sum failed (string-append "cannot read " file))))))
 

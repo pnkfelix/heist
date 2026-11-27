@@ -23,11 +23,11 @@ items; or why it could not be read."
   (dimacs-ok int dimacs-items)
   (dimacs-bad string))
 
-(define-type bytes (bytevectorof @cb))
+(define-type cb-bytes (bytevectorof @cb))
 
 "Read a CNF. Comment lines start with c, and % ends the formula (as in
 some old benchmark files)."
-(define* read-dimacs (subr cb-eff (bytes) dimacs-read)
+(define* read-dimacs (subr cb-eff (cb-bytes) dimacs-read)
   (lambda (b)
     (let ((len (bytevector-length b)))
       (letrec ((at (subr (read @cb) (int) int) (lambda (i) (if (< i len) (u8->int (bytevector-u8-ref b i)) -1)))
