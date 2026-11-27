@@ -83,6 +83,15 @@ option setters; 1,991). On Fixpt e5a55c09, with `define-updater`:
 `editor/frame.fx` (`frame-but`, `isearch-but`, `minibuffer-but`,
 `window-but`; 346); no other file saves 200.
 
+**Reading fields: `let-fields`** (kit/macros.fx, 2026-11-27, Fixpt's
+suggestion). `(let-fields e ((x #:k) ...) body)` is `(let ((p e)) (let
+((x (extract p #:k)) ...) body))`: `e` once, each field a name. Its
+contract binds the `x`s in `body` only, each `k` a label. Tested by
+kit/tests/macros-test.fx (once, in order, its own `p` hygienic). Not
+used yet: 36 `let`s in 19 files read two or more fields of one variable
+by `extract` (editor/sexp.fx 9, buffer.fx 4, casing/model.fx 3,
+ratfink/eval.fx 3, ...), each a place it would save text.
+
 ## The editor's commands
 
 `editor/frame.fx` defines `define-frame-command` and `frame-lambda`:

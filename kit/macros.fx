@@ -40,3 +40,13 @@ body, the variables of the body alone."
 (define-syntax unless
   (macro (_ c @ expr e @ expr ...) expr)
   (syntax-rules ((_ c e ...) (if c #u (begin e ...)))))
+
+"`(let-fields e ((x k) ...) body)`: `body` with each `x` the field `k` of
+the product `e` (Fixpt's suggestion, 2026-11-27): `e` is evaluated once,
+the fields read in order, `(let ((x (extract p k)) ...) body)` of it."
+(define-syntax let-fields
+  (macro (_ e @ expr ((x @ bvar k @ label) ...) body @ expr) expr
+    (bind (x ...) in body))
+  (syntax-rules
+    ((_ e ((x k) ...) body)
+     (let ((p e)) (let ((x (extract p k)) ...) body)))))

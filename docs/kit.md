@@ -9,7 +9,9 @@ FX-26 has no standard library beyond Fixpt's primitives (`fixpt/TODO.md`
     (import lists map filter list-sort)
 
 `kit/macros.fx` holds the macros Heist's files shared by copying: `loop`,
-`iterate`, `when`, `unless` (`docs/macros.md`, "Where they are defined").
+`iterate`, `when`, `unless` (`docs/macros.md`, "Where they are defined");
+and `let-fields`, reading several fields of a product into names
+(`docs/macros.md`, "Records"; Fixpt's suggestion, 2026-11-27).
 `kit/records.fx` holds `product-with` and `define-updater`, for copying a
 record with some fields changed (`docs/macros.md`, "Records").
 
