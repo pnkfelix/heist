@@ -8,9 +8,8 @@
 ;;; turn. Each window has a view; each view reports what it shows, and the
 ;;; frame puts the windows and the echo area together into a screen, which
 ;;; the painter, an actor of the display class, writes once per burst.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
+(hide (import m-lower m-base m-buffer m-keymap))
 (hide (import m-keymap paredit-on prefixes binding-name define-key!))
 (hide (import m-base spawn-actor tell tell-latest tell! actor-state same
  reply-with empty-rope string->rope rope->string rope-length rope-insert

@@ -18,8 +18,18 @@ for t in "$@"; do
   if [ -n "$needs" ]; then
     last=$(basename "${needs##* }" .fx)
     prelude="$here/../prelude-$$.fx"
-    { sed -n "1,/^(define m-$last /p" "$here/../editor.fx"
-      sed -n "1,/^(define m-$last /s/^(define \(m-[^ ]*\) .*/(include \1)/p" "$here/../editor.fx"
+    # The editor is made in layers (editor.fx: bundles lower.fx, mid.fx,
+    # upper.fx): the bundles up to the one that makes the last file needed,
+    # then each module up to that file, named from its bundle and included.
+    bundle_of() { grep -l "^(define m-$1 " "$here"/../lower.fx "$here"/../mid.fx "$here"/../upper.fx | head -1 | xargs basename | sed 's/\.fx$//'; }
+    lastb=$(bundle_of "$last")
+    { sed -n "1,/^(define m-$lastb /p" "$here/../editor.fx" | grep "^(define m-"
+      for f in $(cat "$here/../program"); do
+        m=$(basename "$f" .fx)
+        b=$(bundle_of "$m" 2>/dev/null)
+        [ -n "$b" ] && echo "(define m-$m m-$b::m-$m)" && echo "(include m-$m)"
+        [ "$m" = "$last" ] && break
+      done
     } > "$prelude"
     out=$(cd "$here/.." && "$fixpt" run "$(basename "$prelude")" "tests/$(basename "$t")" -- $(for a in $args; do echo "tests/$a"; done) 2>&1)
     code=$?

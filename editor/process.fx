@@ -18,11 +18,10 @@
 ;;; each running one (`poll-processes!`), every 50 ms while any runs, and
 ;;; tells its buffer what came. Fixpt cannot yet wait for a process in a
 ;;; `pselect`; F4 says what that would take.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
+(hide (import m-lower m-base m-buffer m-keymap))
+(hide (import m-mid m-sexp m-frame))
 (hide (import m-keymap define-key! define-buffer-key!))
 (hide (import m-base spawn-actor tell tell! actor-state same reply-with string->rope rope-length
               rope-insert rope-substring rope-line-start rope-line-end rope-line-of
@@ -36,8 +35,8 @@
  unique-name buffer-made expand-file-name file-text goto-position go-to-place
  define-command! 
  (type window windows buffer-infos frame)))
-(hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
-(hide (import-with-syntax m-frame (only define-frame-command)))
+(hide (import-with-syntax m-lower::m-buffer (only define-buffer-command define-buffer-msg)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

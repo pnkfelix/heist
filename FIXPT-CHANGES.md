@@ -8,7 +8,17 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at c9dc9a69 (2026-11-27), pulled from GitHub: a sum's
+- Fixpt `main` at e98d0c82 (2026-11-27), pulled from GitHub: Heist's two
+  requests of the day answered, `import` from a module a parameter holds
+  (0440cf2e, `fixpt-import-from-member.md`) and a repeated part in a
+  repeated part in a macro's signature (802405af, e98d0c82,
+  `fixpt-nested-repetition.md`); the write barrier's slow path keeps no
+  floating-point register (0004c2ff). Heist needed no change for the
+  pull; `fixpt/` is Fixpt's tree exactly. After `fixpt prewarm` and
+  `bin/heist-compile --force all` (nothing stale or warned), 222 of 225,
+  the 3 failing as before. Then the editor made in bundles (88982971's
+  lists, `docs/cahoots-on-fx26.md`).
+- Before: Fixpt `main` at c9dc9a69 (2026-11-27), pulled from GitHub: a sum's
   label written bare is warned of (ec31a434: `(sumof (ok T) …)`, `(sum
   ok v)`; a future version takes it only as a keyword), the arm64
   remembered set's budget (§276, §314), `made-code/` split by

@@ -27,16 +27,13 @@
 ;;; the JSON the API gave (json.fx), and sent back as it came, thinking
 ;;; blocks too. A turn that fails is forgotten: the conversation is again
 ;;; what it was before the turn's question.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-docs (load-moduleof "docs.fx") #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)
-                    (m-help (load-moduleof "help.fx" m-base m-buffer m-keymap m-docs m-sexp m-frame m-process) #:qualified)
-                    (m-eval (load-moduleof "eval.fx" m-base m-buffer m-keymap m-docs m-sexp m-view m-frame) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-lower m-mid) #:qualified)
+                    (m-help (load-moduleof "help.fx" m-lower m-mid m-process) #:qualified)
+                    (m-eval (load-moduleof "eval.fx" m-lower m-mid) #:qualified)))
+(hide (import m-lower m-base m-buffer m-keymap m-docs))
+(hide (import m-mid m-view m-frame))
 (hide (import m-keymap define-buffer-key!))
 (hide (import m-docs define-doc!))
 (hide (import m-base spawn-actor tell tell! actor-state reply-with string->rope rope->string
@@ -53,8 +50,8 @@
  unique-name file-text listing-text command-named define-command!
  (type windows buffer-infos frame)))
 (hide (import m-help sorted-command-names command-summary))
-(hide (import-with-syntax m-buffer (only define-buffer-command)))
-(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
+(hide (import-with-syntax m-lower::m-buffer (only define-buffer-command)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

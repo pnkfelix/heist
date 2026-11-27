@@ -13,9 +13,9 @@
 ;;; The whole text is read again each time: about 150 ns a character, 9 ms
 ;;; for a 60 KB file. Reading only the list an edit is in is cahoots' next
 ;;; step, and this one's.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-resolve (load-moduleof "resolve.fx" m-lower) #:qualified)))
+(hide (import m-lower m-base m-buffer))
 (hide (import m-base spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with rope->string scheme-name? fx26-file? eager-start-fx26 eager-feed-string
               eager-feed eager-status eager-state-syntax eager-context eager-state-message

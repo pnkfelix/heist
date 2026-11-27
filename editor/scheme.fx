@@ -25,17 +25,12 @@
 ;;; the editor. s7st/main.fx says its requests and answers, a line each;
 ;;; the main loop looks for its answers every 50 ms while one is awaited
 ;;; (`s7-poll!`). What it writes goes to *s7st*, if there is one.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-docs (load-moduleof "docs.fx") #:qualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-keymap m-docs m-sexp m-index m-frame) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-lower m-mid) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-lower m-mid) #:qualified)))
+(hide (import m-lower m-base m-buffer m-keymap m-docs))
+(hide (import m-mid m-syntax m-sexp m-frame))
 (hide (import m-keymap define-buffer-key!))
 (hide (import m-docs define-doc!))
 (hide (import m-base words spawn-actor set-class! idle tell tell-latest tell! actor-state same
@@ -49,8 +44,8 @@
  find-buffer buffer-made scheme-no-definition define-command! 
  (type frame)))
 (hide (import m-eldoc scheme-eldoc one-line name-start eldoc-show))
-(hide (import-with-syntax m-buffer (only define-buffer-command define-buffer-msg)))
-(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
+(hide (import-with-syntax m-lower::m-buffer (only define-buffer-command define-buffer-msg)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command frame-lambda)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

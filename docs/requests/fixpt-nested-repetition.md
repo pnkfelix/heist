@@ -1,6 +1,8 @@
 # Request to Fixpt: a repeated part inside a repeated part, in a macro's signature
 
-Status: open. Drafted 2026-11-27 by Heist, against Fixpt c9dc9a69.
+Status: answered, Fixpt 802405af and e98d0c82 (pulled 2026-11-27):
+`paths.fx` prints 8. Drafted 2026-11-27 by Heist, against Fixpt
+c9dc9a69.
 
 ## What Heist wants
 

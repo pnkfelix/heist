@@ -26,13 +26,10 @@
 ;;; nothing. Not yet: stopping a form that does not end (C-g is read
 ;;; between turns), and anything of the editor's state for user code to
 ;;; read.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-docs (load-moduleof "docs.fx") #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-view (load-moduleof "view.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
+(hide (import m-lower m-base m-buffer m-keymap m-docs))
+(hide (import m-mid m-sexp m-view m-frame))
 (hide (import m-keymap define-key! define-buffer-key!))
 (hide (import m-docs define-doc!))
 (hide (import m-base tell tell! actor-state reply-with rope-length rope-ref rope-substring
@@ -43,7 +40,7 @@
 (hide (import m-view live-lay-out view-api (type lay-out-type)))
 (hide (import m-frame with-echo selected-window draw echo in-buffer read-string define-command!
  (type windows frame frame-action)))
-(hide (import-with-syntax m-frame (only define-frame-command frame-lambda)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command frame-lambda)))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))

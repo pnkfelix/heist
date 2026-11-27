@@ -5,8 +5,8 @@
 ;;; in it, and reads them one a turn -- each read a command after its turn,
 ;;; by Fixpt's own reader, as the syntax actor reads a buffer -- so keys
 ;;; are read between files. M-. looks in the buffers first, then here.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
+(hide (import m-lower m-base m-buffer))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only let-fields)))
 (hide (import m-base text-of-file tell tell! actor-state same reply-with fx26-file? directory-of

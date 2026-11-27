@@ -20,19 +20,14 @@
 ;;; ms while one is awaited (`cfa-poll!`). A file's world -- what is
 ;;; analysed with it: its directory's `.fx` files, or the Scheme file alone
 ;;; -- is read from the buffers sent, and else from the files.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-docs (load-moduleof "docs.fx") #:qualified)
-                    (m-resolve (load-moduleof "resolve.fx" m-base m-buffer) #:qualified)
-                    (m-syntax (load-moduleof "syntax.fx" m-base m-buffer m-resolve) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)
-                    (m-calls (load-moduleof "calls.fx" m-base m-buffer m-keymap m-frame) #:qualified)
-                    (m-process (load-moduleof "process.fx" m-base m-buffer m-keymap m-sexp m-frame) #:qualified)
-                    (m-eldoc (load-moduleof "eldoc.fx" m-base m-buffer m-keymap m-docs m-sexp m-index m-frame) #:qualified)
-                    (m-scheme (load-moduleof "scheme.fx" m-base m-buffer m-keymap m-docs m-resolve m-syntax m-sexp m-index m-frame m-process m-eldoc) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)
+                    (m-calls (load-moduleof "calls.fx" m-lower m-mid) #:qualified)
+                    (m-process (load-moduleof "process.fx" m-lower m-mid) #:qualified)
+                    (m-eldoc (load-moduleof "eldoc.fx" m-lower m-mid) #:qualified)
+                    (m-scheme (load-moduleof "scheme.fx" m-lower m-mid m-process m-eldoc) #:qualified)))
+(hide (import m-lower m-base m-buffer m-keymap))
+(hide (import m-mid m-syntax m-frame))
 (hide (import m-keymap define-key!))
 (hide (import m-base spawn-actor set-class! idle tell tell-latest tell! actor-state same
               reply-with rope->string scheme-name? fx26-file? directory-of
@@ -45,7 +40,7 @@
 (hide (import m-eldoc scheme-eldoc flow-eldoc eldoc-show))
 (hide (import m-scheme s7-notes-of s7-escape s7-fields s7-integer s7-nth-field s7-eldoc
               (type s7-note)))
-(hide (import-with-syntax m-frame (only define-frame-command)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

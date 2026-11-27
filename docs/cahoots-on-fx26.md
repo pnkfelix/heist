@@ -619,3 +619,27 @@ takes frame.fx passes `m-keymap` to type it, binding keys or not, and
 the files that describe commands take `m-docs`: all the lists, 93 to
 114. trim.py (the cut) now adds what a file needs as well as dropping
 what it does not, in `program`'s order.
+
+## The editor in layers of bundles (2026-11-27, later)
+
+Fixpt 0440cf2e lets a file import names from a module a parameter holds.
+So the editor is made in three bundles, each a module file that makes a
+layer's modules once: lower.fx (base, buffer, keymap, docs), mid.fx
+(resolve, syntax, sexp, index, view, frame, over lower.fx) and upper.fx
+(the eleven files of commands and analyses, over both). Inside a layer a
+file keeps its chain of the layer's modules; a file above a layer takes
+its bundle as one parameter and imports the members it uses, `(hide
+(import m-lower m-base m-buffer))`, so its own `import` lines stay as
+they were; a member's macros are imported by path, `(import-with-syntax
+m-mid::m-frame (only define-frame-command))` (`import-with-syntax`
+takes a name a `load-module` or a parameter bound, or a path, not an
+imported name). editor.fx makes the three bundles and main.fx, which
+takes three parameters (18 before); all the lists, 112 entries to 43.
+The tests' prelude (editor/tests/run.sh) makes the bundles up to the
+last file a test needs and names and includes each member, `(define
+m-base m-lower::m-base) (include m-base)` (a top-level `include` takes a
+bound name, not a path). Not yet: M-. on `m-frame::x` in a file over a
+bundle reaches the bundle's `(define m-frame …)` first, the file a
+second M-. away; trim.py and the other list tools of this session know
+one flat chain, not layers.
+

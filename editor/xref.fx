@@ -3,11 +3,10 @@
 ;;; name through the buffer's links (syntax.fx) and the index of the files
 ;;; around (index.fx). M-, (xref-go-back) and what M-. shares with eldoc
 ;;; (`find-definition`, `symbol-at`, the places visited) stay in frame.fx.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
+(hide (import m-lower m-base m-buffer))
+(hide (import m-mid m-index m-frame))
 (hide (import m-base spawn-actor tell! actor-state reply-with rope->string base-name
  (type actor reply) (effect turn-eff)))
 (hide (import m-buffer analyze-text new-buffer reference-at (type links buffer)))
@@ -18,7 +17,7 @@
 ;; Macros: kit's (docs/macros.md), and the frame's.
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop let-fields)))
-(hide (import-with-syntax m-frame (only define-frame-command)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command)))
 
 "Visit `file` at the definition of `name` there (its start if there is
 none): in the buffer that visits it, or, read and analysed in a command,

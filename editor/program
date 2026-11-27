@@ -2,12 +2,14 @@ base.fx
 buffer.fx
 keymap.fx
 docs.fx
+lower.fx
 resolve.fx
 syntax.fx
 sexp.fx
 index.fx
 view.fx
 frame.fx
+mid.fx
 xref.fx
 paredit.fx
 calls.fx
@@ -19,4 +21,5 @@ scheme.fx
 cfa.fx
 eval.fx
 claude.fx
+upper.fx
 main.fx

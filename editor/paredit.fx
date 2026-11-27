@@ -3,11 +3,10 @@
 ;;; that the frame needs no language's reader. The keys bound by name stay
 ;;; the frame's: RET and TAB (its keymap), and paredit's own while
 ;;; `paredit-on` (frame.fx, M-x paredit-mode).
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
+(hide (import m-lower m-keymap))
+(hide (import m-mid m-sexp m-frame))
 (hide (import m-keymap define-key!))
 (hide (import m-sexp sexp-motion forward-sexp backward-sexp up-list down-list kill-sexp
               paredit-open paredit-close paredit-doublequote paredit-backward-delete

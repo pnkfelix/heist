@@ -17,13 +17,10 @@
 ;;;
 ;;; In a Scheme buffer, or *s7st*, `scheme-eldoc` says it (scheme.fx and
 ;;; cfa.fx set it): what the CFA found, else what s7st knows of the name.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)
-                    (m-keymap (load-moduleof "keymap.fx" m-base) #:qualified)
-                    (m-docs (load-moduleof "docs.fx") #:qualified)
-                    (m-sexp (load-moduleof "sexp.fx" m-base m-buffer) #:qualified)
-                    (m-index (load-moduleof "index.fx" m-base m-buffer) #:qualified)
-                    (m-frame (load-moduleof "frame.fx" m-base m-buffer m-keymap) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)
+                    (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
+(hide (import m-lower m-base m-buffer m-docs))
+(hide (import m-mid m-sexp m-index m-frame))
 (hide (import m-docs define-doc!))
 (hide (import m-base tell! actor-state same reply-with rope->string rope-length rope-ref
               rope-substring (type actor msg cmd rope) (effect turn-eff)))
@@ -33,7 +30,7 @@
 (hide (import m-frame with-echo selected-window eldoc-said draw file-text symbol-char? symbol-at
  find-definition fixpt-sources special-forms type-syntax define-command!
  (type frame)))
-(hide (import-with-syntax m-frame (only define-frame-command)))
+(hide (import-with-syntax m-mid::m-frame (only define-frame-command)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))

@@ -1,7 +1,10 @@
 # Request to Fixpt: `import` of names from a module that is not a parameter or a definition's own
 
-Status: open; Fixpt is looking into it (2026-11-27). Drafted 2026-11-27 by
-Heist, against Fixpt 23af3a07.
+Status: answered, Fixpt 0440cf2e (pulled at e98d0c82, 2026-11-27):
+`import` from a module a parameter holds; the three qualified repros print
+41. The `#:unqualified` forms (`unqualified-env*`) are refused still,
+as Heist does not need them. The editor now takes its layers as
+bundles. Drafted 2026-11-27 by Heist, against Fixpt 23af3a07.
 
 ## What Heist wants
 

@@ -7,8 +7,8 @@
 ;;; to lay out again when its window changes size. What it shows -- rows,
 ;;; a mode line, and where the cursor is -- it reports through a closure
 ;;; the frame gave it, so it need not know the frame.
-(module-parameters ((m-base (load-moduleof "base.fx") #:qualified)
-                    (m-buffer (load-moduleof "buffer.fx" m-base) #:qualified)))
+(module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
+(hide (import m-lower m-base m-buffer))
 (hide (import m-base tell tell-latest set-class! display spawn-actor same reply-with rope-length rope-substring rope-line-start
  rope-line-end rope-line-of rope-line-count make-row blank-row
  (type actor msg reply cmds rope row rows spans) (effect turn-eff)))
