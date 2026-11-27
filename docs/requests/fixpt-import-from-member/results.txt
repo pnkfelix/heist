@@ -8,3 +8,7 @@ fixpt: prog-import-member.fx:2:14: in `c-import-member.fx`, 4:19: `wrap` uses `w
 fixpt: prog-define-alias.fx:2:14: in `c-define-alias.fx`, 4:20: `wrap` uses `wrap`, before it is made
 == fixpt run prog-path.fx
 41
+== fixpt run prog-unqualified-env.fx
+fixpt: prog-unqualified-env.fx:2:14: in `c-unqualified-env.fx`, 3:19: `wrap` uses `wrap`, before it is made
+== fixpt run prog-unqualified-env-select.fx
+fixpt: prog-unqualified-env-select.fx:2:14: in `c-unqualified-env-select.fx`, 2:1: `(select m-a t)`: `m-a` is not bound here

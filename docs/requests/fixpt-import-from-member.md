@@ -1,6 +1,7 @@
 # Request to Fixpt: `import` of names from a module that is not a parameter or a definition's own
 
-Status: open. Drafted 2026-11-27 by Heist, against Fixpt 23af3a07.
+Status: open; Fixpt is looking into it (2026-11-27). Drafted 2026-11-27 by
+Heist, against Fixpt 23af3a07.
 
 ## What Heist wants
 
@@ -41,6 +42,17 @@ and prints the client's `(x41)`:
 | `import-member` | `(hide (import m-ab m-b))` `(hide (import m-b wrap (type u)))` | the same |
 | `define-alias` | `(hide (define core m-ab::core))` `(hide (import core wrap (type u)))` | the same |
 
+The bundle as Fixpt's own note on bundles writes it (`lower.fx`: the
+members made, no `extend`), taken `#:unqualified` so that the members
+are the file's names (`c-unqualified-env.fx`), refuses the same way; and
+a member's type is not reached by `(select m-a t)` there either, only
+by `(select (with env m-a) t)` (`c-unqualified-env-select.fx`):
+
+| way | the client's lines | `fixpt run prog-WAY.fx` |
+| --- | --- | --- |
+| `unqualified-env` | `(env (load-moduleof "lower.fx") #:unqualified)`, `(hide (import m-b wrap (type u)))` | `` `wrap` uses `wrap`, before it is made `` |
+| `unqualified-env-select` | the same parameter, `(select m-a t)` in a type | `` `(select m-a t)`: `m-a` is not bound here `` |
+
 The message is at the `import`'s name (`c-import-core.fx`, 4:20). And
 `(import m-ab::core wrap …)`, the path written in the `import`, is
 refused by the form's own rule: "the module, named by a variable".
@@ -54,7 +66,10 @@ Any of:
    parameter; or
 2. `import` naming its module by a path, `(import m-ab::core wrap …)`.
 
-Either lets each editor file take one parameter for base and buffer and
+3. in a file over an `#:unqualified` bundle, its members as modules a
+   type may select from, `(select m-a t)`, as a parameter is.
+
+Any of 1 or 2, with 3, lets each editor file take one parameter for base and buffer and
 still list exactly what it uses of them. Until then Heist keeps the two
 parameters (`include` would bring all ~110 of their names into each
 file, unlisted; a path at every use, `core::wrap`, would be several
