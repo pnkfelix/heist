@@ -15,15 +15,15 @@
  reply-with empty-rope string->rope rope->string rope-length rope-insert
  rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
  key->string keys->string key=? meta-key make-row face-row
- blank-row make-screen screen-update base-name directory-of
- (type actor msg reply cmd cmds rope key keys rows screen strings)
- (effect turn-eff)))
+ blank-row make-screen with-images base-name directory-of
+ (type actor msg reply cmd cmds rope key keys rows screen strings image-places)
+ (effect turn-eff cmd-eff)))
 (hide (import m-buffer make-window-view set-wrap! wraps? attach-to-buffer new-buffer buffer-of with-point done self-insert delete-backward
  delete-forward move-by line-start line-end buffer-start buffer-end move-lines
  move-word kill-word open-line set-mark
  exchange-point-and-mark kill-region copy-region kill-line yank yank-pop undo
  keyboard-quit fail-on-purpose isearch-begin isearch-key-in isearch-exit
- show-uses next-mark subscribe unsubscribe notify marked-saved
+ show-uses next-mark subscribe unsubscribe notify marked-saved point-set settle-literals literals-raw
  (type view-handle reporter definitions buffer command search-key search-report)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -34,7 +34,7 @@
 (define-updater frame-but (height width windows selected buffers next-id echo prefix mini painter))
 (define-updater isearch-but (prompt esc))
 (define-updater minibuffer-but (prompt text point then complete hint))
-(define-updater window-but (id buffer view height rows mode cursor-row cursor-column))
+(define-updater window-but (id buffer view height rows mode cursor-row cursor-column images))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
       (import kit-lists member?))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
@@ -42,7 +42,8 @@
 
 (define-type window
   (productof (#:id int) (#:buffer (actor buffer)) (#:view view-handle) (#:height int)
-             (#:rows rows) (#:mode string) (#:cursor-row int) (#:cursor-column int)))
+             (#:rows rows) (#:mode string) (#:cursor-row int) (#:cursor-column int)
+             (#:images image-places)))                  ; the images in its text, by rows and columns of the window
 (define-type windows (listof window acyclic))
 (define-type buffer-info (productof (#:name string) (#:file string) (#:actor (actor buffer))))
 (define-type buffer-infos (listof buffer-info acyclic))
@@ -137,13 +138,52 @@ buffer, or one on the frame."
 
 ;;; ------------------------------------------------------------ drawing
 
-"The painter: the screen shown last; told a new one, it writes what
-changed."
-(hide (define* paint (subr pure (screen) (msg screen))
+"What the user does, as a front end says it: a key; the mouse pressed at
+one cell (row, column) and let go at another; the screen's new size. Or
+that nothing came in the time given, or that a process has news first."
+(define-type input
+  (sumof (#:key key)
+         (#:mouse (productof (#:row int) (#:column int) (#:to-row int) (#:to-column int)))
+         (#:resize (productof (#:rows int) (#:columns int)))
+         (#:news unit)
+         (#:none unit)))
+
+"What a front end's procedures may do: a command's, and a terminal's or a
+server's waits."
+(define-effect front-end-eff (maxeff cmd-eff (io stdin) (io clock) (io stderr)))
+
+"A front end: where the editor's screen is shown and its input comes from
+(terminal.fx: a terminal; web.fx: a page in a browser). main.fx is written
+against this alone.
+  start    made ready to show and to read; #f if it could not be
+  stop     put back as it was
+  size     the screen's rows and columns now
+  next     the next input, waited for up to so many milliseconds (0: only
+           what is already there)
+  paint    the screen changed from the one shown last to a new one
+  settled  told that the editor has no more to do for now (for what
+           drives it: a test)"
+(define-type front-end
+  (productof (#:start (subr front-end-eff () bool))
+             (#:stop (subr front-end-eff () unit))
+             (#:size (subr front-end-eff () (productof (#:rows int) (#:columns int))))
+             (#:next (subr front-end-eff (int) input))
+             (#:paint (subr cmd-eff (screen screen) unit))
+             (#:settled (subr front-end-eff () unit))))
+
+"How the painter shows a screen: the front end's `paint`, once main.fx has
+set it (none or one; with none, nothing is shown)."
+(hide (define painter-output (ref (listof (subr cmd-eff (screen screen) unit) acyclic) @ed) (new nil)))
+(define* set-painter! (subr (maxeff (read @ed) (write @ed)) ((subr cmd-eff (screen screen) unit)) unit)
+  (lambda (h) (set painter-output (list h))))
+
+"The painter: the screen shown last; told a new one, it has the front end
+show what changed."
+(hide (define* paint (subr (maxeff (read @ed) (read @globals)) (screen) (msg screen))
   (lambda (new)
     (lambda ((old screen))
-      (let ((out (screen-update old new)))
-        (reply-with new (if (string=? out "") nil (list (lambda () (begin (write-out out) #u))))))))))
+      (let ((outs (get painter-output)))
+        (reply-with new (if (null? outs) nil (list (lambda () ((car outs) old new))))))))))
 
 "`n` rows of `rs`, cut, or padded with blank ones."
 (hide (define* fit-rows (subr spin (int int rows) rows)
@@ -232,11 +272,38 @@ or minibuffer; and the command that has the painter show it."
                                   (product (#:text (substring all skip (string-length all))) (#:column (- column skip))))))
                      (#:searching i (product (#:text (extract i #:prompt)) (#:column -1)))
                      (#:none u (product (#:text echo) (#:column -1)))))
-           (s (make-screen height w
-                           (append (extract body #:rows) (list (make-row w (extract bottom #:text) nil)))
-                           (if (>= (extract bottom #:column) 0) last-row (extract body #:row))
-                           (if (>= (extract bottom #:column) 0) (min (- w 1) (extract bottom #:column))
-                               (extract body #:column)))))
+           ;; A window of an image file's buffer shows the image over its rows; another, the image literals in its text.
+           (images (letrec ((go (subr turn-eff (windows int) image-places)
+                              (lambda (ws r)
+                                (if (null? ws) nil
+                                    (let* ((win (car ws))
+                                           (h (extract win #:height))
+                                           (st (actor-state (extract win #:buffer))))
+                                      (if (and (string=? (extract st #:kind) "<image>") (> h 1))
+                                          (cons (product (#:file (extract st #:file)) (#:data "") (#:row r) (#:column 0) (#:rows (- h 1)) (#:columns w))
+                                                (go (cdr ws) (+ r h)))
+                                          ;; The image literals in its text, where its view shows them, cut to the window.
+                                          (append (letrec ((at (subr spin (image-places) image-places)
+                                                             (lambda (is)
+                                                               (cond ((null? is) nil)
+                                                                     ((or (>= (extract (car is) #:row) (- h 1)) (>= (extract (car is) #:column) w)) (at (cdr is)))
+                                                                     (else
+                                                                      (let ((i (car is)))
+                                                                        (cons (product (#:file (extract i #:file)) (#:data (extract i #:data))
+                                                                                       (#:row (+ r (extract i #:row))) (#:column (extract i #:column))
+                                                                                       (#:rows (min (extract i #:rows) (- (- h 1) (extract i #:row))))
+                                                                                       (#:columns (min (extract i #:columns) (- w (extract i #:column)))))
+                                                                              (at (cdr is)))))))))
+                                                    (at (extract win #:images)))
+                                                  (go (cdr ws) (+ r h)))))))))
+                     (go f-windows 0)))
+           (s (with-images
+               (make-screen height w
+                            (append (extract body #:rows) (list (make-row w (extract bottom #:text) nil)))
+                            (if (>= (extract bottom #:column) 0) last-row (extract body #:row))
+                            (if (>= (extract bottom #:column) 0) (min (- w 1) (extract bottom #:column))
+                                (extract body #:column)))
+               images)))
       (reply-with f (list (tell-latest painter "paint" (paint s))
                           (log-echo echo (pair? prefix))))))))
 
@@ -247,16 +314,21 @@ or minibuffer; and the command that has the painter show it."
   (lambda (m) (lambda ((f frame)) (draw (with-echo f m)))))
 
 "A command for the buffer: run, its subscribers sent a snapshot, and its
-message sent to the frame's echo area."
+message sent to the frame's echo area. In an image's buffer, a command
+that would change the text does nothing."
 (define* in-buffer (subr pure ((actor frame) command) (msg buffer))
   (lambda (fr c)
     (lambda ((b buffer))
       (let* ((o (c b))
-             (b2 (extract o #:buffer))
+             ;; A tagged literal is one thing: point not left inside one, none left in part (buffer.fx).
+             (b2 (settle-literals b (extract o #:buffer)))
              (m (extract o #:message)))
-        (reply-with b2 (append (extract o #:cmds)
-                               (append (notify b2)
-                                       (if (string=? m "") nil (list (tell fr (echo m)))))))))))
+        ;; An image's buffer has no text to change: what would is not done.
+        (if (and (string=? (extract b #:kind) "<image>") (not (= (extract b2 #:revision) (extract b #:revision))))
+            (reply-with b (list (tell fr (echo "An image is shown, not edited"))))
+            (reply-with b2 (append (extract o #:cmds)
+                                   (append (notify b2)
+                                           (if (string=? m "") nil (list (tell fr (echo m))))))))))))
 
 (hide (define* run-action (subr turn-eff ((actor frame) frame action) (reply frame))
   (lambda (fr f a)
@@ -286,8 +358,8 @@ height counting its mode line; and each view told its new size."
                                    cmds)))))))))))))
 
 "Message for the frame: window `id`'s view shows `rs`."
-(hide (define* window-shows (subr pure (int rows string int int) (msg frame))
-  (lambda (id rs mode cr cc)
+(hide (define* window-shows (subr pure (int rows string int int image-places) (msg frame))
+  (lambda (id rs mode cr cc is)
     (lambda ((f frame))
       (let-fields f ((f-windows #:windows) (selected #:selected) (buffers #:buffers) (next-id #:next-id) (echo #:echo) (prefix #:prefix) (mini #:mini)) (if (loop has spin ((ws windows f-windows)) bool
             (and (pair? ws) (or (= (extract (car ws) #:id) id) (has (cdr ws)))))
@@ -297,7 +369,7 @@ height counting its mode line; and each view told its new size."
                                   ((= (extract (car ws) #:id) id)
                                    (let ((w (car ws)))
                                      (cons (window-but w (id id) (rows rs) (mode mode)
-                                                         (cursor-row cr) (cursor-column cc))
+                                                         (cursor-row cr) (cursor-column cc) (images is))
                                            (cdr ws))))
                                   (else (cons (car ws) (go (cdr ws))))))
                           selected buffers next-id
@@ -308,8 +380,8 @@ height counting its mode line; and each view told its new size."
 "What a view of window `id` reports to: the frame, told what it shows."
 (hide (define* reporter-for (subr pure ((actor frame)) reporter)
   (lambda (fr)
-    (lambda ((id int) (rs rows) (mode string) (cr int) (cc int))
-      (tell fr (window-shows id rs mode cr cc))))))
+    (lambda ((id int) (rs rows) (mode string) (cr int) (cc int) (is image-places))
+      (tell fr (window-shows id rs mode cr cc is))))))
 
 "A new window of buffer `b`, number `id`, `h` rows high; and the commands
 that make its view display-class, and subscribe it to the buffer."
@@ -317,7 +389,7 @@ that make its view display-class, and subscribe it to the buffer."
   (lambda (fr f b id h)
     (let ((v (make-window-view id (reporter-for fr) (- h 1) (extract f #:width))))
       (let-fields v ((start #:start) (watch #:watch)) (product (#:window (product (#:id id) (#:buffer b) (#:view v) (#:height h) (#:rows nil) (#:mode "")
-                                (#:cursor-row 0) (#:cursor-column 0)))
+                                (#:cursor-row 0) (#:cursor-column 0) (#:images nil)))
                (#:cmds (append start (list (tell b (subscribe id watch))))))))))
 
 "The selected window made to show buffer `b`: a new view, and the old one
@@ -368,6 +440,19 @@ the selected one staying selected."
                        (else (after (cdr l)))))))
       (draw (frame-of f ws (after ws) buffers next-id
                       echo prefix mini))))))
+
+"M-x toggle-literals: tagged literals (`#Ltag\"text\"`: an image's, shown as
+the picture) made plain text in every buffer, to be edited by hand; or
+back. Each window laid out again."
+(define-frame-command (toggle-literals) (fr f)
+  (let ((r (draw (with-echo f (if (get literals-raw) "Literals shown as what they are" "Literals shown as text")))))
+    (reply-with (extract r #:state)
+                (cons (lambda () (set literals-raw (not (get literals-raw))))
+                      (append (loop go spin ((ws windows (extract f #:windows))) cmds
+                                (if (null? ws) nil
+                                    (cons (tell (extract (car ws) #:buffer) (lambda ((b buffer)) (reply-with b (notify b))))
+                                          (go (cdr ws)))))
+                              (extract r #:cmds))))))
 
 (define-frame-command (delete-other-windows) (fr f)
   (let-fields f ((buffers #:buffers) (next-id #:next-id) (echo #:echo) (prefix #:prefix) (mini #:mini) (f-windows #:windows)) (let* ((keep (selected-window f))
@@ -859,14 +944,18 @@ failed, told why, and the buffer left modified."
   (lambda (fr self)
     (lambda ((b buffer))
       (let-fields b ((b-file #:file) (revision #:revision) (b-text #:text)) (let ((file b-file) (rev revision) (text (rope->string b-text)))
-        (if (string=? file "")
-            (reply-with b (list (tell fr (echo "This buffer has no file"))))
+        (cond ((string=? file "")
+            (reply-with b (list (tell fr (echo "This buffer has no file")))))
+              ;; An image's buffer has no text of it: writing it would empty the file.
+              ((string=? (extract b #:kind) "<image>")
+               (reply-with b (list (tell fr (echo "An image is shown, not edited: nothing written")))))
+              (else
             (reply-with b (list (lambda ()
                                   (tagcase (write-file file (utf8->bytes (string->utf8 text)))
                                     (#:done u (begin (tell! self (marked-saved rev))
                                               (tell! fr (echo (string-append "Wrote " file)))))
                                     (#:failed e (tell! fr (echo (string-append "Could not write " file ": "
-                                                                             (extract e #:detail)))))))))))))))
+                                                                             (extract e #:detail))))))))))))))))
 
 "C-x C-s: the selected buffer saved."
 (define-frame-command (save-buffer) (fr f)
@@ -933,6 +1022,7 @@ description; until then, the echo area says the name."
             (frame-command "split-window-below" (split-window))
             (frame-command "other-window" (other-window))
             (frame-command "delete-other-windows" (delete-other-windows))
+            (frame-command "toggle-literals" (toggle-literals))
             (frame-command "delete-window" (delete-window))
             (frame-command "execute-extended-command" (execute-extended-command)))))
 
@@ -1138,6 +1228,33 @@ what it does."
              (let* ((ended (leave))
                     (r (dispatch-key fr (extract ended #:state) k)))
                (let-fields r ((state #:state) (cmds #:cmds)) (reply-with state (append (extract ended #:cmds) cmds)))))))))))))
+
+
+"A mouse pressed at screen row `r1`, column `c1`, and let go at `r2`,
+`c2` (the same cell: a click): a front end's `mouse` input.
+The window pressed in is selected; in its text, point goes where it was
+let go, and if that is elsewhere, the mark where it was pressed. Nothing
+while the minibuffer reads, or on the echo area; on a mode line, the
+window is selected and no more."
+(define* mouse (subr pure ((actor frame) int int int int) (msg frame))
+  (lambda (fr r1 c1 r2 c2)
+    (lambda ((f frame))
+      (tagcase (extract f #:mini)
+        (#:none u
+          (loop go turn-eff ((ws windows (extract f #:windows)) (top int 0)) (reply frame)
+            (if (null? ws) (same f)
+                (let* ((win (car ws)) (h (extract win #:height)))
+                  (if (or (< r1 top) (>= r1 (+ top h)))
+                      (go (cdr ws) (+ top h))
+                      (let ((r (draw (frame-but f (selected (extract win #:id))))))
+                        (if (>= (- r1 top) (- h 1)) r
+                            (let ((b (extract win #:buffer)))
+                              (reply-with (extract r #:state)
+                                          (append (extract r #:cmds)
+                                                  (list ((extract (extract win #:view) #:click)
+                                                         (- r1 top) c1 (max 0 (min (- h 2) (- r2 top))) c2
+                                                         (lambda ((p1 int) (p2 int)) (tell b (point-set p2 (if (= p1 p2) -1 p1))))))))))))))))
+        (else x (same f))))))
 
 "Message for the frame: a key typed."
 (define* key-typed (subr pure ((actor frame) key) (msg frame))

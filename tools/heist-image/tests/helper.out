@@ -1,0 +1,46 @@
+{}                                                         halfblocks
+{'TERM': 'xterm-256color'}                                 halfblocks
+{'KITTY_WINDOW_ID': '3'}                                   kitty
+{'TERM': 'xterm-kitty'}                                    kitty
+{'TERM_PROGRAM': 'WezTerm'}                                kitty
+{'TERM_PROGRAM': 'ghostty'}                                kitty
+{'TERM_PROGRAM': 'iTerm.app'}                              iterm2
+{'LC_TERMINAL': 'iTerm2'}                                  iterm2
+{'TERM': 'foot'}                                           sixel
+{'TERM': 'xterm-sixel'}                                    sixel
+{'HEIST_IMAGES': 'none', 'KITTY_WINDOW_ID': '3'}           none
+{'HEIST_IMAGES': 'sixel', 'TERM_PROGRAM': 'iTerm.app'}     sixel
+== fitting 80 by 40 pixels (cells 10 by 20) in a rectangle at row 3, column 5
+ 2 rows by  8 columns: at row 3, column  5, over 2 rows by 8 columns
+10 rows by 40 columns: at row 3, column  5, over 10 rows by 40 columns
+ 4 rows by  8 columns: at row 4, column  5, over 2 rows by 8 columns
+ 2 rows by 30 columns: at row 3, column 16, over 2 rows by 8 columns
+ 1 rows by  2 columns: at row 3, column  5, over 1 rows by 2 columns
+10 rows by  4 columns: at row 7, column  5, over 1 rows by 4 columns
+== kitty
+keys: C=1,a=T,c=16,f=100,m=0,q=2,r=4 | the data is the PNG: True
+an image of 146460 bytes: in pieces, each at most 4096 of base64: True | whole: True
+clear: b'\x1b_Ga=d,d=A,q=2\x1b\\'
+== iterm2
+at row 3, column 12: inline=1;size=128;width=16;height=4;preserveAspectRatio=1 | the data is the file: True
+clear: b''
+== sixel
+at (3, 12) | 160 by 80 pixels, every one drawn: True
+left is red: True | right is blue: True | ends ESC \: True
+== halfblocks
+rows 3 to 6, columns 12 to 27, 64 cells
+left is red: True | right is blue: True | ends with a reset: True
+== an SVG image: drawn here, then shown as a picture of pixels is
+a file, as sixels: at (3, 12) | 160 by 80 pixels | left is red: True | right is blue: True
+its text given to read, for kitty: at (3, 12) over 4 rows by 16 columns | a PNG of 160 by 80 pixels
+for iterm2: a PNG, not the SVG: b'\x89PNG'
+for halfblocks: 64 cells
+its base64 given to read: 160 by 80 pixels
+no SVG after all: 1 b'' heist-image: -: SVG data parsing failed 
+== none, and what cannot be shown
+none: (0, b'')
+1 b'' heist-image: TMP/missing.png: No such file or directory (os error 2)
+1 b'' heist-image: TMP/not.png: The image format could not be determined
+1 b'' heist-image: show ROW COLUMN ROWS COLUMNS FILE
+1 b'' heist-image: usage: heist-image show ROW COLUMN ROWS COLUMNS FILE | clear | protocol
+[exit 0]

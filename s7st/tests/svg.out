@@ -1,0 +1,10 @@
+(#t 120 60)
+#Lsvg"<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect width='120' height='60' fill='navy'/><circle cx='60' cy='30' r='20' fill=\"gold\"/></svg>"
+#t
+157
+#Lsvg"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'>\n  <rect width='40' height='20'/>\n</svg>"
+(40 20 #f)
+(1 #Lsvg"<svg width='1' height='1'/>" 2)
+"read: an svg literal's text is an <svg> element"
+"svg->image: not the text of an SVG image"
+[exit 0]

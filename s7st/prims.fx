@@ -429,6 +429,14 @@ already, is taken to be alike (R7RS's `equal?`)."
                          (#:bytes v (tagcase b
                                     (#:bytes w (and (= (array-length v) (array-length w)) (ints (array->list v) (array->list w))))
                                     (else y #f)))
+                         ;; Two images are equal when they are the same file's bytes, two literals when
+                         ;; of the same tag and text; other records, only the same one.
+                         (#:record r (let ((x (s7-image-data a)) (z (s7-image-data b)))
+                                       (typecase x
+                                         (string d (typecase z (string e (string=? d e)) (else y #f)))
+                                         (else y (let ((l (s7-literal-parts a)) (m (s7-literal-parts b)))
+                                                   (and (pair? l) (pair? m) (string=? (car l) (car m))
+                                                        (string=? (car (cdr l)) (car (cdr m)))))))))
                          (else y #f)))))
                (all (subr s7-eff (s7-values s7-values) bool)
                  (lambda (l m) (or (null? l) (null? m) (and (go (car l) (car m)) (all (cdr l) (cdr m))))))
@@ -1160,6 +1168,56 @@ and when what runs ends."
             (#:data d (sum #:ok (s7-file-port #t (s7-bytes->chars d) "" #t)))
             (else y (sum #:raise (sum #:errobj (product (#:kind 'file) (#:message (string-append "cannot read " (get s)))
                                                     (#:irritants (s7-list (list (car a)))))))))))
+      ;; Images (value.fx's `s7-image`): an image is the base64 of its file.
+      (def-prim "image?" 1 1 (a) (s7-bool (typecase (s7-image-data (car a)) (string d #t) (else y #f))))
+      (def-prim "read-image" 1 1 (a)
+        (want "read-image" str s (car a) "a file name"
+          (tagcase (the (sumof (#:data (bytevectorof @sc)) (#:failed io-error)) (read-file (s7-path (get s))))
+            (#:data d (sum #:ok (s7-image (base64-encode (s7-bytes->chars d)))))
+            (else y (sum #:raise (sum #:errobj (product (#:kind 'file) (#:message (string-append "cannot read " (get s)))
+                                                    (#:irritants (s7-list (list (car a)))))))))))
+      (def-prim "image-width" 1 1 (a)
+        (typecase (s7-image-data (car a))
+          (string d (s7-ok-int (extract (base64-image-dimensions d) #:width)))
+          (else y (s7-wrong "image-width" "an image" (car a)))))
+      (def-prim "image-height" 1 1 (a)
+        (typecase (s7-image-data (car a))
+          (string d (s7-ok-int (extract (base64-image-dimensions d) #:height)))
+          (else y (s7-wrong "image-height" "an image" (car a)))))
+      ;; Tagged literals of tags s7st does not know (value.fx's `s7-literal`).
+      (def-prim "literal?" 1 1 (a) (s7-bool (pair? (s7-literal-parts (car a)))))
+      (def-prim "make-literal" 2 2 (a)
+        (want "make-literal" sym tag (car a) "a tag (a symbol)"
+          (want "make-literal" str text (s7-arg2 a) "a string"
+            (sum #:ok (s7-literal (s7-symbol-name tag) (get text))))))
+      (def-prim "literal-tag" 1 1 (a)
+        (let ((l (s7-literal-parts (car a))))
+          (if (pair? l) (sum #:ok (sum #:sym (string->symbol (car l)))) (s7-wrong "literal-tag" "a literal" (car a)))))
+      (def-prim "literal-text" 1 1 (a)
+        (let ((l (s7-literal-parts (car a))))
+          (if (pair? l) (sum #:ok (s7-string (car (cdr l)))) (s7-wrong "literal-text" "a literal" (car a)))))
+      (def-prim "svg->image" 1 1 (a)
+        (want "svg->image" str s (car a) "the text of an SVG image"
+          (if (svg? (get s))
+              (sum #:ok (s7-image (base64-encode (text->bytes (get s)))))
+              (s7-wrong "svg->image" "the text of an SVG image" (car a)))))
+      (def-prim "image->svg" 1 1 (a)
+        (typecase (s7-image-data (car a))
+          (string d (let ((svg (s7-image-svg (car a))))
+                      (typecase svg
+                        (string t (sum #:ok (s7-string t)))
+                        (else y (sum #:ok s7-false)))))
+          (else y (s7-wrong "image->svg" "an image" (car a)))))
+      (def-prim "image->bytevector" 1 1 (a)
+        (typecase (s7-image-data (car a))
+          (string d (let ((bytes (base64-decode d)))
+                      (sum #:ok (sum #:bytes (list->array (iterate go s7-eff ((i int (- (string-length bytes) 1)) (acc (listof int acyclic) nil)) (listof int acyclic)
+                                                           (if (< i 0) acc (go (- i 1) (cons (char->integer (string-ref bytes i)) acc)))))))))
+          (else y (s7-wrong "image->bytevector" "an image" (car a)))))
+      (def-prim "bytevector->image" 1 1 (a)
+        (tagcase (car a)
+          (#:bytes v (sum #:ok (s7-image (base64-encode (list->string (map (lambda ((b int)) (integer->char b)) (array->list v)))))))
+          (else y (s7-wrong "bytevector->image" "a bytevector" (car a)))))
       (def-prim "open-binary-output-file" 1 1 (a)
         (want "open-binary-output-file" str s (car a) "a file name"
           (let ((p (s7-file-port #f "" (s7-path (get s)) #t)))

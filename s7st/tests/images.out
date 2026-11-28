@@ -1,0 +1,12 @@
+(#t #f #f 4 2)
+#Limg"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg=="
+#t
+(#t #t #f #f)
+(#t #t 3)
+(#t #f #t)
+(#t 73 #t 80)
+(0 0 #t)
+"image-width: not an image"
+no-file
+"read: an image literal's text is base64"
+[exit 0]

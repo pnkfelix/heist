@@ -57,6 +57,29 @@ first) and press x.
 | `C-h k` | Say what the next key you press does |
 | `C-h a` | Find commands by a word |
 
+Open one of the editor's own files (`editor/frame.fx`, or anything in
+`kit/`) and the mode line says `[heist]`: that code is part of the editor
+you are typing into, and what you see is what is running. Change it and
+the mode line says `[heist: differs]`. In `editor/view.fx`, find `"   L"`
+in `lay-out`, make it `"   Line "`, and press `C-M-x`: every mode line
+changes at once, and the buffer says `[heist]` again. Any other file is
+only text the editor shows, and gets no mark.
+
+Open a picture (`C-x C-f` and a `.png` or `.jpg`) and you see the
+picture, in a terminal too: as a real image where the terminal can draw
+one (kitty, Ghostty, WezTerm, iTerm2, foot), else painted in half-block
+characters. That needs `cargo build --release -p heist-image` once.
+
+Pictures can live in programs too. In a Scheme file, `M-x insert-image`
+and a file name puts the picture right in the text, where a value would
+go: `(define logo` and then the picture. In the file it is
+`#Limg"…"`, plain text. Then `M-x run-s7st`, type `(read-image
+"some.png")`, and the answer is the picture. Or draw one: SVG is text,
+so `(svg->image "<svg xmlns='http://www.w3.org/2000/svg' width='60'
+height='60'><circle cx='30' cy='30' r='25' fill='gold'/></svg>")` answers
+with a gold circle, and `write` shows it as `#Lsvg"…"`, which you can
+paste into a program.
+
 Things to try once you are in:
 
 - **Ask it about its own source.** Open `editor/rope.fx`. Put the cursor
@@ -238,6 +261,30 @@ Each line is a place in the file (character offsets) and what the
 analysis knows there. The `f` inside `twice` may be `inc` or `dec`,
 because `twice` is called with both. Add `--contexts -m 1` to see what
 each caller sees on its own. It reads `.fx` files the same way.
+
+## All of it, in a browser
+
+Every program above also runs with `--web` first. It prints an address;
+open it (or add `--open` and it opens itself).
+
+    $ bin/heist-edit --web --open README.md
+    http://127.0.0.1:40733/?t=3f9c...
+
+That is the editor, drawn by a web page. The keys are the same ones. The
+mouse works too: click to put the cursor, drag to mark a region (then
+`C-w` kills it), roll the wheel. Make the window any size. Close the tab
+and nothing is lost; the address brings it back. `C-x C-c` ends it.
+
+    $ bin/ratfink --web --solver combo abs.scm
+    $ bin/s7st --web
+
+Those are consoles: the program's output, a line to type to it, and
+buttons to interrupt it or run it again with other arguments, which you
+can edit in the box at the top.
+
+The address has a secret token in it, and whoever has the address can
+drive the program, so do not paste it anywhere. It listens on your own
+machine only. It needs `python3` ([front](docs/front.md) says why).
 
 ## When something is slow or odd
 

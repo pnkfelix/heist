@@ -8,6 +8,8 @@
 # get-environment-variable sees the environment (--environment).
 # `--solver combo` checks with combo, in this process, in place of z3.
 heist=$(cd "$(dirname "$0")/.." && pwd)
+# --web: used from a browser, not this terminal (bin/heist-web).
+[ "$1" = --web ] && { shift; exec "$heist/bin/heist-web" ratfink "$@"; }
 fixpt="$heist/fixpt/target/release/fixpt"
 [ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
 larceny=${LARCENY:-$HOME/Dev/LangPlay/accomplice/larceny}

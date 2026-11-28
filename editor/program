@@ -20,6 +20,8 @@ eldoc.fx
 scheme.fx
 cfa.fx
 eval.fx
+terminal.fx
+web.fx
 claude.fx
 upper.fx
 main.fx

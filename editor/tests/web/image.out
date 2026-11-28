@@ -1,0 +1,23 @@
+== an image file, opened
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+                                                            |
+---- halves.png   L1                                        |
+                                                            |
+cursor 0,0
+images (number, row, column, rows, columns): [[0, 0, 0, 10, 60, 0]]
+the page gets /image/0: 200 | it is the file: True
+without the token: 403 | another number: 404 | a path: 404 | no number: 404
+typing in it: An image is shown, not edited | modified: False
+C-x C-s: An image is shown, not edited: nothing written | the file is as it was: True
+C-x 2: [[0, 0, 0, 5, 60, 0], [0, 6, 0, 4, 60, 0]]
+C-x b (the upper window shows another buffer): [[0, 6, 0, 4, 60, 0]]
+ended: 0
+[done]

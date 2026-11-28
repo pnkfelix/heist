@@ -19,7 +19,7 @@
 (define-effect reader-eff
   (maxeff (read @s) (write @s) (alloc @s) (read @m) (write @m) (alloc @m)
           (read @c) (write @c) (alloc @c) (read @e) (goto @e) (comefrom @e)))
-(define-effect world (maxeff (io stdout) (io terminal) (io fs-read) (io fs-write) (io process) reader-eff
+(define-effect world (maxeff (io stdout) (io terminal) (io fs-read) (io fs-write) (io process) (io env-read) reader-eff
                              (read @pf) (alloc @pf)                  ; the files of a program, listed
                              stage))                                 ; code made of a form (eval.fx)
 (define core ((proj (load-module "core.fx") @ed world)))
@@ -34,8 +34,8 @@
 (hide (define regexp-m (load-module "regexp.fx")))
 (import regexp-m make-regexp regexp-search regexp-match-at match-group regexp-fold-case? (type regexp rx-match))
 (hide (define screen-m (load-module "screen.fx")))
-(import screen-m no-screen make-row face-row blank-row make-screen screen-update
-        (type row rows screen span spans face))
+(import screen-m no-screen make-row face-row blank-row make-screen screen-update with-images images=?
+        (type row rows screen span spans face image-place image-places))
 
 (hide (define json-m (load-module "json.fx")))
 (import json-m json-parse json-write json-quote json-ref json-ref-string json-ref-int json-elements
@@ -71,12 +71,23 @@ its indentation: a directory's listing (the file ends in `/`), Scheme,
 FX-26, or none (\"\": a buffer of no file, or of another). Told by the file
 when the buffer is made (buffer.fx's `new-buffer`), not by its name, which
 may be another's with `<2>` after it."
+"Whether `file` is an image a front end can show, by its name: PNG, JPEG,
+GIF, BMP or WebP."
+(define* image-file? (subr pure (string) bool)
+  (lambda (file)
+    (let* ((n (string-length file))
+           (ends (lambda ((e string))
+                   (let ((k (string-length e)))
+                     (and (> n k) (string=? (string-downcase (substring file (- n k) n)) e))))))
+      (or (ends ".png") (ends ".jpg") (ends ".jpeg") (ends ".gif") (ends ".bmp") (ends ".webp")))))
+
 (define* file-kind (subr pure (string) string)
   (lambda (file)
     (let ((n (string-length file)))
       (cond ((and (> n 0) (char=? (string-ref file (- n 1)) #\/)) "<listing>")
             ((scheme-name? file) "<scheme>")
             ((fx26-file? file) "<fx26>")
+            ((image-file? file) "<image>")
             (else "")))))
 
 "The text of file `f`, as UTF-8; \"\" if it cannot be read or is not UTF-8."

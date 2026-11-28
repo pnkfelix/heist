@@ -1,0 +1,4 @@
+kitty: at row 1, column 15, over 5 rows by 16 columns: a PNG of 160 by 100 pixels
+sixel: 160 by 100 pixels, left red True, right blue True
+halfblocks: 80 cells, left red True, right blue True
+[exit 0]

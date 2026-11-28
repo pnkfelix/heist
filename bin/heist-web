@@ -1,0 +1,52 @@
+#!/bin/sh
+# A program of Heist's used from a web browser, not a terminal.
+#   bin/heist-web [--port N] [--open] PROGRAM [ARG…]
+# PROGRAM: combo, casing, ratfink, s7st or cfa: its page is a console
+#   (front/console.fx): what the program writes, a line to type to it, and
+#   buttons to interrupt it, end its input, and run it again with other
+#   arguments. `edit`: the editor, in its own web mode (bin/heist-edit
+#   --web: its screen drawn by the page, with the mouse).
+# Each launcher's `--web` is this: `bin/combo --web file.smt2`.
+# It serves on 127.0.0.1 alone, on port N (default: any free port), and
+# says the address to open, which has a token the page must bring back:
+# keep it to yourself, since the page can run the program. --open opens
+# it in your browser (xdg-open, or open). Ctrl-C here, or the page's Quit,
+# ends it.
+# Needs python3: FX-26 has no sockets, so front/relay.py carries the bytes.
+heist=$(cd "$(dirname "$0")/.." && pwd)
+fixpt="$heist/fixpt/target/release/fixpt"
+[ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "heist-web: python3 is needed (front/relay.py)" >&2; exit 2; }
+port=0 open=
+while :; do
+  case "$1" in
+    --port) port=$2; shift 2;;
+    --open) open=1; shift;;
+    -h|--help) sed -n '2,/^heist=/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0;;
+    *) break;;
+  esac
+done
+case "$1" in
+  edit) shift; exec "$heist/bin/heist-edit" --web --port "$port" ${open:+--open} "$@";;
+  combo|casing|ratfink|s7st|cfa) program=$1; shift;;
+  "") echo "usage: heist-web [--port N] [--open] PROGRAM [ARG...]   (--help)" >&2; exit 2;;
+  *) echo "heist-web: no program \`$1' (combo, casing, ratfink, s7st, cfa, edit)" >&2; exit 2;;
+esac
+dir=$PWD
+cd "$heist/front" || exit 2
+run() {
+  # Its heap dump resumed while fresh (bin/heist-dump), else loaded.
+  if [ -z "$HEIST_NO_DUMP" ] && "$heist/bin/heist-dump" --fresh front; then
+    exec "$fixpt" resume "$heist/target/dumps/front.img" -- "$@"
+  fi
+  exec "$fixpt" run console.fx -- "$@"
+}
+if [ -n "$open" ]; then
+  # The address is its first line: opened, and every line passed on.
+  run --port "$port" --relay "$heist/front/relay.py" --page "$heist/front/console.html" --dir "$dir" "$heist/bin/$program" "$@" |
+    { IFS= read -r url; echo "$url"
+      { command -v xdg-open >/dev/null && xdg-open "$url"; } || { command -v open >/dev/null && open "$url"; } || true
+      cat; }
+else
+  run --port "$port" --relay "$heist/front/relay.py" --page "$heist/front/console.html" --dir "$dir" "$heist/bin/$program" "$@"
+fi

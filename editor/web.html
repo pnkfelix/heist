@@ -1,0 +1,351 @@
+<!doctype html>
+<!-- web.html: the page editor/web.fx serves (bin/heist-edit - -web): the
+     editor's screen drawn in a browser, its keys sent as a terminal's
+     bytes, and the mouse. ASCII only (web.fx sends it as it is). The
+     protocol is in web.fx's header. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>heist-edit</title>
+<style>
+  :root {
+    --bg: #14161b; --panel: #1c1f26; --line: #2a2e38; --text: #d7dae0; --dim: #7f8695;
+    --accent: #7aa2f7; --cursor: #e6e9ef; --cursor-text: #14161b;
+    --mode: #2b3350; --mode-text: #dfe5ff; --mode-off: #20232b; --mode-off-text: #8a909c;
+    --region: #33466e; --isearch: #b25fd1; --isearch-text: #14161b; --paren: #4a5578;
+    --keyword: #bb9af7; --comment: #6b7385; --string: #9ece6a; --function: #7aa2f7; --type: #2ac3de;
+    --variable: #e0af68; --error: #f7768e; --prompt: #7dcfff;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --size: 14px; --row: 20px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f7f8fa; --panel: #ffffff; --line: #dfe2e8; --text: #1f2430; --dim: #6b7280;
+            --accent: #2f5fd0; --cursor: #1f2430; --cursor-text: #f7f8fa;
+            --mode: #dbe4ff; --mode-text: #1d2a55; --mode-off: #eceef2; --mode-off-text: #6b7280;
+            --region: #cfdcff; --isearch: #d9a7ef; --isearch-text: #1f2430; --paren: #c9d2ea;
+            --keyword: #7c3aed; --comment: #8a909c; --string: #2e7d32; --function: #2f5fd0; --type: #00798c;
+            --variable: #a15c00; --error: #c62828; --prompt: #00798c; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body { background: var(--bg); color: var(--text); font: var(--size)/var(--row) var(--mono); display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--panel);
+           border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; user-select: none; }
+  header .name { font-weight: 700; color: var(--accent); }
+  header .file { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header .grow { flex: 1; }
+  header button { background: transparent; color: var(--dim); border: 1px solid var(--line); border-radius: 6px;
+                  padding: 1px 8px; font: inherit; cursor: pointer; }
+  header button:hover { color: var(--text); border-color: var(--accent); }
+  #status { color: var(--dim); white-space: nowrap; }
+  #status.lost { color: var(--error); }
+  /* Shown while the editor has had a message of this page's and not yet settled, once that has lasted a while. */
+  #busy { display: none; align-items: center; gap: 6px; color: var(--variable); white-space: nowrap; }
+  #busy.on { display: inline-flex; }
+  #busy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--variable);
+                  border-right-color: transparent; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #busy::before { animation: none; border-right-color: var(--variable); } }
+  #stage { flex: 1 1 auto; position: relative; overflow: hidden; padding: 6px 10px; cursor: text; outline: none; }
+  #grid { position: relative; white-space: pre; font-variant-ligatures: none; }
+  .r { height: var(--row); }
+  #cursor { position: absolute; left: 0; top: 0; height: var(--row); background: var(--cursor); color: var(--cursor-text);
+            border-radius: 2px; pointer-events: none; white-space: pre; transition: transform 40ms linear; }
+  #stage:not(.focused) #cursor { background: transparent; outline: 1px solid var(--cursor); color: inherit; }
+  .f-mode-line { background: var(--mode); color: var(--mode-text); font-weight: 600; }
+  .f-mode-line-inactive { background: var(--mode-off); color: var(--mode-off-text); }
+  .f-region { background: var(--region); }
+  .f-isearch { background: var(--isearch); color: var(--isearch-text); }
+  .f-minibuffer-prompt { color: var(--prompt); font-weight: 700; }
+  .f-error { color: var(--error); font-weight: 700; }
+  .f-keyword { color: var(--keyword); font-weight: 600; }
+  .f-comment { color: var(--comment); font-style: italic; }
+  .f-string { color: var(--string); }
+  .f-function-name { color: var(--function); font-weight: 600; }
+  .f-type { color: var(--type); }
+  .f-use { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+  .f-binder { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+  .f-variable-name { color: var(--variable); }
+  .f-paren { background: var(--paren); font-weight: 700; border-radius: 2px; }
+  /* An image over a rectangle of cells: fitted in it, its shape kept. */
+  .image { position: absolute; object-fit: contain; pointer-events: none; user-select: none; }
+  #probe { position: absolute; visibility: hidden; white-space: pre; }
+  #help { position: absolute; right: 12px; top: 40px; width: min(460px, calc(100% - 24px)); background: var(--panel); color: var(--text);
+          border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 19px;
+          box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; white-space: normal; z-index: 5; }
+  #help.open { display: block; }
+  #help h2 { margin: 0 0 6px; font-size: 13px; color: var(--accent); }
+  #help p { margin: 6px 0; }
+  #help kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font: inherit; }
+  #over { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(10,12,16,.6);
+          color: #fff; font-size: 15px; z-index: 6; white-space: normal; text-align: center; padding: 20px; }
+  #over.open { display: flex; }
+  #paste { position: absolute; opacity: 0; width: 1px; height: 1px; left: -10px; top: -10px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="name">heist-edit</span>
+  <span class="file" id="file"></span>
+  <span class="grow"></span>
+  <span id="busy" role="status" title="The editor is still working on what you did">working</span>
+  <span id="status">connecting</span>
+  <button id="smaller" title="Smaller text">A-</button>
+  <button id="larger" title="Larger text">A+</button>
+  <button id="helpb" title="Keys and the mouse">?</button>
+</header>
+<div id="stage" tabindex="0" aria-label="The editor's screen">
+  <div id="grid" aria-hidden="false"></div>
+  <span id="probe">MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM</span>
+  <div id="help">
+    <h2>Keys and the mouse</h2>
+    <p>The keys are the terminal's: <kbd>C-x C-f</kbd> opens a file, <kbd>C-x C-s</kbd> saves, <kbd>C-g</kbd> gives up,
+       <kbd>C-h b</kbd> lists every key, <kbd>C-x C-c</kbd> ends the editor. Alt is Meta; so is <kbd>Esc</kbd> typed first.</p>
+    <p>Click to put the cursor (and select the window clicked). Drag to mark a region. The wheel moves by lines.
+       Paste with your browser's paste (<kbd>Ctrl-Shift-V</kbd>, or the menu): the text is typed in.</p>
+    <p>A browser keeps a few keys for itself in a tab (<kbd>Ctrl-W</kbd>, <kbd>Ctrl-T</kbd>, <kbd>Ctrl-N</kbd>).
+       For those, type <kbd>Esc</kbd>-prefixed keys where there is one, or open this address in an app window
+       (<code>chromium --app=ADDRESS</code>), which leaves them to the page. Closing the tab loses nothing:
+       the editor runs on, and this address shows it again.</p>
+  </div>
+  <div id="over"></div>
+  <textarea id="paste" aria-hidden="true" tabindex="-1"></textarea>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), grid = $("grid"), probe = $("probe"), statusEl = $("status"), over = $("over");
+const encoder = new TextEncoder();
+let ws = null, rows = [], H = 0, W = 0, cursor = [0, 0], cw = 8, ch = 20, sentSize = "";
+let cursorEl = document.createElement("div"); cursorEl.id = "cursor";
+
+function hex(bytes) { let s = ""; for (const b of bytes) s += (b < 16 ? "0" : "") + b.toString(16); return s; }
+// Working: from a message sent until the editor says it has settled having had it. Shown only
+// once that has lasted BUSY_AFTER ms: the editor waits 100 ms after a key before it settles.
+const BUSY_AFTER = 300;
+let sent = 0, busyTimer = 0;
+function showBusy(on) { $("busy").classList.toggle("on", on); }
+function settledWith(n) { if (n >= sent) { clearTimeout(busyTimer); busyTimer = 0; showBusy(false); } }
+function send(text) {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(text); sent++;
+  if (!busyTimer) busyTimer = setTimeout(() => showBusy(true), BUSY_AFTER);
+}
+function sendKeys(bytes) { if (bytes && bytes.length) send("k " + hex(bytes)); }
+
+// ---------------------------------------------------------------- drawing
+
+function rowElement(text, spans) {
+  const el = document.createElement("div"); el.className = "r";
+  const padded = text.length < W ? text + " ".repeat(W - text.length) : text;
+  let at = 0;
+  for (const [s, e, face] of spans) {
+    const a = Math.max(at, Math.min(s, padded.length)), b = Math.max(a, Math.min(e, padded.length));
+    if (a > at) el.appendChild(document.createTextNode(padded.slice(at, a)));
+    if (b > a) { const sp = document.createElement("span"); sp.className = "f-" + face; sp.textContent = padded.slice(a, b); el.appendChild(sp); }
+    at = b;
+  }
+  if (at < padded.length) el.appendChild(document.createTextNode(padded.slice(at)));
+  return el;
+}
+// The images shown, each over its rectangle of cells: an <img> a number, kept while it is shown.
+const token = new URLSearchParams(location.search).get("t") || "";
+const imageEls = new Map();
+let images = [];
+function placeImages() {
+  const want = new Set(), times = new Map();
+  for (const [n, row, col, nrows, ncols, inline] of images) {
+    // One image may be shown at several places: an element for each.
+    const k = times.get(n) || 0; times.set(n, k + 1);
+    const key = n + ":" + k; want.add(key);
+    let el = imageEls.get(key);
+    if (!el || el.parentNode !== grid) {
+      el = document.createElement("img"); el.className = "image"; el.alt = ""; el.draggable = false;
+      el.src = "/image/" + n + "?t=" + encodeURIComponent(token);
+      grid.appendChild(el); imageEls.set(key, el);
+    }
+    el.style.left = (col * cw) + "px"; el.style.top = (row * ch) + "px";
+    el.style.width = (ncols * cw) + "px"; el.style.height = (nrows * ch) + "px";
+    el.style.objectPosition = inline ? "left top" : "center";      // a literal in a text starts where its text does
+  }
+  for (const [key, el] of imageEls) if (!want.has(key)) { el.remove(); imageEls.delete(key); }
+}
+function placeCursor() {
+  const [r, c] = cursor;
+  const text = (rows[r] && rows[r].text) || "";
+  cursorEl.textContent = c < text.length ? text[c] : " ";
+  cursorEl.style.width = cw + "px";
+  cursorEl.style.transform = "translate(" + (c * cw) + "px," + (r * ch) + "px)";
+}
+function draw(m) {
+  if (m.h !== H || m.w !== W || grid.children.length !== m.h + 1) {
+    H = m.h; W = m.w; rows = [];
+    grid.textContent = "";
+    for (let r = 0; r < H; r++) { rows.push({ text: "", spans: [] }); grid.appendChild(rowElement("", [])); }
+    grid.appendChild(cursorEl);
+  }
+  for (const [r, text, spans] of m.rows) {
+    if (r >= H) continue;
+    rows[r] = { text, spans };
+    grid.replaceChild(rowElement(text, spans), grid.children[r]);
+  }
+  cursor = m.cursor; placeCursor();
+  images = m.images || []; placeImages();
+  // The selected window's buffer, for the tab's name: its mode line is "---- NAME   L...".
+  for (const row of rows) {
+    if (row.spans.length && row.spans[0][2] === "mode-line") {
+      const name = row.text.replace(/^-\S*- /, "").split("   ")[0];
+      $("file").textContent = name; document.title = name + " - heist-edit"; break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- size
+
+function measure() {
+  const style = getComputedStyle(document.documentElement);
+  ch = parseFloat(style.getPropertyValue("--row"));
+  cw = probe.getBoundingClientRect().width / probe.textContent.length;
+}
+function fit() {
+  measure();
+  const s = getComputedStyle(stage);
+  const w = stage.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+  const h = stage.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+  const size = Math.max(3, Math.floor(h / ch)) + " " + Math.max(10, Math.floor(w / cw));
+  if (size !== sentSize && ws && ws.readyState === 1) { sentSize = size; send("r " + size); }
+  placeCursor(); placeImages();
+}
+let fitTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(fit, 60); });
+function setFont(px) {
+  px = Math.max(9, Math.min(28, px));
+  document.documentElement.style.setProperty("--size", px + "px");
+  document.documentElement.style.setProperty("--row", Math.round(px * 1.42) + "px");
+  try { localStorage.setItem("heist-edit-font", String(px)); } catch (e) {}
+  fit();
+}
+function fontSize() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size")); }
+
+// ---------------------------------------------------------------- keys, as a terminal's bytes
+
+const CSI = [27, 91];
+const NAMED = {
+  Enter: [13], Tab: [9], Backspace: [127], Escape: [27],
+  ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F",
+  PageUp: 5, PageDown: 6, Delete: 3, Insert: 2,
+};
+function keyBytes(e) {
+  if (e.metaKey) return null;                       // the browser's own (copy, reload)
+  const mods = 1 + (e.shiftKey ? 1 : 0) + (e.altKey ? 2 : 0) + (e.ctrlKey ? 4 : 0);
+  const named = NAMED[e.key];
+  if (named !== undefined) {
+    if (Array.isArray(named)) {
+      if (e.key === "Tab" && e.shiftKey) return CSI.concat([90]);
+      return e.altKey ? [27].concat(named) : named;
+    }
+    const m = mods > 1 ? Array.from(encoder.encode(";" + mods)) : [];
+    if (typeof named === "string") return CSI.concat(mods > 1 ? [49] : [], m, [named.charCodeAt(0)]);
+    return CSI.concat(Array.from(encoder.encode(String(named))), m, [126]);
+  }
+  let key = e.key;
+  if (key.length !== 1 && !(key.length === 2 && key.codePointAt(0) > 0xffff)) return null;   // Shift, F5, ...
+  // With Alt, the key itself, not what the keyboard's layout makes of Alt and it (macOS's Option).
+  if (e.altKey) {
+    const code = e.code;
+    if (/^Key[A-Z]$/.test(code)) key = e.shiftKey ? code[3] : code[3].toLowerCase();
+    else if (/^Digit[0-9]$/.test(code) && !e.shiftKey) key = code[5];
+  }
+  let bytes;
+  if (e.ctrlKey) {
+    const c = key.toLowerCase();
+    if (c >= "a" && c <= "z") bytes = [c.charCodeAt(0) - 96];
+    else if (c === " " || c === "@" || c === "2") bytes = [0];
+    else if (c === "[") bytes = [27];
+    else if (c === "\\") bytes = [28];
+    else if (c === "]") bytes = [29];
+    else if (c === "^" || c === "6") bytes = [30];
+    else if (c === "_" || c === "/" || c === "-") bytes = [31];
+    else if (c === "?") bytes = [127];
+    else return null;
+  } else bytes = Array.from(encoder.encode(key));
+  return e.altKey ? [27].concat(bytes) : bytes;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  // The browser's paste and zoom, left to it.
+  if (e.ctrlKey && e.shiftKey && (e.key === "V" || e.key === "v")) return;
+  if (e.ctrlKey && !e.altKey && (e.key === "=" || e.key === "+" || e.key === "0")) return;
+  const bytes = keyBytes(e);
+  if (!bytes) return;
+  e.preventDefault();
+  $("help").classList.remove("open");
+  sendKeys(bytes);
+});
+document.addEventListener("paste", (e) => {
+  const text = (e.clipboardData || window.clipboardData).getData("text");
+  if (text) sendKeys(Array.from(encoder.encode(text.replace(/\r\n?/g, "\n").replace(/\n/g, "\r"))));
+  e.preventDefault();
+});
+
+// ---------------------------------------------------------------- the mouse
+
+function cellAt(e) {
+  const box = grid.getBoundingClientRect();
+  return [Math.max(0, Math.min(H - 1, Math.floor((e.clientY - box.top) / ch))),
+          Math.max(0, Math.min(W - 1, Math.floor((e.clientX - box.left) / cw)))];
+}
+let pressed = null, lastCell = "";
+stage.addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || e.target.closest("#help")) return;
+  stage.focus();
+  pressed = cellAt(e); lastCell = pressed.join(" ");
+  send("m " + lastCell + " " + lastCell);
+  e.preventDefault();
+});
+window.addEventListener("mousemove", (e) => {
+  if (!pressed) return;
+  const cell = cellAt(e).join(" ");
+  if (cell !== lastCell) { lastCell = cell; send("m " + pressed.join(" ") + " " + cell); }
+});
+window.addEventListener("mouseup", () => { pressed = null; });
+let wheel = 0;
+stage.addEventListener("wheel", (e) => {
+  wheel += e.deltaMode === 1 ? e.deltaY * ch : e.deltaY;
+  const lines = Math.trunc(wheel / ch);
+  if (lines !== 0) {
+    wheel -= lines * ch;
+    const n = Math.min(40, Math.abs(lines));
+    sendKeys(new Array(n).fill(lines > 0 ? 14 : 16));        // C-n, C-p
+  }
+  e.preventDefault();
+}, { passive: false });
+stage.addEventListener("focus", () => stage.classList.add("focused"));
+stage.addEventListener("blur", () => stage.classList.remove("focused"));
+
+// ---------------------------------------------------------------- the rest
+
+$("helpb").onclick = () => { $("help").classList.toggle("open"); stage.focus(); };
+$("smaller").onclick = () => { setFont(fontSize() - 1); stage.focus(); };
+$("larger").onclick = () => { setFont(fontSize() + 1); stage.focus(); };
+function lost(text) { clearTimeout(busyTimer); showBusy(false); statusEl.textContent = text; statusEl.className = "lost"; over.textContent = text; over.classList.add("open"); }
+
+function connect() {
+  ws = new WebSocket("ws://" + location.host + "/ws?t=" + encodeURIComponent(token));
+  let ended = false;
+  ws.onopen = () => { statusEl.textContent = "connected"; statusEl.className = ""; sentSize = ""; sent = 0; fit(); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "screen") draw(m);
+    else if (m.t === "settled") settledWith(m.messages);
+    else if (m.t === "bye") { ended = true; lost("The editor has ended. You can close this tab."); }
+  };
+  ws.onclose = () => { if (!ended) lost("Disconnected: the editor is no longer serving this address."); };
+}
+try { const saved = parseFloat(localStorage.getItem("heist-edit-font")); if (saved) setFont(saved); } catch (e) {}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+connect(); stage.focus();
+</script>
+</body>
+</html>

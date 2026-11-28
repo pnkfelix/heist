@@ -12,6 +12,15 @@
 //!   casing::FILE       casing/tests/run.sh FILE (NAME.cs or NAME.fx)
 //!   ratfink::FILE      ratfink/tests/run.sh FILE (NAME.scm or fx26/NAME.fx), with
 //!                      combo its solver: no z3 is needed
+//!   front::NAME        front/tests/unit.sh NAME (NAME-test.fx)
+//!   web::NAME          front/tests/web.sh NAME (web/NAME.py: a client of a
+//!                      launcher run with --web; needs python3)
+//!   ui-web::NAME       editor/tests/web.sh NAME (web/NAME.py: the editor
+//!                      through its page's protocol; needs python3)
+//!   ui-image::NAME     editor/tests/images.sh NAME (images/NAME.py: an image
+//!                      file in the editor, in a pseudo-terminal)
+//!   image::NAME        tools/heist-image/tests/run.sh NAME (NAME.py: the
+//!                      program that shows an image in a terminal)
 //!   conformance::LIB   s7st/conformance/run.sh LIB (its summary all passed);
 //!                      the libraries s7st does not have yet, ignored
 //! Each needs Fixpt built (`cd fixpt && cargo build --release -p fixpt-cli`).
@@ -143,6 +152,31 @@ fn main() {
     for n in names(&kit, "-test.fx") {
         let sh = kit.join("run.sh");
         trials.push(Trial::test(format!("kit::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+
+    let front = h.join("front/tests");
+    for n in names(&front, "-test.fx") {
+        let sh = front.join("unit.sh");
+        trials.push(Trial::test(format!("front::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+    for n in names(&front.join("web"), ".py") {
+        let sh = front.join("web.sh");
+        trials.push(Trial::test(format!("web::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+    let edit_web = h.join("editor/tests");
+    for n in names(&edit_web.join("web"), ".py") {
+        let sh = edit_web.join("web.sh");
+        trials.push(Trial::test(format!("ui-web::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+
+    for n in names(&edit_web.join("images"), ".py") {
+        let sh = edit_web.join("images.sh");
+        trials.push(Trial::test(format!("ui-image::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+    let image = h.join("tools/heist-image/tests");
+    for n in names(&image, ".py").into_iter().filter(|n| n != "imagetest") {
+        let sh = image.join("run.sh");
+        trials.push(Trial::test(format!("image::{n}"), move || run(script(&sh, &[&n])).map(drop)));
     }
 
     for &lib in LIBRARIES {

@@ -113,6 +113,28 @@ is kit's for completeness beside one that was.
 | `string-pad-right`, `string-pad` | ratfink (`pad`), the editor (`padded`) |
 | `written-string` | s7st, ratfink |
 
+### `kit/literals.fx`
+
+Tagged literals, `#Ltag"text"`: the rule, with no tag known.
+
+| procedure | seen in |
+| --- | --- |
+| `literal-at`, `find-literal`, `literals-in` | the editor (a literal as one thing; a picture's place) |
+| `literal-unescape`, `literal-written`, `string-close` | the editor, s7st's `write` of an SVG image |
+
+### `kit/images.fx`
+
+Images as bytes (a byte string: characters below 256). Nothing decodes a
+picture.
+
+| procedure | seen in |
+| --- | --- |
+| `base64-encode`, `base64-decode`, `base64-decode-prefix`, `base64?` | s7st (an image literal's text), the editor (`insert-image`, a literal's picture for a page) |
+| `image-dimensions`, `base64-image-dimensions` | s7st (`image-width`, `image-height`), the editor (a literal's rows and columns) |
+| `svg?`, `svg-dimensions`, `any-image-dimensions` | s7st, the editor, the page's server |
+| `svg-literal` | s7st's `write`, the editor's `insert-image` |
+| `text->bytes`, `bytes->text` | UTF-8 both ways: s7st and the editor, for an SVG's text |
+
 ## Where kit differs from the versions it replaces
 
 - `integer-length` is SRFI 151's: of a negative `n`, that of `-n-1`.

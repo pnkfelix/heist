@@ -4,6 +4,8 @@
 # reader and expander.
 #   bin/cfa [-m N] FILE …   see cfa/main.fx
 heist=$(cd "$(dirname "$0")/.." && pwd)
+# --web: used from a browser, not this terminal (bin/heist-web).
+[ "$1" = --web ] && { shift; exec "$heist/bin/heist-web" cfa "$@"; }
 fixpt="$heist/fixpt/target/release/fixpt"
 [ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
 # Its heap dump resumed while fresh (bin/heist-dump), else loaded.

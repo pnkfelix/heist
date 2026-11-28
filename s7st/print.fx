@@ -156,7 +156,16 @@ back (`write`, `display`); 2, wherever a pair or vector is met twice
                          (#:cont c (one "#<continuation>"))
                          (#:multi l (if (null? l) (product (#:out acc) (#:left left))
                                       (items l acc left #f)))
-                         (#:record r (record-of r acc left))
+                         (#:record r (let ((data (s7-image-data v)))
+                                       (typecase data
+                                         (string d (let ((svg (s7-image-svg v)))
+                                                     (typecase svg
+                                                       (string t (one (svg-literal t)))
+                                                       (else y (one (string-append "#Limg\"" d "\""))))))
+                                         (else y (let ((l (s7-literal-parts v)))
+                                                   (if (pair? l)
+                                                       (one (string-append "#L" (car l) (s7-quote-string (car (cdr l)) "\"")))
+                                                       (record-of r acc left)))))))
                          (#:rtd r (one (string-append "#<record-type " (extract r #:name) ">")))
                          (#:port p (one (if (extract p #:input) "#<input-port>" "#<output-port>")))
                          (#:table t (one (string-append "#<hash-table " (int->string (get (extract t #:count))) ">")))

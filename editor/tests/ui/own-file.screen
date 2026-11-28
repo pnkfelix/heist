@@ -1,0 +1,13 @@
+;;; editor.fx: the editor, made in layer|
+;;; from those before it, then main.    |
+(define m-lower ((load-module "lower.fx"|
+(define m-mid ((load-module "mid.fx") m-|
+(define m-upper ((load-module "upper.fx"|
+---- editor.fx   L1   [heist]           |
+not the editor's                        |
+                                        |
+                                        |
+                                        |
+---- a.txt   L1                         |
+                                        |
+cursor 6,0

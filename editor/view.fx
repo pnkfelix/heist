@@ -11,14 +11,18 @@
 (hide (import m-lower m-base m-buffer))
 (hide (import m-base tell tell-latest set-class! display spawn-actor same reply-with rope-length rope-substring rope-line-start
  rope-line-end rope-line-of rope-line-count make-row blank-row
- (type actor msg reply cmds rope row rows spans) (effect turn-eff)))
-(hide (import m-buffer matching-paren wraps? set-view-maker! (type reporter text-face text-faces snapshot)))
+ (type actor msg reply cmd cmds rope row rows spans image-places) (effect turn-eff)))
+(hide (import m-buffer matching-paren wraps? literals-shown? set-view-maker! (type reporter text-face text-faces snapshot)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop let-fields)))
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings reverse-list->string))
+(hide (define kit-images (load-module "../kit/images.fx"))
+      (import kit-images base64-image-dimensions svg-dimensions))
+(hide (define kit-literals (load-module "../kit/literals.fx"))
+      (import kit-literals find-literal literal-unescape))
 
 "Words added to the mode line of a buffer of a name, by a file after this
 one (claude.fx: Claude's model, and what it has cost)."
@@ -177,6 +181,91 @@ in the last column if the line goes on in the row below."
 
 "`v`'s rows for snapshot `snap`, scrolled to show point: the view after,
 and the command that reports it."
+;;; ------------------------------------------------------------ image literals
+;;;
+;;; An image literal in a text -- `#Limg"…"`, the base64 of an image's file,
+;;; or `#Lsvg"…"`, an SVG image's text (tagged literals: kit/literals.fx)
+;;; -- is shown as the image, in a buffer whose language reads them
+;;; (buffer.fx's `literals-shown?`): in its line, the literal's place
+;;; is as many columns as the image is wide, left blank for it, and the
+;;; line is as many rows as the image is high, its text in the first. The
+;;; frame is told where (the view's report), and the front end draws the
+;;; image there. One to a line: a second image's literal in a line shows as
+;;; text. Not in a wrapped buffer. A cell is taken to be 10 by 20 pixels, and an
+;;; image more than 12 rows high, or wider than its window, is shown
+;;; smaller. A literal whose base64 does not begin an image's file (its
+;;; size cannot be read) is text.
+
+"An image literal in a line: where its text starts and ends in the line,
+its base64, and how many rows and columns it is shown over."
+(define-type inline-image (productof (#:start int) (#:end int) (#:data string) (#:rows int) (#:columns int)))
+(define-type inline-images (listof inline-image acyclic))
+
+"The first image literal of line `text`, shown over at most `max-rows` by
+`max-columns`: none or one. `#Limg\"…\"`: its base64. `#Lsvg\"…\"`: the
+SVG its text says (an image's `#:data` that begins `<` is SVG text). A
+literal of another tag, or whose text is no image, is passed over."
+(define* line-image (subr spin (string int int) inline-images)
+  (lambda (text max-rows max-columns)
+    (loop go spin ((from int 0)) inline-images
+      (let ((l (find-literal text from)))
+        (if (null? l) nil
+            (let* ((x (car l))
+                   (tag (string-downcase (extract x #:tag)))
+                   (svg (string=? tag "svg"))
+                   (raw (substring text (extract x #:text-start) (extract x #:text-end))))
+              (if (not (or svg (string=? tag "img"))) (go (extract x #:end))
+                  (let* ((data (if svg (literal-unescape raw) raw))
+                         (d (if svg (svg-dimensions data) (base64-image-dimensions data)))
+                         (pw (extract d #:width))
+                         (ph (extract d #:height)))
+                    (if (or (<= pw 0) (<= ph 0)) (go (extract x #:end))
+                        (let* ((rows0 (quotient (+ ph 19) 20))
+                               (columns0 (quotient (+ pw 9) 10))
+                               (mr (max 1 max-rows))
+                               (mc (max 1 max-columns))
+                               ;; Too high: as many columns fewer. Then too wide: as many rows fewer.
+                               (columns1 (if (> rows0 mr) (max 1 (quotient (* columns0 mr) rows0)) columns0))
+                               (rows1 (min rows0 mr))
+                               (rows2 (if (> columns1 mc) (max 1 (quotient (* rows1 mc) columns1)) rows1))
+                               (columns2 (min columns1 mc)))
+                          (list (product (#:start (extract x #:start)) (#:end (extract x #:end)) (#:data data)
+                                         (#:rows rows2) (#:columns columns2)))))))))))))
+
+"Where the character at `i` of line `text` shows, the line having image
+`im`: the literal's characters all at its start, what follows it after
+the image's columns."
+(define* image-column (subr spin (string inline-image int) int)
+  (lambda (text im i)
+    (let ((s (extract im #:start)) (e (extract im #:end)))
+      (cond ((<= i s) (column-of text i))
+            ((< i e) (column-of text s))
+            (else (+ (+ (column-of text s) (extract im #:columns)) (- (column-of text i) (column-of text e))))))))
+
+"Line `text` as it shows with image `im`: the literal as blank columns."
+(define* image-shown (subr spin (string inline-image) string)
+  (lambda (text im)
+    (string-append (expand-tabs (substring text 0 (extract im #:start)))
+                   (make-string (extract im #:columns) #\space)
+                   (expand-tabs (substring text (extract im #:end) (string-length text))))))
+
+"Spans `ss` of line `text` (by the columns it shows at as plain text), as
+they are with image `im`: none over the image, those after it moved."
+(define* image-spans (subr spin (string inline-image spans) spans)
+  (lambda (text im ss)
+    (let* ((a (column-of text (extract im #:start)))
+           (b (column-of text (extract im #:end)))
+           (shift (- (+ a (extract im #:columns)) b)))
+      (loop go spin ((ss spans ss)) spans
+        (if (null? ss) nil
+            (let* ((x (car ss)) (xs (extract x #:start)) (xe (extract x #:end)) (f (extract x #:face)))
+              (cond ((<= xe a) (cons x (go (cdr ss))))
+                    ((>= xs b) (cons (product (#:start (+ xs shift)) (#:end (+ xe shift)) (#:face f)) (go (cdr ss))))
+                    (else
+                     (append (if (< xs a) (list (product (#:start xs) (#:end a) (#:face f))) nil)
+                             (append (if (> xe b) (list (product (#:start (+ b shift)) (#:end (+ xe shift)) (#:face f))) nil)
+                                     (go (cdr ss))))))))))))
+
 (hide (define* lay-out (subr turn-eff (view snapshot) (reply view))
   (lambda (v snap)
     (let-fields snap ((snap-text #:text) (point #:point) (annotation #:annotation) (name #:name) (marks #:marks) (modified #:modified)) (let-fields v ((report #:report) (window #:window) (height #:height) (width #:width) (v-top #:top) (hscroll #:hscroll)) (let* ((t snap-text)
@@ -187,15 +276,23 @@ and the command that reports it."
            (wrap (wraps? name))
            ;; Wrapped: a line of n columns shows in 1 + n / sw rows.
            (sw (max 1 (- w 1)))
+           ;; Line `n`'s image literal, shown (none, wrapped): the line is as many rows as it.
+           (literals (literals-shown? (extract snap #:kind) name))
+           (image-of (lambda ((n int))
+                       (if (or wrap (not literals)) (the inline-images nil)
+                           (line-image (rope-substring t (rope-line-start t n) (rope-line-end t n)) (min 12 (- h 1)) (- w 2)))))
            (rows-of (lambda ((n int))
                       (if wrap
                           (+ 1 (quotient (string-length (expand-tabs (rope-substring t (rope-line-start t n) (rope-line-end t n)))) sw))
-                          1)))
+                          (let ((im (image-of n))) (if (pair? im) (extract (car im) #:rows) 1)))))
            (rows-from (lambda ((a int) (b int))
                         (loop go spin ((n int a) (acc int 0)) int (if (>= n b) acc (go (+ n 1) (+ acc (rows-of n)))))))
            (start (rope-line-start t pline))
            (line-text (rope-substring t start (rope-line-end t pline)))
-           (true-column (column-of line-text (- point start)))
+           (point-image (image-of pline))
+           (true-column (if (pair? point-image)
+                            (image-column line-text (car point-image) (- point start))
+                            (column-of line-text (- point start))))
            ;; Point's row in its line, and its column there.
            (prow (if wrap (quotient true-column sw) 0))
            ;; Point off the window: recentered, as Emacs does -- point's row
@@ -241,7 +338,26 @@ and the command that reports it."
                                      (cond ((<= left 0) nil)
                                            ((>= j k) (go (+ n 1) left))
                                            (else (cons (segment-row w shown ss sw j (< (+ j 1) k)) (seg (+ j 1) (- left 1)))))))
-                                 (cons (scrolled-row w shown ss hs) (go (+ n 1) (- left 1)))))))))
+                                 (let ((im (image-of n)))
+                                   (if (null? im)
+                                       (cons (scrolled-row w shown ss hs) (go (+ n 1) (- left 1)))
+                                       ;; Its text in the first row, the image's place blank; blank rows under, the image's others.
+                                       (cons (scrolled-row w (image-shown text (car im)) (image-spans text (car im) ss) hs)
+                                             (loop under turn-eff ((k int (- (extract (car im) #:rows) 1)) (left int (- left 1))) rows
+                                               (if (or (<= k 0) (<= left 0)) (go (+ n 1) left)
+                                                   (cons (blank-row w) (under (- k 1) (- left 1))))))))))))))
+           ;; Where the images are, by the window's rows and columns: none whose start is scrolled off to the left.
+           (places (loop go spin ((n int top) (r int 0)) image-places
+                     (if (or (>= r h) (>= n (rope-line-count t))) nil
+                         (let ((im (image-of n)))
+                           (if (null? im) (go (+ n 1) (+ r (rows-of n)))
+                               (let* ((i (car im))
+                                      (col (- (column-of (rope-substring t (rope-line-start t n) (rope-line-end t n)) (extract i #:start)) hs))
+                                      (rest (go (+ n 1) (+ r (extract i #:rows)))))
+                                 (if (< col 0) rest
+                                     (cons (product (#:file "") (#:data (extract i #:data)) (#:row r) (#:column col)
+                                                    (#:rows (extract i #:rows)) (#:columns (extract i #:columns)))
+                                           rest))))))))
            (mode (string-append (if modified "-**- " "---- ")
                                 name
                                 "   L" (int->string (+ pline 1))
@@ -254,7 +370,7 @@ and the command that reports it."
            (v2 (product (#:window window) (#:report report) (#:top top)
                         (#:height height) (#:width width) (#:hscroll hs)
                         (#:last (sum #:some snap)))))
-      (reply-with v2 (list (report window lines mode crow column)))))))))
+      (reply-with v2 (list (report window lines mode crow column places)))))))))
 
 ;;; ------------------------------------------------------------ live
 
@@ -290,7 +406,13 @@ against this type and `view-api`'s names alone."
   (define live-scrolled-row (subr spin (int string spans int) row) scrolled-row)
   (define live-segment-row (subr spin (int string spans int int bool) row) segment-row)
   (define live-wraps? (subr (maxeff (read @ed) spin) (string) bool) wraps?)
-  (define live-mode-note-of (subr (maxeff (read @ed) spin) (string) string) mode-note-of))
+  (define live-mode-note-of (subr (maxeff (read @ed) spin) (string) string) mode-note-of)
+  (define-type live-image-places image-places) (define-type live-inline-image inline-image) (define-type live-inline-images inline-images)
+  (define live-literals-shown? (subr (read @ed) (string string) bool) literals-shown?)
+  (define live-line-image (subr spin (string int int) inline-images) line-image)
+  (define live-image-column (subr spin (string inline-image int) int) image-column)
+  (define live-image-shown (subr spin (string inline-image) string) image-shown)
+  (define live-image-spans (subr spin (string inline-image spans) spans) image-spans))
 (define-type view-api-type
   (moduleof (desc view view) (desc snapshot snapshot) (desc rows rows) (desc row row) (desc spans spans)
             (desc text-faces text-faces) (desc rope rope) (desc cmds cmds) (desc turn-eff turn-eff)
@@ -300,7 +422,7 @@ against this type and `view-api`'s names alone."
             (val rope-line-end (subr spin (rope int) int))
             (val rope-line-count (subr pure (rope) int))
             (val rope-substring (subr spin (rope int int) string))
-            (val paren-match (subr (maxeff (read @ed) spin) (rope int) int))
+            (val matching-paren (subr (maxeff (read @ed) spin) (rope int) int))
             (val make-row (subr spin (int string spans) row))
             (val blank-row (subr spin (int) row))
             (val reply-with (subr pure (view cmds) (reply view)))
@@ -312,7 +434,13 @@ against this type and `view-api`'s names alone."
             (val scrolled-row (subr spin (int string spans int) row))
             (val segment-row (subr spin (int string spans int int bool) row))
             (val wraps? (subr (maxeff (read @ed) spin) (string) bool))
-            (val mode-note-of (subr (maxeff (read @ed) spin) (string) string))))
+            (val mode-note-of (subr (maxeff (read @ed) spin) (string) string))
+            (desc image-places image-places) (desc inline-image inline-image) (desc inline-images inline-images)
+            (val literals-shown? (subr (read @ed) (string string) bool))
+            (val line-image (subr spin (string int int) inline-images))
+            (val image-column (subr spin (string inline-image int) int))
+            (val image-shown (subr spin (string inline-image) string))
+            (val image-spans (subr spin (string inline-image spans) spans))))
 (define view-api view-api-type
   (module
     (define-type view live-view) (define-type snapshot live-snapshot) (define-type rows live-rows)
@@ -324,7 +452,7 @@ against this type and `view-api`'s names alone."
     (define rope-line-end (subr spin (rope int) int) live-rope-line-end)
     (define rope-line-count (subr pure (rope) int) live-rope-line-count)
     (define rope-substring (subr spin (rope int int) string) live-rope-substring)
-    (define paren-match (subr (maxeff (read @ed) spin) (rope int) int) live-paren-match)
+    (define matching-paren (subr (maxeff (read @ed) spin) (rope int) int) live-paren-match)
     (define make-row (subr spin (int string spans) row) live-make-row)
     (define blank-row (subr spin (int) row) live-blank-row)
     (define reply-with (subr pure (view cmds) (reply view)) live-reply-with)
@@ -336,7 +464,13 @@ against this type and `view-api`'s names alone."
     (define scrolled-row (subr spin (int string spans int) row) live-scrolled-row)
     (define segment-row (subr spin (int string spans int int bool) row) live-segment-row)
     (define wraps? (subr (maxeff (read @ed) spin) (string) bool) live-wraps?)
-    (define mode-note-of (subr (maxeff (read @ed) spin) (string) string) live-mode-note-of)))
+    (define mode-note-of (subr (maxeff (read @ed) spin) (string) string) live-mode-note-of)
+    (define-type image-places live-image-places) (define-type inline-image live-inline-image) (define-type inline-images live-inline-images)
+    (define literals-shown? (subr (read @ed) (string string) bool) live-literals-shown?)
+    (define line-image (subr spin (string int int) inline-images) live-line-image)
+    (define image-column (subr spin (string inline-image int) int) live-image-column)
+    (define image-shown (subr spin (string inline-image) string) live-image-shown)
+    (define image-spans (subr spin (string inline-image spans) spans) live-image-spans)))
 
 "Message for a view: a snapshot of its buffer."
 (define* view-snapshot (subr pure (snapshot) (msg view))
@@ -352,6 +486,56 @@ against this type and `view-api`'s names alone."
           (#:some snap ((get live-lay-out) v2 snap))
           (#:none u (same v2))))))))
 
+"The position in the text `v` shows that is drawn at row `row`, column
+`col` of its window: the character there, or the end of its line if the
+column is past it, or the end of the text if the row is; -1 if `v` has
+shown nothing yet."
+(define* position-at (subr (maxeff (read @ed) spin) (view int int) int)
+  (lambda (v row col)
+    (tagcase (extract v #:last)
+      (#:none u -1)
+      (#:some snap
+        (let* ((t (extract snap #:text))
+               (wrap (wraps? (extract snap #:name)))
+               (lits (literals-shown? (extract snap #:kind) (extract snap #:name)))
+               (sw (max 1 (- (extract v #:width) 1)))
+               (count (rope-line-count t))
+               (line (lambda ((n int)) (rope-substring t (rope-line-start t n) (rope-line-end t n))))
+               ;; In line `n`, the first character at or past display column `target`.
+               (at (lambda ((n int) (target int))
+                     (let* ((text (line n)) (len (string-length text)))
+                       (+ (rope-line-start t n)
+                          (loop go spin ((i int 0)) int
+                            (if (or (>= i len) (>= (column-of text i) target)) i (go (+ i 1)))))))))
+          (if wrap
+              (loop go spin ((n int (extract v #:top)) (left int (max 0 row))) int
+                (if (>= n count) (rope-length t)
+                    (let ((k (+ 1 (quotient (string-length (expand-tabs (line n))) sw))))
+                      (if (< left k) (at n (+ (* left sw) col)) (go (+ n 1) (- left k))))))
+              ;; Not wrapped: a line is a row, but one with an image literal, which is the image's rows.
+              (loop go spin ((n int (extract v #:top)) (left int (max 0 row))) int
+                (if (>= n count) (rope-length t)
+                    (let ((im (if lits
+                                  (line-image (line n) (min 12 (- (max 1 (extract v #:height)) 1)) (- (max 1 (extract v #:width)) 2))
+                                  (the inline-images nil))))
+                      (cond ((null? im) (if (<= left 0) (at n (+ col (extract v #:hscroll))) (go (+ n 1) (- left 1))))
+                            ((>= left (extract (car im) #:rows)) (go (+ n 1) (- left (extract (car im) #:rows))))
+                            ;; Under the image's first row: the literal itself.
+                            ((> left 0) (+ (rope-line-start t n) (extract (car im) #:start)))
+                            (else
+                             (let* ((text (line n)) (len (string-length text)) (target (+ col (extract v #:hscroll))))
+                               (+ (rope-line-start t n)
+                                  (loop find spin ((i int 0)) int
+                                    (if (or (>= i len) (>= (image-column text (car im) i) target)) i (find (+ i 1)))))))))))))))))
+
+"Message for a view: the positions at two cells of its window, given to
+`then` (a mouse pressed at one, let go at the other)."
+(define* view-click (subr pure (int int int int (subr pure (int int) cmd)) (msg view))
+  (lambda (r1 c1 r2 c2 then)
+    (lambda ((v view))
+      (let ((p1 (position-at v r1 c1)) (p2 (position-at v r2 c2)))
+        (reply-with v (if (or (< p1 0) (< p2 0)) nil (list (then p1 p2))))))))
+
 "A new view, of the display class, for window `id`."
 (define* make-view (subr (alloc @ed) (int reporter int int) (actor view))
   (lambda (id report h w)
@@ -365,4 +549,6 @@ against this type and `view-api`'s names alone."
                    (let ((v (make-view id r h w)))
                      (product (#:resize (lambda ((h2 int) (w2 int)) (tell v (view-resize h2 w2))))
                               (#:watch (lambda ((s snapshot)) (tell-latest v "snapshot" (view-snapshot s))))
-                              (#:start (list (lambda () (set-class! v display))))))))
+                              (#:start (list (lambda () (set-class! v display))))
+                              (#:click (lambda ((r1 int) (c1 int) (r2 int) (c2 int) (then (subr pure (int int) cmd)))
+                                         (tell v (view-click r1 c1 r2 c2 then))))))))

@@ -1,0 +1,11 @@
+(#t color "#1f3a7a" #f #f)
+#Lcolor"#1f3a7a"
+(a #Ldate"2026-11-27" #Lre"a\"b\\c\n" b)
+#t
+(#t #f #f #t)
+(#Ltex"\\frac{a}{b}" #t)
+(#Lcolor"x" #Lcolor"x" a-b2 0)
+(#f "x" #t "y")
+("read: a tagged literal is #L, a tag, and a string: #Ltag\"text\"" "read: a tagged literal is #L, a tag, and a string: #Ltag\"text\"" "read: the text ends inside a datum" "read: an image literal's text is base64" "read: an svg literal's text is an <svg> element")
+"literal-tag: not a literal"
+[exit 0]

@@ -1,7 +1,9 @@
 # Heist's tests, for `cargo nextest run` (or `cargo test`): the crate in
 # tests/ names each of the shell runners' tests as one of its own.
+# tools/heist-image is the one program of Heist's in Rust: an image as a
+# terminal's bytes (decoding images is not FX-26's yet).
 # fixpt/ is a workspace of its own.
 [workspace]
-members = ["tests"]
+members = ["tests", "tools/heist-image"]
 exclude = ["fixpt"]
 resolver = "2"

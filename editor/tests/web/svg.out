@@ -1,0 +1,15 @@
+;; an SVG                                                   |
+(define mark     ) ; after                                  |
+                                                            |
+(define (square n) (svg->image (string-append "<svg xmlns='h|
+;; not one: #Lsvg"not svg"                                  |
+images (number, row, column, rows, columns, in a text): [[0, 1, 13, 2, 4, 1]]
+the page gets: 200 <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><circle cx='20' cy='20' r='18' fill="gold"/></svg>
+C-n C-e: cursor (1, 26)
+M-x insert-image flag.svg: [[1, 13, 2, 4], [5, 0, 3, 12]]
+saved, its last line: #Lsvg"<svg xmlns='http://www.w3.org/2000/svg' width='120' height=\"60\">\n  <rect width='120' height='60' fill='navy'/>\n</svg>\n"
+the page gets the file's text: True
+in *s7st*: what (load …) gave, the file's last value, and (square 60): [[3, 0, 3, 12], [7, 0, 3, 6]]
+the square, as the page gets it: <svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><rect width='100%' height='100%'/></svg>
+ended: 0
+[done]

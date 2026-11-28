@@ -3,6 +3,8 @@
 # own Fixpt. `casing FILE` runs a model's commands. File names are relative to
 # where it is started.
 heist=$(cd "$(dirname "$0")/.." && pwd)
+# --web: used from a browser, not this terminal (bin/heist-web).
+[ "$1" = --web ] && { shift; exec "$heist/bin/heist-web" casing "$@"; }
 fixpt="$heist/fixpt/target/release/fixpt"
 [ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
 for a in "$@"; do

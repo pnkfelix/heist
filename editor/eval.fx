@@ -36,7 +36,7 @@
               rope-line-start rope-line-of eager-start-fx26 eager-feed-string eager-feed
               eager-status eager-state-message eager-state-data (type actor msg reply cmds rope)
               (effect reader-eff turn-eff cmd-eff)))
-(hide (import m-buffer insert-string notify (type buffer)))
+(hide (import m-buffer insert-string notify now-running! (type buffer)))
 (hide (import m-view live-lay-out view-api (type lay-out-type)))
 (hide (import m-frame with-echo selected-window draw echo in-buffer read-string define-command!
  (type windows frame frame-action)))
@@ -326,7 +326,7 @@ area."
 (hide (define* element (subr spin (datum int) datum)
   (lambda (x i) (cond ((not (pair? x)) (the datum '#u)) ((= i 0) (car x)) (else (element (cdr x) (- i 1)))))))
 
-"Datum `x` with kit's macros (`loop`, `iterate`, `when`, `unless`;
+"Datum `x` with kit's macros (`loop`, `iterate`, `let-fields`, `when`, `unless`;
 kit/macros.fx) expanded, as kit expands them: staged code can use no
 macro (docs/requests/fixpt-live-modules.md)."
 (hide (define* kit-expanded (subr spin (datum) datum)
@@ -352,6 +352,18 @@ macro (docs/requests/fixpt-live-modules.md)."
                                                          (kit-expanded (element x 5))))))))
                               (d (cons go (loop each spin ((bs (listof datum acyclic) bs)) (listof datum acyclic)
                                             (if (null? bs) nil (cons (kit-expanded (element (car bs) 2)) (each (cdr bs)))))))))))
+                  ((and (sym? h "let-fields") (= (length (elements x)) 4))
+                   ;; (let-fields e ((x k) ...) body)
+                   ;;   => (let ((p e)) (let ((x (extract p k)) ...) body)), p a name no text can spell alike by chance
+                   (let ((p (the datum 'let-fields%product)))
+                     (d (list (the datum 'let)
+                              (d (list (d (list p (kit-expanded (element x 1))))))
+                              (d (list (the datum 'let)
+                                       (d (loop each spin ((bs (listof datum acyclic) (elements (element x 2)))) (listof datum acyclic)
+                                            (if (null? bs) nil
+                                                (cons (d (list (element (car bs) 0) (d (list (the datum 'extract) p (element (car bs) 1)))))
+                                                      (each (cdr bs))))))
+                                       (kit-expanded (element x 3))))))))
                   ((and (or (sym? h "when") (sym? h "unless")) (pair? (cdr x)))
                    (let ((body (d (cons (the datum 'begin) (all (cdr (elements (cdr x))))))))
                      (d (list (the datum 'if) (kit-expanded (element x 1))
@@ -388,9 +400,12 @@ before its line that begins with `(`; -1 if none (scheme.fx's, for s7st)."
 "Definition `code`, `(define* name type init)` (in a `hide` or not), made
 the running editor's own, if `name` is a live slot's: its `init` staged
 against the slot's module and type, the slot set, and what was done said.
+`text` is the definition as typed: from then on what runs in its place
+(buffer.fx's `now-running!`), so that a buffer of the slot's file says
+whether its text is what runs.
 The slots: view.fx's `lay-out`."
-(hide (define* redefine-live! (subr cmd-eff ((actor frame) datum) unit)
-  (lambda (fr code0)
+(hide (define* redefine-live! (subr cmd-eff ((actor frame) datum string) unit)
+  (lambda (fr code0 text)
     (let* ((code (if (and (pair? code0) (sym? (car code0) "hide")) (element code0 1) code0))
            (name (element code 1)))
       (cond ((not (and (pair? code) (or (sym? (car code) "define*") (sym? (car code) "define")) (= (length (elements code)) 4)))
@@ -398,6 +413,8 @@ The slots: view.fx's `lay-out`."
             ((sym? name "lay-out")
              (stage view-api (maxeff spin) lay-out-type (kit-expanded (element code 3))
                (p (begin (set live-lay-out (p))
+                         ;; What runs now is this text, wherever it was typed: view.fx's own differs, or is it again.
+                         (now-running! "editor/view.fx" "lay-out" text m-sexp::forward-sexp)
                          (tell! fr (relaid))
                          (tell! fr (echo "lay-out redefined: every view laid out by the new one"))))
                (why (tell! fr (echo (string-append "lay-out not redefined: " (extract why #:message)))))))
@@ -420,7 +437,7 @@ while it runs (`redefine-live!`)."
                                  (list (lambda ()
                                          (tagcase (read-form text)
                                            (#:bad m (tell! fr (echo m)))
-                                           (#:form code (redefine-live! fr code))))))))))))))
+                                           (#:form code (redefine-live! fr code text))))))))))))))
 
 (define-command! "eval-defun-live" (sum #:on-frame (eval-defun-live)))
 (define-buffer-key! "<fx26>" "C-M-x" "eval-defun-live")

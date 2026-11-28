@@ -32,8 +32,8 @@
               rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
               rope-line-count base-name (type actor reply cmds rope strings)
               (effect turn-eff cmd-eff)))
-(hide (import m-buffer attach-to-buffer set-visited-file new-buffer buffer-of with-text with-point done goto-line notify all-modified
-              (type buffer command)))
+(hide (import m-buffer insert-string add-buffer-attacher! own-file? runs-as subscribe attach-to-buffer set-visited-file new-buffer buffer-of with-text with-point done goto-line notify all-modified
+              (type buffer command snapshot)))
 
 (hide (import m-frame frame-of running replace-text find-buffer same-actor? unique-name buffer-made find-file-buffer with-echo selected-window draw echo in-buffer show-buffer and-then
  other-window-or-split show-other-window read-completing read-string
@@ -42,6 +42,35 @@
  define-command! 
  (type windows buffer-info buffer-infos frame frame-action file-facts)))
 (hide (import m-process run-command! run-in-buffer selected-directory))
+(hide (define kit-images (load-module "../kit/images.fx"))
+      (import kit-images base64-encode image-dimensions svg? svg-literal bytes->text))
+
+"What a buffer's mode line says after its line number when its file is one
+the running editor is made of (buffer.fx's own files): `[heist]` if its
+text is what the editor runs, `[heist: differs]` if not (edited since, or
+a definition of it made the editor's from elsewhere). Nothing for any
+other file: text the editor only shows."
+(define* own-file-note (subr cmd-eff (string rope) string)
+  (lambda (file text)
+    (let ((r (runs-as file text)))
+      (cond ((eq? r 'running) "   [heist]")
+            ((eq? r 'differs) "   [heist: differs]")
+            (else "")))))
+
+;; Each buffer of a file, as it is made: its mode line's note set (or
+;; cleared: its name may have been another file's), and for an own file,
+;; set again at each revision, before its views lay it out.
+(add-buffer-attacher!
+ (lambda ((b (actor buffer)) (name string) (file string) (new bool))
+   (if (string=? file "") nil
+       (list (lambda ()
+               (begin
+                 (m-mid::m-view::set-mode-note! name (own-file-note file (extract (actor-state b) #:text)))
+                 (if (own-file? file)
+                     (tell! b (subscribe -1 (lambda ((s snapshot))
+                                              (lambda () (m-mid::m-view::set-mode-note! (extract s #:name) (own-file-note file (extract s #:text)))))))
+                     #u)))))))
+
 (hide (import-with-syntax m-lower::m-buffer (only define-buffer-command define-buffer-msg)))
 (hide (import-with-syntax m-mid::m-frame (only define-frame-command frame-lambda)))
 
@@ -579,6 +608,31 @@ Fixpt's TODO §75)."
 
 "C-x C-w: the buffer written to another file, which it visits from then on,
 its kind the new file's."
+"M-x insert-image: a file name read, and the image inserted at point as an
+tagged literal (kit/literals.fx), which s7st reads as the image and the
+editor shows as the picture (view.fx): `#Limg\"…\"`, the base64 of the
+file; or, of an SVG, `#Lsvg\"…\"`, its text."
+(hide (define-frame-command (insert-image) (fr f)
+  (let ((b (extract (selected-window f) #:buffer)))
+    (read-completing f "Insert image (file): " (selected-directory f) (sum #:files #u)
+                 (lambda ((fr (actor frame)) (f frame) (typed string))
+                   (let ((file (expand-file-name typed (selected-directory f))))
+                     (reply-with f (list (lambda ()
+                                           (tagcase (the (sumof (#:data (bytevectorof @ed)) (#:failed io-error)) (read-file file))
+                                             (#:data d
+                                               (let* ((n (bytevector-length d))
+                                                      (bytes (list->string
+                                                              (loop go (maxeff (read @ed) spin) ((i int (- n 1)) (acc (listof char acyclic) nil)) (listof char acyclic)
+                                                                (if (< i 0) acc (go (- i 1) (cons (integer->char (u8->int (bytevector-u8-ref d i))) acc))))))
+                                                      (size (image-dimensions bytes)))
+                                                 (cond ((> (extract size #:width) 0)
+                                                        (tell! b (in-buffer fr (insert-string (string-append "#Limg\"" (base64-encode bytes) "\"")))))
+                                                       ;; An SVG: its text, readable where the file is read as text.
+                                                       ((svg? bytes) (tell! b (in-buffer fr (insert-string (svg-literal (bytes->text bytes))))))
+                                                       (else (tell! fr (echo (string-append file " is not an image (PNG, JPEG, GIF, BMP, WebP, SVG)")))))))
+                                             (#:failed e (tell! fr (echo (string-append "Could not read " file ": " (extract e #:detail)))))))))))))))
+(define-command! "insert-image" (sum #:on-frame (insert-image)))
+
 (hide (define-frame-command (write-file-command) (fr f)
   (let ((b (extract (selected-window f) #:buffer)))
     (read-completing f "Write file: " (directory-of (extract (actor-state b) #:file)) (sum #:files #u)

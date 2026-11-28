@@ -1,7 +1,8 @@
 ;;; screen.fx: what the terminal should show, and getting it there
 ;;; (yank's `(yank screen)`, cahoots c337e2a, as values).
 ;;;
-;;; A screen is rows of text, each with spans of faces, and a cursor.
+;;; A screen is rows of text, each with spans of faces, a cursor, and the
+;;; images shown over rectangles of its cells.
 ;;; Unlike yank's, it is immutable: a view gives the frame its rows as
 ;;; values, the frame puts them together, and `screen-update` compares the
 ;;; new screen with the last one shown and gives the escape sequences that
@@ -23,7 +24,16 @@ control character; and its spans, in order, not overlapping. Columns no
 span covers are in the default face."
 (define-type row (productof (#:text string) (#:spans spans)))
 (define-type rows (listof row acyclic))
-(define-type screen (productof (#:height int) (#:width int) (#:rows rows) (#:cursor-row int) (#:cursor-column int)))
+"An image shown over a rectangle of the screen's cells: the image -- a
+file, or (`file` \"\") the base64 of one, as an image literal in a text has
+it -- the rectangle's first row and column, and how many rows and columns
+it has. A front end fits the image in the rectangle, keeping its shape, as
+well as it can (terminal.fx, web.fx). The cells under it are blank text."
+(define-type image-place
+  (productof (#:file string) (#:data string) (#:row int) (#:column int) (#:rows int) (#:columns int)))
+(define-type image-places (listof image-place acyclic))
+(define-type screen
+  (productof (#:height int) (#:width int) (#:rows rows) (#:cursor-row int) (#:cursor-column int) (#:images image-places)))
 
 (hide
   (define-type strings (listof string acyclic))
@@ -135,10 +145,27 @@ characters shown as spaces; and its spans, cut to the width."
 
 (define make-screen (subr pure (int int rows int int) screen)
   (lambda (h w rs cr cc)
-    (product (#:height h) (#:width w) (#:rows rs) (#:cursor-row cr) (#:cursor-column cc))))
+    (product (#:height h) (#:width w) (#:rows rs) (#:cursor-row cr) (#:cursor-column cc) (#:images nil))))
+
+"Screen `s` with images `is` over it."
+(define with-images (subr pure (screen image-places) screen)
+  (lambda (s is)
+    (product (#:height (extract s #:height)) (#:width (extract s #:width)) (#:rows (extract s #:rows))
+             (#:cursor-row (extract s #:cursor-row)) (#:cursor-column (extract s #:cursor-column)) (#:images is))))
+
+"Whether two lists of images are the same images at the same places."
+(define images=? (subr spin (image-places image-places) bool)
+  (lambda (a b)
+    (cond ((null? a) (null? b))
+          ((null? b) #f)
+          (else (and (string=? (extract (car a) #:file) (extract (car b) #:file))
+                     (string=? (extract (car a) #:data) (extract (car b) #:data))
+                     (= (extract (car a) #:row) (extract (car b) #:row)) (= (extract (car a) #:column) (extract (car b) #:column))
+                     (= (extract (car a) #:rows) (extract (car b) #:rows)) (= (extract (car a) #:columns) (extract (car b) #:columns))
+                     (images=? (cdr a) (cdr b)))))))
 
 "The screen before anything is shown: 0 by 0."
-(define no-screen screen (product (#:height 0) (#:width 0) (#:rows nil) (#:cursor-row 0) (#:cursor-column 0)))
+(define no-screen screen (product (#:height 0) (#:width 0) (#:rows nil) (#:cursor-row 0) (#:cursor-column 0) (#:images nil)))
 
 "The escape sequences that change the terminal from showing `old` to
 showing `new`; with `old` `no-screen`, all of `new`. \"\" if nothing

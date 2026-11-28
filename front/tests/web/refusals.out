@@ -1,0 +1,18 @@
+page without the token: 403
+page with a wrong token: 403
+page with the token: 200 <!doctype html> ASCII
+another path: 404
+favicon: 204
+POST: HTTP/1.1 405 Method Not Allowed
+not HTTP: HTTP/1.1 400 Bad Request
+WebSocket without the token: 403
+WebSocket with a wrong token: 403
+token: 32 hex digits True
+WebSocket with the token: 101
+hello 
+start 
+out 1
+exit exit 0
+bye
+ended: 0
+[exit 0]

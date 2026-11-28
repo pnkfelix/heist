@@ -1,0 +1,21 @@
+opened: 101
+hello ratfink | --solver combo abs.scm | True
+start | --solver combo abs.scm
+proof abs-positive:
+  FAILURE       (assert (> (my-abs x) 0))
+      at abs.scm:4
+      x = (any-integer)  ->  0
+      path:
+        (< x 0)  ->  #f
+  VERIFICATION FAILED (1 check failed)
+1 proof, 1 failed.
+exit exit 1
+a page opened later: running False | text ends ', 1 failed.\n\n[exit 1]\n'
+start | --solver combo --proof none abs.scm
+ratfink: abs.scm: ratfink: no such proof none
+exit exit 2
+ended: 0
+the REPL said 2: True | and 3: True
+an interrupt ends it: ['signal 2']
+ended: 0
+[exit 0]

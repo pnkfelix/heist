@@ -52,6 +52,8 @@ Scheme's may do."
 (import s7-kit-lists map every any find list-index member? take list-tail list-sort vector->list)
 (define s7-kit-strings (load-module "../kit/strings.fx"))
 (import s7-kit-strings string-concatenate reverse-list->string)
+(define s7-kit-images (load-module "../kit/images.fx"))
+(import s7-kit-images base64-encode base64-decode base64? base64-image-dimensions svg? text->bytes bytes->text svg-literal)
 (define s7-kit-chars (load-module "../kit/chars.fx"))
 (import s7-kit-chars digit-value char-delimiter? hex-string written-char)
 
@@ -219,6 +221,55 @@ continuation's)."
 (define s7-nil s7-value (sum #:null #u))
 (define s7-unspecified s7-value (sum #:unspec #u))
 (define s7-undefined s7-value (sum #:undef #u))
+"Tagged literals, `#Ltag\"text\"` (kit/literals.fx; read.fx, print.fx): a
+value of a kind Scheme's syntax has no form for. A tag s7st knows makes
+its value: `img`, an image, its text the base64 of the image's file;
+`svg`, an image, its text the SVG. Any other makes a literal: a record of
+its tag and its text, written back as it was read."
+(define s7-literal-rtd s7-rtd (product (#:name "literal") (#:fields (the s7-symbols (list 'tag 'text))) (#:id (the (ref unit @sc) (new #u)))))
+(define* s7-literal (subr (alloc @sc) (string string) s7-value)
+  (lambda (tag text)
+    (sum #:record (product (#:rtd s7-literal-rtd)
+                           (#:fields (the (arrayof s7-value @sc)
+                                          (list->array (the (listof s7-value acyclic)
+                                                            (list (sum #:sym (string->symbol tag))
+                                                                  (sum #:str (the (ref string @sc) (new text))))))))))))
+"The tag and text of literal `v` (a list of the two); nil if `v` is none."
+(define* s7-literal-parts (subr (read @sc) (s7-value) (listof string acyclic))
+  (lambda (v)
+    (tagcase v
+      (#:record r (if (eq? (extract (extract r #:rtd) #:id) (extract s7-literal-rtd #:id))
+                      (list (tagcase (array-ref (extract r #:fields) 0) (#:sym y (symbol->string y)) (else z ""))
+                            (tagcase (array-ref (extract r #:fields) 1) (#:str t (get t)) (else z "")))
+                      nil))
+      (else y nil))))
+
+"An image: a record of this type, its one field the base64 of the image's
+file, a string. Read and written as `#Limg\"…\"`; an image whose file is
+an SVG, as `#Lsvg\"…\"`, the SVG itself. The editor shows either as the
+picture (docs/front.md)."
+(define s7-image-rtd s7-rtd (product (#:name "image") (#:fields (the s7-symbols (list 'data))) (#:id (the (ref unit @sc) (new #u)))))
+(define* s7-image (subr (alloc @sc) (string) s7-value)
+  (lambda (data)
+    (sum #:record (product (#:rtd s7-image-rtd)
+                           (#:fields (the (arrayof s7-value @sc) (make-array 1 (the s7-value (sum #:str (the (ref string @sc) (new data)))))))))))
+"The base64 of image `v`; #f if `v` is no image."
+(define* s7-image-data (subr (read @sc) (s7-value) (oneof false string))
+  (lambda (v)
+    (tagcase v
+      (#:record r (if (eq? (extract (extract r #:rtd) #:id) (extract s7-image-rtd #:id))
+                      (tagcase (array-ref (extract r #:fields) 0) (#:str s (the (oneof false string) (get s))) (else y #f))
+                      #f))
+      (else y #f))))
+
+"The SVG text of image `v`, if it is an SVG; else #f."
+(define* s7-image-svg (subr (maxeff (read @sc) spin) (s7-value) (oneof false string))
+  (lambda (v)
+    (let ((data (s7-image-data v)))
+      (typecase data
+        (string d (let ((bytes (base64-decode d))) (if (svg? bytes) (the (oneof false string) (bytes->text bytes)) #f)))
+        (else y #f)))))
+
 (define s7-true s7-value (sum #:bool #t))
 (define s7-false s7-value (sum #:bool #f))
 (define s7-no-span s7-span (product (#:file "") (#:start -1) (#:end -1)))

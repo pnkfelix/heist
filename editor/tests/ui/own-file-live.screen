@@ -1,0 +1,13 @@
+;;; view.fx: a window's view of a buffer|
+;;; and `(yank actor columns)`, c337e2a)|
+;;;                                     |
+;;; A view is an actor of the display cl|
+;;; waits, and is told each snapshot of |
+;;; burst of keys it lays out only the l|
+;;; to lay out again when its window cha|
+;;; a mode line, and where the cursor is|
+;;; the frame gave it, so it need not kn|
+(module-parameters ((m-lower (load-modul|
+-**- view.fx   Ln1   [heist]            |
+                                        |
+cursor 0,0

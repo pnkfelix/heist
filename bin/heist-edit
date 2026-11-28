@@ -1,9 +1,28 @@
 #!/bin/sh
 # The editor: cahoots on FX-26, run on Heist's own build of Fixpt.
 #   bin/heist-edit [--report-idle] [FILE]   (--report-idle: main.fx)
+#   bin/heist-edit --web [--port N] [--open] [FILE]
 heist=$(cd "$(dirname "$0")/.." && pwd)
 fixpt="$heist/fixpt/target/release/fixpt"
 [ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
+# --web [--port N] [--open]: its screen in a web browser, not this
+# terminal (editor/web.fx): the same keys, and the mouse. It says the
+# address to open, which has a token the page must bring back: keep it to
+# yourself, since the editor can run programs. On 127.0.0.1 alone, port N
+# (default: any free port). --open opens it in your browser. Needs
+# python3 (front/relay.py carries the bytes).
+web= port=0 open=
+if [ "$1" = --web ]; then
+  web=1; shift
+  while :; do
+    case "$1" in
+      --port) port=$2; shift 2;;
+      --open) open=1; shift;;
+      *) break;;
+    esac
+  done
+  command -v python3 >/dev/null || { echo "heist-edit --web: python3 is needed (front/relay.py)" >&2; exit 2; }
+fi
 # The modules are loaded by paths relative to editor/, so it runs there,
 # and a file named relative to here is made absolute first.
 for f in "$@"; do
@@ -11,10 +30,30 @@ for f in "$@"; do
   case "$f" in /*|--*) ;; *) f="$PWD/$f" ;; esac
   set -- "$@" "$f"
 done
+[ -z "$web" ] || set -- --web "$port" "$@"
 cd "$heist/editor" || exit 2
+# Where the editor's own files are, for it to know a buffer of one
+# (editor/buffer.fx, `own-file?`).
+export HEIST_DIR="$heist"
+# The terminal's device, for tools/heist-image to ask a cell's size in
+# pixels of (it is run with no terminal of its own).
+if [ -t 0 ]; then HEIST_TTY=$(tty 2>/dev/null) && export HEIST_TTY; fi
 # The program: editor.fx makes each of its files once, from those before it.
 # Its heap dump resumed while fresh (bin/heist-dump), else loaded.
-if [ -z "$HEIST_NO_DUMP" ] && "$heist/bin/heist-dump" --fresh editor; then
-  exec "$fixpt" resume "$heist/target/dumps/editor.img" -- "$@"
+run() {
+  if [ -z "$HEIST_NO_DUMP" ] && "$heist/bin/heist-dump" --fresh editor; then
+    exec "$fixpt" resume "$heist/target/dumps/editor.img" -- "$@"
+  fi
+  exec "$fixpt" run editor.fx -- "$@"
+}
+if [ -n "$web" ] && [ -n "$open" ]; then
+  # The address is its first line: opened, and every line passed on.
+  run "$@" </dev/null |
+    { IFS= read -r url; echo "$url"
+      { command -v xdg-open >/dev/null && xdg-open "$url"; } || { command -v open >/dev/null && open "$url"; } || true
+      cat; }
+elif [ -n "$web" ]; then
+  run "$@" </dev/null
+else
+  run "$@"
 fi
-exec "$fixpt" run editor.fx -- "$@"

@@ -319,6 +319,8 @@ their commands, in *Help*."
 (define-doc! "backward-kill-word" "The word before point killed.")
 (define-doc! "open-line" "A line break inserted after point.")
 (define-doc! "goto-line" "A line number read, and point moved to that line.")
+(define-doc! "insert-image" "A file name read, and the image inserted at point as a tagged literal, #Limg\"...\" or #Lsvg\"...\", shown as the picture.")
+(define-doc! "toggle-literals" "Tagged literals (#Ltag\"text\": an image's, shown as the picture) made plain text everywhere, to edit by hand; or back.")
 (define-doc! "write-file" "The buffer written to a file read, and visiting it from then on.")
 (define-doc! "kill-buffer" "A buffer removed.")
 (define-doc! "flow-callees" "What the definition at point calls, in *xref*.")

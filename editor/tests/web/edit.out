@@ -1,0 +1,49 @@
+page: 200 | without the token: 403 | WebSocket without it: 403
+opened: 101
+== as opened, at the page's size
+(define x int 1)                            |
+(define y int (+ x 2))                      |
+;; a comment here                           |
+                                            |
+                                            |
+                                            |
+---- a.fx   L1                              |
+                                            |
+cursor 0,0
+faces: (define keyword | x function-name | int default | the comment comment | the mode line mode-line
+== C-e, text typed, the down arrow
+(define x int 1) ; typed                    |
+(define y int (+ x 2))                      |
+;; a comment here                           |
+                                            |
+                                            |
+                                            |
+-**- a.fx   L2                              |
+                                            |
+cursor 1,22
+== a click at row 1, column 8: cursor 1,8
+== a drag over `a comme`, then C-w
+(define x int 1) ; typed                    |
+(define y int (+ x 2))                      |
+;; nt here                                  |
+                                            |
+                                            |
+                                            |
+-**- a.fx   L3                              |
+                                            |
+cursor 2,3
+== cells off the screen, and nonsense: cursor 2,3
+== the page made smaller
+(define x int 1) ; typed      |
+(define y int (+ x 2))        |
+;; nt here                    |
+                              |
+-**- a.fx   L3                |
+                              |
+cursor 2,3
+== M-x goto-line 2: cursor 1,0
+the page told the editor ended: True | it ended: 0
+(define x int 1) ; typed
+(define y int (+ x 2))
+;; nt here
+[done]

@@ -5,12 +5,14 @@
 # what the screen must show at the end.
 # After it may come `#cols N` (its screen N columns wide, not 40), `#faces`
 # (each cell's face shown too, as for an FX-26 file's) and `#file NAME TEXT`
-# (another file in the scenario's directory).
+# (another file in the scenario's directory). In the keys, `@HEIST@` is
+# Heist's directory, to visit one of its own files.
 # A listing's times and permission bits, which differ from run to run
 # (the clock, the umask), are shown as `YYYY-MM-DD hh:mm` and `.........`.
 #   ui.sh [NAME …]             those scenarios; all if none named
 #   ui.sh --update [NAME …]    their screens written instead (or UPDATE=1)
 here=$(cd "$(dirname "$0")" && pwd)
+heist=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d /tmp/heist-ui.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 status=0
@@ -43,7 +45,7 @@ for k in "$@"; do
   done
   keys() { set --
     while IFS= read -r line; do set -- "$@" "$line"; done <<KEYS
-$(tail -n +$skip "$k")
+$(tail -n +$skip "$k" | sed "s|@HEIST@|$heist|g")
 KEYS
     "$here/drive.py" --rows 12 --cols $cols $faces --file "$file" "$@"; }
   # The scenario's directory, which listings show, as TMP.

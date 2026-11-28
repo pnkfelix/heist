@@ -2,8 +2,9 @@
 
 Heist is a suite of FX-26 programs on Fixpt: an editor, a Scheme (s7st),
 a SAT/SMT solver (combo), a model finder (casing), a bounded model
-checker (ratfink), a control-flow analysis (the CFA) and a shared library
-(kit). [README.md](README.md) introduces them, and
+checker (ratfink), a control-flow analysis (the CFA), a shared library
+(kit) and a web server library (front) by which each runs in a browser
+(`--web`). [README.md](README.md) introduces them, and
 [HOWTO-BUILD.md](HOWTO-BUILD.md) has the build and update steps.
 
 It is prototype code, written to learn what FX-26 needs. Try a design,
@@ -24,11 +25,27 @@ cargo nextest run                                  # every test, from the reposi
   a warning, and that warning fails every s7st and CFA test.
   - s7st's files are also the CFA's: `bin/heist-compile s7st cfa`.
   - ratfink and casing load combo's files: `bin/heist-compile combo ratfink casing`.
+  - The editor loads front's server: `bin/heist-compile front editor`.
   - Everything loads kit: after a change to `kit/`, `bin/heist-compile all`.
 - **One test or one program's tests:** `cargo nextest run combo::` or
   `cargo nextest run ui::dired`. The names are listed at the top of
   `tests/heist.rs`. Each test is a shell runner (`PROGRAM/tests/run.sh`)
   you can also run by hand.
+- **A web page cannot be run by the tests** (no browser in them): `web::`
+  and `ui-web::` speak the pages' protocol from Python. After changing
+  `editor/web.html` or `editor/web.fx`, run `editor/tests/browser.sh` (real
+  keys and the mouse in headless Chrome). For `front/console.html`,
+  headless Chrome takes a screen of a server already running
+  (`google-chrome --headless=new --screenshot=F.png --virtual-time-budget=5000 URL`),
+  and `node --check` on the page's script catches a syntax error. Both
+  pages are ASCII only.
+- **Images in a terminal** are `tools/heist-image`'s (Rust; `cargo build
+  --release -p heist-image`; the tests build it if it is not). No
+  terminal emulator runs here, so the tests read its bytes as a terminal
+  would (`tools/heist-image/tests/imagetest.py`). Say so when reporting:
+  that is not having seen it in a terminal.
+- **A `--web` server left running** by a script that failed holds no
+  port you need, but end it: its relay ends when it does.
 - **ratfink's tests** use `--solver combo`, so they need no z3. Its
   agreement with shakedown is checked by hand (`docs/ratfink.md`).
 - **Don't edit `.fx` files while the UI tests run**, and don't run two

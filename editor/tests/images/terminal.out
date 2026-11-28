@@ -1,0 +1,25 @@
+== kitty
+as opened (one window of 11 rows)
+    cleared True | kitty's deleted True | images: ['row 0, column 10: 10 rows by 40 columns, the PNG True']
+C-x 2 (two windows of it)
+    cleared True | kitty's deleted True | images: ['row 0, column 20: 5 rows by 20 columns, the PNG True', 'row 6, column 22: 4 rows by 16 columns, the PNG True']
+C-x o, C-x C-f notes.txt (the lower shows text)
+    cleared True | kitty's deleted True | images: ['row 0, column 20: 5 rows by 20 columns, the PNG True']
+a typed in the text
+    cleared False | kitty's deleted False | images: none written
+C-x o, a typed in the image's buffer
+    cleared False | kitty's deleted False | images: none written
+C-x 1 (the image's window alone)
+    cleared True | kitty's deleted True | images: ['row 0, column 10: 10 rows by 40 columns, the PNG True']
+C-x b (no image shown)
+    cleared True | kitty's deleted True | images: none written
+the image's buffer is not edited: True
+== sixel
+    400 by 200 pixels at (0, 10), left red True, right blue True
+== halfblocks
+    400 cells, rows 0 to 9
+== iterm2
+    inline=1;size=128;width=40;height=10;preserveAspectRatio=1, the file True
+== none
+    image bytes written: False
+[exit 0]

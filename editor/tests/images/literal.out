@@ -1,0 +1,14 @@
+== kitty
+as opened
+    images: ["row 1, column 13: 5 rows by 16 columns, the literal's PNG True"]
+x typed at the end of the last line
+    images: none written
+M-<, C-o (a line opened above)
+    images: ["row 2, column 13: 5 rows by 16 columns, the literal's PNG True"]
+xx typed before the literal, on its line
+    images: ["row 2, column 15: 5 rows by 16 columns, the literal's PNG True"]
+== sixel
+    160 by 100 pixels, left red True, right blue True
+== halfblocks
+    80 cells, rows 1 to 5, columns 13 to 28
+[exit 0]

@@ -9,11 +9,12 @@ clone).
 (cd fixpt && cargo build --release -p fixpt-cli)   # 1. Fixpt          44 s
 fixpt/target/release/fixpt prewarm                 # 2. Fixpt's caches 11 s
 bin/heist-compile all                              # 3. Heist          66 s
+cargo build --release -p heist-image               # 3b. images in a terminal (optional)
 cargo nextest run                                  # 4. the tests      13 s
 ```
 
 The last should end with a line like
-`Summary [ 10.316s] 215 tests run: 215 passed, 2 skipped`.
+`Summary [ 10.316s] 264 tests run: 264 passed, 2 skipped`.
 
 ## What you need first
 
@@ -24,6 +25,7 @@ The last should end with a line like
 | [cargo-nextest](https://nexte.st) | Step 4 (`cargo test` runs them too) | for the tests |
 | Python 3 | The editor's UI tests, and `s7st/gen-prelude.py` | for the tests |
 | `z3` on the `PATH` | ratfink's default solver (`--solver combo` needs none) | optional |
+| `python3` | `--web` (it carries the sockets), and the tests that drive a terminal or a socket | for those |
 | A checkout of Larceny's `accomplice` repository | s7st's 13 `conformance::` tests, and ratfink's playback | see below |
 
 - **Platforms:** Heist is developed on Linux, x86_64. Fixpt also compiles
@@ -35,7 +37,7 @@ The last should end with a line like
 - **The conformance tests** read Larceny's R7RS test suite from a git
   repository at a pinned commit (`s7st/conformance/run.sh` names it). Set
   `R7RS_TESTS_REPO` to a clone of `github.com/larcenists/accomplice`.
-  Without one those 13 tests fail, and the other 202 are unaffected.
+  Without one those 13 tests fail, and the other 251 are unaffected.
 - **ratfink's playback** runs counterexamples under Larceny. Set `LARCENY`
   to its executable. Checking proofs does not need it.
 
@@ -69,9 +71,10 @@ Now try things: [HOWTO-PLAY.md](HOWTO-PLAY.md).
 
 | You changed | Run |
 | --- | --- |
-| A program's `.fx` files | `bin/heist-compile PROGRAM` (`editor`, `s7st`, `cfa`, `combo`, `ratfink`, `casing`) |
+| A program's `.fx` files | `bin/heist-compile PROGRAM` (`editor`, `s7st`, `cfa`, `combo`, `ratfink`, `casing`, `front`) |
 | s7st's files | `bin/heist-compile s7st cfa` (the CFA loads s7st's files) |
 | combo's files | `bin/heist-compile combo ratfink casing` (ratfink and casing load combo's solver) |
+| `front/` | `bin/heist-compile front editor` (the editor loads front's server) |
 | `kit/` | `bin/heist-compile all` (everything loads kit) |
 | `fixpt/` | steps 1 to 3 again, all of them |
 

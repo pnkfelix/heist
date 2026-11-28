@@ -10,7 +10,7 @@
 (hide (import m-base same reply-with rope->string rope-length rope-insert rope-delete rope-ref
               rope-substring rope-line-start rope-line-end rope-line-of rope-line-count
               make-regexp regexp-search regexp-fold-case? file-kind base-name
-              (type actor msg cmd cmds rope face strings rows syn) (effect turn-eff reader-eff)))
+              (type actor msg cmd cmds rope face strings rows syn image-places) (effect turn-eff reader-eff)))
 
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -19,10 +19,12 @@
       (import-with-syntax kit-records (only define-updater)))
 (define-updater buffer-but (name file kind text point mark revision modified undo subscribers highlight-start highlight-end origin annotation marks))
 (define-updater search-state-but (text start end failing forward wrapped regexp invalid))
-(define-updater snapshot-but (name text point mark revision modified highlight-start highlight-end annotation marks))
+(define-updater snapshot-but (name kind text point mark revision modified highlight-start highlight-end annotation marks))
 (define-updater undo-entry-but (text point modified run-end run-count))
 (hide (define kit-lists (load-module "../kit/lists.fx"))
-      (import kit-lists list-ref))
+      (import kit-lists list-ref member?))
+(hide (define kit-literals (load-module "../kit/literals.fx"))
+      (import kit-literals literals-in (type literal-span)))
 
 "What a party outside the text (the syntax actor) knows of a revision of
 it: faces for stretches of the text, the definitions it makes, and a
@@ -100,7 +102,7 @@ syntax of its own. The empty annotation until then."
 
 "What a buffer's subscribers (its views) are sent after each command."
 (define-type snapshot
-  (productof (#:name string) (#:text rope) (#:point int) (#:mark int) (#:revision int) (#:modified bool)
+  (productof (#:name string) (#:kind string) (#:text rope) (#:point int) (#:mark int) (#:revision int) (#:modified bool)
              (#:highlight-start int) (#:highlight-end int)
              (#:annotation annotation)
              (#:marks text-faces)))
@@ -130,12 +132,15 @@ cut at the window's edge, the window scrolled sideways to show point."
 "What a view of window `id` reports to: the frame (frame.fx's
 `reporter-for`), told what the view shows -- its rows, its mode line's
 text, and the cursor's row and column."
-(define-type reporter (subr turn-eff (int rows string int int) cmd))
+(define-type reporter (subr turn-eff (int rows string int int image-places) cmd))
 "A window's view as the frame holds it: what gives it its window's new
 size, `resize` rows by columns; what the buffer sends it, `watch`, as a
 subscriber; and what makes it ready, `start`. view.fx makes them
 (`set-view-maker!`), so that the frame needs no view.fx of its own."
-(define-type view-handle (productof (#:resize (subr pure (int int) cmd)) (#:watch subscriber) (#:start cmds)))
+(define-type view-handle
+  (productof (#:resize (subr pure (int int) cmd)) (#:watch subscriber) (#:start cmds)
+             ;; (click r1 c1 r2 c2 then): the positions shown at two cells of the window (row, column), given to `then`.
+             (#:click (subr pure (int int int int (subr pure (int int) cmd)) cmd))))
 (define view-maker (ref (listof (subr (maxeff (alloc @ed) (read @globals) spin) (int reporter int int) view-handle) acyclic) @ed) (new nil))
 (define* set-view-maker! (subr (maxeff (read @ed) (write @ed)) ((subr (maxeff (alloc @ed) (read @globals) spin) (int reporter int int) view-handle)) unit)
   (lambda (mk) (set view-maker (list mk))))
@@ -208,6 +213,142 @@ frame.fx, which shows buffers, needs neither."
     (loop go turn-eff ((as (listof (subr turn-eff ((actor buffer) string string bool) cmds) acyclic) (get buffer-attachers))) cmds
       (if (null? as) nil (append ((car as) b name file new) (go (cdr as)))))))
 
+;;; ------------------------------------------------------------ the editor's own files
+;;;
+;;; The files the running editor is made of: `editor.fx`, and each file a
+;;; `load-module` or `load-moduleof` in one of them names, Fixpt's own
+;;; (`fx26:`) aside -- the editor's files and kit's. Code in one of them is
+;;; the editor's: a buffer of it says so in its mode line (files.fx), and a
+;;; definition in it may be made the running editor's (eval.fx's C-M-x).
+;;; Any other FX-26 file is only text the editor shows.
+;;;
+;;; What is running: each own file's text is kept as the editor runs it.
+;;; The files are read when a buffer of a file is first made, as they are
+;;; then (the editor was made of them as they were when it started, or
+;;; when its heap dump was made: a dump out of date is not resumed,
+;;; bin/heist-dump). A definition made the running editor's while it runs
+;;; (eval.fx) takes its place in that text (`now-running!`). So a buffer's
+;;; text is what runs just when it equals the text kept (`runs-as`).
+;;;
+;;; Where they are: `$HEIST_DIR/editor/` (bin/heist-edit sets HEIST_DIR). If
+;;; it is not set, no file is the editor's.
+
+"Each own file, and its text as the editor runs it; none or one list, made
+once. And the root, `$HEIST_DIR/` (\"\": not known)."
+(define-type own-file (productof (#:file string) (#:text (ref rope @ed))))
+(hide (define own-files (ref (listof (listof own-file acyclic) acyclic) @ed) (new nil)))
+(hide (define own-root (ref string @ed) (new "")))
+
+"The files `text` loads as modules: each string after `(load-module ` or
+`(load-moduleof `."
+(hide (define* loads-of (subr spin (string) (listof string acyclic))
+  (lambda (text)
+    (loop go spin ((i int 0) (acc (listof string acyclic) nil)) (listof string acyclic)
+      (let ((at (string-search text "(load-module" i)))
+        (if (< at 0) acc
+            (let* ((q (string-search text "\"" at))
+                   (e (if (< q 0) -1 (string-search text "\"" (+ q 1)))))
+              ;; The string is the form's first argument: `(load-module "` or `(load-moduleof "`.
+              (if (or (< e 0) (> (- q at) 15)) (go (+ at 1) acc)
+                  (go e (cons (substring text (+ q 1) e) acc))))))))))
+
+(hide (define* file-string (subr (maxeff (io fs-read) spin) (string) string)
+  (lambda (f)
+    (tagcase (read-file f)
+      (#:data d (tagcase (bytes->utf8 d) (#:text u (utf8->string u)) (else y "")))
+      (else y "")))))
+
+(hide (define* directory-part (subr spin (string) string)
+  (lambda (file)
+    (loop go spin ((i int (- (string-length file) 1))) string
+      (cond ((< i 0) "")
+            ((char=? (string-ref file i) #\/) (substring file 0 (+ i 1)))
+            (else (go (- i 1))))))))
+
+"The editor's own files, by their paths from the root: found once."
+(hide (define* find-own-files (subr (maxeff (io fs-read) (io env-read) spin) () (listof string acyclic))
+  (lambda ()
+    (tagcase (get-environment-variable "HEIST_DIR")
+      (#:value root
+        (loop go (maxeff (io fs-read) spin) ((todo (listof string acyclic) (list (clean-path (string-append root "/editor/editor.fx"))))
+                                             (seen (listof string acyclic) nil)) (listof string acyclic)
+          (cond ((null? todo) seen)
+                ((member? (car todo) seen string=?) (go (cdr todo) seen))
+                (else
+                 (let* ((f (car todo))
+                        (dir (directory-part f)))
+                   (go (loop add spin ((ls (listof string acyclic) (loads-of (file-string f))) (todo (listof string acyclic) (cdr todo))) (listof string acyclic)
+                         (cond ((null? ls) todo)
+                               ((and (> (string-length (car ls)) 5) (string=? (substring (car ls) 0 5) "fx26:")) (add (cdr ls) todo))
+                               (else (add (cdr ls) (cons (clean-path (string-append dir (car ls))) todo)))))
+                       (cons f seen)))))))
+      (else y nil)))))
+
+(hide (define-effect own-eff (maxeff (io fs-read) (io env-read) (read @ed) (write @ed) (alloc @ed) spin)))
+
+"The own files, found and read the first time."
+(hide (define* the-own-files (subr own-eff () (listof own-file acyclic))
+  (lambda ()
+    (begin
+      (if (null? (get own-files))
+          (begin
+            (tagcase (get-environment-variable "HEIST_DIR") (#:value root (set own-root (string-append root "/"))) (else y #u))
+            (set own-files
+                 (list (loop go own-eff ((fs (listof string acyclic) (find-own-files))) (listof own-file acyclic)
+                         (if (null? fs) nil
+                             (cons (product (#:file (car fs)) (#:text (the (ref rope @ed) (new (m-base::string->rope (file-string (car fs)))))))
+                                   (go (cdr fs))))))))
+          #u)
+      (car (get own-files))))))
+
+(hide (define* find-own (subr own-eff (string) (listof own-file acyclic))
+  (lambda (file)
+    (let ((file (clean-path file)))
+      (loop go spin ((fs (listof own-file acyclic) (the-own-files))) (listof own-file acyclic)
+        (cond ((null? fs) nil)
+              ((string=? (extract (car fs) #:file) file) (list (car fs)))
+              (else (go (cdr fs)))))))))
+
+"Whether `file` (a whole path) is one the running editor is made of."
+(define* own-file? (subr own-eff (string) bool)
+  (lambda (file) (pair? (find-own file))))
+
+"For `file` and a text of it: 'other if the file is not the editor's own,
+'running if the text is what the editor runs, 'differs if it is not."
+(define* runs-as (subr own-eff (string rope) symbol)
+  (lambda (file text)
+    (let ((o (find-own file)))
+      (if (null? o) 'other
+          (let ((running (get (extract (car o) #:text))))
+            (if (and (= (rope-length running) (rope-length text))
+                     (string=? (rope->string running) (rope->string text)))
+                'running 'differs))))))
+
+"Definition `form` (its whole text, from its `(`) is now what runs in
+place of the top-level form of own file `path` (from Heist's root:
+`editor/view.fx`) that begins as `form` does up to `name`: that form's text
+replaced in the text kept. `end-of` gives where the form starting at a
+place ends (sexp.fx's, which this file is under). Nothing, if there is no
+such form."
+(define* now-running! (subr (maxeff own-eff (read @globals)) (string string string (subr spin (rope int) int)) unit)
+  (lambda (path name form end-of)
+    (begin
+      (the-own-files)
+      (let ((o (find-own (string-append (get own-root) path)))
+            (at (string-search form (string-append " " name) 0)))
+        (if (or (null? o) (< at 0)) #u
+            (let* ((head (substring form 0 (+ (+ at 1) (string-length name))))
+                   (cell (extract (car o) #:text))
+                   (text (rope->string (get cell)))
+                   (start (loop go spin ((i int 0)) int
+                            (let ((k (string-search text head i)))
+                              (cond ((< k 0) -1)
+                                    ((or (= k 0) (char=? (string-ref text (- k 1)) #\newline)) k)
+                                    (else (go (+ k 1)))))))
+                   (end (if (< start 0) -1 (end-of (get cell) start))))
+              (if (or (< start 0) (< end 0)) #u
+                  (set cell (rope-insert (rope-delete (get cell) start end) start form)))))))))
+
 (define* new-buffer (subr pure (string string rope) buffer)
   (lambda (name file text)
     (product (#:name name) (#:file file) (#:kind (file-kind file)) (#:text text) (#:point 0) (#:mark -1) (#:revision 0) (#:modified #f)
@@ -217,6 +358,66 @@ frame.fx, which shows buffers, needs neither."
 (define* snapshot-of (subr pure (buffer) snapshot)
   (lambda (b)
     (snapshot-but b)))
+
+;;; ------------------------------------------------------------ tagged literals
+;;;
+;;; A tagged literal, `#Ltag"text"` (kit/literals.fx), is one thing in a
+;;; buffer whose language reads them (Scheme, and s7st's REPL): point does
+;;; not rest inside one, and a command that takes away part of one takes
+;;; all of it (`settle-literals`, by which the frame runs a command). The
+;;; view shows an image's as the picture (view.fx). M-x toggle-literals
+;;; makes them plain text everywhere, to be edited by hand, and back.
+
+"Whether tagged literals are plain text everywhere (M-x toggle-literals)."
+(define literals-raw (ref bool @ed) (new #f))
+"Whether a buffer of kind `kind`, named `name`, has its tagged literals
+as things, not text: its language reads them, and they are not plain text
+everywhere."
+(define* literals-shown? (subr (read @ed) (string string) bool)
+  (lambda (kind name)
+    (and (not (get literals-raw)) (or (string=? kind "<scheme>") (string=? kind "<fx26>") (string=? name "*s7st*")))))
+
+"Buffer `b2`, what a command made of `b`, with its literals whole:
+  - point moved, the text the same, to inside a literal: put after it if
+    it moved forward, at its start if back;
+  - a line edited (the text has as many lines) so that part of a literal
+    of it went: the rest of that literal taken too, as one change of `b`.
+Else `b2`."
+(define* settle-literals (subr (maxeff (read @ed) spin) (buffer buffer) buffer)
+  (lambda (b b2)
+    (if (not (literals-shown? (extract b2 #:kind) (extract b2 #:name))) b2
+        (let* ((t (extract b #:text)) (t2 (extract b2 #:text))
+               (p (extract b #:point)) (p2 (extract b2 #:point))
+               (line (rope-line-of t2 p2))
+               (ls (rope-line-start t2 line))
+               (new (rope-substring t2 ls (rope-line-end t2 line))))
+          (cond ((= (extract b #:revision) (extract b2 #:revision))
+                 (if (= p p2) b2
+                     (loop go spin ((l (listof literal-span acyclic) (literals-in new))) buffer
+                       (cond ((null? l) b2)
+                             ((and (< (extract (car l) #:start) (- p2 ls)) (< (- p2 ls) (extract (car l) #:end)))
+                              (with-point b2 (+ ls (if (> p2 p) (extract (car l) #:end) (extract (car l) #:start)))))
+                             (else (go (cdr l)))))))
+                ((or (not (= (rope-line-count t) (rope-line-count t2))) (>= line (rope-line-count t))) b2)
+                (else
+                 (let* ((old (rope-substring t (rope-line-start t line) (rope-line-end t line)))
+                        (n (string-length old)) (m (string-length new))
+                        ;; What changed: old's [a, oe) became new's [a, ne).
+                        (a (loop go spin ((i int 0)) int
+                             (if (and (< i n) (< i m) (char=? (string-ref old i) (string-ref new i))) (go (+ i 1)) i)))
+                        (z (loop go spin ((k int 0)) int
+                             (if (and (< (+ a k) n) (< (+ a k) m) (char=? (string-ref old (- (- n k) 1)) (string-ref new (- (- m k) 1)))) (go (+ k 1)) k)))
+                        (oe (- n z)) (ne (- m z)))
+                   (if (>= a oe) b2
+                       (loop go spin ((l (listof literal-span acyclic) (literals-in old))) buffer
+                         (if (null? l) b2
+                             (let ((s (extract (car l) #:start)) (e (extract (car l) #:end)))
+                               ;; Part of it went, and not all.
+                               (if (and (< a e) (> oe s) (not (and (<= a s) (>= oe e))))
+                                   (let* ((right (if (< oe e) (rope-delete t2 (+ ls ne) (+ (+ ls ne) (- e oe))) t2))
+                                          (left (if (< s a) (rope-delete right (+ ls s) (+ ls a)) right)))
+                                     (with-text b left (if (< s a) (max (+ ls s) (- p2 (- a s))) p2)))
+                                   (go (cdr l))))))))))))))
 
 "`b` with all its fields given."
 (define* buffer-of
@@ -775,6 +976,12 @@ before it (-1)."
             (if (< to 0) (say b "No more") (done (with-point b to)))))))))
 
 ;;; ------------------------------------------------------------ messages to a buffer
+
+"Point put at `p`, and the mark at `m` (-1: none): a mouse's click, or
+its drag from `m` to `p`."
+(define-buffer-msg (point-set (p int) (m int)) (b)
+  (let ((b2 (with-mark (with-point b p) m)))
+    (reply-with b2 (notify b2))))
 
 "A subscriber added, and sent a snapshot now."
 (define-buffer-msg (subscribe (id int) (s subscriber)) (b)

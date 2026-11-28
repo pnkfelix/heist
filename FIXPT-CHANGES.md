@@ -8,7 +8,18 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at e98d0c82 (2026-11-27), pulled from GitHub: Heist's two
+- Fixpt `main` at 9025322f (2026-11-27), pulled from GitHub: one commit,
+  Heist's request of the day answered (`fixpt-tagged-literals.md`):
+  `#Ltag"text"` is read as `(literal:tag #utf8"text")`, a use of the name
+  `literal:tag`, in FX-26's profile; every writer writes it back as read.
+  Heist needed no change for the pull; `fixpt/` is Fixpt's tree exactly.
+  After `fixpt prewarm` and `bin/heist-compile --force all` (no dump
+  stale after), 264 of 264 pass (2 skipped), with dumps (12.8 s) and
+  without (40.5 s). Not run for this pull: ratfink against shakedown, and
+  the repros of `should-work.md`. Heist does not use the literals in
+  FX-26 yet (no `literal:img` is bound), but the editor now draws them
+  in FX-26 buffers as it does in Scheme ones.
+- Before: Fixpt `main` at e98d0c82 (2026-11-27), pulled from GitHub: Heist's two
   requests of the day answered, `import` from a module a parameter holds
   (0440cf2e, `fixpt-import-from-member.md`) and a repeated part in a
   repeated part in a macro's signature (802405af, e98d0c82,

@@ -1,0 +1,49 @@
+== a Scheme file with two image literals, and one whose base64 is no image
+;; a picture                                      |
+(define logo                 ) ; after            |
+                                                  |
+                                                  |
+                                                  |
+                                                  |
+(define dot  )                                    |
+(define text #Limg"aGVsbG8=")                     |
+(newline)                                         |
+                                                  |
+                                                  |
+                                                  |
+                                                  |
+                                                  |
+---- a.scm   L1                                   |
+                                                  |
+cursor 0,0
+images (number, row, column, rows, columns, in a text): [[0, 1, 13, 5, 16, 1], [1, 6, 12, 1, 1, 1]]
+the page gets them: [True, True] | another number: 404
+faces on the picture's line: (define keyword | under the picture default | the comment after it comment
+C-n, C-f 13 times (to the literal): cursor (1, 13)
+C-f (over it, in one): cursor (1, 29)
+C-b (back over it): cursor (1, 13)
+C-e, C-b 9 times (to just after it): cursor (1, 29)
+DEL there: the pictures are [[2, 12, 1, 1]] | line: (define logo ) ; after
+undone: the pictures are [[1, 13, 5, 16], [6, 12, 1, 1]] | line: (define logo                 ) ; after
+C-d at its start: (define logo ) ; after | pictures: 1
+C-M-f at its start (past it as one expression): cursor (1, 29)
+C-M-k at its start: (define logo ) ; after | pictures: 1
+M-d at its start: (define logo ) ; after | pictures: 1
+C-a C-n (the next line, five rows down): cursor (6, 0)
+a click on the picture, below its first row: cursor (1, 13)
+a click after it, on its row: cursor (1, 31)
+xx typed at the line's start: the picture is at [1, 15, 5, 16] | line: xx(define logo                 ) ; after
+a line opened above: the pictures are at [[2, 15], [7, 12]]
+M-x toggle-literals: 0 pictures | line: xx(define logo #Limg"iVBORw0KGgoAAAA...
+C-f 17 times on it, now text: cursor (2, 17)
+again: 2 pictures | cursor (2, 15)
+b.fx: 1 pictures | its line: (define logo  )...
+  C-f 20 times: cursor (1, 0)
+notes.txt: 0 pictures | its line: (define logo #Limg"iVBORw0KGgo...
+  C-f 20 times: cursor (0, 20)
+M-x insert-image pic.png at the end: 3 images, the last the file: True
+M-x insert-image a.scm: TMP/a.scm is not an image (PNG, JPEG,
+saved: the file has 4 literals, the last the file's base64: True
+in *s7st*, (read-image …) shows: [[3, 0, 5, 16, 1]] | the line above it: s7st> (read-image "/tm
+ended: 0
+[done]

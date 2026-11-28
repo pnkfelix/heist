@@ -173,6 +173,46 @@ Getting there fixed, among other things:
 - binary ports, and `delete-file` (by running `rm`);
 - Unicode decimal digits and case folding (ß, final sigma).
 
+## Tagged literals and images (beyond R7RS)
+
+`#Ltag"text"` is a tagged literal (`kit/literals.fx`; `docs/front.md` has
+the rule and why it has a marker): `#L` or `#l`, a tag, a string. s7st
+knows two tags, `img` and `svg`, below. Any other reads as a literal: a
+datum of its tag and text, which evaluates to itself, is written as it
+was read, and is `equal?` to another of the same tag and text.
+
+| procedure | |
+| --- | --- |
+| `(literal? x)` | whether `x` is a literal of a tag s7st does not know |
+| `(literal-tag l)`, `(literal-text l)` | its tag, a symbol, and its text, a string |
+| `(make-literal tag text)` | one made |
+
+`#f"x"` is, as ever, false and then a string. Test: `s7st::literals`.
+
+
+`#Limg"…"` is an image literal: the base64 of an image's file (PNG, JPEG,
+GIF, BMP, WebP). It reads as an image, a datum that evaluates to itself
+and can be in quoted data, and is written as it was read. Two images are
+`equal?` when they are the same bytes. The editor shows a literal as the
+picture, in a program and in the REPL (`docs/front.md`, "Image
+literals").
+
+| procedure | |
+| --- | --- |
+| `(image? x)` | whether `x` is an image |
+| `(image-width i)`, `(image-height i)` | its size in pixels, read from the file's first bytes; 0 if they do not say |
+| `(read-image file)` | the image a file is |
+| `(image->bytevector i)`, `(bytevector->image b)` | to and from the file's bytes |
+
+`#Lsvg"…"` is the literal of an SVG image: the SVG's text, written as a
+string is. An image whose file is an SVG is written so, any other as
+`#Limg`. `(svg->image text)` makes one, and `(image->svg i)` gives an SVG
+image's text (#f of another image): a program draws by building text.
+
+An image is a record of a type of s7st's own (`s7-image-rtd`, value.fx),
+its one field the base64. Nothing decodes a picture or makes one: no
+`circle`, no `beside`. Tests: `s7st::images`, `s7st::svg`.
+
 ## What is not done
 
 - **Complex numbers.** They're optional in R7RS. Larceny's `complex` and

@@ -58,6 +58,7 @@ has a launcher in `bin/` and a design note in `docs/`.
 | ratfink | `bin/ratfink` | A bounded model checker for Scheme and FX-26 programs | [ratfink](docs/ratfink.md) |
 | the CFA | `bin/cfa` | A control-flow analysis of Scheme and FX-26 programs | [cfa](docs/cfa.md) |
 | kit | (a library) | List, string, character and number procedures the others share | [kit](docs/kit.md) |
+| front | `bin/heist-web`, each launcher's `--web` | A web server library, and each program above used from a browser | [front](docs/front.md) |
 
 ### The editor
 
@@ -135,7 +136,8 @@ The editor asks it which procedures a call under the cursor may reach.
 | Path | What |
 | --- | --- |
 | `bin/` | A launcher for each program, and the build scripts `heist-compile` and `heist-dump` |
-| `editor/`, `s7st/`, `combo/`, `casing/`, `ratfink/`, `cfa/`, `kit/` | The programs' source (`.fx` files) and their tests |
+| `editor/`, `s7st/`, `combo/`, `casing/`, `ratfink/`, `cfa/`, `kit/`, `front/` | The programs' source (`.fx` files) and their tests |
+| `tools/heist-image/` | The one program in Rust: an image as the bytes that show it in a terminal |
 | `fixpt/` | A copy of Fixpt, the FX-26 implementation |
 | `docs/` | Design notes, one or more a program |
 | `docs/requests/` | Requests Heist has made of the Fixpt and Kayak projects |

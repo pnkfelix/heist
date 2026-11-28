@@ -708,3 +708,68 @@ before kit was read is coloured once it is. Not yet:
 Tests: `ui::macro-binder-faces.fx` (the file's own), and
 `ui::macro-binder-import.fx` (another file's, through the index).
 
+
+**The editor's own files, and whether they are what runs** (2026-11-27).
+The user's goal: the editor should know code that underlies itself from
+code it only shows, and say whether the code shown is the code running.
+It does not stop any edit. A buffer whose file the running editor is made
+of says in its mode line, after the line number:
+
+- `[heist]`: its text is what the editor is running;
+- `[heist: differs]`: it is not. The text was edited, or a definition of
+  the file was made the editor's from other text.
+
+Any other file's buffer says nothing: text the editor only shows.
+
+- **Which files:** `editor/editor.fx`, and every file a `load-module` or
+  `load-moduleof` in one of them names, Fixpt's own (`fx26:`) aside: the
+  editor's files and kit's (buffer.fx's own files). The loads are found by
+  a search of the text, not by reading it.
+- **What runs:** each own file's text is kept, as read when the first
+  buffer of a file is made (about 35 files). A buffer is compared with
+  it at each revision, by a subscriber that sets the mode line's note
+  before the views lay out. Undoing an edit makes them equal again.
+- **Back in sync by C-M-x:** when `eval-defun-live` stages a definition,
+  its text takes the place of that definition in the text kept
+  (`now-running!`). So after C-M-x in view.fx on an edited `lay-out`, the
+  buffer says `[heist]` again, if nothing else in it was changed. A
+  failed C-M-x changes nothing. C-M-x of a `lay-out` typed in some other
+  file makes a buffer of view.fx say `differs`, as it then does.
+- **Where the files are:** `$HEIST_DIR/editor/`. `bin/heist-edit` sets
+  `HEIST_DIR`. Fixpt has no primitive for the working directory, so
+  `world` gained `(io env-read)`.
+- **By file, not by name:** `ratfink/core.fx` is `core.fx` and unmarked,
+  `editor/core.fx` beside it is `core.fx<2>` and marked.
+- **Found on the way:** C-M-x on view.fx's own `lay-out` had stopped
+  working. Staged code can use no macro, and `lay-out` now uses kit's
+  `let-fields`, which eval.fx's `kit-expanded` did not expand; and
+  `view-api` gave `matching-paren` as `paren-match`. Both repaired. The
+  scenario that tested C-M-x used a small `lay-out` of its own, so did
+  not show it; `ui::own-file-live` uses view.fx's.
+- **Not yet:**
+  - The comparison is of text: a change to a comment or to spacing says
+    `differs`.
+  - A file changed on disk after the editor started, before its first
+    buffer, is taken for what runs.
+  - Only `lay-out` can be made the editor's while it runs, so any other
+    edit stays `differs` until the editor is started again.
+
+Tests: `ui::own-file` (marked or not), `ui::own-file-differs` (an edit),
+`ui::own-file-live` (the edit, then C-M-x: in sync, the mode line drawn
+by the new `lay-out`). `@HEIST@` in a scenario's keys is Heist's
+directory.
+
+**Front ends** (2026-11-27): the screen and the input are behind an
+interface, frame.fx's `front-end` (start, stop, size, next, paint,
+settled), with two behind it: `terminal.fx` and `web.fx`
+(`bin/heist-edit --web`, a page in a browser, with the mouse).
+`main.fx` is written against the interface alone, and queues each input
+(a key, the mouse, a new size) as a message for the frame. New for the
+mouse: frame.fx's `mouse`, view.fx's `position-at` (a cell's position in
+the text), buffer.fx's `point-set`. `docs/front.md` has the design.
+
+**Images** (2026-11-27): an image file opened is shown, in a page or a
+terminal. A screen has images over rectangles of its cells
+(screen.fx's `image-place`; frame.fx gives a window of an image's buffer
+one), and each front end shows them as its display can: `docs/front.md`,
+"Images". An image's buffer is not edited or written.

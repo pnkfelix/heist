@@ -1,0 +1,13 @@
+# heist-image: an image as the bytes that show it in a terminal, for the
+# editor's terminal front end (editor/terminal.fx), which runs it.
+[package]
+name = "heist-image"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+libc = "0.2"
+resvg = "0.45"
+
