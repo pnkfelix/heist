@@ -286,11 +286,21 @@ and nothing is lost; the address brings it back. `C-x C-c` ends it.
 
 Those are consoles: the program's output, a line to type to it, and
 buttons to interrupt it or run it again with other arguments, which you
-can edit in the box at the top.
+can edit in the box at the top. A console draws the pictures a program
+writes (`bin/casing --web --draw FILE`, above) and shows its 3D models
+to be turned (below). Any FX-26 program of your own runs in one:
+
+    $ bin/heist-run --web FILE.fx
+
+Ctrl-C in the terminal ends the server and the program it was running;
+so does the page's Quit.
 
 The address has a secret token in it, and whoever has the address can
 drive the program, so do not paste it anywhere. It listens on your own
-machine only. It needs `python3` ([front](docs/front.md) says why).
+machine only, unless you say otherwise: `--listen 0.0.0.0` lets a
+browser on another machine of your network in ("Looking at a 3D model"
+below has an example, and what that risks). It needs `python3`
+([front](docs/front.md) says why).
 
 ## Drawing a diagram
 
@@ -364,6 +374,8 @@ edges. The makers of graphs (`cube`, `petersen`, `kneser`, the
 products, `graph-of` for any edges) are listed at the top of
 `ring/pure.fx`.
 
+## Looking at a 3D model
+
 A graph in space, to turn with the mouse:
 
     $ bin/heist-run --web ring/demo/settling.fx
@@ -386,7 +398,11 @@ its number if the name is not known there). Only the token in the
 address keeps others out, and nothing is encrypted: not for a network
 you do not trust. `bin/heist-edit --web --listen 0.0.0.0` likewise.
 
-The first way, still there, is a page of its own (`ring/space.fx`):
+A program of your own shows a model by writing one: `kit/scene.fx`
+builds meshes (balls, rods) and `kit/glb.fx` writes the scene as
+`#Lglb"…"`. Written again under the same name, it changes in place.
+
+An older way, still there, is a page of its own (`ring/space.fx`):
 
 ```sh
 fixpt/target/release/fixpt run ring/examples/solid.fx > dodecahedron.html
