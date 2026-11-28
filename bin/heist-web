@@ -1,12 +1,18 @@
 #!/bin/sh
 # A program of Heist's used from a web browser, not a terminal.
-#   bin/heist-web [--port N] [--open] PROGRAM [ARG…]
-# PROGRAM: combo, casing, ratfink, s7st or cfa: its page is a console
+#   bin/heist-web [--port N] [--listen ADDR] [--open] PROGRAM [ARG…]
+# PROGRAM: combo, casing, ratfink, s7st or cfa, or `run FILE.fx` (any
+#   FX-26 program: bin/heist-run): its page is a console
 #   (front/console.fx): what the program writes, a line to type to it, and
 #   buttons to interrupt it, end its input, and run it again with other
 #   arguments. `edit`: the editor, in its own web mode (bin/heist-edit
 #   --web: its screen drawn by the page, with the mouse).
 # Each launcher's `--web` is this: `bin/combo --web file.smt2`.
+# --listen ADDR: it serves on that address of this machine, not 127.0.0.1
+#   alone (0.0.0.0: every address), for a browser on another machine. Only
+#   the token keeps others out, and nothing is encrypted: for a network
+#   you trust. (HEIST_LISTEN=ADDR in the environment does the same, for a
+#   launcher's own --web; HEIST_HOST is the name the address is said by.)
 # It serves on 127.0.0.1 alone, on port N (default: any free port), and
 # says the address to open, which has a token the page must bring back:
 # keep it to yourself, since the page can run the program. --open opens
@@ -17,36 +23,49 @@ heist=$(cd "$(dirname "$0")/.." && pwd)
 fixpt="$heist/fixpt/target/release/fixpt"
 [ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "heist-web: python3 is needed (front/relay.py)" >&2; exit 2; }
-port=0 open=
+port=0 open= listen=
 while :; do
   case "$1" in
     --port) port=$2; shift 2;;
+    --listen) listen=$2; shift 2;;
     --open) open=1; shift;;
     -h|--help) sed -n '2,/^heist=/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0;;
     *) break;;
   esac
 done
 case "$1" in
-  edit) shift; exec "$heist/bin/heist-edit" --web --port "$port" ${open:+--open} "$@";;
+  edit) shift; exec "$heist/bin/heist-edit" --web --port "$port" ${listen:+--listen "$listen"} ${open:+--open} "$@";;
   combo|casing|ratfink|s7st|cfa) program=$1; shift;;
+  run) program=heist-run; shift;;
   "") echo "usage: heist-web [--port N] [--open] PROGRAM [ARG...]   (--help)" >&2; exit 2;;
-  *) echo "heist-web: no program \`$1' (combo, casing, ratfink, s7st, cfa, edit)" >&2; exit 2;;
+  *) echo "heist-web: no program \`$1' (combo, casing, ratfink, s7st, cfa, run, edit)" >&2; exit 2;;
+esac
+# --listen ADDR (or HEIST_LISTEN in the environment): the address listened on, and the host in the address said.
+[ -z "$listen" ] || export HEIST_LISTEN="$listen"
+case "${HEIST_LISTEN:-127.0.0.1}" in
+  127.0.0.1|localhost) host=127.0.0.1;;
+  0.0.0.0) host=${HEIST_HOST:-$(hostname)}
+           echo "heist-web: listening on every address of this machine. Whoever reaches it with the token can run the program; nothing is encrypted." >&2;;
+  *) host=${HEIST_HOST:-$HEIST_LISTEN}
+     echo "heist-web: listening on $HEIST_LISTEN. Whoever reaches it with the token can run the program; nothing is encrypted." >&2;;
 esac
 dir=$PWD
 cd "$heist/front" || exit 2
 run() {
+  # Under front/supervise.py: Ctrl-C here (or SIGTERM, or the terminal closed) ends the server, the relay and
+  # the program the page runs, all of them, which the server alone cannot do (it cannot catch a signal).
   # Its heap dump resumed while fresh (bin/heist-dump), else loaded.
   if [ -z "$HEIST_NO_DUMP" ] && "$heist/bin/heist-dump" --fresh front; then
-    exec "$fixpt" resume "$heist/target/dumps/front.img" -- "$@"
+    exec python3 "$heist/front/supervise.py" "$fixpt" resume "$heist/target/dumps/front.img" -- "$@"
   fi
-  exec "$fixpt" run console.fx -- "$@"
+  exec python3 "$heist/front/supervise.py" "$fixpt" run console.fx -- "$@"
 }
 if [ -n "$open" ]; then
   # The address is its first line: opened, and every line passed on.
-  run --port "$port" --relay "$heist/front/relay.py" --page "$heist/front/console.html" --dir "$dir" "$heist/bin/$program" "$@" |
+  run --port "$port" --host "$host" --relay "$heist/front/relay.py" --page "$heist/front/console.html" --dir "$dir" "$heist/bin/$program" "$@" |
     { IFS= read -r url; echo "$url"
       { command -v xdg-open >/dev/null && xdg-open "$url"; } || { command -v open >/dev/null && open "$url"; } || true
       cat; }
 else
-  run --port "$port" --relay "$heist/front/relay.py" --page "$heist/front/console.html" --dir "$dir" "$heist/bin/$program" "$@"
+  run --port "$port" --host "$host" --relay "$heist/front/relay.py" --page "$heist/front/console.html" --dir "$dir" "$heist/bin/$program" "$@"
 fi

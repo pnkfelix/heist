@@ -1,7 +1,8 @@
 ;;; console.fx: a command-line program of Heist's, used from a web browser
 ;;; (bin/heist-web; each launcher's `--web`).
 ;;;
-;;;   fixpt run console.fx -- [--port N] --relay RELAY --page PAGE --dir DIR COMMAND ARG…
+;;;   fixpt run console.fx -- [--port N] [--host NAME] --relay RELAY --page PAGE --dir DIR COMMAND ARG…
+;;; (NAME: the host in the address it says, if the relay listens on more than 127.0.0.1: relay.py, HEIST_LISTEN.)
 ;;;
 ;;; It serves PAGE (console.html) on 127.0.0.1 and says its address, with
 ;;; the relay's token, on the standard output. The page is a console:
@@ -22,10 +23,15 @@
 ;;;   {"t":"hello","command":"…","arguments":"…","running":B,"text":"…"}
 ;;;   {"t":"start","arguments":"…"}    {"t":"out","text":"…"}
 ;;;   {"t":"exit","how":"…"}
+;;; A line the command writes that is a 3D model, `#Lglb"…"`, is kept here
+;;; and sent on as `#Lmodel"N"`: the page asks for it at `/model/N`
+;;; (`lift`). The 3D viewer's own files are at `/viewer/…` (server.fx).
 (define wire (load-module "wire.fx"))
 (import wire json-string percent-decode utf8-decode)
 (define server-m (load-module "server.fx"))
-(import server-m start poll respond! send! close! stop! (type server event events) (effect front-eff))
+(import server-m start poll respond! respond-file! send! close! stop! viewer-file (type server event events) (effect front-eff))
+(define kit-images (load-module "../kit/images.fx"))
+(import kit-images base64-decode)
 (define http-m server-m::http)
 (import http-m header-of query-value (type request))
 (define kit-macros (load-module "../kit/macros.fx"))
@@ -41,7 +47,10 @@
 "The run: the command's process (-1: not started), whether it runs, its
 arguments, what it has written; and the WebSockets open."
 (define-type run
-  (productof (#:server server) (#:child int) (#:running bool) (#:arguments strings) (#:text string) (#:sockets (listof int acyclic))))
+  (productof (#:server server) (#:child int) (#:running bool) (#:arguments strings) (#:text string) (#:sockets (listof int acyclic))
+             ;; The end of what the command wrote that may be a literal's start, kept until its line ends; and the
+             ;; 3D models it has written (each a `.glb`'s base64), which a page asks for by number (`/model/N`).
+             (#:held string) (#:models strings)))
 
 (define* file-text (subr (maxeff (io fs-read) spin) (string) string)
   (lambda (f)
@@ -75,7 +84,30 @@ arguments, what it has written; and the WebSockets open."
 
 (define* run-of (subr pure (run server int bool strings string (listof int acyclic)) run)
   (lambda (r s child running arguments text sockets)
-    (product (#:server s) (#:child child) (#:running running) (#:arguments arguments) (#:text text) (#:sockets sockets))))
+    (product (#:server s) (#:child child) (#:running running) (#:arguments arguments) (#:text text) (#:sockets sockets)
+             (#:held (extract r #:held)) (#:models (extract r #:models)))))
+
+"What the command wrote, with its 3D models taken out: a line that is an
+`#Lglb\"...\"` literal, whole, is kept here as model N (`models`, added to)
+and written on as `#Lmodel\"N\"`, so that a page is sent a number and
+not the model, and what is kept of the output stays small. `held` is what
+came before `out` and was not yet a whole line; the end of this that may
+be a literal's start is held in turn."
+(define-type lifted (productof (#:text string) (#:held string) (#:models strings)))
+(define* lift (subr spin (string string strings) lifted)
+  (lambda (held out models)
+    (let ((s (string-append held out)))
+      (loop go spin ((from int 0) (acc strings nil) (models strings models)) lifted
+        (let ((nl (string-search s "\n" from)))
+          (if (< nl 0)
+              (let* ((rest (substring s from (string-length s)))
+                     (hold (or (string=? rest "#") (and (>= (string-length rest) 2) (string=? (substring rest 0 2) "#L")))))
+                (product (#:text (apply string-append (reverse (if hold acc (cons rest acc))))) (#:held (if hold rest "")) (#:models models)))
+              (let* ((line (substring s from nl)) (n (string-length line)))
+                (if (and (> n 7) (string=? (substring line 0 6) "#Lglb\"") (char=? (string-ref line (- n 1)) #\"))
+                    (go (+ nl 1) (cons (string-append "#Lmodel\"" (int->string (length models)) "\"\n") acc)
+                        (append models (list (substring line 6 (- n 1)))))
+                    (go (+ nl 1) (cons (string-append line "\n") acc) models)))))))))
 
 "The command started with `arguments`, and the pages told."
 (define* started (subr front-eff (run string string strings) run)
@@ -97,14 +129,20 @@ ended, that said."
   (lambda (r)
     (if (not (extract r #:running)) r
         (let* ((pid (extract r #:child))
-               (out (process-output pid))
-               (text (let ((t (string-append (extract r #:text) out)))
-                       (if (> (string-length t) 1048576) (substring t (- (string-length t) 1048576) (string-length t)) t)))
+               (raw (process-output pid))
                (how (tagcase (process-status pid)
                       (#:running u "")
                       (#:exited code (string-append "exit " (int->string code)))
                       (#:signalled sig (string-append "signal " (int->string sig)))
-                      (#:unknown u "ended"))))
+                      (#:unknown u "ended")))
+               ;; Its 3D models taken out (`lift`); what was held is let go when it has ended.
+               (l (lift (extract r #:held) raw (extract r #:models)))
+               (out (if (string=? how "") (extract l #:text) (string-append (extract l #:text) (extract l #:held))))
+               (r (product (#:server (extract r #:server)) (#:child pid) (#:running (extract r #:running)) (#:arguments (extract r #:arguments))
+                           (#:text (extract r #:text)) (#:sockets (extract r #:sockets))
+                           (#:held (if (string=? how "") (extract l #:held) "")) (#:models (extract l #:models))))
+               (text (let ((t (string-append (extract r #:text) out)))
+                       (if (> (string-length t) 1048576) (substring t (- (string-length t) 1048576) (string-length t)) t))))
           (begin
             (if (string=? out "") #u (tell-all! r (string-append "{\"t\":\"out\",\"text\":" (json-string out) "}")))
             (if (string=? how "") #u (tell-all! r (string-append "{\"t\":\"exit\",\"how\":" (json-string how) "}")))
@@ -137,9 +175,10 @@ ended, that said."
                      (value-in query-value)
                      (allow? (lambda ((r request)) (string=? (value-in (extract r #:query) "t") token))))
                 (begin
-                  (write-out (string-append "http://127.0.0.1:" (int->string (extract s0 #:port)) "/?t=" token "\n"))
+                  (write-out (string-append "http://" (if (string=? (option "--host" as) "") "127.0.0.1" (option "--host" as)) ":"
+                                            (int->string (extract s0 #:port)) "/?t=" token "\n"))
                   (loop serve main-eff ((r run (product (#:server s0) (#:child -1) (#:running #f) (#:arguments (cdr command)) (#:text "")
-                                                        (#:sockets (the (listof int acyclic) nil)))))
+                                                        (#:sockets (the (listof int acyclic) nil)) (#:held "") (#:models (the strings nil)))))
                         int
                     (begin
                       ;; A process's news (the relay's, the command's), or a second.
@@ -158,8 +197,22 @@ ended, that said."
                                       (begin
                                         (cond ((not (string=? (extract req #:method) "GET")) (respond! s id 405 "text/plain" "GET only"))
                                               ((string=? (extract req #:path) "/favicon.ico") (respond! s id 204 "image/x-icon" ""))
-                                              ((not (string=? (extract req #:path) "/")) (respond! s id 404 "text/plain" "not found"))
+                                              ;; The 3D viewer's files (front/viewer): the same for all, and asked for without the token.
+                                              ((not (string=? (viewer-file (extract req #:path)) ""))
+                                               (let ((file (string-append "viewer/" (viewer-file (extract req #:path)))))
+                                                 (tagcase (file-info file)
+                                                   (#:info i (respond-file! s id "text/javascript; charset=utf-8" file (extract i #:size)))
+                                                   (#:failed e (respond! s id 404 "text/plain" "the viewer's file is not there")))))
                                               ((not (allow? req)) (respond! s id 403 "text/plain" "This address needs the token heist-web printed (?t=...)."))
+                                              ;; A 3D model the command wrote, by its number.
+                                              ((and (> (string-length (extract req #:path)) 7) (string=? (substring (extract req #:path) 0 7) "/model/"))
+                                               (let* ((path (extract req #:path))
+                                                      (k (let ((v (string->integer (substring path 7 (string-length path)) 10))) (typecase v (int k k) (else z -1))))
+                                                      (found (loop go spin ((l strings (extract r #:models)) (i int 0)) strings
+                                                               (cond ((null? l) nil) ((= i k) (list (car l))) (else (go (cdr l) (+ i 1)))))))
+                                                 (if (null? found) (respond! s id 404 "text/plain" "no such model")
+                                                     (respond! s id 200 "model/gltf-binary" (base64-decode (car found))))))
+                                              ((not (string=? (extract req #:path) "/")) (respond! s id 404 "text/plain" "not found"))
                                               (else (respond! s id 200 "text/html; charset=utf-8" (file-text page))))
                                         (each (cdr evs) r))))
                                   (#:opened q

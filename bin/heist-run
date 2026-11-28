@@ -1,0 +1,26 @@
+#!/bin/sh
+# heist-run: an FX-26 program run on Heist's own Fixpt.
+#   bin/heist-run [--web [--port N] [--listen ADDR] [--open]] FILE.fx [ARG…]
+# What the program writes is its output. With --web it is used from a
+# browser, not this terminal (bin/heist-web): the page shows what it
+# writes, and draws the pictures (`#Lsvg"…"`) and the 3D models
+# (`#Lglb"…"`, to be turned and moved through) among it.
+heist=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$1" = --web ]; then
+  shift
+  # heist-web's own options come before its program's name.
+  opts=
+  while :; do
+    case "$1" in
+      --port|--listen) opts="$opts $1 $2"; shift 2;;
+      --open) opts="$opts --open"; shift;;
+      *) break;;
+    esac
+  done
+  exec "$heist/bin/heist-web" $opts run "$@"
+fi
+fixpt="$heist/fixpt/target/release/fixpt"
+[ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: heist-run [--web] FILE.fx [ARG...]" >&2; exit 2; }
+file=$1; shift
+exec "$fixpt" run "$file" -- "$@"

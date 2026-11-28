@@ -16,6 +16,8 @@
 (define m-circuit ((load-module "circuit.fx") m-sat))
 (define m-matrix ((load-module "matrix.fx") m-sat m-circuit))
 (hide (define m-model ((load-module "model.fx") m-sat m-circuit m-matrix)))
+(hide (define m-draw (load-module "draw.fx")))
+(hide (import m-draw with-pictures lines-of))
 (import m-sat (effect cb-eff) (type strings))
 (import m-model read-model run-model-with default-settings with-instances with-count with-limit with-symmetry with-check (type datums) (type settings))
 
@@ -59,36 +61,42 @@ leaves a form it cannot read by an escape."
       (if (= (string-length s) 0) -1 (go 0 0)))))
 
 "The command line: its settings and its one file, or why not."
-(define-type invocation (productof (#:settings settings) (#:file string) (#:bad string)))
+(define-type invocation (productof (#:settings settings) (#:file string) (#:bad string) (#:draw bool)))
 (hide (define* invoked (subr (maxeff spin (read @a) (read @globals)) ((listof string @a)) invocation)
   (lambda (as)
-    (loop go (maxeff spin (read @a) (read @globals)) ((l (listof string @a) as) (s settings default-settings) (file string "")) invocation
-      (let ((bad (lambda ((why string)) (product (#:settings s) (#:file file) (#:bad why)))))
-        (cond ((null? l) (if (string=? file "") (bad "no model named") (product (#:settings s) (#:file file) (#:bad ""))))
-              ((string=? (car l) "--count") (go (cdr l) (with-count s) file))
-              ((string=? (car l) "--check-symmetry") (go (cdr l) (with-check s) file))
+    (loop go (maxeff spin (read @a) (read @globals)) ((l (listof string @a) as) (s settings default-settings) (file string "") (draw bool #f)) invocation
+      (let ((bad (lambda ((why string)) (product (#:settings s) (#:file file) (#:bad why) (#:draw draw)))))
+        (cond ((null? l) (if (string=? file "") (bad "no model named") (product (#:settings s) (#:file file) (#:bad "") (#:draw draw))))
+              ((string=? (car l) "--count") (go (cdr l) (with-count s) file draw))
+              ((string=? (car l) "--draw") (go (cdr l) s file #t))
+              ((string=? (car l) "--check-symmetry") (go (cdr l) (with-check s) file draw))
               ((or (string=? (car l) "--instances") (string=? (car l) "--symmetry") (string=? (car l) "--limit"))
                (if (null? (cdr l)) (bad (string-append (car l) " needs a number"))
                    (let ((n (whole (car (cdr l)))))
                      (cond ((< n 0) (bad (string-append (car l) " needs a whole number")))
-                           ((string=? (car l) "--instances") (go (cdr (cdr l)) (with-instances s n) file))
-                           ((string=? (car l) "--limit") (go (cdr (cdr l)) (with-limit s n) file))
-                           (else (go (cdr (cdr l)) (with-symmetry s n) file))))))
+                           ((string=? (car l) "--instances") (go (cdr (cdr l)) (with-instances s n) file draw))
+                           ((string=? (car l) "--limit") (go (cdr (cdr l)) (with-limit s n) file draw))
+                           (else (go (cdr (cdr l)) (with-symmetry s n) file draw))))))
               ((and (> (string-length (car l)) 1) (char=? (string-ref (car l) 0) #\-))
                (bad (string-append "what option is this? " (car l))))
               ((not (string=? file "")) (bad "one model at a time"))
-              (else (go (cdr l) s (car l)))))))))
+              (else (go (cdr l) s (car l) draw))))))))
 
 (define* main (subr main-eff () int)
   (lambda ()
     (let ((inv (invoked (the (listof string @a) (args)))))
-      (let-fields inv ((bad #:bad) (settings #:settings) (file #:file)) (if (not (string=? bad ""))
+      (let-fields inv ((bad #:bad) (settings #:settings) (file #:file) (draw #:draw)) (if (not (string=? bad ""))
           (begin (say-err (string-append "casing: " (string-append bad
-                            "\nusage: casing [--instances N] [--count] [--limit N] [--symmetry N] FILE\n"))) 2)
+                            "\nusage: casing [--instances N] [--count] [--limit N] [--symmetry N] [--draw] FILE\n"))) 2)
           (tagcase (read-forms file)
             (#:failed why (begin (say-err (string-append why "\n")) 1))
             (#:forms ds
               (begin
-                (loop go main-eff ((l strings (run-model-with (read-model ds) settings))) unit
+                ;; --draw: a picture after each instance (draw.fx), from what is written of it.
+                (loop go main-eff ((l strings (let ((said (run-model-with (read-model ds) settings)))
+                                                (if (not draw) said
+                                                    (with-pictures (loop flat spin ((l strings said)) strings
+                                                                     (if (null? l) nil (append (lines-of (car l)) (flat (cdr l))))))))))
+                           unit
                   (if (null? l) #u (begin (say (string-append (car l) "\n")) (go (cdr l)))))
                 0))))))))

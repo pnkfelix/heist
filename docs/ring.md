@@ -311,6 +311,18 @@ procedures:
 fixpt/target/release/fixpt run ring/examples/solid.fx > dodecahedron.html
 ```
 
+`space-model` is the graph as a 3D model (a ball for each vertex, a
+rod for each edge), the literal `#Lglb"…"`, which the console's page
+and the editor's show with Heist's viewer: orbit, pan, zoom
+(docs/front.md, "3D models"). This is the way to look at a graph in
+space now; the page above is what was there first. `spread3-after g
+rounds` is the layout part way, for `ring/demo/settling.fx`, which
+shows it settling:
+
+```sh
+bin/heist-run --web ring/demo/settling.fx
+```
+
 `space-literal` is the same page as an `#Lhtml` literal, which the
 editor (in a browser) shows in the text once its user has said such
 literals may run: `M-x literals-in-frames` (docs/front.md, the

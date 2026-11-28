@@ -27,6 +27,10 @@
       (import svg xml-escape))
 (hide (define kit-images (load-module "../kit/images.fx"))
       (import kit-images html-literal))
+(hide (define kit-scene (load-module "../kit/scene.fx"))
+      (import kit-scene no-shape add-ball add-rod mesh-of rgb (type scene shape)))
+(hide (define kit-glb (load-module "../kit/glb.fx"))
+      (import kit-glb glb-literal))
 (hide (define pure (load-module "pure.fx"))
       (import pure (type graph link links)))
 
@@ -34,9 +38,10 @@
 "Where each vertex is in space: hundredths of an edge's length."
 (define-type places3 (productof (#:x ints) (#:y ints) (#:z ints)))
 
-"`g` in space, by distance."
-(define spread3 (subr spin (graph) places3)
-  (lambda (g)
+"`g` in space, by distance, after `rounds` rounds from the beginning (0:
+the beginning itself; 300 is as settled as it gets)."
+(define spread3-after (subr spin (graph int) places3)
+  (lambda (g rounds)
     (letregion r
       (let* ((n (extract g #:n)) (far 1000000) (zero (int->f64 0))
              (d (the (arrayof int r) (make-array (max 1 (* n n)) far)))
@@ -86,7 +91,7 @@
                          (go (+ i 1))))))
           ;; Each vertex in turn to where the others would have it.
           (loop round (maxeff spin (read r) (write r)) ((k int 0)) unit
-            (if (>= k 300) #u
+            (if (>= k rounds) #u
                 (begin
                   (loop each (maxeff spin (read r) (write r)) ((i int 0)) unit
                     (if (>= i n) #u
@@ -113,6 +118,9 @@
                           (each (+ i 1)))))
                   (round (+ k 1)))))
           (product (#:x (listed x)) (#:y (listed y)) (#:z (listed z))))))))
+
+"`g` in space, by distance."
+(define spread3 (subr spin (graph) places3) (lambda (g) (spread3-after g 300)))
 
 (hide (define script string
 "var c=document.getElementById('c'),g=c.getContext('2d');
@@ -205,3 +213,27 @@ Heist's editor to show it in the text, 480 by 360, once its reader has
 chosen to have such literals run (M-x literals-in-frames)."
 (define space-literal (subr spin (string graph places3) string)
   (lambda (title g p) (html-literal (space-page title g p))))
+
+"`g` with its vertices where `p` has them, as a scene (kit/scene.fx) named
+`name`: a ball for each vertex, a rod for each edge; an edge's length
+about 1."
+(define space-scene (subr spin (string graph places3) scene)
+  (lambda (name g p)
+    (let* ((at (lambda ((l ints) (i int))
+                 (loop go spin ((l ints l) (i int i)) f64
+                   (cond ((null? l) (int->f64 0)) ((= i 0) (f64/ (int->f64 (car l)) (int->f64 100))) (else (go (cdr l) (- i 1)))))))
+           (xs (extract p #:x)) (ys (extract p #:y)) (zs (extract p #:z))
+           (balls (loop go spin ((v int 0) (s shape no-shape)) shape
+                    (if (>= v (extract g #:n)) s
+                        (go (+ v 1) (add-ball s (at xs v) (at ys v) (at zs v) (f64/ (int->f64 9) (int->f64 100)))))))
+           (rods (loop go spin ((es links (extract g #:edges)) (s shape no-shape)) shape
+                   (if (null? es) s
+                       (let ((a (extract (car es) #:a)) (b (extract (car es) #:b)))
+                         (go (cdr es) (add-rod s (at xs a) (at ys a) (at zs a) (at xs b) (at ys b) (at zs b)
+                                               (f64/ (int->f64 25) (int->f64 1000)))))))))
+      (product (#:name name) (#:meshes (list (mesh-of balls (rgb 47 95 208)) (mesh-of rods (rgb 120 128 140))))))))
+
+"That scene as a tagged literal, `#Lglb\"...\"`: what a program prints for a
+front end to show the graph in space, to be turned and moved through."
+(define space-model (subr spin (string graph places3) string)
+  (lambda (name g p) (glb-literal (space-scene name g p))))

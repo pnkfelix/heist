@@ -95,6 +95,25 @@ characters (not bytes): it crosses as UTF-8."
                      (string-append "F " (int->string id) " " (hex-encode (utf8-bytes path)) "\n"))
       #u)))
 
+"The file of Heist's 3D viewer (front/viewer: its own script, and three.js
+as kept there) that address `path` asks for, by its name under that
+directory; \"\" if `path` asks for none of them. They are the same for
+every user and say nothing of one, so a server gives them without the
+token (a script imported by another cannot bring it)."
+(define viewer-file (subr pure (string) string)
+  (lambda (path)
+    (let ((is (lambda ((name string)) (string=? path (string-append "/viewer/" name)))))
+      (cond ((is "viewer.js") "viewer.js")
+            ((is "three/build/three.module.js") "three/build/three.module.js")
+            ((is "three/build/three.core.js") "three/build/three.core.js")
+            ((is "three/addons/controls/OrbitControls.js") "three/addons/controls/OrbitControls.js")
+            ((is "three/addons/loaders/GLTFLoader.js") "three/addons/loaders/GLTFLoader.js")
+            ((is "three/addons/utils/BufferGeometryUtils.js") "three/addons/utils/BufferGeometryUtils.js")
+            ((is "three/addons/utils/SkeletonUtils.js") "three/addons/utils/SkeletonUtils.js")
+            ((is "three/addons/exporters/USDZExporter.js") "three/addons/exporters/USDZExporter.js")
+            ((is "three/addons/libs/fflate.module.js") "three/addons/libs/fflate.module.js")
+            (else "")))))
+
 "Text `text` sent to WebSocket `id`. It should be ASCII (wire.fx's
 `json-string` makes any string so)."
 (define send! (subr front-eff (server int string) unit)

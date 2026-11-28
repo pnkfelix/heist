@@ -1,0 +1,13 @@
+the console, as it is: the address said is at 127.0.0.1 | 127.0.0.1 answers: True | another address answers: False | without the token: 403 | with it: 200
+  warned: False
+the console, --listen 0.0.0.0: the address said is at this-machine | 127.0.0.1 answers: True | another address answers: True | without the token: 403 | with it: 200
+  warned: True
+a launcher's --web, HEIST_LISTEN=0.0.0.0: the address said is at this-machine | 127.0.0.1 answers: True | another address answers: True | without the token: 403 | with it: 200
+  warned: True
+heist-run --web --listen 0.0.0.0: the address said is at this-machine | 127.0.0.1 answers: True | another address answers: True | without the token: 403 | with it: 200
+  warned: True
+the editor, as it is: the address said is at 127.0.0.1 | 127.0.0.1 answers: True | another address answers: False | without the token: 403 | with it: 200
+  warned: False
+the editor, --listen 0.0.0.0: the address said is at this-machine | 127.0.0.1 answers: True | another address answers: True | without the token: 403 | with it: 200
+  warned: True
+[exit 0]

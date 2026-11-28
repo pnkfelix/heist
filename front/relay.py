@@ -4,7 +4,10 @@ server (server.fx) runs this as a child, and they talk in lines.
 
     relay.py [PORT]        PORT 0 (the default): any free port
 
-It listens on 127.0.0.1 alone, and carries bytes; HTTP and WebSocket are
+It listens on 127.0.0.1 alone, unless the environment's HEIST_LISTEN names
+another address of this machine (0.0.0.0: all of them), which the
+launchers' --listen sets: then whoever can reach that address and has the
+token is in, and nothing is encrypted. It carries bytes; HTTP and WebSocket are
 the program's own (http.fx). Bytes cross as hexadecimal, so that a line
 is always text.
 
@@ -39,7 +42,7 @@ def say(line):
 try:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", port))
+    listener.bind((os.environ.get("HEIST_LISTEN") or "127.0.0.1", port))
     listener.listen(16)
 except OSError as e:
     say("E " + str(e))

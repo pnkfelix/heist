@@ -60,7 +60,7 @@ has a launcher in `bin/` and a design note in `docs/`.
 | kit | (a library) | List, string, character and number procedures the others share | [kit](docs/kit.md) |
 | front | `bin/heist-web`, each launcher's `--web` | A web server library, and each program above used from a browser | [front](docs/front.md) |
 | blueprint | (a library) | Diagrams as SVG: message sequence charts, an algorithm's steps; a macro language for the charts | [blueprint](docs/blueprint.md) |
-| ring | (a library) | Graphs as SVG, laid out in rows, as a tree or by distance, under constraints (`above`, `left-of`, `same-row`, differences of coordinates), with groups; and pure graphs (Knuth's families and products) drawn to show a symmetry, or as a page that turns them in space | [ring](docs/ring.md) |
+| ring | (a library) | Graphs as SVG, laid out in rows, as a tree or by distance, under constraints (`above`, `left-of`, `same-row`, differences of coordinates), with groups; and pure graphs (Knuth's families and products) drawn to show a symmetry, or in space, as a 3D model to orbit in a browser | [ring](docs/ring.md) |
 
 ### The editor
 

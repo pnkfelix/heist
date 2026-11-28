@@ -24,6 +24,7 @@ temporal logic).
 | `casing/circuit.fx` | Boolean circuits: hash-consed n-ary AND gates over signed ids, Tseitin-encoded into combo's solver lazily, only what an assertion reaches | Kodkod's `engine.bool` (`CBCFactory`, `Bool2CNFTranslator`) |
 | `casing/matrix.fx` | A relation as a dense matrix of circuits, one cell per tuple (tuple index = its atoms in base n). Union, intersection, difference, product, join (an (∨, ∧) matrix product), transpose, closure by squaring, override, restriction, `iden`/`univ`/`none`; subset, equality, `some`/`no`/`one`/`lone`; exact integers in two's complement, as wide as each value needs | `BooleanMatrix`, which is sparse |
 | `casing/model.fx` | A model's forms read; a scope made into bounds; formulas translated at each position of a trace; instances shown | Alloy's `translator/` (A4) and Pardinus's `ltl2fol` |
+| `casing/draw.fx` | `--draw`: a picture after each instance written, by ring (below, "Pictures") | Alloy's visualizer |
 | `casing/casing.fx` | The command line, reading with Fixpt's own reader (`fx26:eager-reader.fx`) | |
 | `casing/tests/` | Models (`.cs`) and their answers; `run.sh` (`cargo nextest run` runs each as `casing::FILE`) | |
 | `casing/xcheck/` | The test models in Alloy (`.als`) and `xcheck.sh`, which runs both and compares each command's verdict (below) | |
@@ -353,6 +354,39 @@ translates, each formula's polarity: positive, negative, or both (under
   be named `Int`.
 - **A relation's matrix is dense:** n^arity cells. That is fine at the
   scopes casing runs today, and too costly for arity 3 or more at large n.
+
+## Pictures: `--draw`
+
+`casing --draw FILE` writes, after each instance or counterexample, a
+picture of it (the user's suggestion, 2026-11-28): a line that is an SVG
+literal, `#Lsvg"…"`, which the console in a browser (`bin/casing --web
+--draw FILE`) and Heist's editor show as the picture. The layout is
+ring's, in rows.
+
+| in the instance | in the picture |
+|---|---|
+| an atom | a box: `Sig$N`, or a number |
+| a signature | a group round the atoms whose names begin with it; numbers, `Int` |
+| a set that is no signature (a signature under another, a one-column field, a witness `$x`) | its name after the atom's, in the box: `Node$0 ($a)` |
+| a pair `a->b` | an arrow, with the relation's name |
+| a longer tuple `a->b->c` | an arrow from the first to the last: `name [b]` |
+| a trace | a picture for each state: what does not change, and that state's relations |
+
+It is made from the text casing writes (`draw.fx` reads the lines
+back), not from the solver's values: the text is casing's own, and
+has all a picture needs. So nothing in `model.fx` changed, and a
+picture cannot say other than what is written above it.
+
+Not yet: an atom of a signature under another is grouped by its top
+signature only (its own is in its box); two relations between the
+same two atoms are two arrows drawn one over the other, and only one
+name can be read (ring's limit); a long command's title is cut at the
+picture's width; no choice of layout, and none of what to leave out
+(Alloy's themes); a trace is not one picture that moves.
+
+Tests: `fields-drawn.cs`, `light-drawn.cs` (the same models, with
+`--draw`). Seen: the pictures of four models as PNGs, and one in the
+console's page in headless Chrome.
 
 ## FX's flavour: events say what they write
 

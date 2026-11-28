@@ -1,7 +1,7 @@
 #!/bin/sh
 # The editor: cahoots on FX-26, run on Heist's own build of Fixpt.
 #   bin/heist-edit [--report-idle] [FILE]   (--report-idle: main.fx)
-#   bin/heist-edit --web [--port N] [--open] [FILE]
+#   bin/heist-edit --web [--port N] [--listen ADDR] [--open] [FILE]
 heist=$(cd "$(dirname "$0")/.." && pwd)
 fixpt="$heist/fixpt/target/release/fixpt"
 [ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
@@ -11,17 +11,27 @@ fixpt="$heist/fixpt/target/release/fixpt"
 # yourself, since the editor can run programs. On 127.0.0.1 alone, port N
 # (default: any free port). --open opens it in your browser. Needs
 # python3 (front/relay.py carries the bytes).
-web= port=0 open=
+web= port=0 open= listen=
 if [ "$1" = --web ]; then
   web=1; shift
   while :; do
     case "$1" in
       --port) port=$2; shift 2;;
+      --listen) listen=$2; shift 2;;
       --open) open=1; shift;;
       *) break;;
     esac
   done
   command -v python3 >/dev/null || { echo "heist-edit --web: python3 is needed (front/relay.py)" >&2; exit 2; }
+  # --listen ADDR (or HEIST_LISTEN): the address listened on (front/relay.py), and the host in the address said.
+  [ -z "$listen" ] || export HEIST_LISTEN="$listen"
+  case "${HEIST_LISTEN:-127.0.0.1}" in
+    127.0.0.1|localhost) ;;
+    0.0.0.0) export HEIST_HOST="${HEIST_HOST:-$(hostname)}"
+             echo "heist-edit: listening on every address of this machine. Whoever reaches it with the token can edit and run programs; nothing is encrypted." >&2;;
+    *) export HEIST_HOST="${HEIST_HOST:-$HEIST_LISTEN}"
+       echo "heist-edit: listening on $HEIST_LISTEN. Whoever reaches it with the token can edit and run programs; nothing is encrypted." >&2;;
+  esac
 fi
 # The modules are loaded by paths relative to editor/, so it runs there,
 # and a file named relative to here is made absolute first.

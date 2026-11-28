@@ -280,6 +280,16 @@ is no SVG."
                          (else (product (#:width bw) (#:height bh)))))
                   (else (product (#:width (if (> w 0) w 300)) (#:height (if (> h 0) h 150))))))))))
 
+"Whether base64 `b` is of a binary glTF file (a `.glb`: it begins `glTF`):
+a 3D model, as an `#Lglb` literal has one."
+(define glb? (subr pure (string) bool)
+  (lambda (b) (and (>= (string-length b) 6) (string=? (substring b 0 6) "Z2xURg"))))
+
+"The size a 3D model is shown at in a text, in pixels: 480 by 360 (it has
+none of its own). 0 and 0 if base64 `b` is no `.glb`."
+(define glb-dimensions (subr pure (string) dimensions)
+  (lambda (b) (if (glb? b) (product (#:width 480) (#:height 360)) unknown)))
+
 "Where the `<html` element's tag starts in `s`, looking no further than
 its first 200 characters (a doctype and a comment may come before it); -1
 if nowhere."

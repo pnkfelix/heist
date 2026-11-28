@@ -88,6 +88,9 @@
   #over.open { display: flex; }
   #paste { position: absolute; opacity: 0; width: 1px; height: 1px; left: -10px; top: -10px; }
 </style>
+<!-- The 3D viewer (front/viewer): the element <heist-model>, and three.js as kept in the repository. -->
+<script type="importmap">{"imports":{"three":"/viewer/three/build/three.module.js","three/addons/":"/viewer/three/addons/"}}</script>
+<script type="module" src="/viewer/viewer.js"></script>
 </head>
 <body>
 <header>
@@ -161,7 +164,7 @@ let images = [];
 // How literals that are SVG or HTML text are shown: the editor says (M-x literals-as-images, -in-frames, -cleaned,
 // -direct). 0: as images (no script runs; an HTML page is not shown). 1: each in a frame of its own, its scripts
 // run but kept from this page. 2: in this page, cleaned of scripts. 3: in this page as it is.
-// `kinds` says of each image what it is: 0 an image's bytes, 1 SVG text, 2 an HTML page's text.
+// `kinds` says of each image what it is: 0 an image's bytes, 1 SVG text, 2 an HTML page's text, 3 a 3D model.
 let policy = 0, kinds = [];
 const literalTexts = new Map();
 function literalText(n) {
@@ -191,6 +194,11 @@ function cleaned(text, kind) {
 // The element for image `n` of kind `kind`, as the policy has it.
 function literalElement(n, kind) {
   const src = "/image/" + n + "?t=" + encodeURIComponent(token);
+  if (kind === 3) {
+    // A 3D model: the viewer's element (front/viewer), which is this page's own and runs nothing of the model's.
+    const el = document.createElement("heist-model"); el.className = "image live"; el.setAttribute("src", src); el.dataset.n = String(n);
+    return el;
+  }
   if (kind === 0 || (policy === 0 && kind === 1)) {
     const el = document.createElement("img"); el.className = "image"; el.alt = ""; el.draggable = false; el.src = src;
     return el;
@@ -232,12 +240,18 @@ function literalElement(n, kind) {
 }
 function placeImages() {
   const want = new Set(), times = new Map();
+  let models = 0;
   images.forEach(([n, row, col, nrows, ncols, inline], at) => {
     // One image may be shown at several places: an element for each. Another policy: another element.
     const kind = kinds[at] || 0;
     const k = times.get(n) || 0; times.set(n, k + 1);
-    const key = n + ":" + k + ":" + (kind ? policy : 0); want.add(key);
+    // A model's element is kept from one model to the next in its place (the m-th model shown): given another
+    // model it puts that in the old one's place, and its reader's view stays.
+    const key = kind === 3 ? "model:" + (models++) : n + ":" + k + ":" + (kind ? policy : 0); want.add(key);
     let el = imageEls.get(key);
+    if (kind === 3 && el && el.parentNode === grid && el.dataset.n !== String(n)) {
+      el.dataset.n = String(n); el.setAttribute("src", "/image/" + n + "?t=" + encodeURIComponent(token));
+    }
     if (!el || el.parentNode !== grid) {
       el = literalElement(n, kind);
       grid.appendChild(el); imageEls.set(key, el);

@@ -26,7 +26,7 @@ dumps="$heist/target/dumps"
 dirs_of() {
   case "$1" in
     cfa) echo "$heist/s7st $heist/cfa $heist/kit";;
-    casing) echo "$heist/casing $heist/combo $heist/kit";;
+    casing) echo "$heist/casing $heist/combo $heist/kit $heist/ring $heist/blueprint";;
     ratfink) echo "$heist/ratfink $heist/combo $heist/kit";;
     editor) echo "$heist/editor $heist/front $heist/kit";;
     *) echo "$heist/$1 $heist/kit";;

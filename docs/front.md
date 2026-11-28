@@ -22,6 +22,10 @@ terminal that started it). `--open` opens the address in the browser.
 | `front/server.fx` | the server: the relay run as a child, its lines made into events (`request`, `opened`, `message`, `closed`) |
 | `front/console.fx`, `console.html` | a command-line program as a page: `bin/heist-web` |
 | `editor/web.fx`, `web.html` | the editor's own web mode |
+| `front/viewer/viewer.js` | the 3D viewer: the element `<heist-model>`, which both pages use |
+| `front/viewer/three/` | three.js 0.187.0, the files the viewer imports, unchanged (its README says from where; `SHA256SUMS`) |
+| `front/supervise.py` | the console's server run under it, so that Ctrl-C ends everything it started |
+| `kit/scene.fx`, `kit/glb.fx` | a scene of meshes; it written as binary glTF, and as the literal `#Lglb"…"` |
 
 **Why a relay.** Fixpt has no sockets. An FX-26 program can run a child
 and talk to it without waiting (`process-start`, `process-output`,
@@ -45,16 +49,126 @@ sends is ASCII too (`encodeURIComponent`, or hexadecimal).
 The editor can run programs, and the console runs one, so who reaches
 the server matters.
 
-- **127.0.0.1 only.** The relay listens on no other address.
+- **127.0.0.1 only, unless asked.** The relay listens on no other
+  address, unless `--listen ADDR` says one (the user's decision,
+  2026-11-28, for a browser on another machine of a network they
+  trust: a headset, say). `--listen 0.0.0.0` is every address of this
+  machine. It is an option of `bin/heist-web`, `bin/heist-edit --web`
+  and `bin/heist-run --web`; for a launcher's own `--web`, the same by
+  the environment (`HEIST_LISTEN=0.0.0.0 bin/casing --web FILE`). The
+  address said then has this machine's name (`hostname`'s, or
+  `HEIST_HOST`), and the launcher warns on its standard error. The
+  token is asked for as before, and is then all that keeps anyone on
+  that network out: nothing is encrypted, so whoever can see the
+  traffic can read the token.
 - **A token.** The relay makes 32 random hex digits (Python's `secrets`)
   when it starts. The page is served only to a request that brings them
   (`?t=`), and so is the WebSocket. Any web page open in the same
   browser can try a WebSocket to 127.0.0.1; without the token it gets
   403. The token is in the address the program prints: whoever has the
   address has the program.
-- **Not there:** TLS, and any notion of users. Another user of the same
+- **Not there:** TLS (so `--listen` is not for a network with
+  strangers on it), and any notion of users. Another user of the same
   machine who learns the address is in. Do not put it behind a public
   proxy.
+
+## 3D models
+
+A program shows a 3D model by writing it, as it shows a picture: a
+tagged literal, `#Lglb"…"`, the base64 of a binary glTF file (the
+user's direction, 2026-11-28: `--web` as the main way to look at 3D
+output, to orbit, pan and zoom; three.js on WebGL; geometry as GLB;
+nothing from a CDN). `bin/heist-run --web FILE.fx` runs any FX-26
+program in the console; `ring/demo/settling.fx` is one that writes a
+model again and again.
+
+**What plugs in where.** There are two layers, and a renderer is a
+piece of the second:
+
+1. *What a program writes*: `#Ltag"…"`, a kind of thing by its tag
+   (`img`, `svg`, `html`, `glb`). This is all a program knows.
+2. *How a front end shows each kind.* The editor's terminal draws
+   images by `heist-image`; its page and the console's page make an
+   element for each kind. For `glb` both pages make the same element,
+   `<heist-model src=ADDRESS>` (front/viewer/viewer.js), and are told
+   only an address where the `.glb` is.
+
+So another renderer is another answer to "how does this front end
+show a `glb`": a terminal that draws into a framebuffer (the model
+drawn to pixels, then as any image is), an iTerm2 pane opened on the
+viewer's address, Apple's `<model>`. None changes what a program
+writes, nor the other front ends. The editor's six-procedure
+`front-end` (below) is not the place: it is a screen of character
+cells, and a model is something shown *in* one.
+
+**The viewer** (`<heist-model>`):
+
+- drag: orbit; right drag or shift drag: pan; wheel or pinch: zoom,
+  towards the pointer; double click, the Fit button, `f`: the whole in
+  view; arrow keys, `+`, `-` when it has the keys.
+- It is the page's own script showing data: nothing in a model runs,
+  so there is no literal policy for it.
+- `src` given again: the new model is fetched and put in the old
+  one's place without the page loading again, and the camera stays
+  where its reader left it (it is the element's, not the model's).
+- A browser gives a page about 16 WebGL pictures at once. The viewer
+  holds at most 8 renderers: one out of view gives its up (its model
+  and view kept) and takes one again when seen.
+- No WebGL: it says so in the model's place.
+
+**Live updates.** A scene has a name (the glTF scene's). In the
+console a model of a name already shown takes that one's place (the
+element's `merge`); in the editor a model literal that changes keeps
+its element. The news comes by the WebSocket each page already has
+(the console's output, the editor's screen), not a second channel.
+
+**The console keeps models out of its text.** A whole line
+`#Lglb"…"` is kept by the server as model N and sent on as
+`#Lmodel"N"`; the page asks `/model/N?t=TOKEN`. So megabytes of
+base64 are not in what is kept for a page opened later, nor sent
+twice. The viewer's files are at `/viewer/…`, given without the token
+(they are the same for everyone, and a script that imports another
+cannot bring it), and only those nine files, by name.
+
+**No binary to embed in.** Heist's programs are FX-26 source and
+heap dumps, so "the assets in the binary" is the assets in the
+repository: `front/viewer/three/` is three.js's own files at one
+version, with npm's integrity checked when fetched and a checksum of
+each file kept. It is 2.5 MB (three.js ships no minified build now).
+The relay sends them itself (`respond-file!`).
+
+**Ending.** `bin/heist-web` runs the server under `front/supervise.py`.
+An FX-26 program cannot catch a signal, and what it starts is in
+process groups of its own; before this, Ctrl-C ended the server and
+the relay (the port closed) and left the command the page had started
+running. Now Ctrl-C, SIGTERM and SIGHUP end all of them (asked, then
+after two seconds made to). To end when the last page goes: the server
+has the open sockets (`#:sockets`); it is one test where a socket
+closes. Not built.
+
+**USDZ and Apple's `<model>`**: tried, not seen working. Where the
+browser has `HTMLModelElement`, the viewer shows a button, "System
+viewer", that writes the scene as USDZ in the page (three's
+`USDZExporter`, kept with the rest) and gives it to a `<model>`
+element in the canvas's place. No such browser was to hand, so
+nothing of it has run but the test for the element, which was false.
+Whether `<model>` takes a `blob:` address is not known. A USDZ
+written here, in FX-26, from the same scene (kit/scene.fx is not
+glTF's) would be the surer way, and is not written.
+
+Checked in Chrome with WebGL (`front/tests/viewer.sh`, by hand: real
+mouse and wheel): orbit, both pans, zoom, Fit, a model changed ten
+times under a view that stayed, two models on a page, the editor's
+literal turned without the editor's cursor or text moving, no page
+errors, and Ctrl-C with a busy program. In the suite: `web::model`
+and `ui-web::model` (the `.glb` well made: lengths, bounds, unit
+normals, every triangle facing out; the addresses and the token).
+
+Not yet: a terminal shows a blank place for a model (the editor) or
+its text (a program's output); the model is one colour a mesh, with
+no labels, lines or textures; nothing is said to a page when a model
+is slow to come; the editor's own Ctrl-C (`heist-edit --web`) is not
+under the supervisor.
 
 ## The console (`bin/heist-web`, each launcher's `--web`)
 
@@ -368,6 +482,11 @@ Not yet, of images:
 - **The command-line programs have no such interface**: the console
   wraps a program as it is, by its pipes.
 - **A terminal's mouse.**
+- **The console's page draws a picture**: a line a program writes that
+  is an SVG literal, `#Lsvg"…"`, whole, is shown as the picture (an
+  `<img>`: no script in it runs; no literal policy there, and no
+  `#Lhtml`). `casing --draw` writes such lines. Seen once in headless
+  Chrome; the suite's `web::console` does not run the page.
 - **The console's page** shows no colour: escape sequences are taken
   out. It splits arguments at spaces, with no quoting.
 - **An interrupt** in the console is SIGINT to the launcher's process.
@@ -383,6 +502,9 @@ Not yet, of images:
 
 - `front::wire`, `front::http` (`front/tests/unit.sh`): the encodings
   against the RFCs' examples; requests, responses and frames.
+- `web::listen`: which addresses answer with and without `--listen`
+  (it needs this machine to have an address other than 127.0.0.1 to
+  try: its own on a network, or Linux's 127.0.1.1).
 - `web::refusals`, `web::console` (`front/tests/web.sh`): a launcher run
   with `--web`, and a client of Python's sockets (`wsclient.py`, a
   WebSocket by hand): what is refused without the token, a run's output,

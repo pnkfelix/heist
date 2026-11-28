@@ -1,5 +1,6 @@
 #!/bin/sh
-# casing's tests: each NAME.cs, a model, run by bin/casing, and each
+# casing's tests: each NAME.cs, a model, run by bin/casing (NAME-drawn.cs
+# with --draw: a picture after each instance), and each
 # NAME.fx (a program of casing's modules) run by Fixpt; what it writes,
 # and its exit status, compared with FILE.out. UPDATE=1 writes them.
 #   run.sh [FILE …]    those tests; all if none named
@@ -19,6 +20,7 @@ for t in "$@"; do
   [ -e "$t" ] || continue
   name=$(basename "$t")
   got=$(cd "$here" && case "$name" in
+    (*-drawn.cs) "$casing" --draw "$name" 2>&1; echo "[exit $?]";;
     (*.cs) "$casing" --check-symmetry "$name" 2>&1; echo "[exit $?]";;
     (*.fx) "$here/../../fixpt/target/release/fixpt" run "$name" 2>&1; echo "[exit $?]";;
   esac)

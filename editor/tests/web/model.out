@@ -1,0 +1,6 @@
+images (number, row, column, rows, columns, in a text): [[0, 1, 14, 18, 48, 1]] | kinds: [3]
+it is sent as: ['Content-Type: model/gltf-binary'] | a .glb, scene 'The 3-cube': 2 meshes, 1152 vertices, 1728 triangles
+the viewer's script, from the editor, without the token: 200 | another file there: 403
+M-x toggle-literals: 0 pictures
+ended: 0
+[done]

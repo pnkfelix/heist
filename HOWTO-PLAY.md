@@ -187,6 +187,12 @@ light stays off for ever:
     ...
 
 casing found a two-state history where the light comes on, and shows it.
+To see it as pictures, one for each state, in a browser:
+
+    $ bin/casing --web --draw casing/tests/light.cs
+
+(`--draw` alone writes each picture as text, `#Lsvg"…"`, which the
+editor and that page draw.)
 Now ask how many ways a claim about pets and owners can go wrong:
 
     $ bin/casing --count casing/tests/pets.cs | grep -v '^  '
@@ -358,8 +364,29 @@ edges. The makers of graphs (`cube`, `petersen`, `kneser`, the
 products, `graph-of` for any edges) are listed at the top of
 `ring/pure.fx`.
 
-A graph in space, to turn with the mouse, is a page of its own
-(`ring/space.fx`), not a picture in the editor:
+A graph in space, to turn with the mouse:
+
+    $ bin/heist-run --web ring/demo/settling.fx
+
+Open the address it says. A dodecahedron's graph settles into the
+solid as you watch. Drag to orbit, right-drag (or shift-drag) to pan,
+the wheel to zoom, double click to fit it in view again; your view
+stays as the model changes. `heist-run --web` runs any FX-26 program
+this way, and shows each 3D model it writes (`#Lglb"…"`:
+`space-model` in `ring/space.fx` makes one of a graph). Ctrl-C in the
+terminal ends it. The editor shows such a literal the same way.
+
+To look from another machine on your own network (a headset's
+browser, say), have it listen on more than this machine alone:
+
+    $ bin/heist-run --web --listen 0.0.0.0 ring/demo/settling.fx
+
+and open the address it says there (it has this machine's name; use
+its number if the name is not known there). Only the token in the
+address keeps others out, and nothing is encrypted: not for a network
+you do not trust. `bin/heist-edit --web --listen 0.0.0.0` likewise.
+
+The first way, still there, is a page of its own (`ring/space.fx`):
 
 ```sh
 fixpt/target/release/fixpt run ring/examples/solid.fx > dodecahedron.html

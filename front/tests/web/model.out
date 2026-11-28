@@ -1,0 +1,22 @@
+opened: 101
+a cube:
+#Lmodel"0"
+the same name:
+#Lmodel"1"
+another:
+#Lmodel"2"
+#Lglb"not a whole line
+the page was sent no model's bytes: True
+/model/0: 200, a .glb, scene 'solid': 2 meshes, 1152 vertices, 1728 triangles
+/model/1: 200, a .glb, scene 'solid': 2 meshes, 540 vertices, 832 triangles
+/model/2: 200, a .glb, scene 'one edge': 2 meshes, 252 vertices, 400 triangles
+/model/0 without the token: 403 | /model/7: 404
+/viewer/viewer.js without the token: 200 | it begins: // viewer.js:
+/viewer/three/build/three.module.js: 200, the file as it is in the repository: True
+/viewer/three/build/three.core.js: 200, the file as it is in the repository: True
+/viewer/three/addons/controls/OrbitControls.js: 200, the file as it is in the repository: True
+/viewer/three/addons/loaders/GLTFLoader.js: 200, the file as it is in the repository: True
+under /viewer, what is not the viewer's: [403, 403, 403, 403]
+a page opened later: 3 models by number, 98 characters in all
+ended: 0
+[exit 0]

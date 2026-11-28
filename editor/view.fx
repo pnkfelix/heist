@@ -20,7 +20,7 @@
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings reverse-list->string))
 (hide (define kit-images (load-module "../kit/images.fx"))
-      (import kit-images base64-image-dimensions svg-dimensions html-dimensions))
+      (import kit-images base64-image-dimensions svg-dimensions html-dimensions glb-dimensions))
 (hide (define kit-literals (load-module "../kit/literals.fx"))
       (import kit-literals find-literal literal-unescape))
 
@@ -204,7 +204,8 @@ its base64, and how many rows and columns it is shown over."
 "The first image literal of line `text`, shown over at most `max-rows` by
 `max-columns`: none or one. `#Limg\"…\"`: its base64. `#Lsvg\"…\"`: the
 SVG its text says (an image's `#:data` that begins `<` is SVG text).
-`#Lhtml\"…\"`: a page's text, shown as the literal policy says (buffer.fx). A
+`#Lhtml\"…\"`: a page's text, shown as the literal policy says (buffer.fx).
+`#Lglb\"…\"`: a 3D model, the base64 of its binary glTF file. A
 literal of another tag, or whose text is no image, is passed over."
 (define* line-image (subr spin (string int int) inline-images)
   (lambda (text max-rows max-columns)
@@ -216,9 +217,9 @@ literal of another tag, or whose text is no image, is passed over."
                    (html (string=? tag "html"))
                    (svg (or html (string=? tag "svg")))
                    (raw (substring text (extract x #:text-start) (extract x #:text-end))))
-              (if (not (or svg (string=? tag "img"))) (go (extract x #:end))
+              (if (not (or svg (string=? tag "img") (string=? tag "glb"))) (go (extract x #:end))
                   (let* ((data (if svg (literal-unescape raw) raw))
-                         (d (cond (html (html-dimensions data)) (svg (svg-dimensions data)) (else (base64-image-dimensions data))))
+                         (d (cond (html (html-dimensions data)) (svg (svg-dimensions data)) ((string=? tag "glb") (glb-dimensions data)) (else (base64-image-dimensions data))))
                          (pw (extract d #:width))
                          (ph (extract d #:height)))
                     (if (or (<= pw 0) (<= ph 0)) (go (extract x #:end))

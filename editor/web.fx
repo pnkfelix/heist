@@ -18,7 +18,7 @@
 ;;;    "images":[[N,ROW,COLUMN,ROWS,COLUMNS,INLINE],…],
 ;;;    "kinds":[K,…],"policy":P}
 ;;; K, for each image in order: 0 an image's bytes, 1 SVG text, 2 an HTML
-;;; page's text. P: how the page is to show the last two (buffer.fx's
+;;; page's text, 3 a 3D model (a `.glb`'s bytes: the page's viewer shows it). P: how the page is to show the last two (buffer.fx's
 ;;; `literal-policy`: 0 as images, 1 in frames, 2 cleaned, 3 as they are).
 ;;;       the rows that changed (all of them, to a page just opened, or
 ;;;       when the size changed), each without its trailing spaces; and
@@ -47,11 +47,11 @@
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-split string-prefix? string-suffix?))
 (hide (define kit-images (load-module "../kit/images.fx"))
-      (import kit-images base64-decode svg? html? text->bytes))
+      (import kit-images base64-decode svg? html? glb? text->bytes))
 (hide (define wire (load-module "../front/wire.fx"))
       (import wire json-string hex-decode))
 (hide (define server-m (load-module "../front/server.fx"))
-      (import server-m start poll respond! respond-file! send! stop! (type server event events)))
+      (import server-m start poll respond! respond-file! send! stop! viewer-file (type server event events)))
 (hide (define http-m server-m::http)
       (import http-m query-value (type request)))
 
@@ -169,6 +169,7 @@ of `new`'s rows if `whole`, or the sizes differ."
                            (let ((i (car is)))
                              (cons (string-append (if first "" ",")
                                                   (cond ((not (string=? (extract i #:file) "")) "0")
+                                                        ((glb? (extract i #:data)) "3")
                                                         ((html? (extract i #:data)) "2")
                                                         ((svg? (extract i #:data)) "1")
                                                         (else "0")))
@@ -195,6 +196,7 @@ of `new`'s rows if `whole`, or the sizes differ."
                 (and (<= (+ at (string-length text)) (string-length bytes))
                      (string=? (substring bytes at (+ at (string-length text))) text)))))
       (cond ((is 1 "PNG") "image/png")
+            ((is 0 "glTF") "model/gltf-binary")
             ((is 0 "GIF8") "image/gif")
             ((is 0 "BM") "image/bmp")
             ((and (is 0 "RIFF") (is 8 "WEBP")) "image/webp")
@@ -226,7 +228,10 @@ standard error)."
       (#:server s
         (begin
           (set web-server (list s))
-          (write-out (string-append "http://127.0.0.1:" (int->string (extract s #:port)) "/?t=" (extract s #:token) "\n"))
+          ;; The host in the address: this machine's own, unless the launcher says the relay listens on more
+          ;; (HEIST_HOST, with HEIST_LISTEN: bin/heist-edit --listen).
+          (write-out (string-append "http://" (tagcase (get-environment-variable "HEIST_HOST") (#:value h (if (string=? h "") "127.0.0.1" h)) (else z "127.0.0.1"))
+                                    ":" (int->string (extract s #:port)) "/?t=" (extract s #:token) "\n"))
           #t))))))
 
 "The keys bytes `bytes` are, as a terminal would send them: read by the
@@ -268,6 +273,12 @@ keys, sizes and the mouse queued as inputs (`web-inputs`)."
                           (let ((id (extract q #:conn)) (req (extract q #:request)))
                             (cond ((not (string=? (extract req #:method) "GET")) (respond! s id 405 "text/plain" "GET only"))
                                   ((string=? (extract req #:path) "/favicon.ico") (respond! s id 204 "image/x-icon" ""))
+                                  ;; The 3D viewer's files (front/viewer): the same for all, and asked for without the token.
+                                  ((not (string=? (viewer-file (extract req #:path)) ""))
+                                   (let ((file (string-append "../front/viewer/" (viewer-file (extract req #:path)))))
+                                     (tagcase (file-info file)
+                                       (#:info i (respond-file! s id "text/javascript; charset=utf-8" file (extract i #:size)))
+                                       (#:failed e (respond! s id 404 "text/plain" "the viewer's file is not there")))))
                                   ((not (allow? req)) (respond! s id 403 "text/plain" "This address needs the token heist-edit printed (?t=...)."))
                                   ((string=? (extract req #:path) "/") (respond! s id 200 "text/html; charset=utf-8" (text-of-file "web.html")))
                                   ;; An image shown, by its number: no other file can be asked for.

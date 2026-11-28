@@ -26,6 +26,8 @@ cargo nextest run                                  # every test, from the reposi
   a warning, and that warning fails every s7st and CFA test.
   - s7st's files are also the CFA's: `bin/heist-compile s7st cfa`.
   - ratfink and casing load combo's files: `bin/heist-compile combo ratfink casing`.
+    casing also loads ring (`casing/draw.fx`): after a change to ring or
+    blueprint, `bin/heist-compile blueprint ring casing`.
   - The editor loads front's server: `bin/heist-compile front editor`.
   - blueprint and ring are loaded by programs that draw, and ring loads
     blueprint's `svg.fx`: `bin/heist-compile blueprint ring`. Their
@@ -42,7 +44,11 @@ cargo nextest run                                  # every test, from the reposi
   `editor/web.html` or `editor/web.fx`, run `editor/tests/browser.sh` (real
   keys and the mouse in headless Chrome), and `editor/tests/literals.sh`
   if how literals are shown changed (each literal policy, and what a
-  literal's script can see). For `front/console.html`,
+  literal's script can see). After changing the 3D viewer
+  (`front/viewer/`), how a page shows a model, or three.js's version:
+  `front/tests/viewer.sh` (orbit, pan and zoom by a real mouse, live
+  updates, Ctrl-C). `front/viewer/three/` is three.js unchanged: do not
+  edit it; its README says how to move to another version. For `front/console.html`,
   headless Chrome takes a screen of a server already running
   (`google-chrome --headless=new --screenshot=F.png --virtual-time-budget=5000 URL`),
   and `node --check` on the page's script catches a syntax error. Both
