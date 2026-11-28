@@ -15,7 +15,11 @@
 ;;;                      R2, C2 (frame.fx's `mouse`)
 ;;; What it is sent, JSON:
 ;;;   {"t":"screen","h":H,"w":W,"rows":[[R,"text",[[START,END,"face"],…]],…],"cursor":[R,C],
-;;;    "images":[[N,ROW,COLUMN,ROWS,COLUMNS,INLINE],…]}
+;;;    "images":[[N,ROW,COLUMN,ROWS,COLUMNS,INLINE],…],
+;;;    "kinds":[K,…],"policy":P}
+;;; K, for each image in order: 0 an image's bytes, 1 SVG text, 2 an HTML
+;;; page's text. P: how the page is to show the last two (buffer.fx's
+;;; `literal-policy`: 0 as images, 1 in frames, 2 cleaned, 3 as they are).
 ;;;       the rows that changed (all of them, to a page just opened, or
 ;;;       when the size changed), each without its trailing spaces; and
 ;;;       every image shown: the page gets image N at `/image/N` (with the
@@ -33,6 +37,7 @@
                     (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
 (hide (import m-lower m-base m-buffer))
 (hide (import m-mid m-frame))
+(hide (import m-buffer literal-policy))
 (hide (import m-base text-of-file read-key (type key row rows screen span spans strings image-places) (effect cmd-eff)))
 (hide (import m-frame (type input front-end) (effect front-end-eff)))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
@@ -42,7 +47,7 @@
 (hide (define kit-strings (load-module "../kit/strings.fx"))
       (import kit-strings string-split string-prefix? string-suffix?))
 (hide (define kit-images (load-module "../kit/images.fx"))
-      (import kit-images base64-decode svg? text->bytes))
+      (import kit-images base64-decode svg? html? text->bytes))
 (hide (define wire (load-module "../front/wire.fx"))
       (import wire json-string hex-decode))
 (hide (define server-m (load-module "../front/server.fx"))
@@ -158,7 +163,17 @@ of `new`'s rows if `whole`, or the sizes differ."
                                                   ;; 1: an image literal in a text (put at its place's corner); 0: a file's, its window's.
                                                   (if (string=? (extract i #:file) "") ",1" ",0") "]")
                                    (go (cdr is) #f)))))
-                     (list "]}")))))))
+                     (list "],\"kinds\":[")
+                     (loop go spin ((is image-places (extract new #:images)) (first bool #t)) strings
+                       (if (null? is) nil
+                           (let ((i (car is)))
+                             (cons (string-append (if first "" ",")
+                                                  (cond ((not (string=? (extract i #:file) "")) "0")
+                                                        ((html? (extract i #:data)) "2")
+                                                        ((svg? (extract i #:data)) "1")
+                                                        (else "0")))
+                                   (go (cdr is) #f)))))
+                     (list "],\"policy\":" (int->string (get literal-policy)) "}")))))))
 
 (hide (define blank-screen screen m-base::no-screen))
 
@@ -262,6 +277,10 @@ keys, sizes and the mouse queued as inputs (`web-inputs`)."
                                      (cond ((null? found) (respond! s id 404 "text/plain" "no such image"))
                                            ;; An image literal's: its bytes, from its base64.
                                            ;; An `#Lsvg` literal's: its text, as UTF-8.
+                                           ;; An `#Lhtml` literal's: its text, as text. Never as a page: asked for
+                                           ;; by its address it would be one of the editor's own, and run as such.
+                                           ((and (string=? (extract (car found) #:file) "") (html? (extract (car found) #:data)))
+                                            (respond! s id 200 "text/plain; charset=utf-8" (text->bytes (extract (car found) #:data))))
                                            ((and (string=? (extract (car found) #:file) "") (svg? (extract (car found) #:data)))
                                             (respond! s id 200 "image/svg+xml" (text->bytes (extract (car found) #:data))))
                                            ((string=? (extract (car found) #:file) "")

@@ -137,6 +137,7 @@ class Screen:
     """The editor's screen, as its page keeps it; and a driver of the editor that waits for it to settle."""
     def __init__(self, c):
         self.c, self.rows, self.cursor, self.size, self.ended, self.sent, self.images = c, {}, None, None, False, 0, []
+        self.kinds, self.policy = [], 0
 
     def send(self, text):
         """A message of the page's sent (not waited for: `take` does)."""
@@ -157,6 +158,7 @@ class Screen:
                 for r, text, spans in m["rows"]: self.rows[r] = (text, spans)
                 self.cursor = tuple(m["cursor"])
                 self.images = m.get("images", [])
+                self.kinds, self.policy = m.get("kinds", []), m.get("policy", 0)
             if m["t"] == "settled" and m["messages"] >= self.sent: return
         print("(the editor did not settle in %g s)" % timeout)
 

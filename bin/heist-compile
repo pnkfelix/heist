@@ -72,7 +72,7 @@ files_of() {
     kit) echo macros.fx; echo records.fx; echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx; echo literals.fx; echo images.fx;;
     front) echo wire.fx; echo http.fx; echo server.fx;;
     blueprint) echo svg.fx; echo sequence.fx; echo trace.fx;;
-    ring) echo solve.fx; echo stress.fx; echo ring.fx; echo pure.fx;;
+    ring) echo solve.fx; echo stress.fx; echo ring.fx; echo pure.fx; echo space.fx;;
     combo) cat "$heist/combo/program" | tr ' ' '\n' | sed '/^$/d';;
     ratfink) cat "$heist/ratfink/program" | tr ' ' '\n' | sed '/^$/d';;
     casing) cat "$heist/casing/program" | tr ' ' '\n' | sed '/^$/d';;

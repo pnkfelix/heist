@@ -368,6 +368,19 @@ such form."
 ;;; view shows an image's as the picture (view.fx). M-x toggle-literals
 ;;; makes them plain text everywhere, to be edited by hand, and back.
 
+"How a page (the editor in a browser) shows a literal that is SVG or HTML
+text, which may have a script in it: the user's choice, made when the
+literal is already there to be seen, and the same for every literal.
+  0  as an image: an SVG drawn, its script not run and no mouse given it;
+     an HTML page not shown at all, only that it is there. Where it starts.
+  1  in a frame of its own, its script run but kept from the editor (it
+     cannot see the page, its address or its token).
+  2  in the page itself, cleaned first: scripts and what would run one
+     taken out.
+  3  in the page itself as it is: its script runs as the editor's own
+     does, and can do all the editor's page can.
+(M-x literals-as-images, literals-in-frames, literals-cleaned, literals-direct.)"
+(define literal-policy (ref int @ed) (new 0))
 "Whether tagged literals are plain text everywhere (M-x toggle-literals)."
 (define literals-raw (ref bool @ed) (new #f))
 "Whether a buffer of kind `kind`, named `name`, has its tagged literals

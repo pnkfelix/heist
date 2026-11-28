@@ -1,0 +1,10 @@
+images (number, row, column, rows, columns, in a text): [[0, 1, 13, 3, 20, 1], [1, 4, 13, 1, 4, 1], [2, 5, 14, 16, 48, 1]]
+kinds: [2, 1, 2] | policy: 0
+the page's text is sent as: ['Content-Type: text/plain; charset=utf-8'] | <!DOCTYPE html><html data-width="200" data-hei...
+M-x literals-in-frames: policy 1 | kinds [2, 1, 2] | Literals in frames: scripts run, kept from the editor
+M-x literals-cleaned: policy 2 | kinds [2, 1, 2] | Literals in the page, cleaned: scripts taken out
+M-x literals-direct: policy 3 | kinds [2, 1, 2] | Literals in the page as they are: THEIR SCRIPTS CAN DRIVE THE EDITOR
+M-x literals-as-images: policy 0 | kinds [2, 1, 2] | Literals as images: no script runs
+M-x toggle-literals: 0 pictures
+ended: 0
+[done]

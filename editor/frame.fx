@@ -23,7 +23,7 @@
  move-word kill-word open-line set-mark
  exchange-point-and-mark kill-region copy-region kill-line yank yank-pop undo
  keyboard-quit fail-on-purpose isearch-begin isearch-key-in isearch-exit
- show-uses next-mark subscribe unsubscribe notify marked-saved point-set settle-literals literals-raw
+ show-uses next-mark subscribe unsubscribe notify marked-saved point-set settle-literals literals-raw literal-policy
  (type view-handle reporter definitions buffer command search-key search-report)))
 
 ;; Macros: kit's (docs/macros.md).
@@ -453,6 +453,22 @@ back. Each window laid out again."
                                     (cons (tell (extract (car ws) #:buffer) (lambda ((b buffer)) (reply-with b (notify b))))
                                           (go (cdr ws)))))
                               (extract r #:cmds))))))
+
+"M-x literals-as-images, literals-in-frames, literals-cleaned,
+literals-direct: how a page shows SVG and HTML literals from now on
+(`literal-policy`, buffer.fx)."
+(define-frame-command (literals-as-images) (fr f)
+  (let ((r (draw (with-echo f "Literals as images: no script runs"))))
+    (reply-with (extract r #:state) (cons (lambda () (set literal-policy 0)) (extract r #:cmds)))))
+(define-frame-command (literals-in-frames) (fr f)
+  (let ((r (draw (with-echo f "Literals in frames: scripts run, kept from the editor"))))
+    (reply-with (extract r #:state) (cons (lambda () (set literal-policy 1)) (extract r #:cmds)))))
+(define-frame-command (literals-cleaned) (fr f)
+  (let ((r (draw (with-echo f "Literals in the page, cleaned: scripts taken out"))))
+    (reply-with (extract r #:state) (cons (lambda () (set literal-policy 2)) (extract r #:cmds)))))
+(define-frame-command (literals-direct) (fr f)
+  (let ((r (draw (with-echo f "Literals in the page as they are: THEIR SCRIPTS CAN DRIVE THE EDITOR"))))
+    (reply-with (extract r #:state) (cons (lambda () (set literal-policy 3)) (extract r #:cmds)))))
 
 (define-frame-command (delete-other-windows) (fr f)
   (let-fields f ((buffers #:buffers) (next-id #:next-id) (echo #:echo) (prefix #:prefix) (mini #:mini) (f-windows #:windows)) (let* ((keep (selected-window f))
@@ -1023,6 +1039,10 @@ description; until then, the echo area says the name."
             (frame-command "other-window" (other-window))
             (frame-command "delete-other-windows" (delete-other-windows))
             (frame-command "toggle-literals" (toggle-literals))
+            (frame-command "literals-as-images" (literals-as-images))
+            (frame-command "literals-in-frames" (literals-in-frames))
+            (frame-command "literals-cleaned" (literals-cleaned))
+            (frame-command "literals-direct" (literals-direct))
             (frame-command "delete-window" (delete-window))
             (frame-command "execute-extended-command" (execute-extended-command)))))
 

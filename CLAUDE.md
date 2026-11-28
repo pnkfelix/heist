@@ -40,7 +40,9 @@ cargo nextest run                                  # every test, from the reposi
 - **A web page cannot be run by the tests** (no browser in them): `web::`
   and `ui-web::` speak the pages' protocol from Python. After changing
   `editor/web.html` or `editor/web.fx`, run `editor/tests/browser.sh` (real
-  keys and the mouse in headless Chrome). For `front/console.html`,
+  keys and the mouse in headless Chrome), and `editor/tests/literals.sh`
+  if how literals are shown changed (each literal policy, and what a
+  literal's script can see). For `front/console.html`,
   headless Chrome takes a screen of a server already running
   (`google-chrome --headless=new --screenshot=F.png --virtual-time-budget=5000 URL`),
   and `node --check` on the page's script catches a syntax error. Both

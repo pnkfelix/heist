@@ -288,7 +288,7 @@ machine only. It needs `python3` ([front](docs/front.md) says why).
 
 ## Drawing a diagram
 
-blueprint draws message sequence charts, graphs and the steps of an
+blueprint draws message sequence charts and the steps of an
 algorithm, from FX-26 ([blueprint](docs/blueprint.md) has the language).
 To see one:
 
@@ -299,15 +299,85 @@ bin/heist-edit --web --open blueprint/examples/key.fx
 Then `M-x run-fxpt`, and send it the file's four forms, one at a time:
 put the cursor after each and press `C-x C-e`. The chart appears in
 `*fxpt*`, under the form that showed it. `blueprint/examples/` has a
-binary search drawn as it runs (`search.fx`), and `ring/examples/` has
-graphs: `pipeline.fx`; `constrained.fx`, one graph laid out four ways
-by constraints; `groups.fx`, files boxed by directory; `tree.fx`; and
-`distance.fx`, graphs with no direction; and `symmetry.fx` and
-`parts.fx`, graphs of dots and lines drawn to show their symmetry,
-and `states.fx`, one with none ([ring](docs/ring.md)).
+binary search drawn as it runs (`search.fx`).
 
 From a shell, `fixpt/target/release/fixpt run blueprint/examples/key.fx`
 prints the chart as text (`#Lsvg"…"`), which only the editor draws.
+
+## Drawing a graph
+
+ring lays a graph out and draws it ([ring](docs/ring.md)). Its examples
+are run the same way as blueprint's, in the editor (send each form with
+`C-x C-e`) or from a shell (which prints the `#Lsvg"…"` text). They have
+been looked at only as pictures made from that text, not in the editor.
+
+Graphs with names on them, `ring/ring.fx`:
+
+- `pipeline.fx`: boxes and arrows in rows, with a cycle and a loop.
+- `constrained.fx`: one graph four ways, by `above`, `left-of`,
+  `same-row` and the like.
+- `groups.fx`: files boxed by directory.
+- `tree.fx`: a parse tree, each node over its children.
+- `distance.fx`: graphs with no direction, laid out by how far apart
+  the nodes are in the graph.
+
+One of your own, in a file beside the examples:
+
+```scheme
+(define svg (load-module "../../blueprint/svg.fx"))
+(define ring (load-module "../ring.fx"))
+(import ring edge group left-of graph-svg)
+((with svg show!)
+ (graph-svg "Lunch" (the (listof string acyclic) nil)
+            (list (edge "order" "kitchen" "ticket") (edge "kitchen" "table" "plate")
+                  (edge "order" "till" "bill") (left-of "till" "kitchen")
+                  (group "staff" (list "kitchen" "till")))))
+```
+
+Add `as-tree` or `by-distance` to the list for another layout; a
+constraint that cannot be kept is reported in the picture's place.
+
+Graphs of bare dots and lines, `ring/pure.fx`, drawn to show their
+symmetry:
+
+- `symmetry.fx`: Petersen's graph, cubes, a prism and others by their
+  turns; a ladder, a tree and a grid by their mirrors.
+- `parts.fx`: graphs cut where few edges join two parts, each part
+  drawn by its own symmetry.
+- `states.fx`: the 48 states that touch, which have no symmetry.
+
+```scheme
+(define pure (load-module "../pure.fx"))
+(import pure cycle complete cartesian symmetric draw (type graph))
+(define g graph (cartesian (cycle 6) (complete 2)))
+((with svg show!) (draw "A hexagonal prism" g (symmetric g)))
+```
+
+`(in-parts g 2)` in place of `(symmetric g)` also cuts at up to two
+edges. The makers of graphs (`cube`, `petersen`, `kneser`, the
+products, `graph-of` for any edges) are listed at the top of
+`ring/pure.fx`.
+
+A graph in space, to turn with the mouse, is a page of its own
+(`ring/space.fx`), not a picture in the editor:
+
+```sh
+fixpt/target/release/fixpt run ring/examples/solid.fx > dodecahedron.html
+```
+
+Open that file in a browser. Drag to turn it; the wheel brings it
+nearer or further; click a dot to turn about it and mark its
+neighbours; double click for the whole again.
+
+The editor (in a browser) can show such a page in the text, as it
+shows pictures: a program prints it as `#Lhtml"…"` (`space-literal`).
+At first you see only a note that a page is there, because a page has
+a script in it. `M-x literals-in-frames` shows and runs every such
+literal in a frame of its own, where its script cannot reach the
+editor; click the text to give the keys back to the editor after
+clicking in one. `M-x literals-as-images` goes back. (`literals-cleaned`
+and `literals-direct` put them in the editor's own page, without their
+scripts or with them: [front](docs/front.md) says what each risks.)
 
 ## When something is slow or odd
 

@@ -236,6 +236,45 @@ the form.
     (the `resvg` crate) at the size it is shown at, and shows that as a
     picture of pixels, by whichever way the terminal has.
   - `M-x insert-image` of an SVG file inserts it as `#Lsvg`.
+- **A page has a literal too: `#Lhtml"…"`**, an HTML page's text (the
+  user's direction, 2026-11-28: arbitrary interactive output). It has a
+  place in the text as a picture has, of the size its `<html>` element
+  asks for (`data-width`, `data-height`; else 480 by 320). A terminal
+  shows nothing in that place.
+- **The literal policy: how a page shows SVG and HTML literals is its
+  user's choice**, made late (when the literal is there to be looked
+  at), for all literals at once, and not kept between runs:
+
+  | M-x | SVG | HTML | A script in it |
+  |---|---|---|---|
+  | `literals-as-images` (how it starts) | an `<img>` | a note that it is there | does not run |
+  | `literals-in-frames` | a frame | a frame | runs, kept from the editor |
+  | `literals-cleaned` | in the page | in the page | is taken out |
+  | `literals-direct` | in the page | in the page | runs as the editor's own |
+
+  - In a frame: an `<iframe sandbox="allow-scripts">` given the text as
+    its `srcdoc`, so it has no origin, no address of ours, and no
+    referrer. Checked in Chrome (`editor/tests/literals.sh`): its script
+    runs, a real click reaches it, the editor's cursor does not move,
+    and nothing the script can read (its address, its referrer, the
+    parent's address) has the token.
+  - Cleaned: parsed, and every element that is or holds a script or
+    fetches (`script`, `iframe`, `object`, `foreignObject`, `img`,
+    `use`, `animate`, forms, …), every `on…` attribute, every `href`
+    that is not a `#…`, and every style with a `url(` taken out; what is
+    left is put in a shadow root, so its styles are its own. It is a
+    list of what to take out, written here, not a library's: it has not
+    been attacked. For text not trusted, the frame is the safe one.
+  - Direct: its styles become the editor's page's and its scripts run
+    in it. Checked: such a script reads the token. The echo area says so
+    in capitals. For text you wrote.
+  - The page's text is sent as `text/plain`: asked for by its address
+    it would otherwise be a page of the editor's own origin.
+  - A frame takes the keys when it is clicked: click the text to give
+    them back to the editor.
+  - Found on the way: the page made every picture's element again at
+    every screen sent (the grid's children were counted, pictures among
+    them). An `<img>` hid that; a frame was loaded again at every key.
 - **In s7st it is a datum** (read.fx, print.fx, value.fx): `#Limg"…"`
   reads as an image, evaluates to itself, can be in quoted data, and is
   written as it was read, so `read` of what `write` wrote is `equal?` to

@@ -70,6 +70,11 @@
   .f-paren { background: var(--paren); font-weight: 700; border-radius: 2px; }
   /* An image over a rectangle of cells: fitted in it, its shape kept. */
   .image { position: absolute; object-fit: contain; pointer-events: none; user-select: none; }
+  /* A literal shown live (in a frame, or in the page): it is given the mouse. */
+  .image.live { pointer-events: auto; overflow: hidden; border: 0; background: #fbfbf8; }
+  /* An HTML literal not shown: only that it is there. */
+  .image.note { box-sizing: border-box; border: 1px dashed var(--line); border-radius: 6px; padding: 6px 8px; overflow: hidden;
+                font-size: 12px; line-height: 16px; color: var(--comment); white-space: normal; }
   #probe { position: absolute; visibility: hidden; white-space: pre; }
   #help { position: absolute; right: 12px; top: 40px; width: min(460px, calc(100% - 24px)); background: var(--panel); color: var(--text);
           border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 19px;
@@ -153,22 +158,94 @@ function rowElement(text, spans) {
 const token = new URLSearchParams(location.search).get("t") || "";
 const imageEls = new Map();
 let images = [];
+// How literals that are SVG or HTML text are shown: the editor says (M-x literals-as-images, -in-frames, -cleaned,
+// -direct). 0: as images (no script runs; an HTML page is not shown). 1: each in a frame of its own, its scripts
+// run but kept from this page. 2: in this page, cleaned of scripts. 3: in this page as it is.
+// `kinds` says of each image what it is: 0 an image's bytes, 1 SVG text, 2 an HTML page's text.
+let policy = 0, kinds = [];
+const literalTexts = new Map();
+function literalText(n) {
+  if (!literalTexts.has(n)) literalTexts.set(n, fetch("/image/" + n + "?t=" + encodeURIComponent(token)).then((r) => r.text()));
+  return literalTexts.get(n);
+}
+// A literal's text as nodes with nothing in them that is a script, runs one, or fetches anything.
+function cleaned(text, kind) {
+  const doc = new DOMParser().parseFromString(text, kind === 1 ? "image/svg+xml" : "text/html");
+  const drop = "script,iframe,frame,object,embed,foreignObject,link,meta,base,form,input,button,textarea,select,audio,video,source,image,img,use,animate,set";
+  for (const e of Array.from(doc.querySelectorAll(drop))) e.remove();
+  for (const e of Array.from(doc.querySelectorAll("*"))) {
+    for (const a of Array.from(e.attributes)) {
+      const name = a.name.toLowerCase(), v = a.value.replace(/\s+/g, "").toLowerCase();
+      if (name.startsWith("on") || name === "src" || name === "action" || name === "formaction" || name === "srcdoc"
+          || ((name === "href" || name === "xlink:href") && !v.startsWith("#"))
+          || (name === "style" && v.includes("url("))) e.removeAttribute(a.name);
+    }
+  }
+  for (const e of Array.from(doc.querySelectorAll("style"))) if (/url\(|@import/i.test(e.textContent)) e.remove();
+  const box = document.createDocumentFragment();
+  if (kind === 1) box.appendChild(document.importNode(doc.documentElement, true));
+  else for (const e of Array.from(doc.querySelectorAll("head style")).concat(Array.from(doc.body ? doc.body.childNodes : [])))
+    box.appendChild(document.importNode(e, true));
+  return box;
+}
+// The element for image `n` of kind `kind`, as the policy has it.
+function literalElement(n, kind) {
+  const src = "/image/" + n + "?t=" + encodeURIComponent(token);
+  if (kind === 0 || (policy === 0 && kind === 1)) {
+    const el = document.createElement("img"); el.className = "image"; el.alt = ""; el.draggable = false; el.src = src;
+    return el;
+  }
+  if (policy === 0) {
+    const el = document.createElement("div"); el.className = "image note";
+    el.textContent = "An HTML page. M-x literals-in-frames shows it and runs its script, kept apart from the editor.";
+    return el;
+  }
+  if (policy === 1) {
+    // A frame with no origin of its own: its script cannot see this page, its address or the token. Its text is
+    // given it here (never an address of ours), and it is told no referrer.
+    const el = document.createElement("iframe"); el.className = "image live";
+    el.setAttribute("sandbox", "allow-scripts"); el.setAttribute("referrerpolicy", "no-referrer");
+    literalText(n).then((text) => {
+      el.srcdoc = kind === 1 ? "<!DOCTYPE html><html><head><meta name='referrer' content='no-referrer'></head><body style='margin:0'>" + text + "</body></html>" : text;
+    });
+    return el;
+  }
+  const el = document.createElement("div"); el.className = "image live";
+  // The mouse is the literal's there, not the editor's.
+  for (const name of ["mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu"]) el.addEventListener(name, (e) => e.stopPropagation());
+  literalText(n).then((text) => {
+    if (policy === 2) { el.attachShadow({ mode: "closed" }).appendChild(cleaned(text, kind)); return; }
+    // As it is: its styles are this page's from now on, and its scripts run as this page's do.
+    if (kind === 1) el.innerHTML = text;
+    else {
+      const doc = new DOMParser().parseFromString(text, "text/html");
+      for (const e of Array.from(doc.querySelectorAll("head style, head script")).concat(Array.from(doc.body ? doc.body.childNodes : [])))
+        el.appendChild(document.importNode(e, true));
+    }
+    for (const old of Array.from(el.querySelectorAll("script"))) {
+      const run = document.createElement("script");
+      for (const a of Array.from(old.attributes)) run.setAttribute(a.name, a.value);
+      run.textContent = old.textContent; old.replaceWith(run);
+    }
+  });
+  return el;
+}
 function placeImages() {
   const want = new Set(), times = new Map();
-  for (const [n, row, col, nrows, ncols, inline] of images) {
-    // One image may be shown at several places: an element for each.
+  images.forEach(([n, row, col, nrows, ncols, inline], at) => {
+    // One image may be shown at several places: an element for each. Another policy: another element.
+    const kind = kinds[at] || 0;
     const k = times.get(n) || 0; times.set(n, k + 1);
-    const key = n + ":" + k; want.add(key);
+    const key = n + ":" + k + ":" + (kind ? policy : 0); want.add(key);
     let el = imageEls.get(key);
     if (!el || el.parentNode !== grid) {
-      el = document.createElement("img"); el.className = "image"; el.alt = ""; el.draggable = false;
-      el.src = "/image/" + n + "?t=" + encodeURIComponent(token);
+      el = literalElement(n, kind);
       grid.appendChild(el); imageEls.set(key, el);
     }
     el.style.left = (col * cw) + "px"; el.style.top = (row * ch) + "px";
     el.style.width = (ncols * cw) + "px"; el.style.height = (nrows * ch) + "px";
     el.style.objectPosition = inline ? "left top" : "center";      // a literal in a text starts where its text does
-  }
+  });
   for (const [key, el] of imageEls) if (!want.has(key)) { el.remove(); imageEls.delete(key); }
 }
 function placeCursor() {
@@ -179,7 +256,9 @@ function placeCursor() {
   cursorEl.style.transform = "translate(" + (c * cw) + "px," + (r * ch) + "px)";
 }
 function draw(m) {
-  if (m.h !== H || m.w !== W || grid.children.length !== m.h + 1) {
+  // The rows are built again only for another size: what shows a literal is among the grid's children too, and
+  // one that is live (a frame, say) must not be made again at every key.
+  if (m.h !== H || m.w !== W || cursorEl.parentNode !== grid) {
     H = m.h; W = m.w; rows = [];
     grid.textContent = "";
     for (let r = 0; r < H; r++) { rows.push({ text: "", spans: [] }); grid.appendChild(rowElement("", [])); }
@@ -191,6 +270,7 @@ function draw(m) {
     grid.replaceChild(rowElement(text, spans), grid.children[r]);
   }
   cursor = m.cursor; placeCursor();
+  policy = m.policy || 0; kinds = m.kinds || [];
   images = m.images || []; placeImages();
   // The selected window's buffer, for the tab's name: its mode line is "---- NAME   L...".
   for (const row of rows) {

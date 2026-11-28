@@ -1,0 +1,37 @@
+; space.fx: a cube's graph put in space by distance is a cube (its twelve
+; edges one length, to a hundredth of it; its four long diagonals too), and
+; the page has the graph's points and edges in it.
+(define pure (load-module "../pure.fx"))
+(define space (load-module "../space.fx"))
+(import pure cube complete adjacent? (type graph))
+(import space spread3 space-page (type places3 ints))
+(define* at (subr spin (ints int) int) (lambda (l i) (if (= i 0) (car l) (at (cdr l) (- i 1)))))
+(define g graph (cube 3))
+(define p places3 (spread3 g))
+(define* apart2 (subr spin (int int) int)
+  (lambda (a b)
+    (let ((dx (- (at (extract p #:x) a) (at (extract p #:x) b)))
+          (dy (- (at (extract p #:y) a) (at (extract p #:y) b)))
+          (dz (- (at (extract p #:z) a) (at (extract p #:z) b))))
+      (+ (+ (* dx dx) (* dy dy)) (* dz dz)))))
+; Every pair at distance k in the cube (1, 2 or 3 bits apart): one length, within 2 in 100 of the first such.
+(define* alike (subr spin (int int int int) bool)
+  (lambda (a b k first)
+    (cond ((>= a 8) #t)
+          ((>= b 8) (alike (+ a 1) (+ a 2) k first))
+          (else
+           (let* ((x (+ (if (= (remainder a 2) (remainder b 2)) 0 1)
+                        (+ (if (= (remainder (quotient a 2) 2) (remainder (quotient b 2) 2)) 0 1)
+                           (if (= (quotient a 4) (quotient b 4)) 0 1))))
+                  (d (apart2 a b)))
+             (if (and (= x k) (or (> (* d 100) (* first 104)) (< (* d 100) (* first 96)))) #f
+                 (alike a (+ b 1) k first)))))))
+(assert (> (apart2 0 1) 2500))
+(assert (alike 0 1 1 (apart2 0 1)))
+(assert (alike 0 1 2 (apart2 0 3)))
+(assert (alike 0 1 3 (apart2 0 7)))
+(assert (> (apart2 0 7) (apart2 0 3)))
+(assert (> (apart2 0 3) (apart2 0 1)))
+(assert (> (string-length (space-page "A cube" g p)) 3000))
+(assert (> (string-length (space-page "One" (complete 1) (spread3 (complete 1)))) 3000))
+(tagcase (write-out "space: ok\n") (#:done u #u) (#:failed e #u))

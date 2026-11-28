@@ -290,6 +290,39 @@ each exactly symmetric about its line.
 Constraints are not taken here: a turn fixes every place but the
 circles' sizes and angles.
 
+## In space
+
+`ring/space.fx` (the user's question, 2026-11-28: can the browser show
+a graph in three dimensions, to turn and move through?). Two
+procedures:
+
+- `spread3` puts a pure graph's vertices in space by distance, as
+  `stress.fx` does on the page, in floating point. A cube's graph
+  comes out a cube and the dodecahedron's a dodecahedron, from
+  distances alone; the 4-cube comes out as a cube in a cube, skewed.
+- `space-page` makes a whole HTML page of the graph (nothing fetched,
+  ASCII only, about 4 KB with the points): dots and lines on a canvas,
+  the nearer darker and larger. Dragging turns it, the wheel brings it
+  nearer or further, the arrow keys turn it, a click on a dot turns
+  the graph about that dot from then on and marks its neighbours, a
+  double click goes back to the whole.
+
+```sh
+fixpt/target/release/fixpt run ring/examples/solid.fx > dodecahedron.html
+```
+
+`space-literal` is the same page as an `#Lhtml` literal, which the
+editor (in a browser) shows in the text once its user has said such
+literals may run: `M-x literals-in-frames` (docs/front.md, the
+literal policy). As an image it is only a note that it is there.
+
+What was seen: stills taken by headless Chrome of five graphs, at
+angles given in the address (`#turn=30,20`, and `about=3`); the
+script passes `node --check`. And in the editor, in a frame: a cube
+shown, a real mouse dragged across it (Chrome's DevTools), and the
+cube turned. The wheel, the click on a dot and the arrow keys were
+not exercised.
+
 ## Constraints must hold; arrows give way
 
 - A constraint holds in every drawing ring makes. If they cannot all
@@ -362,7 +395,10 @@ for a program that draws over a graph, and for tests.
   tree; and across, with a group and an arrow not of the tree),
   `distance.fx` (a ring with a chord, a grid, an instance of a model
   with three groups, and that with constraints), `symmetry.fx`
-  (seventeen pure graphs), `parts.fx` (nine, apart and cut), `states.fx` (the 48 states).
+  (seventeen pure graphs), `parts.fx` (nine, apart and cut), `states.fx` (the 48 states),
+  `solid.fx` (a page: the dodecahedron in space).
+- `space-test.fx`: a cube's graph in space has its edges one length,
+  its face diagonals one, its long diagonals one (to 2 in 100).
 - `pure-test.fx`: the families' and the algebra's edge counts; the
   turns of Petersen's graph (5, 3), the cubes, K 3,3, a cycle, a torus,
   and of the least graph with no symmetry (none); that the symmetric
@@ -391,7 +427,8 @@ with `turns` as well: the 5-cube (32 vertices, 80 edges) 0.20 s, a 6
 by 5 torus 0.15 s, the Kneser graph of pairs out of 7 (21 vertices, 105
 edges) 0.19 s. `states.fx` (48 vertices, 105 edges): 0.24 s with
 nothing cut, 0.31 s at `most` 2, 1.1 s at `most` 3 (as written). It is
-the largest tried.
+the largest tried. `solid.fx` (20 vertices in space, 300 rounds, and
+the page written) 0.32 s, as were a 4-cube and a 6 by 6 torus.
 `parts.fx` (nine graphs, 8 to 20 vertices) 0.35 s. Cutting, singly:
 two 4-cubes joined by three edges (32 vertices, 67 edges), `most` 3,
 0.78 s; six K 4 in a chain (cut five times over), 0.38 s. Where
@@ -408,6 +445,11 @@ inside a `letregion`, as the solver has, would be the fix.
 
 ## Not yet
 
+- **In space**: by distance only. No symmetry is sought there (the
+  turns and mirrors are of the page), no constraints, no groups, no
+  labels; nothing larger than 36 vertices was tried; only the drag
+  was ever driven by a mouse, and that by hand-run script, not a test
+  of the suite.
 - **Cutting: symmetry between pieces** is exact only for two pieces.
   A piece joined to two others (the middle K 4 of three in a chain)
   has both its ports outermost, but is turned to suit the one it was

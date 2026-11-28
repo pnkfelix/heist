@@ -280,6 +280,34 @@ is no SVG."
                          (else (product (#:width bw) (#:height bh)))))
                   (else (product (#:width (if (> w 0) w 300)) (#:height (if (> h 0) h 150))))))))))
 
+"Where the `<html` element's tag starts in `s`, looking no further than
+its first 200 characters (a doctype and a comment may come before it); -1
+if nowhere."
+(hide (define html-start (subr pure (string) int)
+  (lambda (s)
+    (let ((at (string-search s "<html" 0)))
+      (if (and (>= at 0) (< at 200)) at -1)))))
+
+"Whether `s` is an HTML page: an `<html` element begins it."
+(define html? (subr pure (string) bool) (lambda (s) (>= (html-start s) 0)))
+
+"The width and height an HTML page `s` asks to be shown at, in pixels:
+its `<html>` element's `data-width` and `data-height`, else 480 by 320. 0
+and 0 if `s` is no HTML page."
+(define html-dimensions (subr spin (string) dimensions)
+  (lambda (s)
+    (let ((at (html-start s)))
+      (if (< at 0) unknown
+          (let* ((close (string-search s ">" at))
+                 (tag (substring s at (if (< close 0) (string-length s) close)))
+                 (w (leading-number (attribute tag "data-width")))
+                 (h (leading-number (attribute tag "data-height"))))
+            (product (#:width (if (> w 0) w 480)) (#:height (if (> h 0) h 320))))))))
+
+"HTML `text` as its literal, `#Lhtml\"…\"` (literals.fx)."
+(define html-literal (subr pure (string) string)
+  (lambda (text) (literal-written "html" text)))
+
 "SVG `text` as its literal, `#Lsvg\"…\"` (literals.fx)."
 (define svg-literal (subr pure (string) string)
   (lambda (text) (literal-written "svg" text)))
