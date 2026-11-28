@@ -192,7 +192,7 @@ and the command that reports it."
 ;;; frame is told where (the view's report), and the front end draws the
 ;;; image there. One to a line: a second image's literal in a line shows as
 ;;; text. Not in a wrapped buffer. A cell is taken to be 10 by 20 pixels, and an
-;;; image more than 12 rows high, or wider than its window, is shown
+;;; image higher than its window less two rows, or wider than it, is shown
 ;;; smaller. A literal whose base64 does not begin an image's file (its
 ;;; size cannot be read) is text.
 
@@ -280,7 +280,7 @@ they are with image `im`: none over the image, those after it moved."
            (literals (literals-shown? (extract snap #:kind) name))
            (image-of (lambda ((n int))
                        (if (or wrap (not literals)) (the inline-images nil)
-                           (line-image (rope-substring t (rope-line-start t n) (rope-line-end t n)) (min 12 (- h 1)) (- w 2)))))
+                           (line-image (rope-substring t (rope-line-start t n) (rope-line-end t n)) (max 1 (- h 2)) (- w 2)))))
            (rows-of (lambda ((n int))
                       (if wrap
                           (+ 1 (quotient (string-length (expand-tabs (rope-substring t (rope-line-start t n) (rope-line-end t n)))) sw))
@@ -296,11 +296,15 @@ they are with image `im`: none over the image, those after it moved."
            ;; Point's row in its line, and its column there.
            (prow (if wrap (quotient true-column sw) 0))
            ;; Point off the window: recentered, as Emacs does -- point's row
-           ;; put half the window down, at the start of a line.
+           ;; put half the window down, at the start of a line. A picture's
+           ;; line above is kept whole if the window has the room, though
+           ;; that puts point lower: what a REPL has just shown stays in view.
            (top (if (or (< pline v-top) (>= (+ (rows-from v-top pline) prow) h))
                     (loop go spin ((n int pline) (above int prow)) int
-                      (if (or (<= n 0) (> (+ above (rows-of (- n 1))) (quotient h 2))) n
-                          (go (- n 1) (+ above (rows-of (- n 1))))))
+                      (if (<= n 0) n
+                          (let ((r (rows-of (- n 1))))
+                            (if (> (+ above r) (if (and (not wrap) (> r 1)) (- h 1) (quotient h 2))) n
+                                (go (- n 1) (+ above r))))))
                     v-top))
            ;; Cut, the cursor off the window sideways: scrolled to put it in the middle.
            (hs (cond (wrap 0)
@@ -516,7 +520,7 @@ shown nothing yet."
               (loop go spin ((n int (extract v #:top)) (left int (max 0 row))) int
                 (if (>= n count) (rope-length t)
                     (let ((im (if lits
-                                  (line-image (line n) (min 12 (- (max 1 (extract v #:height)) 1)) (- (max 1 (extract v #:width)) 2))
+                                  (line-image (line n) (max 1 (- (extract v #:height) 2)) (- (max 1 (extract v #:width)) 2))
                                   (the inline-images nil))))
                       (cond ((null? im) (if (<= left 0) (at n (+ col (extract v #:hscroll))) (go (+ n 1) (- left 1))))
                             ((>= left (extract (car im) #:rows)) (go (+ n 1) (- left (extract (car im) #:rows))))

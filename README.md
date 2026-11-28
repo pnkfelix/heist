@@ -59,6 +59,8 @@ has a launcher in `bin/` and a design note in `docs/`.
 | the CFA | `bin/cfa` | A control-flow analysis of Scheme and FX-26 programs | [cfa](docs/cfa.md) |
 | kit | (a library) | List, string, character and number procedures the others share | [kit](docs/kit.md) |
 | front | `bin/heist-web`, each launcher's `--web` | A web server library, and each program above used from a browser | [front](docs/front.md) |
+| blueprint | (a library) | Diagrams as SVG: message sequence charts, an algorithm's steps; a macro language for the charts | [blueprint](docs/blueprint.md) |
+| ring | (a library) | Graphs as SVG, laid out in rows, as a tree or by distance, under constraints (`above`, `left-of`, `same-row`, differences of coordinates), with groups; and pure graphs (Knuth's families and products) drawn to show a rotational symmetry | [ring](docs/ring.md) |
 
 ### The editor
 
@@ -136,7 +138,7 @@ The editor asks it which procedures a call under the cursor may reach.
 | Path | What |
 | --- | --- |
 | `bin/` | A launcher for each program, and the build scripts `heist-compile` and `heist-dump` |
-| `editor/`, `s7st/`, `combo/`, `casing/`, `ratfink/`, `cfa/`, `kit/`, `front/` | The programs' source (`.fx` files) and their tests |
+| `editor/`, `s7st/`, `combo/`, `casing/`, `ratfink/`, `cfa/`, `kit/`, `front/`, `blueprint/`, `ring/` | The programs' source (`.fx` files) and their tests |
 | `tools/heist-image/` | The one program in Rust: an image as the bytes that show it in a terminal |
 | `fixpt/` | A copy of Fixpt, the FX-26 implementation |
 | `docs/` | Design notes, one or more a program |

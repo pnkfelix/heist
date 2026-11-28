@@ -12,6 +12,8 @@
 //!   casing::FILE       casing/tests/run.sh FILE (NAME.cs or NAME.fx)
 //!   ratfink::FILE      ratfink/tests/run.sh FILE (NAME.scm or fx26/NAME.fx), with
 //!                      combo its solver: no z3 is needed
+//!   blueprint::NAME    blueprint/tests/run.sh NAME (examples/NAME.fx: a diagram's SVG)
+//!   ring::NAME         ring/tests/run.sh NAME (tests/NAME-test.fx, or examples/NAME.fx: a graph's SVG)
 //!   front::NAME        front/tests/unit.sh NAME (NAME-test.fx)
 //!   web::NAME          front/tests/web.sh NAME (web/NAME.py: a client of a
 //!                      launcher run with --web; needs python3)
@@ -152,6 +154,18 @@ fn main() {
     for n in names(&kit, "-test.fx") {
         let sh = kit.join("run.sh");
         trials.push(Trial::test(format!("kit::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+
+    let blueprint = h.join("blueprint");
+    for n in names(&blueprint.join("examples"), ".fx") {
+        let sh = blueprint.join("tests/run.sh");
+        trials.push(Trial::test(format!("blueprint::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+
+    let ring = h.join("ring");
+    for n in names(&ring.join("tests"), "-test.fx").into_iter().chain(names(&ring.join("examples"), ".fx")) {
+        let sh = ring.join("tests/run.sh");
+        trials.push(Trial::test(format!("ring::{n}"), move || run(script(&sh, &[&n])).map(drop)));
     }
 
     let front = h.join("front/tests");

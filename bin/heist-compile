@@ -16,7 +16,10 @@
 #   files, in the order casing/program lists them (it loads combo's
 #   sat.fx: compile combo first); `kit`: kit's module files, which the
 #   others load; `front`: front's module files (the web server the editor
-#   and bin/heist-web load); `all`: the eight, kit first, then front.
+#   and bin/heist-web load); `blueprint`: blueprint's module files (the
+#   diagrams); `ring`: ring's (graphs; it loads blueprint's svg.fx:
+#   compile blueprint first); `all`: the ten, kit first, then front,
+#   blueprint and ring.
 # MODE:
 #   --force        compile every file (the default, until Fixpt can say
 #                  which are stale by its own digests)
@@ -51,8 +54,8 @@ for a in "$@"; do
     --clean) mode=clean;;
     --dry-run|-n) dry=1;;
     --no-dump) nodump=1;;
-    kit|front|editor|s7st|cfa|combo|ratfink|casing) targets="$targets $a";;
-    all) targets="kit front editor s7st cfa combo ratfink casing";;
+    kit|front|blueprint|ring|editor|s7st|cfa|combo|ratfink|casing) targets="$targets $a";;
+    all) targets="kit front blueprint ring editor s7st cfa combo ratfink casing";;
     -h|--help) sed -n '2,/^heist=/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0;;
     *) echo "heist-compile: unknown argument \`$a' (--help)" >&2; exit 2;;
   esac
@@ -68,6 +71,8 @@ files_of() {
     s7st) cat "$heist/s7st/program" | tr ' ' '\n' | sed '/^$/d'; echo main.fx;;
     kit) echo macros.fx; echo records.fx; echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx; echo literals.fx; echo images.fx;;
     front) echo wire.fx; echo http.fx; echo server.fx;;
+    blueprint) echo svg.fx; echo sequence.fx; echo trace.fx;;
+    ring) echo solve.fx; echo stress.fx; echo ring.fx; echo pure.fx;;
     combo) cat "$heist/combo/program" | tr ' ' '\n' | sed '/^$/d';;
     ratfink) cat "$heist/ratfink/program" | tr ' ' '\n' | sed '/^$/d';;
     casing) cat "$heist/casing/program" | tr ' ' '\n' | sed '/^$/d';;

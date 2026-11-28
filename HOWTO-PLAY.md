@@ -286,6 +286,29 @@ The address has a secret token in it, and whoever has the address can
 drive the program, so do not paste it anywhere. It listens on your own
 machine only. It needs `python3` ([front](docs/front.md) says why).
 
+## Drawing a diagram
+
+blueprint draws message sequence charts, graphs and the steps of an
+algorithm, from FX-26 ([blueprint](docs/blueprint.md) has the language).
+To see one:
+
+```sh
+bin/heist-edit --web --open blueprint/examples/key.fx
+```
+
+Then `M-x run-fxpt`, and send it the file's four forms, one at a time:
+put the cursor after each and press `C-x C-e`. The chart appears in
+`*fxpt*`, under the form that showed it. `blueprint/examples/` has a
+binary search drawn as it runs (`search.fx`), and `ring/examples/` has
+graphs: `pipeline.fx`; `constrained.fx`, one graph laid out four ways
+by constraints; `groups.fx`, files boxed by directory; `tree.fx`; and
+`distance.fx`, graphs with no direction; and `symmetry.fx` and
+`parts.fx`, graphs of dots and lines drawn to show their symmetry,
+and `states.fx`, one with none ([ring](docs/ring.md)).
+
+From a shell, `fixpt/target/release/fixpt run blueprint/examples/key.fx`
+prints the chart as text (`#Lsvg"…"`), which only the editor draws.
+
 ## When something is slow or odd
 
 - A launcher that takes a second to start instead of an instant has a

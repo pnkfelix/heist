@@ -3,8 +3,9 @@
 Heist is a suite of FX-26 programs on Fixpt: an editor, a Scheme (s7st),
 a SAT/SMT solver (combo), a model finder (casing), a bounded model
 checker (ratfink), a control-flow analysis (the CFA), a shared library
-(kit) and a web server library (front) by which each runs in a browser
-(`--web`). [README.md](README.md) introduces them, and
+(kit), a web server library (front) by which each runs in a browser
+(`--web`), a diagram library (blueprint: sequence charts and traces, as
+SVG) and a graph library (ring: layout under constraints). [README.md](README.md) introduces them, and
 [HOWTO-BUILD.md](HOWTO-BUILD.md) has the build and update steps.
 
 It is prototype code, written to learn what FX-26 needs. Try a design,
@@ -26,6 +27,11 @@ cargo nextest run                                  # every test, from the reposi
   - s7st's files are also the CFA's: `bin/heist-compile s7st cfa`.
   - ratfink and casing load combo's files: `bin/heist-compile combo ratfink casing`.
   - The editor loads front's server: `bin/heist-compile front editor`.
+  - blueprint and ring are loaded by programs that draw, and ring loads
+    blueprint's `svg.fx`: `bin/heist-compile blueprint ring`. Their
+    example tests compare SVG text: after a change, look at the pictures
+    (`rsvg-convert`), then `UPDATE=1 blueprint/tests/run.sh` or
+    `UPDATE=1 ring/tests/run.sh`.
   - Everything loads kit: after a change to `kit/`, `bin/heist-compile all`.
 - **One test or one program's tests:** `cargo nextest run combo::` or
   `cargo nextest run ui::dired`. The names are listed at the top of

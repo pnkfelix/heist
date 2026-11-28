@@ -249,8 +249,11 @@ the form.
   is as many columns as the picture is wide, and the line as many rows
   as it is high, its text in the first. A click on the picture goes to
   the literal's start.
-  - A cell is taken to be 10 by 20 pixels. A picture more than 12 rows
-    high, or wider than its window, is shown smaller.
+  - A cell is taken to be 10 by 20 pixels. A picture higher than its
+    window less two rows, or wider than it, is shown smaller. (12 rows
+    at most, before blueprint's diagrams, which need to be read.) When
+    the view recentres, a picture's line just above stays whole if there
+    is room, so what a REPL has just shown is in view.
   - One to a line: a second literal in a line shows as text. A literal
     whose base64 does not begin an image's file is text too.
   - The view reports where the pictures are (the reporter's last

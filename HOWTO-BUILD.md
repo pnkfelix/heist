@@ -14,7 +14,7 @@ cargo nextest run                                  # 4. the tests      13 s
 ```
 
 The last should end with a line like
-`Summary [ 10.316s] 264 tests run: 264 passed, 2 skipped`.
+`Summary [ 13.136s] 280 tests run: 280 passed, 2 skipped`.
 
 ## What you need first
 

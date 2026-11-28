@@ -375,7 +375,7 @@ as things, not text: its language reads them, and they are not plain text
 everywhere."
 (define* literals-shown? (subr (read @ed) (string string) bool)
   (lambda (kind name)
-    (and (not (get literals-raw)) (or (string=? kind "<scheme>") (string=? kind "<fx26>") (string=? name "*s7st*")))))
+    (and (not (get literals-raw)) (or (string=? kind "<scheme>") (string=? kind "<fx26>") (string=? name "*s7st*") (string=? name "*fxpt*")))))
 
 "Buffer `b2`, what a command made of `b`, with its literals whole:
   - point moved, the text the same, to inside a literal: put after it if
