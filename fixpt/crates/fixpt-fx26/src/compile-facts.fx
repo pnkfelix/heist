@@ -14,7 +14,8 @@
        (check-types-types (load-module "fx26:check-types-types.fx"))
        (table-types (load-module "fx26:table-types.fx"))
        (layout-types (load-module "fx26:layout-types.fx"))
-       (check-resolve-types (load-module "fx26:check-resolve-types.fx")))
+       (check-resolve-types (load-module "fx26:check-resolve-types.fx"))
+       (eager-reader-types ((proj (load-module "fx26:eager-reader-types.fx") @s @e @m @c))))
   ;; What it is given: the modules of the files before it that it uses.
   (lambda ((layout (select layout-types layout-sig))
            (check-resolve (select check-resolve-types check-resolve-sig))
@@ -25,6 +26,7 @@
     (module
 (hide (include compile-types) (include parser-types) (include check-env-types)
       (include check-types-types))
+(import eager-reader-types atom)
 ;; The types it uses of the files before it.
 (define-type table (select table-types table))
 ;; What it uses of the modules it is given.
@@ -102,7 +104,16 @@
         (n-call (cv)
           (f 7 (tagcase cv (cv-cellular () 0) (cv-native () 1) (cv-fx () 2) (cv-var (v) 3))))
         (n-staged (fresh names rep d)
-          ((with c-readings fold-text) ((with c-readings fold-text) (f 8 d) fresh) names))))))
+          ((with c-readings fold-text) ((with c-readings fold-text) (f 8 d) fresh) names))
+        (n-keys (d) (c-datum-digest 9 d))))))
+;; A description's (`n-keys`): its integers and symbols, in order.
+(define c-datum-digest (->* (int datum) int)
+  (lambda (h d)
+    (typecase d
+      (int n (c-fold (c-fold h 1) n))
+      (symbol s ((with c-readings fold-text) (c-fold h 2) (symbol->string s)))
+      (pair p (c-datum-digest (c-datum-digest (c-fold h 3) (car p)) (cdr p)))
+      (else (c-fold h 4)))))
 ;; One handoff's keys, each its facts' digests summed, as they come in no
 ;; order: by `k`, and the keys in the order first met.
 (define-type c-key-acc (productof (1 (table int c-key-digests @k)) (2 (ref c-key-digests @k))))
@@ -274,6 +285,30 @@
     (cond ((null? l) nil)
           ((c-at-is? (extract (car l) 1) a b k kr) (the c-staged-list (cons (car l) nil)))
           (else (c-staged-find (cdr l) a b k kr)))))
+;; Each `(identity-of T)`'s operand, few (`n-keys`): its constant, `T`'s
+;; description. A quote's constant at `a` `b` `k` `kr`, `x` or that, as a
+;; constant's cell, made now and interned (as `c-quote-cell` makes one).
+(define c-keys-texts (ref c-keys-list @k) (new nil))
+(define c-quoted (->* (syn int int int int) wcell)
+  (lambda (x a b k kr)
+    (wcell-interned (wcell-datum (c-keys-find (get c-keys-texts) x a b k kr)))))
+;; `x`, a quote at `a` `b` `k` `kr`, made its constant where that is a
+;; description noted there (`n-keys`): for a body kept to be inlined or
+;; specialized in a later form, whose facts are gone by then
+;; (`c-resolve-extracts`). A description is never a symbol, so its `atom`
+;; reads as itself (`exp-quote-datum`).
+(define c-quote-keyed (->* (syn int int int int) syn)
+  (lambda (x a b k kr) (c-keys-baked (get c-keys-texts) x a b k kr)))
+(define c-keys-baked (->* (c-keys-list syn int int int int) syn)
+  (lambda (l x a b k kr)
+    (cond ((null? l) x)
+          ((c-at-is? (extract (car l) 1) a b k kr) (atom (extract (car l) 2) a b 0))
+          (else (c-keys-baked (cdr l) x a b k kr)))))
+(define c-keys-find (->* (c-keys-list syn int int int int) datum)
+  (lambda (l x a b k kr)
+    (cond ((null? l) (exp-quote-datum x))
+          ((c-at-is? (extract (car l) 1) a b k kr) (extract (car l) 2))
+          (else (c-keys-find (cdr l) x a b k kr)))))
 ;; Each `apply` whose list the checker found at `acyclic` (`n-apply-shares`,
 ;; `k-note-apply-shares`). Every other `apply` copies its list.
 (define c-shares-table (ref c-by-at @k) (new (c-new-by-at)))

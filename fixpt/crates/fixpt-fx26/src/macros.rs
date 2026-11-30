@@ -73,6 +73,70 @@ pub(crate) mod shapes;
 pub(crate) mod hygiene;
 pub(crate) mod procedural;
 
+/// The kinds of literal a syntax type names one of, each the reader's
+/// (`fixpt_read::Datum`): a symbol no trailmark at the use, a keyword, a
+/// string, a `utf8`, a bytevector, a character, a boolean, an exact
+/// integer, an inexact real (FX-26 reads no ratio). No two overlap, and none is a
+/// list or `()`; each is a datum. The syntax of a literal, not the value
+/// type of the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leaf {
+    Symbol,
+    Keyword,
+    String,
+    Utf8,
+    Bytevector,
+    Char,
+    Boolean,
+    Integer,
+    Real,
+}
+
+impl Leaf {
+    pub(crate) const ALL: [Leaf; 9] = [Leaf::Symbol, Leaf::Keyword, Leaf::String, Leaf::Utf8, Leaf::Bytevector, Leaf::Char, Leaf::Boolean, Leaf::Integer, Leaf::Real];
+
+    /// Its name, as a signature writes it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Leaf::Symbol => "symbol",
+            Leaf::Keyword => "keyword",
+            Leaf::String => "string",
+            Leaf::Utf8 => "utf8",
+            Leaf::Bytevector => "bytevector",
+            Leaf::Char => "char",
+            Leaf::Boolean => "boolean",
+            Leaf::Integer => "integer",
+            Leaf::Real => "real",
+        }
+    }
+
+    /// What a refusal calls one: "a symbol", "an integer".
+    pub(crate) fn article(self) -> &'static str {
+        match self {
+            Leaf::Utf8 | Leaf::Integer => "an",
+            _ => "a",
+        }
+    }
+
+    /// The kind of literal `v` is, if it is one: a symbol's whether or not
+    /// a trailmark (the caller's to ask).
+    pub(crate) fn of(v: &V) -> Option<Leaf> {
+        use fixpt_read::Num;
+        Some(match v {
+            V::Symbol(_) => Leaf::Symbol,
+            V::Keyword(_) => Leaf::Keyword,
+            V::Str(_) => Leaf::String,
+            V::Utf8(_) => Leaf::Utf8,
+            V::Bytevector(_) => Leaf::Bytevector,
+            V::Char(_) => Leaf::Char,
+            V::Bool(_) => Leaf::Boolean,
+            V::Number(Num::Int(_) | Num::Big { .. }) => Leaf::Integer,
+            V::Number(Num::Real(_)) => Leaf::Real,
+            V::Number(Num::Ratio(..)) | V::Nil | V::List { .. } | V::Vector(_) => return None,
+        })
+    }
+}
+
 /// A syntax type (Herman's `σ`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum STy {
@@ -105,6 +169,9 @@ pub(crate) enum STy {
     /// is made.
     Item,
     Nil,
+    /// A literal of one of the reader's kinds, as written in the source:
+    /// one part, no list and no `()` (`TODO.md` §319).
+    Leaf(Leaf),
     /// A kernel form's word, `(literal else)`, matched by name: the
     /// kernel's own signatures', and a reserved name's.
     Literal(Sym),
@@ -251,6 +318,10 @@ pub(crate) struct Mark {
     id: usize,
     /// Where it belongs, said where it is used alone.
     said: Option<String>,
+    /// Bound to a syntax type instead, `(define-syntax atom (syntax-type
+    /// σ))` (`TODO.md` §319): no trailmark, a name a signature reads as
+    /// `σ`, carried as a trailmark is, into a file's importers too.
+    sty: Option<Rc<STy>>,
 }
 
 /// The standard environment's trailmarks, `else` and `=>`, and where each
@@ -434,6 +505,10 @@ fn same_syntax(a: &Syn, b: &Syn) -> bool {
         _ => false,
     }
 }
+
+/// The syntax types a signature names that no definition binds, which a
+/// definition does not name again (a literal's kinds besides, `Leaf`).
+const BUILTIN_STYS: [&str; 12] = ["expr", "lambda", "bvar", "id", "data", "desc", "type", "label", "dvar", "kind", "item", "defn"];
 
 const STANDARD_MARKS: [(&str, &str); 2] = [("else", "a `cond`'s, `case`'s or `tagcase`'s last clause's"), ("=>", "a `cond` clause's, before the procedure given the test")];
 
@@ -961,6 +1036,10 @@ struct Aligner<'m> {
     /// parts aligned no further (its expansion is, in its turn); else by
     /// its signature.
     whole: bool,
+    /// A clause's pattern being aligned: its signature, and the patterns
+    /// of the clauses before it, which narrow a pattern variable's type
+    /// (`Macros::covers_at`, `TODO.md` §319).
+    earlier: Option<(&'m Rc<STy>, &'m [Syn])>,
 }
 
 /// How a template reads a list whose head a `(macro σ made)` entry may bind:
@@ -1024,8 +1103,11 @@ impl Macros {
             kernel_list(&forms, interner, list).iter().for_each(|f| literals_in(f, interner, &mut k.literals));
         }
         for (i, (n, said)) in STANDARD_MARKS.iter().enumerate() {
-            k.marks.insert(interner.intern(n), Rc::new(Mark { id: usize::MAX - i, said: Some(said.to_string()) }));
+            k.marks.insert(interner.intern(n), Rc::new(Mark { id: usize::MAX - i, said: Some(said.to_string()), sty: None }));
         }
+        // The standard environment's syntax type: a literal of any kind.
+        let atom = Rc::new(STy::Union(Leaf::ALL.iter().map(|l| Rc::new(STy::Leaf(*l))).collect()));
+        k.marks.insert(interner.intern("atom"), Rc::new(Mark { id: usize::MAX - STANDARD_MARKS.len(), said: None, sty: Some(atom) }));
         self.k = Rc::new(k);
         Ok(())
     }
@@ -1033,6 +1115,19 @@ impl Macros {
     /// The trailmark `name` is bound to, if it is one: defined, or the
     /// standard environment's, unless a macro of that name hides it.
     pub(crate) fn mark_of(&self, name: Sym) -> Option<&Rc<Mark>> {
+        self.mark_bound(name).filter(|m| m.sty.is_none())
+    }
+
+    /// The syntax type `name` is bound to, if it is one: defined, or the
+    /// standard environment's (`atom`), unless a macro of that name hides
+    /// it.
+    pub(crate) fn syntax_type_of(&self, name: Sym) -> Option<Rc<STy>> {
+        self.mark_bound(name).and_then(|m| m.sty.clone())
+    }
+
+    /// What `name` is bound to apart from the macros: a trailmark or a
+    /// syntax type.
+    fn mark_bound(&self, name: Sym) -> Option<&Rc<Mark>> {
         if self.defined.contains_key(&name) {
             return None;
         }
@@ -1111,6 +1206,8 @@ impl Macros {
                     STy::Var(i)
                 } else if let Some(t) = named.get(n) {
                     return Ok(t.clone());
+                } else if let Some(t) = self.syntax_type_of(*n) {
+                    return Ok(t);
                 } else {
                     match interner.name(*n) {
                         "expr" => STy::Expr,
@@ -1126,7 +1223,10 @@ impl Macros {
                         "dvar" => STy::Dvar,
                         "kind" => STy::Kind,
                         "item" => STy::Item,
-                        other => return Err(bad(&format!("`{other}` is none (`expr`, `bvar`, `id`, `data`, `desc`, `label`, `lambda`, `dvar`, `kind`, `item`, or a `mu`'s variable)"))),
+                        other => match Leaf::ALL.into_iter().find(|l| l.name() == other) {
+                            Some(l) => STy::Leaf(l),
+                            None => return Err(bad(&format!("`{other}` is none (`expr`, `bvar`, `id`, `data`, `desc`, `label`, `lambda`, `dvar`, `kind`, `item`, a literal's kind, `symbol`, `keyword`, `string`, `utf8`, `bytevector`, `char`, `boolean`, `integer` or `real`, or a `mu`'s variable)"))),
+                        },
                     }
                 }
             }
@@ -1328,6 +1428,50 @@ impl Macros {
     }
 
     /// The type at `t`, its annotations seen through, not its `mu`s.
+    /// Whether pattern `p`, of type `t`, matches every use whose part at
+    /// `steps` is of `member`, one of the members of the `oneof` there: all
+    /// of `member` there, and anything elsewhere. Only through lists, no
+    /// `oneof` or ellipsis on the way: else not, which narrows nothing.
+    fn covers_at(&self, p: &Syn, t: &Rc<STy>, steps: &[bool], member: &Rc<STy>, interner: &Interner) -> bool {
+        let Some((step, rest)) = steps.split_first() else { return self.covers(p, member, interner) };
+        if self.wildcard(p, interner) {
+            return true;
+        }
+        let STy::Pair(a, d) = &*self.unfold(t) else { return false };
+        let Some((x, y)) = (if ellipsis(p, interner).is_some() { None } else { split(p) }) else { return false };
+        if *step {
+            self.covers_at(&x, a, rest, member, interner) && self.covers(&y, d, interner)
+        } else {
+            self.covers(&x, a, interner) && self.covers_at(&y, d, rest, member, interner)
+        }
+    }
+
+    /// Whether pattern `p` matches all syntax of type `t`: a pattern
+    /// variable or `_` anything; `()` all of `()`; a trailmark all of
+    /// itself; a list all of a list type its parts cover; a `oneof` each
+    /// member covered. Nothing else, an ellipsis none.
+    fn covers(&self, p: &Syn, t: &Rc<STy>, interner: &Interner) -> bool {
+        if self.wildcard(p, interner) {
+            return true;
+        }
+        let t = self.unfold(t);
+        if let STy::Union(ms) = &*t {
+            return ms.iter().all(|m| self.covers(p, m, interner));
+        }
+        match (p.shape(), &*t) {
+            (Shape::Nil, STy::Nil) => true,
+            (Shape::Symbol(n), STy::Mark(_, id)) => self.mark_of(n).is_some_and(|m| m.id == *id),
+            (Shape::List | Shape::Dotted, STy::Pair(a, d)) if ellipsis(p, interner).is_none() => split(p).is_some_and(|(x, y)| self.covers(&x, a, interner) && self.covers(&y, d, interner)),
+            _ => false,
+        }
+    }
+
+    /// Whether pattern `p` is a pattern variable or `_`: no trailmark, no
+    /// `...`.
+    fn wildcard(&self, p: &Syn, interner: &Interner) -> bool {
+        p.sym().is_some_and(|n| self.mark_of(n).is_none() && interner.name(n) != "...")
+    }
+
     fn peel<'a>(&'a self, t: &'a Rc<STy>) -> &'a Rc<STy> {
         match &**t {
             STy::Import(b, _) | STy::Export(b, _) | STy::Many(b) | STy::Typed(b, _) => self.peel(b),
@@ -1374,6 +1518,13 @@ impl Macros {
             (Mark(_, x), Mark(_, y)) => x == y,
             (Mark(..), Id) | (Id, Mark(..)) => true,
             (Mark(..), _) | (_, Mark(..)) => false,
+            // A literal is one of its kind: a symbol may be any name a
+            // binder or a word may be, a keyword a label, and an integer
+            // a program's field by position; never a list or `()`.
+            (Leaf(x), Leaf(y)) => x == y,
+            (Leaf(l), Bvar | Dvar | Id | Literal(_)) | (Bvar | Dvar | Id | Literal(_), Leaf(l)) => *l == self::Leaf::Symbol,
+            (Leaf(l), Label) | (Label, Leaf(l)) => matches!(l, self::Leaf::Symbol | self::Leaf::Keyword | self::Leaf::Integer),
+            (Leaf(_), Lambda | Pair(..) | Nil) | (Lambda | Pair(..) | Nil, Leaf(_)) => false,
             (Literal(_), Expr | Bvar | Dvar) | (Expr | Bvar | Dvar, Literal(_)) => false,
             // A lambda is a list: no name, `()` or label, and any list.
             (Lambda, Literal(_) | Bvar | Dvar | Id | Nil | Label) | (Literal(_) | Bvar | Dvar | Id | Nil | Label, Lambda) => false,
@@ -1462,6 +1613,13 @@ impl Macros {
                 _ => false,
             },
             Nil => shape == Shape::Nil,
+            // A trailmark's name, taken above, is none.
+            Leaf(l) => match shape {
+                Shape::Symbol(_) => *l == self::Leaf::Symbol,
+                Shape::Keyword(_) => *l == self::Leaf::Keyword,
+                Shape::Atom => self::Leaf::of(&syn().view()) == Some(*l),
+                _ => false,
+            },
             Literal(n) => shape.sym() == Some(*n),
             Mark(_, id) => shape.sym().and_then(|n| self.mark_of(n)).is_some_and(|m| m.id == *id),
             Bvar | Dvar => shape.sym().is_some_and(|n| mode == Mode::Program || !reserved(interner.name(n))),
@@ -1499,7 +1657,7 @@ impl Macros {
         match &*self.unfold(t) {
             Union(ms) => ms.iter().any(|m| self.fits_rest(m, rest, tail, span, mode, interner, pvars, depth)),
             Pair(a, d) => depth == 0 || (self.fits_within(a, &x, mode, interner, pvars, depth - 1) && self.fits_rest(d, after, tail, span, mode, interner, pvars, depth - 1)),
-            Nil | Literal(_) | Mark(..) | Bvar | Dvar | Id | Label => false,
+            Nil | Leaf(_) | Literal(_) | Mark(..) | Bvar | Dvar | Id | Label => false,
             Lambda => lambda_shaped(&whole(), interner),
             Expr | Defn | Data | Type | Kind | Item | Rules => true,
             Import(..) | Export(..) | Mu(..) | Many(_) | Typed(..) | Var(_) => unreachable!("unfolded, closed"),
@@ -1864,10 +2022,12 @@ impl Macros {
             if !taken(name) {
                 continue;
             }
-            // A trailmark of the file's: bound as its macros are.
+            // A trailmark or a syntax type of the file's: bound as its
+            // macros are.
             if let Some(m) = own.withs.marks.get(&name).cloned() {
                 if self.defined.contains_key(&name) || self.withs.marks.contains_key(&name) {
-                    return Err(FxError::at(first, format!("`{shown}` is defined already: a file's trailmark may not be defined again")));
+                    let what = if m.sty.is_some() { "syntax type" } else { "trailmark" };
+                    return Err(FxError::at(first, format!("`{shown}` is defined already: a file's {what} may not be defined again")));
                 }
                 self.withs.marks.insert(name, m);
                 self.defined_at.insert(name, at);
@@ -1906,7 +2066,10 @@ impl Macros {
     /// Each of `w`'s clauses checked against signature `sig`.
     #[allow(clippy::too_many_arguments)]
     fn clauses_fit(&self, w: &Written, sig: &Rc<STy>, defn: bool, desc: bool, poly: &[Syn], interner: &mut Interner, file: Option<&FileScope>) -> R<Vec<Clause>> {
-        w.clauses.iter().map(|c| self.clause(w.name, c, sig, defn, desc, poly, &w.lits, interner, file)).collect()
+        // Each clause's pattern, `_`'s operands, for those after it.
+        let patterns: Vec<Syn> = w.clauses.iter().filter_map(|c| c.list().and_then(|p| p.first().and_then(split)).map(|(_, p)| p)).collect();
+        let earlier = |i: usize| if patterns.len() == w.clauses.len() { &patterns[..i] } else { &patterns[..0] };
+        w.clauses.iter().enumerate().map(|(i, c)| self.clause(w.name, c, sig, defn, desc, poly, &w.lits, earlier(i), interner, file)).collect()
     }
 
     /// A signature of unsigned macro `w`'s clauses' shapes whole, `(oneof
@@ -1956,7 +2119,20 @@ impl Macros {
             static MARKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
             let id = MARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.defined.remove(name);
-            self.withs.marks.insert(*name, Rc::new(Mark { id, said: said.clone() }));
+            self.withs.marks.insert(*name, Rc::new(Mark { id, said: said.clone(), sty: None }));
+            return Ok(vec![*name]);
+        }
+        // A syntax type, bound as a trailmark is.
+        if let [Written { name, sty: Some(t), span, .. }] = ws {
+            let shown = interner.name(*name).to_string();
+            if BUILTIN_STYS.contains(&shown.as_str()) || Leaf::ALL.iter().any(|l| l.name() == shown) {
+                return Err(FxError::at(*span, format!("`{shown}` is a syntax type already, which a definition does not name again")));
+            }
+            let t = self.sty(t, interner, &HashMap::default())?;
+            static TYPES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+            let id = usize::MAX / 2 + TYPES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.defined.remove(name);
+            self.withs.marks.insert(*name, Rc::new(Mark { id, said: None, sty: Some(t) }));
             return Ok(vec![*name]);
         }
         // A macro's `#:trailmarks`, each bound to one where it is defined.
@@ -2159,7 +2335,7 @@ impl Macros {
     /// there, and a reference to a pattern's binder is where no other
     /// pattern binder may shadow it.
     #[allow(clippy::too_many_arguments)]
-    fn clause(&self, name: Sym, c: &Syn, sig: &Rc<STy>, defn: bool, desc: bool, poly: &[Syn], lits: &[Sym], interner: &mut Interner, file: Option<&FileScope>) -> R<Clause> {
+    fn clause(&self, name: Sym, c: &Syn, sig: &Rc<STy>, defn: bool, desc: bool, poly: &[Syn], lits: &[Sym], earlier: &[Syn], interner: &mut Interner, file: Option<&FileScope>) -> R<Clause> {
         let usage = "a clause is `((_ . pattern) template)`";
         let parts = c.list().ok_or_else(|| FxError::at(c.at(), usage))?;
         let [pattern, template] = &parts[..] else {
@@ -2171,7 +2347,7 @@ impl Macros {
         // The pattern, aligned with the signature: each variable's type and
         // declared environment.
         let none = HashMap::default();
-        let mut p = Aligner { m: self, interner, mode: Mode::Pattern, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+        let mut p = Aligner { m: self, interner, mode: Mode::Pattern, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: Some((sig, earlier)) };
         let root = p.align(sig, &pattern, None, Path::ROOT)?;
         // A `syntax-rules`' literals, each a name the signature has written
         // as it is, `(literal name)`, where the pattern has it; and no other.
@@ -2228,7 +2404,7 @@ impl Macros {
         let scoped = self.uses_syntax_macro(template);
         let mut heads: HashMap<u64, Head> = HashMap::default();
         let (t, root, found, seqs, read) = loop {
-            let mut t = Aligner { m: self, interner, mode: Mode::Template, pvars: &pvars, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: scoped.then_some(&heads), pending: Vec::new(), apps: None, whole: false };
+            let mut t = Aligner { m: self, interner, mode: Mode::Template, pvars: &pvars, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: scoped.then_some(&heads), pending: Vec::new(), apps: None, whole: false, earlier: None };
             let root = t.align(&made, template, None, Path::ROOT)?;
             let (mut found, mut seqs) = (Vec::new(), Vec::new());
             t.walk(root, &Env::default(), false, 0, &mut found, &mut seqs)?;
@@ -2299,7 +2475,7 @@ impl Macros {
                     // A typed hole of no effect, `pure`, may be placed any
                     // number of times: running it twice does nothing twice.
                     let pure = info.hole.as_ref().is_some_and(|h| h.pure(interner));
-                    let affine = !info.many && !pure && !matches!(&*info.core, STy::Bvar | STy::Dvar | STy::Id | STy::Label | STy::Data | STy::Type | STy::Kind);
+                    let affine = !info.many && !pure && !matches!(&*info.core, STy::Bvar | STy::Dvar | STy::Id | STy::Label | STy::Data | STy::Leaf(_) | STy::Type | STy::Kind);
                     if affine && depth > info.depth {
                         return Err(FxError::at(span, format!("`{name}` is placed under more ellipses than the pattern has it, so in each repetition, and an expression in it may do something each time it runs: its signature says `(many …)` if it may")));
                     }
@@ -2466,7 +2642,7 @@ impl Macros {
                 && h.sym() == Some(name)
                 && !pvars.contains_key(&name)
             {
-                let mut a = Aligner { m: self, interner, mode: Mode::Template, pvars: &pvars, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+                let mut a = Aligner { m: self, interner, mode: Mode::Template, pvars: &pvars, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: None };
                 if a.align(sig, &operands, None, Path::ROOT).is_ok() {
                     checked_uses.insert(node.syn.at().start);
                 }
@@ -2965,7 +3141,7 @@ impl Macros {
         let trusted = self.withs.trusted.contains(&s.at());
         if !trusted || self.withs.recheck {
             let none = HashMap::default();
-            let mut u = Aligner { m: self, interner, mode: Mode::Use, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+            let mut u = Aligner { m: self, interner, mode: Mode::Use, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: None };
             let fault = if trusted { " (a use a template made, which its macro's definition found fits: a fault in the binding-shape check, not in the program)" } else { "" };
             u.align(&m.sig, &operands, None, Path::ROOT).map_err(|e| FxError::at(e.span, format!("a use of `{}`: {}{fault}", interner.name(name), e.message)))?;
         }
@@ -3011,7 +3187,7 @@ impl Macros {
         let refused = |why: &str| FxError::at(s.at(), format!("a use of `{shown}`: {why}"));
         let (head, operands) = split(s).expect("a list");
         let none = HashMap::default();
-        let mut u = Aligner { m: self, interner, mode: Mode::Use, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+        let mut u = Aligner { m: self, interner, mode: Mode::Use, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: None };
         u.align(sig, &operands, None, Path::ROOT).map_err(|e| FxError::at(e.span, format!("a use of `{shown}`: {}", e.message)))?;
         let made = fixpt_read::record_expansion(&shown, s.span(), None, false);
         self.expansion_begun(made, p.def_env.clone());
@@ -3132,7 +3308,7 @@ impl Macros {
     fn contract_renames(&self, sig: &Rc<STy>, operands: &Syn, interner: &mut Interner) -> R<(HashMap<u64, (HashMap<Sym, Sym>, Rc<STy>, Syn)>, HashMap<Sym, Sym>)> {
         let (pattern, parts) = self.contract_pattern(sig, operands, interner)?;
         let none = HashMap::default();
-        let mut p = Aligner { m: self, interner, mode: Mode::Pattern, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+        let mut p = Aligner { m: self, interner, mode: Mode::Pattern, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: None };
         let root = p.align(sig, &pattern, None, Path::ROOT)?;
         let mut found = Vec::new();
         p.walk(root, &Env::default(), false, 0, &mut found, &mut Vec::new())?;
@@ -3202,7 +3378,7 @@ impl Macros {
         let (pattern, parts) = self.contract_pattern(sig, operands, interner)?;
         let mut said: Vec<(Sym, Ns)> = Vec::new();
         {
-            let mut p = Aligner { m: self, interner, mode: Mode::Pattern, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+            let mut p = Aligner { m: self, interner, mode: Mode::Pattern, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: None };
             let root = p.align(sig, &pattern, None, Path::ROOT)?;
             p.walk(root, &Env::default(), false, 0, &mut Vec::new(), &mut Vec::new())?;
             if let Some((b, r)) = p.nodes[root].export.clone() {
@@ -3258,9 +3434,9 @@ impl Macros {
     /// `%part:k`, the part `parts[k]`.
     fn contract_pattern(&self, sig: &Rc<STy>, operands: &Syn, interner: &mut Interner) -> R<(Syn, Vec<Syn>)> {
         let none = HashMap::default();
-        let mut u = Aligner { m: self, interner, mode: Mode::Use, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false };
+        let mut u = Aligner { m: self, interner, mode: Mode::Use, pvars: &none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: None, whole: false, earlier: None };
         u.align(sig, operands, None, Path::ROOT)?;
-        let leaf = |t: &STy| matches!(t, STy::Expr | STy::Lambda | STy::Bvar | STy::Dvar | STy::Id | STy::Data | STy::Type | STy::Label | STy::Kind | STy::Defn | STy::Item);
+        let leaf = |t: &STy| matches!(t, STy::Expr | STy::Lambda | STy::Bvar | STy::Dvar | STy::Id | STy::Data | STy::Leaf(_) | STy::Type | STy::Label | STy::Kind | STy::Defn | STy::Item);
         let mut leaves: HashSet<u64> = HashSet::default();
         for n in &u.nodes {
             if n.hole.is_some() {
@@ -3712,6 +3888,36 @@ impl Aligner<'_> {
                 Mode::Use | Mode::Program => false,
             };
             if pvar {
+                // A pattern's variable where a member is one no use reaching
+                // this clause gives: of the members left. Each a clause
+                // before it matches all of, there, the rest of that clause
+                // matching anything (`covers_at`); the members told apart
+                // by their shapes, a use's part is of no other.
+                if self.mode == Mode::Pattern
+                    && let Some((sig, earlier)) = self.earlier
+                    && !earlier.is_empty()
+                    && let STy::Union(ms) = &*self.m.unfold(t)
+                {
+                    let steps = self.nodes[at].path.steps();
+                    let left: Vec<Rc<STy>> = ms.iter().filter(|m| !earlier.iter().any(|e| self.m.covers_at(e, sig, &steps, m, self.interner))).cloned().collect();
+                    if !left.is_empty() && left.len() < ms.len() {
+                        // Members left that export alike: the part exports
+                        // that, of each.
+                        let alike = match &left[0].as_ref() {
+                            STy::Export(_, b0) => left.iter().all(|m| matches!(&**m, STy::Export(_, b) if bind_same(b, b0))).then(|| b0.clone()),
+                            _ => None,
+                        };
+                        let narrowed = match (&left[..], alike) {
+                            ([one], _) => one.clone(),
+                            (_, Some(b)) if self.nodes[at].export.is_none() => {
+                                self.nodes[at].export = Some((b, root));
+                                Rc::new(STy::Union(left.iter().map(|m| self.m.peel(m).clone()).collect()))
+                            }
+                            _ => Rc::new(STy::Union(left)),
+                        };
+                        return Ok(Some((at, narrowed, s_owned, root)));
+                    }
+                }
                 // A pattern's variable where a name or a list may be: the
                 // name's shape, if one member is a name's.
                 if self.mode == Mode::Pattern
@@ -3852,6 +4058,21 @@ impl Aligner<'_> {
                 _ => Err(fail(format!("`{}` is not a name that may be bound", self.show(s)))),
             },
             STy::Kind => Ok(None),
+            // A literal of its kind; a symbol no trailmark, which is one
+            // only where its signature writes it.
+            STy::Leaf(l) => {
+                let fits = match shape {
+                    Shape::Symbol(n) => *l == Leaf::Symbol && self.m.mark_of(n).is_none(),
+                    Shape::Keyword(_) => *l == Leaf::Keyword,
+                    Shape::Atom => Leaf::of(&s.view()) == Some(*l),
+                    _ => false,
+                };
+                match shape {
+                    _ if fits => Ok(None),
+                    Shape::Symbol(n) if *l == Leaf::Symbol => Err(fail(format!("`{}` is a trailmark, which is no symbol a literal may be", self.name(n)))),
+                    _ => Err(fail(format!("`{}` is not {} {}", self.show(s), l.article(), l.name()))),
+                }
+            }
             STy::Id => match shape.sym() {
                 Some(n) => {
                     if self.writes() {
@@ -4217,7 +4438,7 @@ impl Aligner<'_> {
     fn program<'a>(m: &'a Macros, interner: &'a Interner, none: &'a HashMap<Sym, PInfo>, core: &Rc<STy>, s: &Syn, whole: bool, bound: &HashSet<Sym>) -> R<(Aligner<'a>, usize, Found, Vec<(usize, Vec<Sym>)>)> {
         let mut apps: HashSet<Path> = HashSet::default();
         loop {
-            let mut a = Aligner { m, interner, mode: Mode::Program, pvars: none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: Some(apps), whole };
+            let mut a = Aligner { m, interner, mode: Mode::Program, pvars: none, nodes: Vec::new(), unplaced: Vec::new(), work: Vec::new(), heads: None, pending: Vec::new(), apps: Some(apps), whole, earlier: None };
             let root = a.align(core, s, None, Path::ROOT)?;
             let mut found = Vec::new();
             a.walk(root, &Env::default(), false, 0, &mut found, &mut Vec::new())?;
@@ -4969,6 +5190,7 @@ impl Aligner<'_> {
                 // A use's description: what its own `poly`s bind is the
                 // use's, which nothing the template writes can name.
                 (Delta::Rib, Kids::PVar(_)) if matches!(&*node.core, STy::Type) => {}
+                (Delta::Rib, Kids::PVar(_)) if self.exported(t).export.as_ref().is_some_and(|(b, _)| bind_empty(b)) => {}
                 (Delta::Rib, Kids::PVar(n)) => out.push(Atom::RibOf(*n)),
                 (Delta::Rib, Kids::Seq(..)) => match &self.exported(t).export {
                     Some((Bind::Rib(es), r)) => out.extend(self.gathered(t, self.rib(es, *r, span)?)),
@@ -4992,6 +5214,9 @@ impl Aligner<'_> {
     fn levels_of(&self, t: usize, span: At) -> R<Vec<Level>> {
         let node = &self.nodes[t];
         match (&node.kids, &self.exported(t).export) {
+            // A pattern variable whose type says it exports nothing (its
+            // members' alike, narrowed): nothing; else what it gives.
+            (Kids::PVar(_), Some((b, _))) if bind_empty(b) => Ok(Vec::new()),
             (Kids::PVar(n), _) => Ok(vec![Level::Cage(*n)]),
             (_, Some((b, r))) => Ok(self.gathered_levels(t, self.eval(b, *r, span)?)),
             // A ribcage's list by ellipsis: what each element exports.
@@ -5107,6 +5332,12 @@ impl Aligner<'_> {
             }
             (Expr, Lambda) => true,
             (Data, Data) | (Type, Type) | (Label, Label) | (Kind, Kind) => return Ok(()),
+            // A literal where one of its kind is, or a datum: it binds and
+            // refers to nothing.
+            (Leaf(x), Leaf(y)) if x == y => return Ok(()),
+            (Leaf(_), Data) => return Ok(()),
+            // A datum of literals, `()` and lists of them: a `oneof` too.
+            (Union(_) | Mu(..) | Pair(..), Data) if self.m.sub(have, want, &mut Vec::new()) => return Ok(()),
             // In a macro the template defines, whose own check is the
             // defined macro's, where it is defined.
             (_, Rules) => true,
@@ -5221,6 +5452,9 @@ impl Macros {
             (Import(..) | Export(..), _) | (_, Import(..) | Export(..)) => false,
             (Pair(a1, d1), Pair(a2, d2)) => self.sub(a1, a2, assumed) && self.sub(d1, d2, assumed),
             (Lambda, Expr) => true,
+            // A datum: what binds and refers to nothing, a list of them.
+            (Leaf(_) | Nil | Literal(_) | Mark(..), Data) => true,
+            (Pair(x, y), Data) => self.sub(x, b, assumed) && self.sub(y, b, assumed),
             (x, y) => x == y,
         }
     }
@@ -5294,6 +5528,8 @@ struct Written {
     procedural: Option<(procedural::Style, Syn)>,
     /// A trailmark, `(trailmark ["where it belongs"])`: what it says.
     mark: Option<Option<String>>,
+    /// A syntax type, `(syntax-type σ)`: its `σ`.
+    sty: Option<Syn>,
 }
 
 /// The macros `form` defines: a `define-syntax`'s one, or each of a
@@ -5316,6 +5552,9 @@ fn written(form: &Syn, interner: &Interner) -> R<Vec<Written>> {
             let w = written_one(name, rest, m.at(), rec, interner)?;
             if w.mark.is_some() {
                 return Err(FxError::at(m.at(), "a trailmark is defined alone, by `define-syntax`"));
+            }
+            if w.sty.is_some() {
+                return Err(FxError::at(m.at(), "a syntax type is defined alone, by `define-syntax`"));
             }
             if out.iter().any(|o| o.name == w.name) {
                 return Err(FxError::at(name.at(), format!("`{}` is defined twice in this `define-syntax-rec`", interner.name(w.name))));
@@ -5345,7 +5584,7 @@ fn written_one(name: &Syn, rest: &[Syn], at: At, usage: &str, interner: &Interne
         let [_, code] = &items[..] else {
             return Err(FxError::at(t.at(), format!("`({} procedure)`", interner.name(items[0].sym().expect("a head")))));
         };
-        return Ok(Written { name, sig, lits: Vec::new(), clauses: Vec::new(), span: at, procedural: Some((style, code.clone())), mark: None });
+        return Ok(Written { name, sig, lits: Vec::new(), clauses: Vec::new(), span: at, procedural: Some((style, code.clone())), mark: None, sty: None });
     }
     // A trailmark: `(trailmark)`, or `(trailmark "where it belongs")`.
     if let [t] = rest
@@ -5360,7 +5599,17 @@ fn written_one(name: &Syn, rest: &[Syn], at: At, usage: &str, interner: &Interne
             },
             _ => return Err(FxError::at(t.at(), "`(trailmark)`, or `(trailmark \"where it belongs\")`")),
         };
-        return Ok(Written { name, sig: None, lits: Vec::new(), clauses: Vec::new(), span: at, procedural: None, mark: Some(said) });
+        return Ok(Written { name, sig: None, lits: Vec::new(), clauses: Vec::new(), span: at, procedural: None, mark: Some(said), sty: None });
+    }
+    // A syntax type: `(syntax-type σ)`.
+    if let [t] = rest
+        && let Some(items) = t.list()
+        && items.first().and_then(|h| h.sym()).is_some_and(|h| interner.name(h) == "syntax-type")
+    {
+        let [_, sty] = &items[..] else {
+            return Err(FxError::at(t.at(), "`(syntax-type σ)`"));
+        };
+        return Ok(Written { name, sig: None, lits: Vec::new(), clauses: Vec::new(), span: at, procedural: None, mark: None, sty: Some(*sty) });
     }
     let (sig, rules) = match rest {
         [r] if rules(r) => (None, r),
@@ -5373,7 +5622,7 @@ fn written_one(name: &Syn, rest: &[Syn], at: At, usage: &str, interner: &Interne
     };
     let parts = rules.list().expect("a list");
     let (lits, clauses) = rules_parts(&parts[1..], rules.at(), interner)?;
-    Ok(Written { name, sig, lits, clauses, span: at, procedural: None, mark: None })
+    Ok(Written { name, sig, lits, clauses, span: at, procedural: None, mark: None, sty: None })
 }
 
 /// A `syntax-rules`' parts after its head: the names its `#:trailmarks
@@ -5861,6 +6110,16 @@ fn transformer_word(name: &str) -> bool {
 /// `split` of `s`, which is taken: its rest shared, not copied.
 fn split_owned(s: Syn) -> Option<(Syn, Syn)> {
     s.split()
+}
+
+/// Whether `b` binds nothing: an empty rib or ribcage.
+fn bind_empty(b: &Bind) -> bool {
+    match b {
+        Bind::Rib(es) => es.is_empty(),
+        Bind::Cage(rs) => rs.is_empty(),
+        Bind::Direct(xs) | Bind::Earlier(xs) => xs.is_empty(),
+        Bind::Shape(_) => false,
+    }
 }
 
 /// A list's car and cdr, the cdr a list of the rest (or the tail).

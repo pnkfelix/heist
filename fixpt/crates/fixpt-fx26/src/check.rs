@@ -73,6 +73,13 @@ pub const SESSION_REDEFINITION: &str = "(productof (name string) (old string) (n
 /// what it saw, code after sees the new; nothing is defined; or (not yet)
 /// the definitions that name it checked and run again.
 pub const SESSION_DECISION: &str = "(sumof (shadow unit) (refuse unit) (rerun unit))";
+/// Data at region `r` (`TODO.md` §321): `DATUM`'s union, its pairs at `r`.
+/// `datum` is of `(datumof acyclic)`; frozen data that may be cyclic,
+/// `(datumof const)`; data that may be written, `(datumof @r)`.
+pub const DATUMOF: &str = "(mu d (oneof int f64 char bool string symbol keyword nil (pairof d d r) vector bytevector utf8))";
+/// The standard type families, each its name, its parameters, its body.
+/// In both checkers (`standard_text`), after `STANDARD_TYPES`.
+pub const STANDARD_FAMILIES: [(&str, &str, &str); 1] = [("datumof", "((r region))", DATUMOF)];
 pub const STANDARD_TYPES: [(&str, &str); 5] = [
     ("datum", DATUM),
     ("io-error", IO_ERROR),
@@ -134,10 +141,12 @@ pub const SHAPES: &[(&str, &str)] = &[
     // UTF-8 text, `utf8` (`TODO.md` §306): after it, for the same reason.
     ("utf8", "utf8?"),
 ];
-/// A kind of key that has identity (Q5), generative type 3: `k`, a mutable
-/// object at `r`, which only the standard dictionaries (`pair-identity` and
-/// kin) are made for; nothing at run time.
-pub const IDENTITY: &str = "(identity (k type) (r region)) int";
+/// How a table compares keys `k` at `r` (Q5, `TODO.md` §317), generative
+/// type 3, which only `(identity-of k)` and the standard dictionaries
+/// (`pair-identity` and kin) make: at run time the keys' description, a
+/// datum of integers and symbols (`fixpt_runtime::eqtable`), `0` for a key
+/// by identity: `datum`'s part, which is not yet a name here.
+pub const IDENTITY: &str = "(identity (k type) (r region)) (mu d (oneof int symbol nil (pairof d d acyclic)))";
 /// A table keyed by identity (Q5), generative type 4: keys `k` at `kr`,
 /// values `v`, the table in `r`; to safety's analyses, entries of both in
 /// `r`, and opaque to anything else (`fixpt_runtime::eqtable`).
@@ -930,6 +939,10 @@ pub struct NodeFacts {
     /// first reshaped it (an `extend`'s positions, or none): what a
     /// reshape of it checked again is made onto, not the reshape itself.
     pub reshape_bases: HashMap<ExpId, Option<Vec<Pick>>>,
+    /// Each `(identity-of T)`'s operand, with `T`'s description, the
+    /// constant it is (`keys.rs`), for the compiler written in FX-26
+    /// (`n-keys`); the Rust compilers read it as the quote it was made.
+    pub keys: HashMap<ExpId, Vec<crate::keys::KeyTok>>,
 }
 
 /// The facts the compilers read of each expression (`rust_facts.rs`), but
@@ -946,6 +959,7 @@ pub(crate) enum CodeFact {
     CallConv(Conv),
     WithVals(Vec<(Sym, usize)>),
     Reshaped(Vec<Pick>),
+    Keys(Vec<crate::keys::KeyTok>),
 }
 
 impl NodeFacts {
@@ -960,6 +974,7 @@ impl NodeFacts {
         out.extend(self.call_convs.iter().map(|(e, c)| ((*e, 5), CodeFact::CallConv(*c))));
         out.extend(self.with_vals.iter().map(|(e, v)| ((*e, 6), CodeFact::WithVals(v.clone()))));
         out.extend(self.reshaped.iter().map(|(e, v)| ((*e, 7), CodeFact::Reshaped(v.clone()))));
+        out.extend(self.keys.iter().map(|(e, k)| ((*e, 8), CodeFact::Keys(k.clone()))));
         out
     }
 
@@ -975,6 +990,7 @@ impl NodeFacts {
             with_vals: self.with_vals.clone(),
             reshaped: self.reshaped.clone(),
             reshape_bases: self.reshape_bases.clone(),
+            keys: self.keys.clone(),
         }
     }
 
@@ -990,6 +1006,7 @@ impl NodeFacts {
         s.with_vals.retain(|x, _| !inside(*x));
         s.reshaped.retain(|x, _| !inside(*x));
         s.reshape_bases.retain(|x, _| !inside(*x));
+        s.keys.retain(|x, _| !inside(*x));
         s
     }
 
@@ -997,7 +1014,7 @@ impl NodeFacts {
         let s = saved.clone();
         (self.datum, self.converted, self.apply_shares, self.frozen_defines) = (s.datum, s.converted, s.apply_shares, s.frozen_defines);
         (self.fx_plain, self.call_convs, self.with_vals, self.reshaped) = (s.fx_plain, s.call_convs, s.with_vals, s.reshaped);
-        self.reshape_bases = s.reshape_bases;
+        (self.reshape_bases, self.keys) = (s.reshape_bases, s.keys);
     }
 }
 
@@ -1034,6 +1051,7 @@ impl NodeFacts {
             CodeFact::CallConv(c) => _ = self.call_convs.insert(e, c),
             CodeFact::WithVals(v) => _ = self.with_vals.insert(e, v),
             CodeFact::Reshaped(v) => _ = self.reshaped.insert(e, v),
+            CodeFact::Keys(k) => _ = self.keys.insert(e, k),
         }
     }
 }
@@ -1050,6 +1068,7 @@ pub(crate) struct CodeSaved {
     with_vals: HashMap<ExpId, Vec<(Sym, usize)>>,
     reshaped: HashMap<ExpId, Vec<Pick>>,
     reshape_bases: HashMap<ExpId, Option<Vec<Pick>>>,
+    keys: HashMap<ExpId, Vec<crate::keys::KeyTok>>,
 }
 
 /// Where a reshaped module's value is taken from (`NodeFacts::reshaped`;
@@ -1602,6 +1621,13 @@ impl Checker {
                 let forms = c.read(text).expect("reads");
                 let sym = c.interner.intern(name);
                 c.define_type(sym, &forms[0], forms[0].span()).unwrap_or_else(|e| panic!("`{name}` is wrong: {e}"));
+            });
+        }
+        for (name, params, body) in STANDARD_FAMILIES {
+            c.syn(|c| {
+                let (ps, b) = (c.read(params).expect("reads"), c.read(body).expect("reads"));
+                let sym = c.interner.intern(name);
+                c.define_type_family(sym, &ps[0], &b[0]).unwrap_or_else(|e| panic!("`{name}` is wrong: {e}"));
             });
         }
         for (name, ty) in crate::standard::ENTRIES {
@@ -2931,7 +2957,7 @@ impl Checker {
     /// there: named only as a call's operator, so that no other name, and
     /// no procedure given one, can call them unchecked (F15, F16).
     pub(crate) fn second_class(&self, s: Sym) -> bool {
-        matches!(self.interner.name(s), "cwcc" | "certify-length" | "certify-acyclic" | "certify-nat" | "native-procedure" | "%stage")
+        matches!(self.interner.name(s), "cwcc" | "certify-length" | "certify-acyclic" | "certify-nat" | "native-procedure" | "%stage" | "%identity-of" | "%eqv?")
     }
 
     pub(crate) fn named_only_to_call(&self, span: fixpt_read::Span, s: Sym) -> FxError {

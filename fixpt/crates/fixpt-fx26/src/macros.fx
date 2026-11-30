@@ -20,6 +20,8 @@
 (define match-module (with exports-module match-module))
 (define scopes-module (with exports-module scopes-module))
 (define align-module (with files-module align-module))
+(define nodes-module (with align-module nodes-module))
+(import nodes-module earlier-on! clause-aligned earlier-saved earlier-begin! earlier-restore!)
 (define types-module (with align-module types-module))
 (define parser-module (with types-module parser-module))
 (define reader-types (with parser-module reader-types))
@@ -41,7 +43,7 @@
         act-rename act-alias seq-depths def-env-top env-empty env-levels
         act-module-type act-instance-type act-frame-type act-standard-type under
         act-macro-head act-mark atm-lit lv-rib k-pvar k-binder k-ref k-form k-other
-        node-hole s-typed name-kind? heads heads-on uses-syntax-macro?
+        node-hole s-typed name-kind? heads heads-on uses-syntax-macro? pvars-of
         (type action actions clause clauses macro macro-env scope scopes pinfo pvars
               found levels env def-env def-envs
               atms kids contracts holes))
@@ -59,6 +61,7 @@
 (import infer-module (type unsigned unsigneds))
 (import files-module written-of signature-of written-names literals-said binder-names names-any?
         said-fail signed-each syntax-names trailmark-form define-trailmark hide-marks!
+        syntax-type-form define-syntax-type
         (type written writtens signed signed-opt))
 (import files-module proper name-in? defines-syntax? for-syntax? head-name load-path without-load
         load-of internal-of
@@ -141,7 +144,9 @@
   (lambda (fail sig pattern defn lits)
     (begin
       (nodes-reset!)
-      (let* ((root (align fail 0 (the pvars nil) sig pattern -1 nil))
+      (let* ((root (begin (earlier-on!)
+                          (clause-aligned (align fail 0 (the pvars nil) sig pattern -1 nil)
+                                          pattern)))
              (said (literals-said fail lits 0))
              (found (walk fail root env-empty #f 0))
              (e (node-export root))
@@ -152,41 +157,6 @@
                            nil)))
         (tuple (pvars-of fail found nil defn) declared)))))
 ;; What pattern variable `at` is, as the walk found it (`f`).
-(define pinfo-at (->* (int (tupleof int env bool int)) pinfo)
-  (lambda (at f)
-    (tuple (node-core at) (env-levels (extract f 2)) (extract f 3) (node-hole at) (extract f 4))))
-(define pvars-of (->* (fails found pvars int) pvars)
-  (lambda (fail fs ps defn)
-    (if (null? fs)
-        ps
-        (let ((at (extract (car fs) 1)))
-          (tagcase (node-kids at)
-            (k-pvar (n)
-              (cond
-                ((and (> (extract (car fs) 4) 0) (not (null? (node-hole at))))
-                 (begin (fail-at fail "a typed part under an ellipsis: not yet" (node-syn at)) ps))
-                ((pvar? n ps)
-                  (begin (fail-at fail (string-append "`" (symbol->string n) "` is a pattern "
-                                                      "variable twice")
-                                  (node-syn at))
-                         ps))
-                (else
-                  (cond
-                    ((and (= defn 1) (not (null? (node-hole at))))
-                      (begin (fail-at fail (string-append "a macro that makes definitions has no "
-                                                          "typed parts, not yet: what each use "
-                                                          "defines is checked where it is")
-                                      (node-syn at))
-                             ps))
-                    ((and (= defn 2) (not (null? (node-hole at))))
-                     (begin (fail-at fail "a macro that makes a description has no typed parts"
-                                     (node-syn at))
-                            ps))
-                    (else
-                      (pvars-of fail (cdr fs)
-                                (append ps (the pvars (list (tuple n (pinfo-at at (car fs))))))
-                                defn))))))
-            (else y (pvars-of fail (cdr fs) ps defn)))))))
 ;; The template, an expression or definitions (`defn`), aligned with the
 ;; kernel's forms' signatures and the macros', its pattern variables placed
 ;; by the rules, and what is done to each of its names where it is
@@ -394,9 +364,12 @@
            (undo (lambda ((m string) (a int) (b int))
                    (begin (set defined before) (fail m a b)))))
       (cond ((not (null? (trailmark-form form))) (define-trailmark fail form))
+            ((not (null? (syntax-type-form form))) (define-syntax-type fail form))
             ((null? (procedural-form form))
              (define-written undo (written-of undo form) file before))
-            (else (define-procedural fail form (def-env-of-file file)))))))
+            ;; A macro of a trailmark's or a syntax type's name hides it.
+            (else (let ((ns (define-procedural fail form (def-env-of-file file))))
+                    (begin (hide-marks! ns) ns)))))))
 ;; Each signature, written, or inferred together for those not written,
 ;; each defined first; then each macro's clauses checked, and defined.
 (define define-written (->* (fails writtens scopes macro-env) names)
@@ -501,10 +474,18 @@
                 (checked-each fail (cdr ws) (cdr sigs) file))))))
 (define check-each (->* (fails syns-a sty int syns-a names scopes symbol) clauses)
   (lambda (fail cs sig defn poly lits file name)
+    ;; Each clause's pattern variables narrowed by the clauses before it
+    ;; (`pvar-fit`), of this macro's alone.
+    (let ((saved (earlier-saved)))
+      (begin (earlier-begin! sig)
+             (let ((r (check-from fail cs sig defn poly lits file name)))
+               (begin (earlier-restore! saved) r))))))
+(define check-from (->* (fails syns-a sty int syns-a names scopes symbol) clauses)
+  (lambda (fail cs sig defn poly lits file name)
     (if (null? cs)
         nil
         (let ((c (check-clause fail (car cs) sig defn poly lits file name)))
-          (cons c (check-each fail (cdr cs) sig defn poly lits file name))))))
+          (cons c (check-from fail (cdr cs) sig defn poly lits file name))))))
 
 ;;; ------------------------------------------------------------ the session
 

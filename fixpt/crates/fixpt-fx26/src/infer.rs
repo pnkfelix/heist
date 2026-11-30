@@ -964,6 +964,10 @@ impl Checker {
     /// polymorphic. `expected` is the type the application should have, when
     /// that is known; it helps solve the operator's binders.
     pub(crate) fn synth_app(&mut self, e: ExpId, fun: ExpId, args: &[ExpId], expected: Option<TyId>) -> R<(TyId, Effect)> {
+        // `(identity-of T)`: its operand `T`'s description, and its type, if
+        // a part is compared by identity (`keys.rs`); the caller checks
+        // what it gives against what it expects.
+        let expected = self.identity_of_call(fun, args)?.or(expected);
         let (t, eff) = self.synth_app_split(e, fun, args, expected)?;
         let t = self.array_sized(e, fun, args, t);
         // `native-procedure` (`TODO.md` §97) makes a native closure: the
@@ -1601,6 +1605,13 @@ impl Checker {
             && matches!(self.arena.get(self.arena.resolve(list)), Ty::Pair(_, _, Region::Frozen(_, true), _))
         {
             self.facts.apply_shares.insert(e);
+        }
+        // `(eqv? a b)`: its operands' type, as instantiated, described in
+        // its first operand (`keys.rs`).
+        if matches!(self.facts.standard_operator.get(&e), Some(s) if self.interner.name(*s) == "%eqv?")
+            && let ([_, k, ..], [w, ..]) = (&params[..], args)
+        {
+            self.eqv_keys(*w, *k, span)?;
         }
         // Called in its callee's convention, which the compilers read
         // (`NodeFacts::call_conv`), noted at the operator, which every
@@ -2876,6 +2887,7 @@ impl Checker {
             // Members by shape: of those with a member's shape, the
             // greatest, if one is.
             (Ty::Union(pp), at) => {
+                let lone = !matches!(at, Ty::Union(_));
                 let actual: Vec<TyId> = match at {
                     Ty::Union(aa) => aa,
                     _ => vec![a],
@@ -2884,6 +2896,20 @@ impl Checker {
                     let same: Vec<TyId> = actual.iter().copied().filter(|y| self.shape(*y).is_some() && self.shape(*y) == self.shape(*x)).collect();
                     if let Some(y) = self.greatest_of(&same) {
                         self.unify(*x, y, u, trail);
+                    }
+                }
+                // One actual of no member's shapes, but within one's (a pair
+                // where a member is a list, `nil` or a pair): that member, as
+                // a union actual meets a pattern of its member's shapes above
+                // (`TODO.md` §321: a pair of data at `@r` where `(datumof r)`
+                // is wanted).
+                if lone
+                    && let Some(s) = self.shape(a).filter(|s| *s != 0)
+                    && !pp.iter().any(|x| self.shape(*x) == Some(s))
+                {
+                    let holding: Vec<TyId> = pp.iter().copied().filter(|x| self.shape(*x).is_some_and(|t| t & s == s)).collect();
+                    if let Some(x) = self.greatest_of(&holding) {
+                        self.unify(x, a, u, trail);
                     }
                 }
             }
