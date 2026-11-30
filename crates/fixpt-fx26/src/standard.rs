@@ -675,6 +675,23 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ref-identity", "(poly ((r region)) (poly ((t type)) (subr pure () (identity (ref t r) r))))"),
     ("array-identity", "(poly ((r region)) (poly ((t type)) (subr pure () (identity (arrayof t r) r))))"),
     ("icell-identity", "(poly ((r region)) (poly ((t type)) (subr pure () (identity (icell t r) r))))"),
+    // `(identity-of T)` (`TODO.md` §317), read as `((proj %identity-of T)
+    // 0)`: the checker puts `T`'s description, the witness at run time, in
+    // its operand, and its region if a part of `T` is compared by identity
+    // (`keys.rs`), at whatever call of it a program writes.
+    ("%identity-of", "(poly ((k type)) (poly ((r region)) (subr pure (datum) (identity k r))))"),
+    // Two data at any regions, cyclic or not, the same tree (`TODO.md`
+    // §321; `fixpt_runtime::equal::datum_equal`).
+    ("equal?", "(poly ((r region) (s region)) (subr (maxeff (read r) (read s)) ((datumof r) (datumof s)) bool))"),
+    // Two values one key as a table by `(identity-of T)` has them (`TODO.md`
+    // §322): an atom by value, frozen data by structure, a mutable object
+    // by identity. Pure: what is compared by identity is mutable, whose
+    // identity never changes, and the rest is frozen.
+    ("eqv-by?", "(poly ((kr region)) (poly ((k type)) (subr pure ((identity k kr) k k) bool)))"),
+    // `(eqv? a b)`, read as `(%eqv? 0 a b)`: the same, its first operand
+    // made the description of the type the call is instantiated at, where
+    // it is checked (`keys.rs`), whatever a program writes there.
+    ("%eqv?", "(poly ((k type)) (subr pure (datum k k) bool))"),
     ("make-eqtable", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (alloc r) ((identity k kr)) (eqtable k v kr r))))"),
     ("eqtable-ref", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (maxeff (read r) (write kr)) ((eqtable k v kr r) k v) v)))"),
     ("eqtable-has?", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (maxeff (read r) (write kr)) ((eqtable k v kr r) k) bool)))"),
@@ -917,6 +934,7 @@ pub fn standard_text() -> String {
             format!("(define-generative {d} #:seal up-{n} #:unseal down-{n})\n")
         })
         .collect::<String>()
-        + &crate::check::STANDARD_TYPES.iter().map(|(n, t)| format!("(define-type {n} {t})\n")).collect::<String>();
+        + &crate::check::STANDARD_TYPES.iter().map(|(n, t)| format!("(define-type {n} {t})\n")).collect::<String>()
+        + &crate::check::STANDARD_FAMILIES.iter().map(|(n, ps, t)| format!("(define-type ({n} {}) {t})\n", &ps[1..ps.len() - 1])).collect::<String>();
     decl + &ENTRIES.iter().map(|(n, t)| format!("({n} {t})\n")).collect::<String>()
 }

@@ -127,6 +127,7 @@
          (("u64>=") "%fx26-u64>=")
          (("zero?") "%fx26-zero?")
          (("error") "%fx26-error")
+         (("%eqv?") "%fx26-eqv-by?")
          (else "")))
       ((6)
        (case n
@@ -156,6 +157,7 @@
          (("assume") "%fx26-assume")
          (("append") "append")
          (("gensym") "%fx26-gensym")
+         (("equal?") "%fx26-equal?")
          (("%sched") "%fx26-sched")
          (else "")))
       ((7)
@@ -206,6 +208,7 @@
          (("reverse") "reverse")
          (("char<=?") "%fx26-char<=?")
          (("char>=?") "%fx26-char>=?")
+         (("eqv-by?") "%fx26-eqv-by?")
          (else "")))
       ((8)
        (case n
@@ -394,6 +397,7 @@
          (("parse-number") "%fx26-parse-number")
          (("datum-dotted") "append")
          (("ref-identity") "%fx26-address-identity")
+         (("%identity-of") "%fx26-identity-of")
          (("make-eqtable") "%fx26-make-eqtable")
          (("eqtable-has?") "%fx26-eqtable-has?")
          (("eqtable-set!") "%fx26-eqtable-set!")

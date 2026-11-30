@@ -9249,7 +9249,7 @@ evaluator's `show-val` writes a string's, a `utf8`'s and so a tagged
 literal's text unescaped (`\n`, `\"` written raw), where every other
 machine escapes it (as before this).
 
-## 316. The cell verifier gives a constant pair no type (found 2026-11-27, by §315's test)
+## 316. ~~The cell verifier gives a constant pair no type~~ (found 2026-11-27, by §315's test; done the same day)
 
 `(car '(a b))` in a word is left open by the verifier, "pair-car of a
 value of no known type", on any quoted list, a tagged literal's or not:
@@ -9260,6 +9260,185 @@ type `datum`); one in the word, or a `let`'s, does not. No test program
 did this before §315's `run/tagged-literals.fx`, whose `program` word is
 `typed_cells.rs`'s one known gap for it.
 
-**To do, the user's to decide:** a constant pair's type `datum`, sound
-only if the constant is one: walked, every part a datum's (cycles
-bounded), else none, as now. Then drop the gap.
+**Done, as the user decided it** (the third way of three: the constant's
+parts folded, and a type for it whole): the verifier asks the heap
+whether a constant is interned (`Heap::is_interned`, read only), which
+says it is a quote's, that nothing writes it and no cycle runs through
+it. Of one interned, `pair-car` and `pair-cdr` give the part as the
+literal it is, of its own literal type, so exact, O(1), no walk; and
+`lit_type` gives the constant whole the standard `datum` if every part
+is one's (`inhabits`), a string `string`, a bytevector `bytevector`, and
+a `utf8` and a keyword their types. Of one not interned, nothing, as
+before. Where a type is asserted, a constant was checked against it
+already (`fits`, by `inhabits`). The gap is gone; `run/quoted-parts.fx`
+takes constants apart in a word, through a `let` and a join.
+
+Not done: a constant typed more precisely than `datum` whole (its exact
+structure), which only a checker giving quotes sharper types would need.
+
+## 317. Tables keyed by more than identity: by value, and frozen data by structure (Heist's `alibi/ground.fx`, the user's, 2026-11-29; steps 1 and 2 done the same day)
+
+Heist keyed predicates by symbols through buckets of its own, since
+`eqtable` takes only pairs, refs, arrays and i-cells. The user wants
+`eqtable` a general foundation, keys compared so that two keys are one
+entry by the program's values alone, never by what a compiler shared:
+(1) by value, as `eqv?`: `int` (bignums too), floats by their bits,
+`char`, `bool`, `symbol`, `keyword`; (2) frozen data by structure:
+products, sums, frozen lists, strings, `utf8`, equal ones one entry,
+identical ones found without a walk; never procedures. Later (3): each
+hash cached by address, in a weak side table, where it holds no address.
+
+Done, steps 1 and 2, as the user chose (2026-11-29): `(identity-of T)`, a
+form whose witness both checkers derive from `T` (`keys.rs`, `k-identity-of`),
+its witness `T`'s description, a constant `fixpt_runtime::eqtable` reads;
+`docs/fx26.md`, "Identity". A part compared by identity is at the table's
+key region, which its operations write, so never frozen; every such part
+at one region. Each entry keeps its hash; a table is rehashed after a
+collection only if its keys' hashes hold an address. The evaluator's
+tables compare by the description too. The `typecase` constants moved to
+`parser-forms.fx`, and the evaluator's table helpers to `eval-values.fx`,
+for room. Not done: step 3, the hash cache; a key type with a type
+variable, given its part's witness (with `polytypic.md`); arrays at a
+frozen region, bloblets, views (`bytes`, `str`) and `datum` as keys.
+
+Constant factors (2026-11-29, the user's, before deciding on step 3): a
+description is walked in place, no list made of it per step, and a symbol
+hashed by the hash it was made with (its field 1, a collection changes it
+not), not its name made again. 2,000,000 lookups of 1000 keys, release
+build, the default machine, best of 5, less 0.04 s of setup: a symbol
+0.27 s to 0.17 s; a product of an `int` and a symbol, made for each
+lookup, 0.60 s to 0.25 s; a ref by identity, for comparison, 0.13 s.
+Step 3 waits on a workload whose large keys are hashed again.
+
+## 318. Two independent hashes for a key, for cuckoo hashing (the user's, 2026-11-29)
+
+A key's witness (§317) gives one hash. Cuckoo hashing (Pagh and Rodler,
+2001), and other schemes that probe two places (two-choice hashing),
+need two independent: a second seeded hash of the same equality, from
+the same witness, and available to tables a program writes in FX-26 as
+well as to the runtime's.
+
+## 319. ~~Syntax types for literals, and a `match` whose binders are `,x`~~ (the user's, 2026-11-29; done the same day)
+
+The user asked for a typed `match` macro: symbols and other atoms in a
+pattern matched as themselves, `,x` a binder (Racket's quasipatterns, with
+no `,(== e)` of a value at run time). Its pattern type is a `oneof` of
+`()`, the literals, `((trailmark unquote) bvar)` exporting `x`, and pairs;
+an `id` member for the literals overlaps the trailmark (any name may be
+`unquote`), and a `data` member everything. Plan, in steps:
+
+1. ~~Syntax types for the reader's kinds of literal~~ (done 2026-11-29):
+   `symbol` (a name no trailmark at the use), `keyword`, `string`, `utf8`,
+   `bytevector`, `char`, `boolean`, `integer` (exact), `real` (inexact);
+   no ratio, which FX-26 does not read (§320). Pairwise disjoint, and
+   disjoint from `()`, lists, lambdas and trailmarks; a symbol overlaps a
+   binder, an `id` and a word, and a keyword, a symbol or an integer a
+   label. Placed as data only; a `oneof` of literals, `()`, trailmarks
+   and lists of them is a datum too. Both expanders (`macros.rs`'s
+   `Leaf`, `macros-syntax.fx`'s `syn-leaf`); `macros/leaf-*.fx`.
+2. ~~A clause's pattern variable narrowed by the clauses before it~~ (done
+   2026-11-29): `match`'s last clause, `((_ t a k f) (if (eq? t 'a) k
+   (f)))`, was refused, "`a` is placed where its syntax type is not one the
+   form takes there", its `a` of the whole pattern type, the binder member
+   and pairs too, which the clauses before it took. A member of a `oneof`
+   is covered by an earlier clause whose pattern matches all of it there
+   and anything elsewhere (`covers_at`, `covers-at?`: pattern variables,
+   `_`, `()` and trailmarks where the type is just that, lists part by
+   part; no `oneof` or ellipsis on the way); a pattern variable there is
+   of the members left, and exports what they all export alike (a
+   pattern variable whose type exports nothing gives nothing).
+   `macros/narrow-covered.fx`, `narrow-uncovered.fx`.
+3. ~~Named syntax types a program defines and a module exports~~ (done
+   2026-11-29): `(define-syntax name (syntax-type σ))`, bound as a
+   trailmark is, apart from the macros (`Mark::sty`; FX-26's a trailmark's
+   number keyed in `syntax-types`, `trail-in` taking none for a
+   trailmark), so carried into a file's importers as its trailmarks are;
+   `σ` read and its `oneof`s checked where it is defined; a built-in
+   name refused, a macro of its name hiding it (FX-26's procedural ones
+   now hide trailmarks too, as the Rust expander's did). The standard
+   `atom`, a literal of any kind; `macros/match-quasi.fx` written with
+   it. `macros/syntax-type-*.fx`; `import-with-syntax/main-stypes*.fx`.
+4. ~~`match` as a test program on every machine~~ (done 2026-11-29):
+   `macros/match-quasi.fx`, both expanders, and every machine
+   (`fixpt-cli/tests/match_quasi.rs`); with step 3, rewritten with `atom`.
+
+Considered and set aside, for now: `(firstof …)`, an ordered union whose
+members may overlap, the first that fits a use's. It does not make
+`match`'s `(unquote x)` clause one shape: `,(a b)` falls through to the
+pair member, a list whose car is the symbol `unquote`, so `x` is a binder
+or any pattern. It needs, where a template places a part in a `firstof`,
+that the part fits no earlier member (else a template's literal list
+`(unquote y)` would be read back as a binder): a subtraction of syntax
+types, in both expanders. Wanted when a signature truly needs ordered
+overlap.
+
+## 320. A ratio in FX-26 source panics the front end (found 2026-11-29, by §319)
+
+`'1/2` in a program: "internal error: entered unreachable code: an atom
+FX-26 does not read: 1/2" (`heap_syn.rs`'s `view`). The shared reader
+reads an exact ratio in every profile; FX-26 has none. Its profile should
+refuse one where it is read, as a read error at the literal.
+
+## 321. ~~`equal?`, of data at any region, cyclic or not~~ (the user's, 2026-11-29: "I *want* it to be able to handle cyclic data"; done the same day)
+
+For a typed `match` (§319) whose literals `eq?` compared by identity, so
+that a string, a bignum or a float in a pattern matched none: the
+standard `equal?`, R7RS's, of `(datumof r)` (`check::DATUMOF`, a type
+family of both checkers, `STANDARD_FAMILIES`), each argument at a region
+of its own: a `datum`, frozen data that may be cyclic (`const`), data a
+program may write (`@r`). The same tree: pairs and vectors part by part,
+atoms as a table by value compares its keys (§317), a float by its bits.
+A work stack and a union-find of the compounds compared
+(`fixpt_runtime::equal::structural`), so a cycle is walked once and a
+long list takes no stack; Scheme's `equal?` is now the same walk, its
+atoms by `eqv?`, no longer recursive (a long list overflowed) nor a list
+of the pairs compared past a budget searched whole. The FX-26 evaluator's
+(`eval-values.fx`'s `ev-equal?`), its pairs compared kept in a table by
+identity. And both checkers' unification: one actual of no member's
+shapes but within one's (a pair where a member is a list) meets that
+member (`infer.rs`'s `unify`, `check-infer.fx`), so a pair of data at
+`@r` finds `r`, where it fell back to `acyclic`. `tests/programs/run/
+equal.fx`, `fixpt-cli/tests/equal.rs`; `macros/match-quasi.fx` matches
+by `equal?`.
+
+Not done: `(identity-of datum)`, refused ("a union of more than atoms"),
+so that tables keyed by data and `equal?` share one equality: the
+descriptions have no union told apart by shape (§317).
+
+## 322. ~~`eqv?`, two values compared as a table compares its keys~~ (the user's, 2026-11-29: "I guess that would just be sugar for something that dispatches to `eq?` or `equal?` based on the (semantic) type of the input"; done the same day)
+
+`(eqv? (identity-of T) a b)`, `(poly ((kr region)) (poly ((k type)) (subr
+pure ((identity k kr) k k) bool)))`: the comparison `(identity-of T)`
+already gave tables (§317), as a procedure: an atom by value, frozen data
+by structure, a mutable object by identity, so equal by the program's
+values alone and one with a table's keys by construction
+(`fixpt_runtime::eqtable::same_key`; the evaluator's `ev-eqv?`, its
+`ev-key-same?`). `eq?` is unchanged: the user's, the same day, "it is
+sort of meant to be a semi-breakage of the abstraction, with the
+guarantee that it is like a single machine instruction".
+`tests/programs/run/eqv.fx`, `fixpt-cli/tests/equal.rs`.
+
+The same day, the user's ("Yeah okay add support for case 1"): `(eqv? a
+b)`, the witness the type the call is instantiated at, its operands'.
+The explicit one renamed `eqv-by?`, `eqv?` a form, read as `(%eqv? 0 a
+b)` by both parsers (`'(0)` by the FX-26 one, as for `identity-of`); the
+first operand made the description of the call's `k` where it is checked
+(`keys.rs`'s `eqv_keys`, after the call is instantiated; `k-eqv-keys`,
+from `k-note-call`), noted as a code fact (Rust's `CodeFact::Keys`), so
+that a body checked under each member of an `allof` is compiled once only
+where each finds it the same (the FX-26 checker compared any two
+descriptions alike till now). Refused where `T` is not known: a type
+variable, which a procedure of any `t` takes as a witness instead.
+
+Found by it, and fixed: the FX-26 compiler's body kept to be inlined or
+specialized in a later form (`c-resolve-extracts`) kept a quote as it was
+read, so an `(identity-of T)`'s operand, whose description is a fact of
+its own form's, compiled in the later form as `(0)`: a native-convention
+definition of a lambda (inlined at a call in the next form) gave
+`%fx26-eqv-by?` that, and the runtime's `unreachable!` panicked. Now
+each such quote is made its description (`c-quote-keyed`).
+
+Not done: the floats' two zeros and NaNs (bits today, as tables and
+`equal?`): one place decides for all three, should SameValueZero be
+chosen. Nor case 3, a type variable bounded so that its instantiations
+pass the witness (`(t type #:eqv)`), `Eq t =>` implicit.

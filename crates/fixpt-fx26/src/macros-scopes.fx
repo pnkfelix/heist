@@ -24,7 +24,7 @@
         k-form k-desc k-seq
         env-within binder-name align nodes-reset! nnodes heads pending pending-node? head-read
         env-empty env-levels env-lookup unplaced node-path macro? makes-desc? scoped-on scoped-apps
-        scoped-whole addr-in?
+        scoped-whole addr-in? exports-nothing?
         (type level levels found rooted pinfo pvars env))
 
 ;;; ------------------------------------------------------------ binding
@@ -133,6 +133,7 @@
                     ;; A use's description: what its own `poly`s bind is the
                     ;; use's, which nothing the template writes can name.
                     ((and (= delta 2) (= (kind-of (node-core t)) 4)) rest)
+                    ((and (= delta 2) (exports-nothing? t)) rest)
                     ((= delta 2) (cons (atm-rib-of n) rest))
                     ((= delta 3) (begin (env-in-rib fail ts) rest))
                     (else rest)))
@@ -193,7 +194,9 @@
 (define levels-of (->* (fails int syn) levels)
   (lambda (fail t s)
     (tagcase (node-kids t)
-      (k-pvar (n) (list (lv-cage n)))
+      ;; Of a type that exports nothing (its members' alike, narrowed):
+      ;; nothing; else what it gives.
+      (k-pvar (n) (if (exports-nothing? t) nil (list (lv-cage n))))
       ;; A ribcage's list by ellipsis: what each element exports.
       (k-seq (x)
         (gathered-levels t (if (and (cage-seq? t) (null? (node-export t)))
@@ -287,6 +290,9 @@
         ((or (and (= kh 3) (= kw 3)) (and (= kh 4) (= kw 4)) (and (= kh 5) (= kw 5))
              (and (= kh 13) (= kw 13)))
          #u)
+        ;; A literal where one of its kind is, or a datum: a `oneof` of
+        ;; literals, `()` and lists of them too.
+        ((and (or (= kh 17) (= kw 3)) (sub? have want nil)) #u)
         (else
          ;; In a macro the template defines, whose own check is the defined
          ;; macro's, where it is defined.
