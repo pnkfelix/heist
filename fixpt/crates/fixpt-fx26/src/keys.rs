@@ -7,19 +7,25 @@
 //! `const` or `acyclic`) by its structure, a string, `utf8` or bytevector
 //! by its contents, a product by its fields, a sum by its tag and value, a
 //! list by its elements; a mutable object (a pair, ref, array or i-cell, a
-//! string or bytevector at a region) by identity, at the table's key
-//! region, which the table's operations write, so that it is never frozen.
-//! Every part so compared is at one region, that one. A procedure, a type
-//! variable, an abstract type and the rest are refused.
+//! string or bytevector at a region) by identity, never at a frozen one:
+//! `(identity-of T)` writes the region of each part so compared (`TODO.md`
+//! §324), so that a region variable there is never `const`. A procedure, a
+//! type variable, an abstract type and the rest are refused.
 //!
 //! What is derived is the description `fixpt_runtime::eqtable` reads, a
 //! constant (its comment says how it is written).
 
-use crate::ast::{D, Exp, ExpId, Region, Ty, TyId};
+use crate::ast::{D, DVar, Exp, ExpId, Region, Ty, TyId};
 use crate::check::Checker;
 use crate::error::{FxError, R};
 use crate::heap_syn::Syn;
 use fixpt_read::{Num, Span, Sym};
+
+/// The prefix of the component of a module's type that says how its
+/// abstract type `t`, declared `#:identity-via-rep`, compares: `%keys-t`, a
+/// transparent component, its representation (`TODO.md` §324). A module
+/// that has it is one without it too, by width.
+pub(crate) const KEYS_PREFIX: &str = "%keys-";
 
 /// A key's description, as `fixpt_runtime::eqtable` reads it.
 enum Desc {
@@ -47,45 +53,39 @@ pub enum KeyTok {
 }
 
 const BY_IDENTITY: i64 = 0;
-/// `(identity k r)`'s generative index (`check::IDENTITY`).
-const IDENTITY_INDEX: u32 = 3;
 const BY_VALUE: i64 = 1;
 
 /// What a derivation keeps: the types it is inside, outermost first, each
 /// with whether a part within it is it again (so it is named by its depth
 /// there, as the checker written in FX-26 names it, `k-key-desc`); and the
-/// region of the parts compared by identity, with the first such part.
+/// regions of the parts compared by identity.
 struct Walk {
     inside: Vec<(TyId, bool)>,
-    region: Option<(Region, TyId)>,
+    regions: Vec<Region>,
     /// What is derived for, as its refusals name it.
     what: &'static str,
 }
 
 impl Checker {
     /// A call of `(proj %identity-of T)`, as `(identity-of T)` is read:
-    /// its operand made `T`'s description, a constant; and, if a part is
-    /// compared by identity, the type the call must be, `(identity T r)`,
-    /// `r` that part's region, so that a table of it writes that region.
-    /// So whatever a program writes there, a witness says what `T` is.
-    /// `fun` and `args` are the call's.
-    pub(crate) fn identity_of_call(&mut self, fun: ExpId, args: &[ExpId]) -> R<Option<TyId>> {
+    /// its operand made `T`'s description, a constant, whatever a program
+    /// writes there; and the regions of the parts compared by identity,
+    /// which the call writes (`TODO.md` §324), so that a witness never
+    /// compares frozen data by identity: where such a region is a variable,
+    /// whatever instantiates it `const` writes frozen data, and is refused.
+    /// `fun` and `args` are the call's; none, if it is no such call.
+    pub(crate) fn identity_of_call(&mut self, fun: ExpId, args: &[ExpId]) -> R<Vec<Region>> {
         let span = self.arena.span_of(fun);
-        let (inner, given) = match self.arena.exp_at(fun).clone() {
-            Exp::Proj { body, .. } if self.is_identity_of(body) => (fun, None),
-            Exp::Proj { body, args: ds } => match self.arena.exp_at(body).clone() {
-                Exp::Proj { body: op, .. } if self.is_identity_of(op) => (body, Some(ds)),
-                _ => return Ok(None),
-            },
-            _ => return Ok(None),
-        };
-        let Exp::Proj { args: ds, .. } = self.arena.exp_at(inner).clone() else { return Ok(None) };
-        let [D::Type(t)] = &ds[..] else { return Ok(None) };
+        let Exp::Proj { body, args: ds } = self.arena.exp_at(fun).clone() else { return Ok(Vec::new()) };
+        if !self.is_identity_of(body) {
+            return Ok(Vec::new());
+        }
+        let [D::Type(t)] = &ds[..] else { return Ok(Vec::new()) };
         let t = self.resolve_selects(*t, span)?;
         let [arg] = args else {
             return Err(FxError::at(span, "`(identity-of type)`"));
         };
-        let mut walk = Walk { inside: Vec::new(), region: None, what: "identity-of" };
+        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "identity-of" };
         let d = self.key_desc(t, t, &mut walk, span)?;
         let datum = self.desc_syn(&d, span);
         let Some(ty) = self.standard_datum() else { unreachable!("`datum` is standard") };
@@ -93,17 +93,7 @@ impl Checker {
         let mut toks = Vec::new();
         self.desc_toks(&d, &mut toks);
         self.facts.keys.insert(*arg, toks);
-        match (walk.region, given) {
-            // Its region the part's: what the call is checked as, solving
-            // the region binder, so that the tree keeps the shape both
-            // parsers gave it (`ids.rs` numbers it so).
-            (Some((r, _)), None) => Ok(Some(self.arena.ty(Ty::Named { which: IDENTITY_INDEX, args: vec![D::Type(t), D::Region(r)] }))),
-            (Some((r, part)), Some(ds)) => match &ds[..] {
-                [D::Region(g)] if *g == r => Ok(None),
-                _ => Err(FxError::at(span, format!("`identity-of`: `{}` is compared by identity, so the table's keys are at its region", self.show_ty(part)))),
-            },
-            (None, _) => Ok(None),
-        }
+        Ok(walk.regions)
     }
 
     /// A call of `%eqv?`, as `(eqv? a b)` is read, `k` the type it is
@@ -112,7 +102,7 @@ impl Checker {
     /// that a body checked again (an `allof`'s, under each member) is so
     /// only where each check finds it the same.
     pub(crate) fn eqv_keys(&mut self, w: ExpId, k: TyId, span: Span) -> R<()> {
-        let mut walk = Walk { inside: Vec::new(), region: None, what: "eqv?" };
+        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "eqv?" };
         let d = self.key_desc(k, k, &mut walk, span)?;
         let datum = self.desc_syn(&d, span);
         let Some(ty) = self.standard_datum() else { unreachable!("`datum` is standard") };
@@ -147,7 +137,7 @@ impl Checker {
             if frozen(r) {
                 return Ok(Desc::Whole(frozen_by));
             }
-            c.by_identity(t, r, walk, span)
+            c.by_identity(r, walk)
         };
         match self.arena.get(t).clone() {
             Ty::Base(s) => match self.interner.name(s) {
@@ -168,8 +158,8 @@ impl Checker {
                 Some(D::Region(r)) => whole_by(self, walk, *r, 4),
                 _ => refused(self, "of no comparison yet"),
             },
-            Ty::Ref(_, r) | Ty::ICell(_, r) | Ty::Array(_, _, r) if !frozen(r) => self.by_identity(t, r, walk, span),
-            Ty::Pair(_, _, r, _) if !frozen(r) => self.by_identity(t, r, walk, span),
+            Ty::Ref(_, r) | Ty::ICell(_, r) | Ty::Array(_, _, r) if !frozen(r) => self.by_identity(r, walk),
+            Ty::Pair(_, _, r, _) if !frozen(r) => self.by_identity(r, walk),
             Ty::Pair(a, b, _, _) => self.within(t, walk, |c, walk| {
                 let a = c.key_desc(a, whole, walk, span)?;
                 let b = c.key_desc(b, whole, walk, span)?;
@@ -202,29 +192,75 @@ impl Checker {
                 Ok(Desc::Whole(BY_VALUE))
             }
             Ty::Subr { .. } | Ty::AllOf(_) | Ty::Composable { .. } => refused(self, "a procedure"),
+            // Abstract, declared `#:identity-via-rep`: as its representation.
+            Ty::Var(v) if let Some(&rep) = self.keyed.get(&v) => self.key_desc(rep, whole, walk, span),
+            Ty::Named { which, ref args } if args.is_empty() && self.generatives.get(which as usize).is_some_and(|g| g.via_rep) => {
+                let rep = self.generatives[which as usize].rep;
+                self.key_desc(rep, whole, walk, span)
+            }
             Ty::Var(_) => refused(self, "a type variable"),
             Ty::Named { .. } => refused(self, "abstract, or of no comparison yet"),
             _ => refused(self, "of no comparison yet"),
         }
     }
 
-    /// A part `t` at region `r` compared by identity: `r` the region of
-    /// every such part.
-    fn by_identity(&mut self, t: TyId, r: Region, walk: &mut Walk, span: Span) -> R<Desc> {
-        match walk.region {
-            None => walk.region = Some((r, t)),
-            Some((q, first)) if q != r => {
-                return Err(FxError::at(
-                    span,
-                    format!(
-                        "`{}`: the parts of a key compared by identity are at one region, and `{}` and `{}` are not",
-                        walk.what,
-                        self.show_ty(first),
-                        self.show_ty(t)
-                    ),
-                ));
+    /// The `define-generative` just made, said `#:identity-via-rep`
+    /// (`TODO.md` §324): its values compare as its representation's,
+    /// wherever the type is seen; so its representation must be compared,
+    /// with no part by identity (whose region an importer would write), and
+    /// it must have no parameters (whose own comparisons it would need).
+    pub(crate) fn generative_via_rep(&mut self, span: Span) -> R<()> {
+        let g = self.generatives.len() - 1;
+        if !self.generatives[g].params.is_empty() {
+            return Err(FxError::at(span, "`#:identity-via-rep`: a generative type of parameters, not yet"));
+        }
+        let rep = self.generatives[g].rep;
+        self.via_rep_checked(rep, span)?;
+        self.generatives[g].via_rep = true;
+        Ok(())
+    }
+
+    /// A module's abstract type `name`, its variable `var`, said
+    /// `#:identity-via-rep`: noted as comparing as `rep`, and the component
+    /// its module's type has to say so, `(%keys-name rep)` (`KEYS_PREFIX`),
+    /// which each binding of the module reads (`modules.rs`'s
+    /// `name_module`, `path_opened`).
+    pub(crate) fn abs_via_rep(&mut self, name: Sym, var: DVar, rep: TyId, span: Span) -> R<(Sym, TyId)> {
+        if matches!(self.arena.get(rep), Ty::Lam { .. }) {
+            return Err(FxError::at(span, "`#:identity-via-rep`: a generative type of parameters, not yet"));
+        }
+        self.via_rep_checked(rep, span)?;
+        self.keyed.insert(var, rep);
+        let key = self.interner.intern(&format!("{KEYS_PREFIX}{}", self.interner.name(name)));
+        Ok((key, rep))
+    }
+
+    /// The abstract types `abs` of a module's type, renamed `fresh` for a
+    /// binding of it, its components `descs` already renamed: each one said
+    /// `#:identity-via-rep` noted as comparing as its component says.
+    pub(crate) fn keyed_renamed(&mut self, abs: &[(Sym, DVar)], fresh: &[DVar], descs: &[(Sym, TyId)]) {
+        for ((a, _), w) in abs.iter().zip(fresh) {
+            let key = format!("{KEYS_PREFIX}{}", self.interner.name(*a));
+            if let Some((_, t)) = descs.iter().find(|(d, _)| self.interner.name(*d) == key) {
+                self.keyed.insert(*w, *t);
             }
-            Some(_) => {}
+        }
+    }
+
+    /// That `rep` is compared, no part by identity.
+    fn via_rep_checked(&mut self, rep: TyId, span: Span) -> R<()> {
+        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "#:identity-via-rep" };
+        self.key_desc(rep, rep, &mut walk, span)?;
+        if !walk.regions.is_empty() {
+            return Err(FxError::at(span, "`#:identity-via-rep`: a part compared by identity, not yet (an importer would write its region)"));
+        }
+        Ok(())
+    }
+
+    /// A part at region `r` compared by identity: `r` noted.
+    fn by_identity(&mut self, r: Region, walk: &mut Walk) -> R<Desc> {
+        if !walk.regions.contains(&r) {
+            walk.regions.push(r);
         }
         Ok(Desc::Whole(BY_IDENTITY))
     }

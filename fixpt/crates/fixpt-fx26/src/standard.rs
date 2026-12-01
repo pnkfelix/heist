@@ -667,19 +667,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Identical values are equal; equal ones (two bignums) may not be
     // identical, so the else branch proves nothing.
     ("eq?", "(poly ((t type)) (subr pure (t t) (bool (then (= 0 1)) (else))))"),
-    // The kinds of key that have identity, and tables keyed by it, hashed
-    // by address. A table's key kind is a mutable object's, and its
-    // operations write the keys' region, so that no table is keyed by
-    // frozen data, whose lookups would depend on what the compilers shared.
-    ("pair-identity", "(poly ((r region)) (poly ((t1 type) (t2 type)) (subr pure () (identity (pairof t1 t2 r) r))))"),
-    ("ref-identity", "(poly ((r region)) (poly ((t type)) (subr pure () (identity (ref t r) r))))"),
-    ("array-identity", "(poly ((r region)) (poly ((t type)) (subr pure () (identity (arrayof t r) r))))"),
-    ("icell-identity", "(poly ((r region)) (poly ((t type)) (subr pure () (identity (icell t r) r))))"),
-    // `(identity-of T)` (`TODO.md` §317), read as `((proj %identity-of T)
-    // 0)`: the checker puts `T`'s description, the witness at run time, in
-    // its operand, and its region if a part of `T` is compared by identity
-    // (`keys.rs`), at whatever call of it a program writes.
-    ("%identity-of", "(poly ((k type)) (poly ((r region)) (subr pure (datum) (identity k r))))"),
+    // `(identity-of T)` (`TODO.md` §317, §324), read as `((proj
+    // %identity-of T) 0)`: the checker puts `T`'s description, the witness
+    // at run time, in its operand (`keys.rs`), at whatever call of it a
+    // program writes; and if a part of `T` is compared by identity, the
+    // call writes that part's region, so that no witness compares frozen
+    // data by identity, whose answers would depend on what the compilers
+    // shared: the one place that is guarded, so that a mapping's
+    // operations need not be.
+    ("%identity-of", "(poly ((k type)) (subr pure (datum) (identity k)))"),
     // Two data at any regions, cyclic or not, the same tree (`TODO.md`
     // §321; `fixpt_runtime::equal::datum_equal`).
     ("equal?", "(poly ((r region) (s region)) (subr (maxeff (read r) (read s)) ((datumof r) (datumof s)) bool))"),
@@ -687,20 +683,60 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // §322): an atom by value, frozen data by structure, a mutable object
     // by identity. Pure: what is compared by identity is mutable, whose
     // identity never changes, and the rest is frozen.
-    ("eqv-by?", "(poly ((kr region)) (poly ((k type)) (subr pure ((identity k kr) k k) bool)))"),
+    ("eqv-by?", "(poly ((k type)) (subr pure ((identity k) k k) bool))"),
     // `(eqv? a b)`, read as `(%eqv? 0 a b)`: the same, its first operand
     // made the description of the type the call is instantiated at, where
     // it is checked (`keys.rs`), whatever a program writes there.
     ("%eqv?", "(poly ((k type)) (subr pure (datum k k) bool))"),
-    ("make-eqtable", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (alloc r) ((identity k kr)) (eqtable k v kr r))))"),
-    ("eqtable-ref", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (maxeff (read r) (write kr)) ((eqtable k v kr r) k v) v)))"),
-    ("eqtable-has?", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (maxeff (read r) (write kr)) ((eqtable k v kr r) k) bool)))"),
-    ("eqtable-count", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (read r) ((eqtable k v kr r)) int)))"),
+    // Mappings (`TODO.md` §324): keys `k` compared as the witness says,
+    // values `v`, the mapping at `r`. A lookup reads `r` alone: a mapping
+    // whose keys' hashes hold an address relinks its entries after a
+    // collection, at the first operation after, which changes no answer,
+    // and no two operations run on one heap at once (each primitive is
+    // given the heap `&mut`, and each process has its own).
+    ("make-mapping", "(poly ((r region)) (poly ((k type) (v type)) (subr (alloc r) ((identity k)) (mapping k v r))))"),
+    ("mapping-ref", "(poly ((r region)) (poly ((k type) (v type)) (subr (read r) ((mapping k v r) k v) v)))"),
+    ("mapping-has?", "(poly ((r region)) (poly ((k type) (v type)) (subr (read r) ((mapping k v r) k) bool)))"),
+    ("mapping-count", "(poly ((r region)) (poly ((k type) (v type)) (subr (read r) ((mapping k v r)) int)))"),
+    ("mapping-set!", "(poly ((r region)) (poly ((k type) (v type)) (subr (maxeff (write r) (alloc r)) ((mapping k v r) k v) unit)))"),
+    ("mapping-delete!", "(poly ((r region)) (poly ((k type) (v type)) (subr (write r) ((mapping k v r) k) unit)))"),
+    // `key`'s value, or none (`TODO.md` §324): a sum, frozen, so making it
+    // is pure; a `tagcase` on the call reads the entry in its place, and
+    // allocates nothing (`lower.rs`, the compilers' `tagcase`).
+    ("mapping-lookup", "(poly ((r region)) (poly ((k type) (v type)) (subr (read r) ((mapping k v r) k) (sumof (some v) (none unit)))))"),
+    ("mapping-clear!", "(poly ((r region)) (poly ((k type) (v type)) (subr (write r) ((mapping k v r)) unit)))"),
+    // What `(mapping-update! m k f d)` is made of (`TODO.md` §324), a form
+    // both parsers read as `(let ((%mapping m) (%key k) (%update f)
+    // (%default d)) (let ((%entry (%mapping-entry %mapping %key)))
+    // (%mapping-entry-set! %mapping %entry %key (%update
+    // (%mapping-entry-value %entry %default)))))`: the key's entry, or none,
+    // found once; its value, or the default; and the new value written to
+    // the entry if it is still the mapping's (found in its chain by its hash
+    // kept, compared by identity), else set as a new key's. So whatever the
+    // procedure does to the mapping, the key ends with its value; and
+    // whatever a program does with these, a mapping's entries stay its own.
+    ("%mapping-entry", "(poly ((r region)) (poly ((k type) (v type)) (subr (read r) ((mapping k v r) k) (mapping-entry k v r))))"),
+    ("%mapping-entry-value", "(poly ((r region)) (poly ((k type) (v type)) (subr (read r) ((mapping-entry k v r) v) v)))"),
     (
-        "eqtable-set!",
-        "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (maxeff (write r) (alloc r) (write kr)) ((eqtable k v kr r) k v) unit)))",
+        "%mapping-entry-set!",
+        "(poly ((r region)) (poly ((k type) (v type)) (subr (maxeff (write r) (alloc r)) ((mapping k v r) (mapping-entry k v r) k v) unit)))",
     ),
-    ("eqtable-delete!", "(poly ((kr region) (r region)) (poly ((k type) (v type)) (subr (maxeff (write r) (write kr)) ((eqtable k v kr r) k) unit)))"),
+    // A walk of a mapping's entries (`TODO.md` §324): made before the first,
+    // each `mapping-walk-next!` moving it to the next and saying whether
+    // there was one, the key and value read where it is. In the order the
+    // keys were added for an ordered mapping; for another, the same for the
+    // same operations, on every machine, a delete moving the last entry to
+    // the place emptied. Each step fails once the mapping has gained, lost or
+    // moved an entry since the walk began. What `fx26:mappings.fx`'s folds
+    // are written with.
+    ("mapping-walk", "(poly ((r region) (g region)) (poly ((k type) (v type)) (subr (maxeff (read r) (alloc g)) ((mapping k v r)) (mapping-walk k v r g))))"),
+    ("mapping-walk-next!", "(poly ((r region) (g region)) (poly ((k type) (v type)) (subr (maxeff (read r) (read g) (write g)) ((mapping-walk k v r g)) bool)))"),
+    ("mapping-walk-key", "(poly ((r region) (g region)) (poly ((k type) (v type)) (subr (maxeff (read r) (read g)) ((mapping-walk k v r g)) k)))"),
+    ("mapping-walk-value", "(poly ((r region) (g region)) (poly ((k type) (v type)) (subr (maxeff (read r) (read g)) ((mapping-walk k v r g)) v)))"),
+    // An ordered mapping, and it as a mapping, the same object, for every
+    // other operation.
+    ("make-ordered-mapping", "(poly ((r region)) (poly ((k type) (v type)) (subr (alloc r) ((identity k)) (ordered-mapping k v r))))"),
+    ("ordered-mapping->mapping", "(poly ((r region)) (poly ((k type) (v type)) (subr pure ((ordered-mapping k v r)) (mapping k v r))))"),
     // Cellular code (`layout::cellular`), for the compiler written in
     // FX-26. A word is immutable once made, so making one is pure; a word
     // that is not one (`Heap::make_cellular_word`) is an error when run.
@@ -896,7 +932,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
 
 /// The initial environment as text, for the checker written in FX-26:
 /// the standard generative types' declarations (`check::VSUBR`,
-/// `FLATLAYOUT`, `FLATARRAYOF`, `IDENTITY`, `EQTABLE`, `BLOBREF`, `FLAT_ARRAYOF`, `FLAT_KEYED`, `BYTEVECTOROF`, `ESCAPE_TAG`, `ADDR`, `INBOX`, `PROCESS`, `EVENT`, `STRINGOF`: 0 to 14), `datum`'s
+/// `FLATLAYOUT`, `FLATARRAYOF`, `IDENTITY`, `MAPPING`, `BLOBREF`, `FLAT_ARRAYOF`, `FLAT_KEYED`, `BYTEVECTOROF`, `ESCAPE_TAG`, `ADDR`, `INBOX`, `PROCESS`, `EVENT`, `STRINGOF`: 0 to 14), `datum`'s
 /// and `io-error`'s (`check::STANDARD_TYPES`), then `(name type)` for each
 /// binding.
 pub fn standard_text() -> String {
@@ -905,7 +941,7 @@ pub fn standard_text() -> String {
         crate::check::FLATLAYOUT,
         crate::check::FLATARRAYOF,
         crate::check::IDENTITY,
-        crate::check::EQTABLE,
+        crate::check::MAPPING,
         crate::check::BLOBREF,
         crate::check::FLAT_ARRAYOF,
         crate::check::FLAT_KEYED,
@@ -925,6 +961,9 @@ pub fn standard_text() -> String {
         crate::check::TYPEBOUND,
         crate::check::BYTESOF,
         crate::check::STROF,
+        crate::check::MAPPING_ENTRY,
+        crate::check::MAPPING_WALK,
+        crate::check::ORDERED_MAPPING,
     ]
         .iter()
         // Its conversions named as they were (`docs/research/generative-types.md`

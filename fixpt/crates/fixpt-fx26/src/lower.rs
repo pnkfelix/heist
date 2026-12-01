@@ -479,20 +479,27 @@ pub const STANDARD: &[(&str, &str, bool)] = &[
     ("symbol=?", "eq?", false),
     ("symbol->keyword", "%fx26-symbol->keyword", false),
     ("keyword->symbol", "%fx26-keyword->symbol", false),
-    ("pair-identity", "%fx26-address-identity", false),
-    ("ref-identity", "%fx26-address-identity", false),
-    ("array-identity", "%fx26-address-identity", false),
-    ("icell-identity", "%fx26-address-identity", false),
     ("%identity-of", "%fx26-identity-of", false),
     ("equal?", "%fx26-equal?", false),
     ("eqv-by?", "%fx26-eqv-by?", false),
     ("%eqv?", "%fx26-eqv-by?", false),
-    ("make-eqtable", "%fx26-make-eqtable", false),
-    ("eqtable-ref", "%fx26-eqtable-ref", false),
-    ("eqtable-has?", "%fx26-eqtable-has?", false),
-    ("eqtable-count", "%fx26-eqtable-count", false),
-    ("eqtable-set!", "%fx26-eqtable-set!", false),
-    ("eqtable-delete!", "%fx26-eqtable-delete!", false),
+    ("make-mapping", "%fx26-make-eqtable", false),
+    ("mapping-ref", "%fx26-eqtable-ref", false),
+    ("mapping-has?", "%fx26-eqtable-has?", false),
+    ("mapping-count", "%fx26-eqtable-count", false),
+    ("mapping-set!", "%fx26-eqtable-set!", false),
+    ("mapping-delete!", "%fx26-eqtable-delete!", false),
+    ("mapping-lookup", "%fx26-mapping-lookup", false),
+    ("mapping-clear!", "%fx26-mapping-clear!", false),
+    ("%mapping-entry", "%fx26-mapping-entry", false),
+    ("%mapping-entry-value", "%fx26-mapping-entry-value", false),
+    ("%mapping-entry-set!", "%fx26-mapping-entry-set!", false),
+    ("mapping-walk", "%fx26-mapping-walk", false),
+    ("mapping-walk-next!", "%fx26-mapping-walk-next!", false),
+    ("mapping-walk-key", "%fx26-mapping-walk-key", false),
+    ("mapping-walk-value", "%fx26-mapping-walk-value", false),
+    ("make-ordered-mapping", "%fx26-make-ordered-eqtable", false),
+    ("ordered-mapping->mapping", "%fx26-ordered-mapping->mapping", false),
     ("eq?", "eq?", true),
     ("string-hash", "%string-hash", false),
     ("symbol-name-hash", "%symbol-hash", false),
@@ -949,12 +956,31 @@ impl Lowerer<'_> {
             }
             Exp::TagCase { scrutinee, arms, els } => {
                 let s = self.go(scrutinee);
+                // On the standard `mapping-lookup`'s call: the entry it
+                // would make a sum of, or `#f`, read in its place, so that
+                // it allocates nothing (`TODO.md` §324): its tag, its
+                // payload, and the sum only for an `else` that binds it.
+                let (s, entry) = match s {
+                    Sx::List(v) if v.len() == 3 && v[0] == Sx::sym("%fx26-mapping-lookup") => {
+                        let mut v = v;
+                        v[0] = Sx::sym("%fx26-mapping-entry");
+                        (Sx::List(v), true)
+                    }
+                    s => (s, false),
+                };
                 let tc = Sx::sym("%fx26-tc");
+                let whole = if entry { Sx::call("%fx26-mapping-entry-sum", [tc.clone()]) } else { tc.clone() };
                 let mut out = match els {
-                    Some((y, body)) => Sx::call("let", [Sx::List(vec![binding(self.local(y), tc.clone())]), self.body(&[y], body)]),
+                    Some((y, body)) => Sx::call("let", [Sx::List(vec![binding(self.local(y), whole)]), self.body(&[y], body)]),
                     None => Sx::call("%fx26-no-arm", [tc.clone()]),
                 };
-                let payload = || Sx::call("%bloblet-ref", [Sx::sym("%fx26-tc"), Sx::int(3)]);
+                let payload = || {
+                    if entry {
+                        Sx::call("%fx26-mapping-entry-payload", [Sx::sym("%fx26-tc")])
+                    } else {
+                        Sx::call("%bloblet-ref", [Sx::sym("%fx26-tc"), Sx::int(3)])
+                    }
+                };
                 for arm in arms.iter().rev() {
                     let names = arm.names();
                     let binds: Vec<Sx> = match &arm.bind {
@@ -966,7 +992,11 @@ impl Lowerer<'_> {
                             .collect(),
                     };
                     let body = self.body(&names, arm.body);
-                    let tag = Sx::call("%bloblet-ref", [tc.clone(), Sx::int(2)]);
+                    let tag = if entry {
+                        Sx::call("%fx26-mapping-entry-tag", [tc.clone()])
+                    } else {
+                        Sx::call("%bloblet-ref", [tc.clone(), Sx::int(2)])
+                    };
                     out = Sx::call(
                         "if",
                         [

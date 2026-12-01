@@ -1903,6 +1903,36 @@ impl Heap {
         Ok((self.word(self.ix(v) + i / 8) >> ((i % 8) * 8)) as u8)
     }
 
+    /// Word `i` of raw object `o` (one the collector does not trace into, a
+    /// bytevector: its byte count, then its bytes), read with no look at its
+    /// header, which is just before its words: for a runtime object read on
+    /// a hot path (`fixpt_runtime::eqtable`'s index). Within the heap's
+    /// memory in any build; within `o`, checked in debug builds.
+    #[inline]
+    pub fn raw_word(&self, o: Value, i: usize) -> u64 {
+        debug_assert!(self.obj_type(o).is_some_and(|t| !t.payload_is_scanned()) && i < self.obj_len(o));
+        self.word(self.ix(o) + i)
+    }
+
+    /// [`raw_word`](Heap::raw_word)'s store: no barrier, the bits no value.
+    #[inline]
+    pub fn set_raw_word(&mut self, o: Value, i: usize, w: u64) {
+        debug_assert!(self.obj_type(o).is_some_and(|t| !t.payload_is_scanned()) && i < self.obj_len(o));
+        let at = self.ix(o) + i;
+        self.set_word(at, w);
+    }
+
+    /// The first `len` bytes of bloblet `v`'s suffix, lent in place, found
+    /// with no look at its header: for a runtime object that keeps its
+    /// suffix's length itself, read on a hot path (`fixpt_runtime::eqtable`'s
+    /// plan). `len` is at most the suffix's, checked in debug builds; in any
+    /// build the bytes are within the heap's memory.
+    #[inline]
+    pub fn bloblet_suffix_prefix(&self, v: Value, len: usize) -> &[u8] {
+        debug_assert!(len <= self.bloblet_head(v).bytes, "{v:?}'s suffix is shorter than {len}");
+        self.mem.bytes(self.ix(v) * 8, len)
+    }
+
     /// The suffix of bloblet `v`, its bytes, lent in place (no copy, no
     /// byte at a time): for reading text and bytes in bulk.
     #[inline]

@@ -106,12 +106,18 @@
              (export ((dvar . dbinders) (import desc (rho (AA dvar) (DA rib)))) (rho (AA dvar)))))
     (definition define-effect (export (dvar desc) (rho (A dvar))))
     ;; A generative type, its conversions named, `#:seal mk #:unseal get`,
-    ;; values each (`docs/research/generative-types.md` §7).
+    ;; values each (`docs/research/generative-types.md` §7); and
+    ;; `#:identity-via-rep` after, or not (`TODO.md` §324).
     (definition define-generative
       (union (export (dvar (import desc (rho (A dvar))) label bvar label bvar)
                      (rho (A dvar) (ADDD var) (ADDDDD var)))
              (export ((dvar . dbinders) (import desc (rho (AA dvar) (DA rib)))
                       label bvar label bvar)
+                     (rho (AA dvar) (ADDD var) (ADDDDD var)))
+             (export (dvar (import desc (rho (A dvar))) label bvar label bvar label)
+                     (rho (A dvar) (ADDD var) (ADDDDD var)))
+             (export ((dvar . dbinders) (import desc (rho (AA dvar) (DA rib)))
+                      label bvar label bvar label)
                      (rho (AA dvar) (ADDD var) (ADDDDD var)))))
     (definition begin defns))))
 
@@ -162,6 +168,7 @@
     (form reify-type (desc . given-opt))
     (form identity-of (desc))
     (form eqv? (expr expr))
+    (form mapping-update! (expr expr expr expr))
     (form session-commit! (expr expr expr))
     (form syscall-available? (data))
     (form send (expr expr))
@@ -247,7 +254,7 @@
     blobref-variant! vlambda stage session-check session-commit! typecase reify-type reify-effect
     reify-region confirm-length confirm-nat convention extend load-input quasiquote letregion
     letfreeze spawn spawn-monitored send receive self par race attempt attempt-within pselect
-    icell-get icell-put! acyclic identity-of eqv?)))
+    icell-get icell-put! acyclic identity-of eqv? mapping-update!)))
 
 ;; The words of descriptions (`typed-macros.md`, "Decided: a template's free
 ;; description names, one qualified name each"), which a template's
