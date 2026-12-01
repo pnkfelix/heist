@@ -600,26 +600,22 @@
 ;; `(identity-of T)` (`TODO.md` §317), read as `((proj %identity-of T) '0)`:
 ;; how a table compares keys of type `T`, a description (`fixpt_runtime::eqtable`
 ;; says how it is written) noted at the operand, for the compilers to make it
-;; the constant there (`n-keys`); and the call's operator `f`, given the region
-;; of the parts compared by identity, if any, so that the table writes it.
-;; Whatever a program writes there. As Rust's `keys.rs`, and alike.
+;; the constant there (`n-keys`), whatever a program writes there; and the
+;; writes of the call, `f`: of each region of a part compared by identity
+;; (`TODO.md` §324), so that no witness compares frozen data so. As Rust's
+;; `keys.rs`, and alike.
 (define-type k-resolver
   (subr (maxeff (alloc @t) (read @globals) (read @t) (write @t) (read @s) (goto @z) spin)
         (int int int)
         int))
-(define k-identity-of (->* (kx kxs k-resolver) kx)
+(define k-identity-of (->* (kx kxs k-resolver) k-eff)
   (lambda (f args resolve)
     (tagcase f
       (x-proj (body ds a b abk abkr)
-        (if (string=? (k-std-op body) "%identity-of")
-            (k-identity-made f f ds nil args resolve a b)
-            (tagcase body
-              (x-proj (op inner a1 b1 k1 kr1)
-                (if (string=? (k-std-op op) "%identity-of")
-                    (k-identity-made f body inner ds args resolve a b)
-                    f))
-              (else y f))))
-      (else y f))))
+        (if (and (string=? (k-std-op body) "%identity-of") (= (k-length ds) 1))
+            (k-identity-made (car ds) args resolve a b)
+            nil))
+      (else y nil))))
 ;; `(eqv? a b)`, read as `(%eqv? '(0) a b)`, call `x`: its first operand noted the
 ;; description of `k`, the type the call is instantiated at, whatever a program
 ;; wrote there. As Rust's `eqv_keys`.
@@ -634,41 +630,64 @@
       (else y #u))))
 ;; What a description is derived for, as its refusals name it.
 (define k-key-what (ref string @t) (new "identity-of"))
-;; Of `f`, `(proj %identity-of T)` (`inner`, of `ds`) or that given a region
-;; (`given`, none or one): its description noted, and `f` as it should be.
-(define k-identity-made (->* (kx kx k-descs k-descs kxs k-resolver int int) kx)
-  (lambda (f inner ds given args resolve a b)
-    (if (or (null? ds) (not (null? (cdr ds))))
-        f
-        (tagcase (car ds)
-          (dt (t0)
-            (if (not (= (k-length args) 1))
-                (k-fail "`(identity-of type)`" a b)
-                (let* ((t (resolve t0 a b)) (what (set k-key-what "identity-of"))
-                       (p (k-key-desc t t nil nil a b)) (rg (extract p 3)))
-                  (begin
-                    (set k-extracts
-                         (cons (product (1 (k-at-of (car args))) (2 (n-keys (extract p 1))))
-                               (get k-extracts)))
-                    (if (null? rg) f (k-identity-region f inner given (car rg) a b))))))
-          (else y f)))))
-;; `f` given the region `rg` says, of the parts compared by identity.
-(define k-identity-region (->* (kx kx k-descs k-key-at int int) kx)
-  (lambda (f inner given rg a b)
-    (let ((r (extract rg 1)))
-      (if (null? given)
-          (tagcase inner
-            (x-proj (o d2 a2 b2 k2 kr2) (x-proj inner (list (dr r)) a2 b2 k2 kr2))
-            (else y f))
-          (tagcase (car given)
-            (dr (g) (if (k-key-region=? g r) f (k-key-elsewhere (extract rg 2) a b)))
-            (else y f))))))
-;; A region given `(identity-of T)` other than its part `t`'s, compared by identity.
-(define k-key-elsewhere (->* (int int int) void)
-  (lambda (t a b)
-    (k-fail (string-append "`identity-of`: `" ((with check-print k-show-ty) t)
-                           "` is compared by identity, so the table's keys are at its region")
-            a b)))
+;; Of `(proj %identity-of T)`, `d` `T`: its description noted, and the writes
+;; of each region of a part compared by identity.
+(define k-identity-made (->* (k-desc kxs k-resolver int int) k-eff)
+  (lambda (d args resolve a b)
+    (tagcase d
+      (dt (t0)
+        (if (not (= (k-length args) 1))
+            (k-fail "`(identity-of type)`" a b)
+            (let* ((t (resolve t0 a b)) (what (set k-key-what "identity-of"))
+                   (p (k-key-desc t t nil nil a b)))
+              (begin
+                (set k-extracts
+                     (cons (product (1 (k-at-of (car args))) (2 (n-keys (extract p 1))))
+                           (get k-extracts)))
+                (k-identity-writes (extract p 3))))))
+      (else y nil))))
+(define k-identity-writes (->* (k-key-region) k-eff)
+  (lambda (rg)
+    (if (null? rg) nil (cons (a-write (extract (car rg) 1)) (k-identity-writes (cdr rg))))))
+;; `#:identity-via-rep` (`TODO.md` §324), as Rust's `generative_via_rep`: the
+;; generative type `g` just made, at `a`…`b`, its values compared as its
+;; representation's, wherever the type is seen; so its representation must
+;; be compared, no part by identity, and it of no parameters.
+(define k-generative-via-rep (->* (int int int) unit)
+  (lambda (g a b)
+    (let ((gen (k-gen-of g)))
+      (if (not (null? (extract gen 2)))
+          (k-fail "`#:identity-via-rep`: a generative type of parameters, not yet" a b)
+          (begin (k-via-rep-checked (extract gen 4) a b)
+                 (set k-via-gens (cons g (get k-via-gens))))))))
+;; Components `ds` of a module's type, with `(%keys-t rep)` for each of its
+;; abstract types `abs` said `#:identity-via-rep` (`k-keyed`, noted as its items
+;; were read), each checked, at `a`…`b`: as Rust's `abs_via_rep`.
+(define k-with-keys (->* (k-parts k-parts int int) k-parts)
+  (lambda (abs ds a b)
+    (if (null? abs)
+        ds
+        (let* ((rest (k-with-keys (cdr abs) ds a b)) (r (k-keyed-of (extract (car abs) 2))))
+          (if (< r 0)
+              rest
+              (begin
+                (tagcase (k-get (k-resolve r))
+                  (ty-lam (bs body)
+                    (k-fail "`#:identity-via-rep`: a generative type of parameters, not yet" a b))
+                  (else y (k-via-rep-checked r a b)))
+                (cons (product (1 (string->symbol (string-append "%keys-" (symbol->string
+                                                                           (extract (car abs) 1)))))
+                               (2 r))
+                      rest)))))))
+;; That `rep` is compared, no part by identity.
+(define k-via-rep-checked (->* (int int int) unit)
+  (lambda (rep a b)
+    (let* ((what (set k-key-what "#:identity-via-rep")) (p (k-key-desc rep rep nil nil a b)))
+      (if (null? (extract p 3))
+          #u
+          (k-fail (string-append "`#:identity-via-rep`: a part compared by identity, not yet (an "
+                                 "importer would write its region)")
+                  a b)))))
 ;; A region, and the first part at it compared by identity.
 (define-type k-key-at (productof (1 k-region) (2 int)))
 (define-type k-key-region (listof k-key-at acyclic))
@@ -730,6 +749,9 @@
                                (k-key-identity t r rg a b)))
                    (else y (no "of no comparison yet"))))
                 ((or (= g 14) (= g 8)) (no "of no comparison yet"))
+                ;; Said `#:identity-via-rep`: as its representation.
+                ((and (null? ds) (k-has-id? (get k-via-gens) g))
+                 (k-key-desc (extract (k-gen-of g) 4) whole inside rg a b))
                 (else (no "abstract, or of no comparison yet"))))
         (ty-ref (e r) (k-key-mutable t r whole rg a b))
         (ty-icell (e r) (k-key-mutable t r whole rg a b))
@@ -745,7 +767,10 @@
         (ty-subr (e ps r c sp) (no "a procedure"))
         (ty-allof (ms) (no "a procedure"))
         (ty-comp (x y e r o) (no "a procedure"))
-        (ty-var (v) (no "a type variable"))
+        ;; Abstract, said `#:identity-via-rep`: as its representation.
+        (ty-var (v)
+          (let ((r (k-keyed-of v)))
+            (if (< r 0) (no "a type variable") (k-key-desc r whole inside rg a b))))
         (else y (no "of no comparison yet"))))))
 (define k-key-types (->* (k-parts) k-ids)
   (lambda (ps) (if (null? ps) nil (cons (extract (car ps) 2) (k-key-types (cdr ps))))))
@@ -766,16 +791,14 @@
     (if (k-key-frozen? r)
         (k-key-refused t whole "of no comparison yet" a b)
         (k-key-identity t r rg a b))))
-;; A part `t` at region `r` compared by identity: `r` every such part's.
+;; A part `t` at region `r` compared by identity: `r` noted among `rg`.
 (define k-key-identity (->* (int k-region k-key-region int int) k-key-part)
   (lambda (t r rg a b)
-    (cond ((null? rg) (k-key-whole 0 (list (product (1 r) (2 t))) a b))
-          ((k-key-region=? (extract (car rg) 1) r) (k-key-whole 0 rg a b))
-          (else (k-fail (string-append "`" (get k-key-what) "`: the parts of a key compared by "
-                                       "identity are at one region, and `"
-                                       ((with check-print k-show-ty) (extract (car rg) 2))
-                                       "` and `" ((with check-print k-show-ty) t) "` are not")
-                        a b)))))
+    (k-key-whole 0 (if (k-key-noted? r rg) rg (cons (product (1 r) (2 t)) rg)) a b)))
+(define k-key-noted? (->* (k-region k-key-region) bool)
+  (lambda (r rg)
+    (and (not (null? rg))
+         (or (k-key-region=? (extract (car rg) 1) r) (k-key-noted? r (cdr rg))))))
 ;; The parts `ts` described in order, inside `inside`.
 (define k-key-all (->* (k-ids int k-ids k-key-region int int) k-key-parts)
   (lambda (ts whole inside rg a b)

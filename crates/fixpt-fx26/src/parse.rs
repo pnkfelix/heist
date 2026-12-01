@@ -1734,14 +1734,28 @@ impl Checker {
     /// (`docs/research/generative-types.md` §7), which it must name: no
     /// name is made from the type's.
     pub(crate) fn generative_parts(&mut self, items: &[Syn], span: fixpt_read::Span) -> R<(Syn, Syn, Syn, Syn)> {
-        let usage = "`(define-generative name type #:seal name #:unseal name)`, or `(define-generative (name (param kind) …) type …)`";
+        self.generative_parts_via(items, span).map(|(h, r, s, u, _)| (h, r, s, u))
+    }
+
+    /// The same, and whether it says `#:identity-via-rep` (`TODO.md` §324):
+    /// that its values compare, as a mapping's keys and by `eqv?`, as its
+    /// representation's do, wherever the type is seen.
+    pub(crate) fn generative_parts_via(&mut self, items: &[Syn], span: fixpt_read::Span) -> R<(Syn, Syn, Syn, Syn, bool)> {
+        let usage = "`(define-generative name type #:seal name #:unseal name)`, or `(define-generative (name (param kind) …) type …)`, `#:identity-via-rep` after";
         let (head, rep, rest) = match items {
             [_, head, rep, rest @ ..] => (head, rep, rest),
             _ => return Err(FxError::at(span, usage)),
         };
-        let (mut seal, mut unseal) = (None, None);
+        let (mut seal, mut unseal, mut via) = (None, None, false);
         let mut rest = rest.iter();
         while let Some(k) = rest.next() {
+            if let V::Keyword(w) = k.view()
+                && self.interner.name(w) == "identity-via-rep"
+                && !via
+            {
+                via = true;
+                continue;
+            }
             let slot = match k.view() {
                 V::Keyword(w) if self.interner.name(w) == "seal" => &mut seal,
                 V::Keyword(w) if self.interner.name(w) == "unseal" => &mut unseal,
@@ -1753,7 +1767,7 @@ impl Checker {
             }
         }
         match (seal, unseal) {
-            (Some(s), Some(u)) => Ok((head.clone(), rep.clone(), s, u)),
+            (Some(s), Some(u)) => Ok((head.clone(), rep.clone(), s, u, via)),
             (None, None) => {
                 let listed = head.list();
                 let name = match listed.as_deref() {
@@ -1812,7 +1826,7 @@ impl Checker {
         }
         let g = self.generatives.len() as u32;
         let slot = self.arena.ty(Ty::Link(None));
-        self.generatives.push(crate::check::Generative { name, params: binders, variance: declared, rep: slot });
+        self.generatives.push(crate::check::Generative { name, params: binders, variance: declared, rep: slot, via_rep: false });
         // In scope in its own representation: recursion through the name.
         self.dscope.push((name, DScope::Generative(g)));
         let r = self.parse_type_syn(rep);
@@ -2133,6 +2147,7 @@ impl Checker {
             // (%run) (%session-committed! %session %pending))) (failed %why
             // (sum failed %why))))`).
             "session-commit!" => self.parse_session_commit_form(span, items),
+            "mapping-update!" => self.parse_mapping_update_form(span, items),
             "rlambda" => self.parse_rlambda_form(span, items),
             "plambda" => self.parse_plambda_form(span, items),
             "proj" => self.parse_proj_form(span, items),
@@ -2310,6 +2325,30 @@ impl Checker {
         let go = list(vec![sym(self, "go"), sym(self, "%run"), list(vec![sym(self, "begin"), list(vec![sym(self, "%run")]), committed])]);
         let failed = list(vec![sym(self, "failed"), sym(self, "%why"), list(vec![sym(self, "sum"), sym(self, "failed"), sym(self, "%why")])]);
         let form = list(vec![sym(self, "let"), bs, list(vec![sym(self, "tagcase"), ready, go, failed])]);
+        self.parse_exp_syn(&form)
+    }
+
+    /// `(mapping-update! m k f d)` (`TODO.md` §324): `k`'s value in `m`, or
+    /// `d`, given to `f`, and what it gives written as `k`'s, the key hashed
+    /// once: `(let ((%mapping m) (%key k) (%update f) (%default d)) (let
+    /// ((%entry (%mapping-entry %mapping %key))) (%mapping-entry-set!
+    /// %mapping %entry %key (%update (%mapping-entry-value %entry
+    /// %default)))))`, each operation the standard one, `(with #%fx …)`.
+    fn parse_mapping_update_form(&mut self, span: fixpt_read::Span, items: &[Syn]) -> R<ExpId> {
+        let [_, m, k, f, d] = &items[..] else {
+            return Err(FxError::at(span, "`(mapping-update! mapping key procedure default)`"));
+        };
+        let sym = |p: &mut Self, s: &str| Syn::named(span, s, &mut p.interner);
+        let list = |xs: Vec<Syn>| Syn::lst(span, xs);
+        let bind = |p: &mut Self, n: &str, x: &Syn| list(vec![sym(p, n), x.clone()]);
+        let std = |p: &mut Self, n: &str| list(vec![sym(p, "with"), sym(p, "#%fx"), sym(p, n)]);
+        let bs = list(vec![bind(self, "%mapping", m), bind(self, "%key", k), bind(self, "%update", f), bind(self, "%default", d)]);
+        let entry = list(vec![std(self, "%mapping-entry"), sym(self, "%mapping"), sym(self, "%key")]);
+        let value = list(vec![std(self, "%mapping-entry-value"), sym(self, "%entry"), sym(self, "%default")]);
+        let new = list(vec![sym(self, "%update"), value]);
+        let write = list(vec![std(self, "%mapping-entry-set!"), sym(self, "%mapping"), sym(self, "%entry"), sym(self, "%key"), new]);
+        let inner = list(vec![sym(self, "let"), list(vec![list(vec![sym(self, "%entry"), entry])]), write]);
+        let form = list(vec![sym(self, "let"), bs, inner]);
         self.parse_exp_syn(&form)
     }
 
@@ -4371,9 +4410,19 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
             self.type_loads(f)?;
             let before = out.len();
             let name_of = |p: &Self, s: &Syn| s.sym().ok_or_else(|| FxError::at(s.span(), "a name")).map(|n| (n, p.name(n).to_string()));
+            // `%keys-t` is what `#:identity-via-rep` gives its module's type
+            // (`keys.rs`'s `KEYS_PREFIX`), saying how `t` compares: no item
+            // defines it otherwise, or a module could say its abstract type
+            // compares as something its representation is not.
+            if let (Some("define-type" | "define-effect"), [_, n, t, ..]) = (self.head(&parts), &parts[..]) {
+                let named = n.list().as_deref().and_then(|h| h.first().cloned()).unwrap_or_else(|| n.clone());
+                if named.sym().is_some_and(|s| self.name(s).starts_with(crate::keys::KEYS_PREFIX)) {
+                    return Err(FxError::at(t.span(), "a name `#:identity-via-rep` gives, `%keys-…`, is defined only by it"));
+                }
+            }
             match (self.head(&parts), &parts[..]) {
                 (Some("define-generative"), [_, _, _, ..]) => {
-                    let (n, rep, seal, unseal) = self.generative_parts(&parts, f.span())?;
+                    let (n, rep, seal, unseal, via_rep) = self.generative_parts_via(&parts, f.span())?;
                     let (n, rep) = (&n, &rep);
                     // `(define-generative (t (p k) …) rep)`: a type
                     // constructor, its representation a function of the
@@ -4412,7 +4461,7 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                         p.arena.exp(f.span(), Exp::Lambda { params: vec![(x, None)], body })
                     };
                     let (up_fn, down_fn) = (identity(self), identity(self));
-                    out.push(ModItem::Abs { name, var, rep, up, down, up_fn, down_fn });
+                    out.push(ModItem::Abs { name, var, rep, up, down, up_fn, down_fn, via_rep });
                 }
                 // `(define-type (d (p k) …) T)`, a parameterised
                 // description, is `(define-type d (dlambda ((p k) …) T))`:

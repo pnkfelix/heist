@@ -141,16 +141,29 @@ pub const SHAPES: &[(&str, &str)] = &[
     // UTF-8 text, `utf8` (`TODO.md` §306): after it, for the same reason.
     ("utf8", "utf8?"),
 ];
-/// How a table compares keys `k` at `r` (Q5, `TODO.md` §317), generative
-/// type 3, which only `(identity-of k)` and the standard dictionaries
-/// (`pair-identity` and kin) make: at run time the keys' description, a
-/// datum of integers and symbols (`fixpt_runtime::eqtable`), `0` for a key
-/// by identity: `datum`'s part, which is not yet a name here.
-pub const IDENTITY: &str = "(identity (k type) (r region)) (mu d (oneof int symbol nil (pairof d d acyclic)))";
-/// A table keyed by identity (Q5), generative type 4: keys `k` at `kr`,
-/// values `v`, the table in `r`; to safety's analyses, entries of both in
-/// `r`, and opaque to anything else (`fixpt_runtime::eqtable`).
-pub const EQTABLE: &str = "(eqtable (k type) (v type) (kr region) (r region)) (arrayof (pairof k v r) r)";
+/// How a mapping compares keys `k` (Q5, `TODO.md` §317, §324), generative
+/// type 3, which only `(identity-of k)` makes: at run time the keys'
+/// description, a datum of integers and symbols (`fixpt_runtime::eqtable`),
+/// `0` for a part by identity: `datum`'s part, which is not yet a name here.
+pub const IDENTITY: &str = "(identity (k type)) (mu d (oneof int symbol nil (pairof d d acyclic)))";
+/// A mapping (Q5, `TODO.md` §324), generative type 4: keys `k`, values `v`,
+/// the mapping in `r`; to safety's analyses, entries of both in `r`, and
+/// opaque to anything else (`fixpt_runtime::eqtable`).
+pub const MAPPING: &str = "(mapping (k type) (v type) (r region)) (arrayof (pairof k v r) r)";
+/// A mapping's entry for a key, or none (`TODO.md` §324), generative type
+/// 24: what `mapping-update!` finds before it calls its procedure, and
+/// writes after, if it is still the mapping's; to safety's analyses, as a
+/// mapping, and opaque to anything else (`fixpt_runtime::eqtable::entry`).
+pub const MAPPING_ENTRY: &str = "(mapping-entry (k type) (v type) (r region)) (arrayof (pairof k v r) r)";
+/// A walk of a mapping's entries (`TODO.md` §324), generative type 25: made
+/// in `g`, holding the mapping, in `r`, its version when the walk began, and
+/// where the walk is; to safety's analyses, a pair in `g` of a mapping and an
+/// integer, and opaque to anything else (`fixpt_runtime::eqtable::walk`).
+pub const MAPPING_WALK: &str = "(mapping-walk (k type) (v type) (r region) (g region)) (pairof (arrayof (pairof k v r) r) int g)";
+/// An ordered mapping (`TODO.md` §324), generative type 26: a mapping whose
+/// walks give its entries in the order their keys were added; to safety's
+/// analyses, as a mapping. `ordered-mapping->mapping` gives it as one.
+pub const ORDERED_MAPPING: &str = "(ordered-mapping (k type) (v type) (r region)) (arrayof (pairof k v r) r)";
 /// A suffix ref (`TODO.md` §77), generative type 5: a pointer to a flat `f`
 /// in the suffix of a bloblet of type `b`, its owner, which it keeps alive.
 /// To safety's analyses it is its owner (its regions, its storage); `b`
@@ -310,6 +323,9 @@ pub struct Generative {
     pub params: Vec<(DVar, Kind)>,
     pub variance: Vec<Variance>,
     pub rep: TyId,
+    /// `#:identity-via-rep` (`TODO.md` §324): its values compare as its
+    /// representation's do (`keys.rs`).
+    pub via_rep: bool,
 }
 
 /// A binding's anchor (`Checker::name_module`), as a module type of it
@@ -423,6 +439,10 @@ pub struct Checker {
     pub(crate) regions_open: std::cell::Cell<bool>,
     /// Every `define-generative`, by number.
     pub(crate) generatives: Vec<Generative>,
+    /// A module's abstract type declared `#:identity-via-rep`, as each
+    /// binding names it (`m..t`, or the module's own while it is checked):
+    /// the type its values compare as (`keys.rs`, `TODO.md` §324).
+    pub(crate) keyed: HashMap<DVar, TyId>,
     /// The generative types whose insides the definition being checked may
     /// see: its own `up-name` and `down-name`.
     pub(crate) transparent: Vec<u32>,
@@ -1478,6 +1498,7 @@ impl Checker {
             fun_apps: HashMap::default(),
             regions_open: std::cell::Cell::new(false),
             generatives: Vec::new(),
+            keyed: HashMap::default(),
             transparent: Vec::new(),
             inside: Vec::new(),
             conversions: Vec::new(),
@@ -1610,7 +1631,7 @@ impl Checker {
             (BYTESOF_INDEX, c.interner.intern("bytes")),
             (STROF_INDEX, c.interner.intern("str")),
         ];
-        for decl in [VSUBR, FLATLAYOUT, FLATARRAYOF, IDENTITY, EQTABLE, BLOBREF, FLAT_ARRAYOF, FLAT_KEYED, BYTEVECTOROF, ESCAPE_TAG, ADDR, INBOX, PROCESS, EVENT, STRINGOF, SESSIONOF, PENDING, EFFECTREP, REGIONREP, TYPEREP, EFFECTBOUND, TYPEBOUND, BYTESOF, STROF] {
+        for decl in [VSUBR, FLATLAYOUT, FLATARRAYOF, IDENTITY, MAPPING, BLOBREF, FLAT_ARRAYOF, FLAT_KEYED, BYTEVECTOROF, ESCAPE_TAG, ADDR, INBOX, PROCESS, EVENT, STRINGOF, SESSIONOF, PENDING, EFFECTREP, REGIONREP, TYPEREP, EFFECTBOUND, TYPEBOUND, BYTESOF, STROF, MAPPING_ENTRY, MAPPING_WALK, ORDERED_MAPPING] {
             c.syn(|c| {
                 let forms = c.read(decl).expect("reads");
                 c.define_generative(&forms[0], &forms[1]).unwrap_or_else(|e| panic!("`{decl}` is wrong: {e}"));

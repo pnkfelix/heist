@@ -25,7 +25,9 @@
         as-f64 as-int as-key as-keyword as-utf8 as-other as-pair as-ref as-str as-sym as-tag efail
         efail-expected as-bytesv as-strv
         ev-arg as-mstr ev-eq? list->val the-unit val->vals vals->val ev-make-eqt ev-eqt-ref
-        ev-eqt-has? ev-eqt-set! ev-eqt-delete! ev-eqt-count ev-equal? ev-eqv?)
+        ev-eqt-has? ev-eqt-set! ev-eqt-delete! ev-eqt-count ev-eqt-lookup ev-eqt-clear!
+        ev-eqt-entry-value ev-walk ev-walk-next! ev-walk-key ev-walk-value
+        ev-equal? ev-eqv?)
 ;; What it uses of the modules it is given: all of each, hidden.
 (hide (include tables) (include check-types))
 
@@ -925,23 +927,29 @@
                         (b (the (bytevectorof @v)
                                 (make-bytevector (ev-list-length v 0) (int->u8 0)))))
                    (begin (ev-fill-bytes b v 0) (the val (o-bytes b))))))
-        ;; Tables (`eval-values.fx`), each given its keys' description:
+        ;; Mappings (`eval-values.fx`), each given its keys' description:
         ;; `%identity-of`'s operand, that constant (`TODO.md` §317).
-        (prim! 'make-eqtable (lambda (xs) (ev-make-eqt (ev-arg xs 0))))
-        (prim! 'eqtable-ref (lambda (xs) (ev-eqt-ref (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
-        (prim! 'eqtable-has? (lambda (xs) (ev-eqt-has? (ev-arg xs 0) (ev-arg xs 1))))
-        (prim! 'eqtable-set! (lambda (xs) (ev-eqt-set! (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
-        (prim! 'eqtable-delete! (lambda (xs) (ev-eqt-delete! (ev-arg xs 0) (ev-arg xs 1))))
-        (prim! 'eqtable-count (lambda (xs) (ev-eqt-count (ev-arg xs 0))))
+        (prim! 'make-mapping (lambda (xs) (ev-make-eqt (ev-arg xs 0) #f)))
+        (prim! 'make-ordered-mapping (lambda (xs) (ev-make-eqt (ev-arg xs 0) #t)))
+        (prim! 'ordered-mapping->mapping (lambda (xs) (ev-arg xs 0)))
+        (prim! 'mapping-walk (lambda (xs) (ev-walk (ev-arg xs 0))))
+        (prim! 'mapping-walk-next! (lambda (xs) (ev-walk-next! (ev-arg xs 0))))
+        (prim! 'mapping-walk-key (lambda (xs) (ev-walk-key (ev-arg xs 0))))
+        (prim! 'mapping-walk-value (lambda (xs) (ev-walk-value (ev-arg xs 0))))
+        (prim! 'mapping-ref (lambda (xs) (ev-eqt-ref (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
+        (prim! 'mapping-has? (lambda (xs) (ev-eqt-has? (ev-arg xs 0) (ev-arg xs 1))))
+        (prim! 'mapping-set! (lambda (xs) (ev-eqt-set! (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
+        (prim! 'mapping-delete! (lambda (xs) (ev-eqt-delete! (ev-arg xs 0) (ev-arg xs 1))))
+        (prim! 'mapping-count (lambda (xs) (ev-eqt-count (ev-arg xs 0))))
+        (prim! 'mapping-lookup (lambda (xs) (ev-eqt-lookup (ev-arg xs 0) (ev-arg xs 1))))
+        (prim! 'mapping-clear! (lambda (xs) (ev-eqt-clear! (ev-arg xs 0))))
+        (prim! '%mapping-entry (lambda (xs) (ev-eqt-lookup (ev-arg xs 0) (ev-arg xs 1))))
+        (prim! '%mapping-entry-value (lambda (xs) (ev-eqt-entry-value (ev-arg xs 0) (ev-arg xs 1))))
+        (prim! '%mapping-entry-set!
+               (lambda (xs) (ev-eqt-set! (ev-arg xs 0) (ev-arg xs 2) (ev-arg xs 3))))
         (prim! '%identity-of (lambda (xs) (ev-arg xs 0)))
         (prim! 'eqv-by? (lambda (xs) (ev-eqv? (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
-        (prim! '%eqv? (lambda (xs) (ev-eqv? (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
-        ;; What `make-eqtable` is given, which says its keys are compared by
-        ;; identity: the description `0`.
-        (prim! 'pair-identity (lambda (xs) 0))
-        (prim! 'ref-identity (lambda (xs) 0))
-        (prim! 'array-identity (lambda (xs) 0))
-        (prim! 'icell-identity (lambda (xs) 0))))))
+        (prim! '%eqv? (lambda (xs) (ev-eqv? (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))))))
 
 ;; The standard names the compilers written in FX-26 use, of machine code
 ;; and words, which the evaluator has none of.

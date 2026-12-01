@@ -6006,6 +6006,14 @@ and could not unwind past it ("previous frame inner to this frame
 (corrupt stack?)"); a callout's frame, not the race above. Alone, five
 of five passed.
 
+Seen again 2026-11-30, in a release suite (1373 of 1374): the race above,
+gdb's interrupt in `Space::find_hashed` (`Heap::interned`, from
+`sched::state_if_any`); and gdb's call of `fixpt_debug_show` there then
+panicked, `heap.rs:165`, an index of `usize::MAX` (a word read before
+index 0, the heap caught mid-change), aborting the process. A debugger's
+helper called at any instruction wants to refuse a heap it cannot read,
+not panic in it. Alone, five of five passed.
+
 ## 244. Sets keyed by small ints: what the checker's walks need, and bit vectors in the runtime (the user's, 2026-11-11)
 
 The FX-26 checker's type-graph walks (`k-param-sels-from`,
@@ -9442,3 +9450,254 @@ Not done: the floats' two zeros and NaNs (bits today, as tables and
 `equal?`): one place decides for all three, should SameValueZero be
 chosen. Nor case 3, a type variable bounded so that its instantiations
 pass the witness (`(t type #:eqv)`), `Eq t =>` implicit.
+
+## 323. A standard `unquote` trailmark, imported by the libraries that want it (the user's, 2026-11-30; undecided)
+
+A library that writes a `match` whose binders are `,x` (as `match-quasi.fx`
+does, and as Heist may) defines its own `(define-syntax unquote
+(trailmark))` today, since FX-26 provides none, and `import-with-syntax`
+gives it with the macros. The user's, the same day: "I *think* the
+'right thing' here is for there to be an `unquote` trail marker that fx26
+itself provides, and then macro defining libraries that want to use
+`(unquote x)` import it themselves. But I haven't made up my mind about
+this."
+
+Today a program that imports two libraries, each with its own `unquote`,
+cannot use both (2026-11-30, every machine, both expanders alike): the
+second `import-with-syntax` is refused ("`unquote` is defined already: a
+file's trailmark may not be defined again"); importing it `(except
+unquote)` or `(only m)` loads, but then the program's `,w` is the first
+library's marker, so a use of the second's macro is refused ("`(unquote
+w)` is of none of the shapes this part may have"); and no import renames.
+One standard marker both import would settle it. Questions: whether the standard one
+is bound in every program, as `else` and `=>` are, or only where imported;
+and how it sits beside quasiquote's `,e`, which both parsers read by
+name, not binding (with a library's `unquote` imported, `` `(a ,x b) ``
+still builds a list on every machine, 2026-11-30).
+
+Found while checking that a library's `match` (in its own file, imported
+with `import-with-syntax`) runs: the clause's import path that a
+`syntax-rules` taking one clause off `(_ t (p k) c ...)` accepts is
+`(path #:a #:a)`, where one matching `((p k) ...)` whole accepts `(path
+#:a)`; whether that difference is meant is not yet known either.
+
+## 324. Mappings: the table interface reconsidered (Heist's `docs/requests/fixpt-tables.md`, 2026-11-30; the user's decisions the same day)
+
+Heist's review of `eqtable` as it met it: a lookup typed a write of the
+keys' region, so no table in an `attempt`, `race` or `par`, nor behind a
+reader, and a region made up for every table by value; no key of a
+generative type; no walk, no emptying, a lookup needing a default, no
+update in one step; structured keys some six times an `int`'s cost; the
+name. The user's, the same day: drop the keys' region; no work added to
+a collection ("either do it lazily, or make split tables, or something
+else"); insertion order not paid for by every table ("maybe make a
+subclass of table that maintains that and offers that extended API");
+named `mapping` ("table" is `fx26:table.fx`'s, which the front end and
+Heist use); the order of work mine.
+
+**Step 1, done (2026-11-30).** `(mapping k v r)` and `(identity k)`, the
+keys' region gone; `make-mapping`, `mapping-ref`, `-has?`, `-set!`,
+`-delete!`, `-count`; a lookup `(read r)`. The guard that kept frozen data
+from being compared by identity, a write of the keys' region by every
+operation, moved to where a witness is made: `(identity-of T)` writes the
+region of each part of `T` compared by identity (Rust's `keys.rs`,
+`identity_of_call`, the effect added in `synth_app`; `k-identity-of`, in
+`k-synth-app`), so a region variable there instantiated `const` writes
+frozen data and is refused, by the rule that refused the operations
+(`plambda` bodies are pure, so no witness is made under a `poly` but in a
+procedure, whose call says the write). Found doing it: the old guard was
+needed, not vacuous as Heist thought: `((proj mk const))`, `mk` making
+`(identity-of (pairof int int r))`, gave a witness of frozen pairs by
+identity, which only the first operation refused
+(`regions/identity-of-made-const.fx`). Lifted, its reason gone: the parts
+compared by identity at one region (the one `kr`); now each region is
+written. Retired: `pair-identity`, `ref-identity`, `array-identity`,
+`icell-identity`, `identity-of` of those types the same. The relinking
+after a collection stays lazy, at the first operation after (no work for
+the collector), and a lookup that relinks is still a read: it changes no
+answer, and no two operations run on one heap at once (each runtime
+primitive takes the heap `&mut`; a process has its own heap; tasks switch
+between primitives). `docs/fx26.md`, "Mappings". Tests:
+`regions/mapping-read-only.fx` (a lookup in an `attempt`, behind a reader;
+every machine), `regions/identity-of-*.fx`.
+
+**Step 2, in part, done (2026-11-30).** The user's, the same day: a lookup
+returning a sum, "and also make a compiler optimization to inline the
+lookup and rewrite it to the form", "I can live with the code being slower
+when the compiler cannot figure out the inlining". `mapping-lookup`, `(sumof
+(#:some v) (#:none unit))`, every `#:none` one object (a global made once,
+`mapping_entry_sum`); a `tagcase` on the call reads the entry in place of
+the sum (`%fx26-mapping-entry`, `-entry-tag`, `-entry-payload`,
+`-entry-sum`): `lower.rs`'s `TagCase`, `c-tagcase`/`c-arms`, `r-tagcase`/
+`r-arms` (moved to `regcode-helpers.fx`, `regcode-core.fx`'s debt lowered).
+Not where the sum is bound by a `let` first, nor where an arm takes the
+value apart as a tuple (the sum made: correct, slower). `mapping-clear!`.
+Tests: `run/mapping-lookup.fx` (every machine), `mapping-lookup-few`,
+`-many`, `-kept` (`fixpt-cli/tests/mapping_lookup.rs`: 200000 lookups
+allocate what 10 do, by `FIXPT_GC_SUMMARY`, on every machine but the
+evaluator). The Rust compilers that are the FX-26 ones' twins do it
+alike (`cellular.rs`'s `arms`, `regcode.rs`'s `r_tagcase`;
+`mapping_lookup_args`), each finding the standard name as it finds any
+(`rust_compiler.rs` compares them on every test program); the cell
+verifier takes the entry as the sum (`typed_cells.rs`: the lookup's
+certificate noted, its tag and payload the sum's fields 2 and 3).
+
+`mapping-update!`, done the same day (the user's: "Keep it", a change
+counter per mapping agreed): no counter needed after all. A form, both
+parsers' (`parse_mapping_update_form`; `mapping-update-exp`, in
+`parser-forms.fx`, with `session-commit!`'s expansion, moved there for
+room), over `%mapping-entry`, `%mapping-entry-value`, `%mapping-entry-set!`
+and `(mapping-entry k v r)` (generative type 24): the entry found before the
+procedure is written after only if it is still in the mapping's chain for
+its kept hash, by identity (`eqtable::entry_set`), else the key set anew.
+Tests: `run/mapping-update.fx` (every machine: counting; a procedure that
+deletes its key, empties the mapping, sets another; operands in order),
+`datum/mapping-update-*.fx`.
+
+**Step 3, done (2026-11-30).** The user's: a flag, named
+`#:identity-via-rep` ("maybe the name needs changing"), not implied by
+`#:unseal` ("we can control the scope of the binding introduced by
+#:unseal. We cannot similarly control scope of #:identity"); in modules,
+option (c), the comparison in the module's type, static ("Yes"), so that a
+module with it is a subtype of one without. Top level: `Generative::via_rep`,
+`k-via-gens`. Modules: the abstract type's component `(desc %keys-t rep)`
+(`KEYS_PREFIX`), first among its components in both checkers; each binding
+and path renaming it notes its variable (`keyed`, `k-keyed`); a `%keys-`
+name defined by no item. The FX-26 parser wraps the representation,
+`(%identity-via-rep T)`, for the checker to find (`via-rep-wrapped`,
+`k-via-rep?`); the expander's kernel takes the trailing keyword;
+`check-test-facts` given to `check-program-defs`. Refused, for now: a
+representation with a part by identity, a type of parameters, a module
+parameter's abstract type.
+
+**Step 4, the runtime's part, done (2026-11-30).** Heist's `7-list-keys-*.fx`
+(3,000,000 asks of 500,000 lists of three ints) measured here 1.73 s by a
+mapping, 0.28 s by casing's own buckets. Most of that six times is the
+benchmark's order, not the table: it asks for the gates in the order they
+were made, so casing's arrays, indexed by that order and laid out in it by
+the collector, are read in sequence and the prefetcher hides their misses;
+a hash table's entries are in hash order. Asked in a new order on each
+pass (`j = i * m mod 500000`, `m` ending in 1, a new `m` a pass), casing's
+takes 0.87 s, and the mapping's 1.86 s. Kept in the cache (1,000 gates),
+0.54 s against 0.21 s. What the profile showed, and what was done
+(`eqtable.rs`):
+- every hash and compare walked the description's lists, looked its names
+  up, and allocated a Rust `Vec` for them: now the description is compiled
+  once, when the table is made, to a plan of `u32`s in the table's own
+  bytes (`Compiler`, `Plan`), a name the offset of what it names, a sum's
+  tags in a vector the table traces (field `TAGS`); nothing allocated by
+  a lookup. `eqv?`'s compare uses the same plan, made for the call (a key
+  compared whole, none);
+- reading the plan's bytes read the table's header, a backward scan for a
+  bloblet with no trailer: its length is kept in a field
+  (`Heap::bloblet_suffix_prefix`, which reads no header);
+- each part compared whole (an `int` of a list) was a recursive call: now
+  hashed and compared in line (`part_hash`, `part_same`);
+- a chain could reach two entries a bucket, each a cache miss in a large
+  table: now one; and a bucket found by a mask, not a division.
+After: 1.20 s (in order), 1.64 s (in a new order), 0.31 s (in the cache).
+What is left is the call into the runtime and the ~700 instructions of a
+lookup between the loads that miss: casing's loop, compiled, overlaps its
+misses; a lookup's are one after another. The rest of the gap closes only
+by compiling a key type's hash and compare into the program, the
+compilers' work, not the runtime's: not begun, for the user to weigh.
+The in-order advantage is the layout of an insertion-ordered table (a
+dense array of entries in the order made, buckets holding indices, as
+CPython's dicts since 3.6): a thing to weigh in step 5's design. Test:
+`run/mapping-plan-shapes.fx` (names within names: lists of lists, a rose
+tree; a sum in a product, 3000 keys; every machine,
+`fixpt-cli/tests/eqtable_keys.rs`).
+
+**Step 5, designed (2026-11-30; the user's: "Your recommendations sound
+fine").** (1) Every mapping laid out as CPython's dicts are since 3.6, its
+entries dense in a vector in the order added and an index of `u32` slots,
+if it measures no slower; (2) a mapping's walk order deterministic, a
+function of its operations alone, but not specified; (3) `(ordered-mapping
+k v r)`, a delete keeping the order, given as a mapping by a conversion
+that costs nothing, `ordered-mapping->mapping`, not by subtyping; (4) a
+walk fails if the mapping's entries are added, taken out or moved during
+it.
+
+The layout, done (2026-11-30). `eqtable.rs`: the entries' vector, three
+words each (key, value, kept hash, `#f` a hole); the index a raw object
+the collector does not trace, two slots a word, linear probing, a delete
+by moving back the slots after it (no tombstones); a mapping's delete
+moves its last entry into the place, an ordered one's leaves a hole and
+drops its holes in order once they are half (`ORDERED`, made `#f` until
+the type is); the count of changes, `VERSION`, for walks; a rehash after
+a collection indexes the entries anew in place, allocating nothing, their
+places kept. The entry a `tagcase` on `mapping-lookup` and
+`mapping-update!` read is now the value found, or `Value::ABSENT`, a new
+immediate no program holds, so no compiler changed; `mapping-update!`'s
+write finds its entry by what the lookup noted (the key object, its place,
+the version then), else sets anew. Measured (Heist's `7-list-keys-*.fx`):
+in order 1.20 s to 0.48 s, in a new order each pass 1.64 s to 1.36 s, in
+the cache 0.31 s to 0.28 s (casing's own: 0.27, 0.86, 0.20). Tests:
+`eqtable.rs`'s own, a mapping and an ordered one against a model of the
+order through 20000 operations, and keys by identity through collections.
+
+The walk and `ordered-mapping`, done (2026-11-30; the user's, asked
+whether walk primitives were hard and whether lists could be written with
+them: "Go ahead" on primitives plus a library). Found on the way: a fold
+cannot be a form (its loop's types, the accumulator's and `f`'s effect,
+cannot be written by an expansion), nor a primitive that calls `f` (an
+escape from `f` cannot leave through one); but a polymorphic procedure
+written in FX-26 is instantiated where it is called, effects too, so a
+fold is a library. The primitives: `mapping-walk`, a small vector made in
+a region `g` of the caller's (its mapping, the mapping's version then, its
+place), so that no walk's place is ever read in another mapping, and
+`mapping-walk-next!`, `-key`, `-value`, each failing once the version
+moved (`eqtable::walk`, `walk_next`, `walk_entry`; generative type 25);
+`make-ordered-mapping`, `ordered-mapping->mapping` (generative type 26),
+the latter a primitive that gives its argument, a call, not the identity
+the compilers erase: the cell verifier refused the erased one, an ordered
+mapping where a mapping is typed and no test certifying it (as one does
+`certify-nat`'s); so not free, as designed, but a call that does nothing. The version no longer wraps (a fixnum's range). The
+library, built in, `fx26:mappings.fx` (`STANDARD_MODULES`):
+`mapping-fold`, `-for-each`, `-keys`, `-values`, `mapping->list`. The
+evaluator written in FX-26 keeps each mapping's association list in the
+machines' order (a new key appended; a delete moving the last in, or,
+ordered, keeping the order) and a count of changes bumped where theirs is
+(not as often: they bump it for moves of their own; a walk asks only
+whether it moved). A walk printed is the machines' vector, the
+evaluator's `#<mapping-walk>`: opaque, not compared. `docs/fx26.md`,
+"Walks, and ordered mappings".
+Not here: a witness for a type variable (§322, case 3).
+
+## 325. A mapping's probe compiled at its call site, for a key type known there (the user's, 2026-11-30, filed)
+
+The user asked whether §324 step 4's last factor of two could come from
+compilers specializing the mapping operations; filed on the user's word.
+After step 4, a lookup is a call into the runtime that walks the table's
+plan: ~700 instructions between the loads that miss, so a lookup's misses
+come one after another, where casing's compiled loop overlaps them
+(Heist's `7-list-keys-*.fx` in a new order each pass: 1.64 s against
+0.87 s). At nearly every site the key's type, and so its description, is
+known statically (`m : (mapping (listof int acyclic) int @t)`): a compiler
+can make the hash in line (a list of ints, a loop folding fixnums), walk
+the bucket's chain and compare in line, and call the runtime only off the
+hot path. Expected: near casing's own buckets out of order; in order, the
+rest is the layout (§324, step 5).
+
+What it takes, beyond `mapping-lookup`'s `tagcase` rewrite:
+1. The table's layout becomes a contract with compiled code (buckets,
+   entries, the kept hash), read by every compiler alike: the Rust
+   lowering and twins (`cellular.rs`, `regcode.rs`), the FX-26 compilers,
+   and the cell verifier. Settle step 5's layout first, since that is what
+   an inlined probe would read.
+2. One hash, two implementations: a specialized site and the runtime's
+   generic path (a witness passed as a parameter, code generic over `k`)
+   share a table, so they must agree bit for bit. Make the in-line code
+   from the same plan the runtime walks (`eqtable.rs`'s `Compiler`), and
+   cross-test the two on every machine.
+3. Keys with parts compared by identity hash by address: an inlined probe
+   checks the table's collection stamp and calls the runtime to rehash
+   when it is stale.
+4. Only the probe in line (`-ref`, `-has?`, `mapping-lookup`, the found
+   case of `-update!`); a set that adds, and growth, stay runtime calls.
+Not worth doing alone: the hash in line passed to a primitive that walks
+the chain (saves some instructions, keeps the call and its serialized
+misses). Its design, the layout contract and the plan-to-code generator,
+to the user before it is built. Also noted, small: per-shape fast paths in
+the runtime (a list or product of fixnums) would help in the cache, not
+the misses.

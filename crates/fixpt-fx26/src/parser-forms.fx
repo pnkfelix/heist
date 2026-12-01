@@ -16,10 +16,45 @@
 (define reader-types (with parser-module reader-types))
 (import reader-types atom lst dotted vec (type syn))
 (import parser-module syn-symbol? syn-symbol syn-name syn-head syn-start syn-end len nth drop
-        rl-none rl-unknown rl-names
+        rl-none rl-unknown rl-names e-var e-with e-app e-let e-tagcase e-begin e-sum
         (type syns-a exp names relied)
         (effect parses))
 
+;; `(mapping-update! m k f d)` (`TODO.md` §324), its parts parsed, at `a`…`b`: `k`'s value
+;; in `m`, or `d`, given to `f`, and what it gives written as `k`'s, the key hashed once,
+;; each operation the standard one, as `parse.rs`'s `parse_mapping_update_form`.
+(define mapping-update-exp (->* (exp exp exp exp int int) exp)
+  (lambda (m k f d a b)
+    (let* ((v (lambda ((n symbol)) (e-var n a b 0 0)))
+           (std (lambda ((n symbol)) (e-with '#%fx (v n) a b 0 0 (rl-none))))
+           (call (lambda ((f exp) (xs (listof exp acyclic))) (e-app f xs a b 0 0)))
+           (value (call (std '%mapping-entry-value) (list (v '%entry) (v '%default))))
+           (write (call (std '%mapping-entry-set!)
+                        (list (v '%mapping) (v '%entry) (v '%key)
+                              (call (v '%update) (list value))))))
+      (e-let (list (product (1 '%mapping) (2 m)) (product (1 '%key) (2 k))
+                   (product (1 '%update) (2 f)) (product (1 '%default) (2 d)))
+             (e-let (list (product (1 '%entry)
+                                   (2 (call (std '%mapping-entry) (list (v '%mapping) (v '%key))))))
+                    write a b 0 0)
+             a b 0 0))))
+;; `(session-commit! s d decision)`, its parts parsed, at `a`…`b`: the initializer, which
+;; the program runs, then what it made recorded, or why not, as `parse.rs`.
+(define session-commit-exp (->* (exp exp exp int int) exp)
+  (lambda (sess pending decision a b)
+    (let* ((v (lambda ((n symbol)) (e-var n a b 0 0)))
+           (call (lambda ((f symbol) (xs (listof exp acyclic))) (e-app (v f) xs a b 0 0)))
+           (ready (call '%session-ready (list (v '%session) (v '%pending) (v '%decision))))
+           (done (call '%session-committed! (list (v '%session) (v '%pending)))))
+      (e-let (list (product (1 '%session) (2 sess)) (product (1 '%pending) (2 pending))
+                   (product (1 '%decision) (2 decision)))
+             (e-tagcase ready
+                        (list (product (1 'go) (2 #f) (3 (list '%run))
+                                       (4 (e-begin (list (call '%run nil) done) a b 0 0)))
+                              (product (1 'failed) (2 #f) (3 (list '%why))
+                                       (4 (e-sum 'failed (v '%why) a b 0 0))))
+                        nil nil a b 0 0)
+             a b 0 0))))
 ;; How a form here fails: the caller's `pfail-at`, as this file's instance
 ;; of `parser.fx` is not the caller's, and its prompt tag no prompt's.
 (define-type fails (subr parses (string int int) void))
@@ -30,7 +65,7 @@
 ;; messages too.
 (define generative-conversions (->* (fails syns-a symbol syn) names)
   (lambda (fail rest n s)
-    (let ((given (gen-named fail rest '%none '%none s)) (t (symbol->string n)))
+    (let ((given (gen-named fail rest '%none '%none #f s)) (t (symbol->string n)))
       (if (null? given)
           (begin (fail-at-syn fail (string-append "a generative type names its conversions, "
                                                   "`#:seal` and `#:unseal`: as they were, "
@@ -41,14 +76,15 @@
           given))))
 (define gen-usage
   (string-append "`(define-generative name type #:seal name #:unseal name)`, or "
-                 "`(define-generative (name (param kind) …) type …)`"))
+                 "`(define-generative (name (param kind) …) type …)`, "
+                 "`#:identity-via-rep` after"))
 (define keyword-named? (->* (syn symbol) bool)
   (lambda (s k)
     (tagcase s (atom (d a b x) (and (keyword? d) (symbol=? (keyword->symbol d) k))) (else y #f))))
 ;; The names `rest`'s pairs give, `seal` and `unseal` so far (`%none` if
-;; not): both, or none.
-(define gen-named (->* (fails syns-a symbol symbol syn) names)
-  (lambda (fail rest seal unseal s)
+;; not): both, or none; `#:identity-via-rep` once, if at all (`via`).
+(define gen-named (->* (fails syns-a symbol symbol bool syn) names)
+  (lambda (fail rest seal unseal via s)
     (cond ((null? rest)
            (cond ((and (symbol=? seal '%none) (symbol=? unseal '%none)) (the names nil))
                  ((or (symbol=? seal '%none) (symbol=? unseal '%none))
@@ -57,13 +93,29 @@
                                                    "not yet")
                                s))
                  (else (the names (list seal unseal)))))
+          ((and (keyword-named? (car rest) 'identity-via-rep) (not via))
+           (gen-named fail (cdr rest) seal unseal #t s))
           ((or (null? (cdr rest)) (not (syn-symbol? (car (cdr rest)))))
            (fail-at-syn fail gen-usage (car rest)))
           ((and (keyword-named? (car rest) 'seal) (symbol=? seal '%none))
-           (gen-named fail (cdr (cdr rest)) (syn-symbol (car (cdr rest))) unseal s))
+           (gen-named fail (cdr (cdr rest)) (syn-symbol (car (cdr rest))) unseal via s))
           ((and (keyword-named? (car rest) 'unseal) (symbol=? unseal '%none))
-           (gen-named fail (cdr (cdr rest)) seal (syn-symbol (car (cdr rest))) s))
+           (gen-named fail (cdr (cdr rest)) seal (syn-symbol (car (cdr rest))) via s))
           (else (fail-at-syn fail gen-usage (car rest))))))
+;; A generative type's representation `rep`, `(%identity-via-rep rep)` if
+;; its parts after it, `rest`, say `#:identity-via-rep` (`TODO.md` §324): so
+;; the checker, which reads the representation, finds it said
+;; (`k-unwrap-via-rep`), as the Rust parser's `generative_parts_via`.
+(define via-rep-wrapped (->* (syns-a syn) syn)
+  (lambda (rest rep)
+    (if (gen-via-rep? rest)
+        (let ((a (syn-start rep)) (b (syn-end rep)))
+          (mk-list (list (mk-symbol "%identity-via-rep" a b) rep) a b))
+        rep)))
+(define gen-via-rep? (->* (syns-a) bool)
+  (lambda (rest)
+    (and (not (null? rest))
+         (or (keyword-named? (car rest) 'identity-via-rep) (gen-via-rep? (cdr rest))))))
 ;; `items` as long as `n`, or at least `n`; else `shape` said, through `fail`.
 (define arity (->* (fails syns-a int string int int) unit)
   (lambda (fail items n shape a b) (if (= (len items) n) #u (fail shape a b))))
