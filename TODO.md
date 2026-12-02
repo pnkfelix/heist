@@ -9797,7 +9797,41 @@ on a copy (Heist's `run.sh` deletes and writes `.fasl`s in its own tree):
 4. **A table keyed by a list of ints**: out of date. Ported to `mapping`,
    0.51 s against casing's 0.26 s (their 1.69 s); the rest is §325.
 5. **A procedural macro at start**: +18.7 ms with `.fasl`s, +156 ms from
-   source, as reported. Open: profile a start.
+   source, as reported. Profiled (2026-12-02, the user's: "Profile
+   procedural macro startup now"; Heist's `er-drv.fx`, a file defining one
+   `er-macro-transformer` and using it nowhere): from a `.fasl`, the
+   main session's phase-1 namespace (~13 ms: `make-session-compiler`, a
+   whole front end made again, ~6; its checker begun in the standard
+   environment, ~7; the prelude, ~6, by an instrumented build) and the
+   transformer (~3). From source, ~112 ms more: the Rust checker,
+   checking the loaded file inside a lending of the heap, defines the
+   transformer in the transformers' session (`macros/procedural.rs`), a
+   session of its own: its front end's cellular image loaded again (~64
+   ms: a second heap is not at `FIXED_BASE`, so the image is copied and
+   every reference moved, not spliced in place), its namespaces (~26 ms),
+   and at exit its heap unmapped (~14 ms; forgetting it instead only
+   moved that into the kernel's unmapping at exit: no gain, so not kept).
+   Done: that session made a namespace and let it go as it started
+   (`phase1()…end`), only to have its front end loaded and the standard
+   environment read; now `phase1_ready`, ~9 ms. Then (the user's: "Go
+   ahead with option A") a namespace made ahead: made where the native
+   front end's image is saved, kept in it (`(front-end . mode)`, the
+   root's last), read back into `%phase1:ready`, and the first namespace a
+   session makes, under the same mode, is it, once (`Phase1::made_at`,
+   `take_ready`; `tests/phase1.rs`'s
+   `the_first_namespace_is_the_one_made_ahead_and_the_next_is_made`).
+   Exact: a namespace sees nothing of phase 0, and this one was made of the
+   image's own front end, standard environment and prelude. Not taken
+   inside a call-out from native code, where none could be made (its front
+   end is native, §312): there a transformer runs apart, as before (the
+   suite's `procedural_macros_where_staging_runs` caught it taken there). The image
+   81.2 MB to 85.1 MB. Both sessions take one: the transformers' session
+   loads the native image too, copied (not, as said above, the cellular
+   one). `er-drv.fx` from a `.fasl` 57 ms to 42 ms (a program with no macro,
+   38 ms), from source 182 ms to 153 ms. Open, each a design for the user:
+   the transformers' session's load of the image, copied because a second
+   heap is not at `FIXED_BASE` (~74 ms: a second fixed base, or the
+   transformers in the main session's heap, ~112 ms in all).
 
 ## 327. kayak's `docs/requests/fixpt-icell-flush.md`: I-cell writes seen late, and `(flush)` (2026-12-01; the user's: "All your choices sound good")
 
