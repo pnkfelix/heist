@@ -3088,3 +3088,89 @@ Up to 7, the closure is made inline (from REG1…REGn, `n <= 8` in
 so it runs as cellular code, called through an adapter: some 150 times
 slower. Heist reported the step at 7; it is at 8 here. Pass one table of
 the values rather than many; or, to do, more operands in register code.
+
+## A module's members inlined where another calls them (2026-11-30, Heist's)
+
+Heist's `fixpt-style-costs.md` §1: three one-line procedures and a loop
+calling them, 100,000,000 turns, took 0.44 s as a program's definitions
+and 0.83 s as a module file's, the same with `define` or `define*`. A
+program's top-level procedures are inlined where they are called, behind
+a guard (above, "Guarded inlining"); a module file is one `module`
+expression, whose members are a `letrec*`'s slots, and calls between them
+never reached the inliner.
+
+A member is never redefined (`docs/fx26.md`, "Modules"), so a call of it
+that another member makes is of that lambda: inlined with no guard, no
+call after, and nothing assumed for a fast version. The members so
+inlined are those whose value is a lambda as written, small (as a
+global's), not calling itself, not staying cellular, and naming only
+globals and standard operations, so the body means the same wherever it
+is put. Which calls are a member's is decided by where they are, not by
+name: a walk with `free`'s binders (`note_members`, `member_calls_in`;
+the FX-26 compiler's `p-note-members!`, `p-mcalls`) notes each call by
+its name of a member free in an item, so one a parameter, `let`,
+`letrec`, `tagcase` arm or `with` hides is called. Both compilers, the
+same register code (`register_code.rs`,
+`a_modules_members_are_inlined_where_another_calls_them`); the planner
+notes the calls before the form is planned, and `r_collects` counts an
+inlined member's call as its body, so a loop calling members is a leaf.
+
+| `1-small-procedures/` | before | after |
+| --------------------- | -----: | ----: |
+| `call.fx` (a program) | 0.44 s | 0.46 s |
+| `within-module.fx`    | 0.83 s | 0.44 s |
+| `across-modules.fx`   | 0.80 s | 0.83 s |
+
+`across-modules.fx` imports the members into a program, `(import m
+lit-neg …)` with `m` a `load-module`: a re-export of a loaded file's
+member, which only a module defined in the program is followed through
+now (`TODO.md` §326, stage 2).
+
+## A loaded file's members inlined through re-exports (2026-12-01, Heist's)
+
+Stage 2 of the above (`TODO.md` §326). A re-export `(define f (with m
+f))` of a top-level module's small member was inlined where called
+(`TODO.md` §38), behind `f`'s guard; but only where `m` was defined as a
+`module` itself, and only where definitions are compiled whole. Three
+gaps closed:
+
+- **Chains.** The members a re-export may inline are now found from the
+  module's tree (`member_inlines`, `c-module-inlinables`: stage 1's test),
+  not noted while it compiles, and `(define m g)` keeps `g`'s: so `(define
+  m (load-module …))`, whose value is the file's hidden global, whose
+  value is the file's module (`keep_members`, `c-keep-members!`).
+- **The native convention's definitions.** `fixpt run` and the REPL there
+  compute a definition's value themselves (`native_define`), and told the
+  compiler only of lambdas (`compile-note-inline!`): a module's members
+  and a re-export were never noted, so even a module written in the
+  program was called through (0.76 s). Now noted as `c-tops` notes them
+  (`compile-note-defined!`).
+- **`.fasl`s.** A load read from a `.fasl` has no source, so nothing to
+  inline. A module file's `.fasl` now keeps each small member, `inline
+  (define f T (lambda …))` (`fasl_inline.rs`), and the load is checked as
+  `(the T (let ((%fasl-inlines (module …))) %fasl-value))`: both checkers
+  check the definitions, nothing makes them, and the compiler keeps their
+  module's members by the load's hidden global
+  (`compile-note-loaded!`). Sound by construction: one is kept only if
+  its text, read back in the standard scope as the load reads it, is the
+  same tree and its type the same; it names only standard operations
+  (no item of the module, nor a type of the file's); and it is of a few
+  forms (literals, calls, `if`, `let`, `begin`, `extract`, `the`, the
+  lambda itself). The value is the one kept, which the stamp ties to the
+  source; the text is what the compilers inline.
+
+| `1-small-procedures/`         | before | from source | from `.fasl` |
+| ----------------------------- | -----: | ----------: | -----------: |
+| `call.fx` (a program)         | 0.44 s |      0.44 s |       0.44 s |
+| a `module` in the program     | 0.76 s |      0.42 s |       0.41 s |
+| `within-module.fx` (stage 1)  | 0.44 s |      0.42 s |       0.48 s |
+| `across-modules.fx`           | 0.83 s |      0.46 s |       0.44 s |
+
+Tests: `register_code.rs`, `members_reexported_through_a_chain_are_inlined`
+(both compilers the same code); `fixpt-cli/tests/fasl.rs`,
+`a_fasl_keeps_small_members_to_inline` (which members are kept, and
+`,inliners` the same from source and from the `.fasl`);
+`programs/modules/inline-members.fx` on every machine
+(`module_members.rs`), and with its file compiled (`fasl.rs`'s suite). A
+member of another file that a module file imports and calls is not yet
+inlined there (stage 2's in-module part).
