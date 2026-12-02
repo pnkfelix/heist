@@ -9702,6 +9702,132 @@ to the user before it is built. Also noted, small: per-shape fast paths in
 the runtime (a list or product of fixnums) would help in the cache, not
 the misses.
 
+**Design** (2026-12-02, the user's: "All of what you said sounds good";
+for review, not begun).
+
+Measured first, Heist's `hashcons-eqtable-big.fx` (as `mapping`) against
+`hashcons-by-hand-big.fx` on 5926600e: 0.54 s and 0.27 s. Where the 0.54
+goes (`perf`): `Plan::hash` 14%, `find` (the index and entries, the
+misses) 12%, the call-out itself 11% (a `memcpy` its hottest
+instruction), `Plan::same` 11%, the program's own code 10%,
+`collection_due` (asked at every call-out) 4%. So about half is the plan
+walked and the call made, which in-line code does not pay; the misses it
+pays as casing's code does.
+
+1. **Made once per front end, as FX-26.** For each key description a
+   program's sites need, the front end makes procedures in FX-26 (a
+   probe and a compare, `%mapping-probe:n`), and each compiler makes a
+   site's call to them in place of the primitive's. Not instruction
+   sequences in each of five compilers: generated source is compiled
+   like any code, so every machine gets it, the inliner (§326, 1) may put
+   it in line, and the generators are two (the Rust front end and
+   FX-26's) where the alternative is five. **Corrected** (the same day,
+   before it was begun): not checked as a program's code is. A probe
+   takes apart keys of the program's types, abstract ones among them
+   (`#:identity-via-rep`), so it is internal code over unchecked
+   accessors, trusted as the runtime is; and code made after checking,
+   compiled with the program and kept in its `.fasl`, is a mechanism not
+   yet had. To the user again before it is built. Which description a site
+   has is a checker fact, as `equal?`'s kind is (`EqualAs`): the key type
+   synthesized at instantiation, `None` where it is generic, a site whose
+   two checks disagree generic. Generic code keeps the runtime call.
+2. **What is trusted.** A few internal primitives read the table, each
+   bounds-checked and in line: a field of the bloblet, an index slot
+   (`u32`), an entry's words, a symbol's kept hash (field 1). One cast is
+   trusted: an entry's key is a `K`. It holds because `mapping` is opaque
+   and only the table's own operations write it. That is one stated
+   invariant, not a check per lookup.
+3. **One hash, two implementations, the runtime's changed to suit.**
+   The hash becomes 32 bits (the user's, 2026-12-02: change the
+   runtime's hash to one cheaper to embed; "a pair of u32's"): each part
+   folds in as two `u32` halves, FNV-style (`xor`, then multiply by
+   16777619), with one `fmix32` (MurmurHash3's finalizer) at the end of
+   the key, where SplitMix64 now mixes at every part. Every constant fits
+   a fixnum and every value is a `u32`, so the generated code never makes
+   a bignum, boxed or not. The index's slots are already `u32`, so no
+   table outgrows it. Measured in FX-26, 3,000,000 lists of three made and
+   hashed: 0.07 s with no hash, 0.11 s with SplitMix64 in `u64` (written
+   in the shape that stays raw), 0.11 s with the `u32` hash. The same
+   speed, without depending on item 4. The generated hash is the
+   runtime's, bit for bit: a description's parts in the order
+   `Plan::hash` takes them, a fixnum by its value, a bignum part or a
+   string by a call to the runtime (no collection, off the hot path). A new
+   primitive, `%eqtable-hash`, gives the runtime's hash of a key. A test
+   compares the two for every shape on every machine (lists, products,
+   sums, nesting, symbols, negative ints, bignums, chars). The layout
+   (field numbers, three words an entry, `u32` slots, `home`, linear
+   probing) moves from `eqtable.rs`'s constants to `layout.rs` and
+   `layout.fx`, where both read it.
+4. **Two things found while measuring** (separate commits, worth
+   having alone, no longer in this one's way since item 3 is `u32`). A
+   `u64` in FX-26 is fast only if it stays raw in native registers, and
+   today it does not always:
+   - `(int->u64 -4658895280553007687)`, a constant past a fixnum, is
+     made from a bignum each time it is met: 0.82 s against 0.03 s per
+     million in a loop. Fold such a constant at compile time.
+   - In a loop, `(let* ((x (int->u64 (if (null? l) 0 (car l)))) (r
+     (u64-xor h x)) (z (u64* (u64-xor r (u64-shr r 30)) K))) …)` takes
+     0.59 s for 300,000 lists of three. The same with `x` written in
+     place, not bound, takes 0.05 s. A value is boxed (a bignum, once
+     past 60 bits) each time around. Not yet found where; the `reps`
+     pass is the suspect. (Scratch: `style/4-structured-keys/v1.fx`,
+     `v3.fx`.)
+5. **Scope of the first step.** Descriptions whose hash holds no address
+   (`moves` false: ints, chars, booleans, symbols, strings, and products,
+   sums and lists of them), so no stamp is read and no rehash is needed
+   in line. A description with an identity part keeps the runtime call,
+   which covers item 3 of the list above. Later, the stamp check: the
+   heap's count of collections read in line.
+6. **The operations.** In line: `mapping-ref`, `mapping-has?`, and
+   `mapping-lookup`'s `tagcase` (which also writes `LAST_KEY`,
+   `LAST_ENTRY` and `LAST_VERSION`, as `entry` does, so that
+   `mapping-update!` still finds its entry). Runtime: everything that
+   adds, deletes, grows, or walks.
+7. **Tests.** The hash test above; each `run/mapping-*.fx` gives the same
+   answer with the fact and without it (`FIXPT_NO_PROBE`, as with other
+   facts); `register_code.rs` checks that a site with a known key type
+   makes no call-out; the debug build asserts after each in-line probe
+   that the runtime finds the same entry.
+8. **Expected.** The plan's walk and the call-out are gone; the misses
+   overlap as in casing's loop. 0.30 to 0.35 s against casing's 0.27 s,
+   not measured until built.
+
+**Step 1, done** (2026-12-02): the runtime's hash is item 3's, 32 bits;
+image version 15. Heist's benchmark 0.54 s to 0.51 s.
+
+**Step 2, done** (2026-12-02, the user's: option C first, measured, with
+an index slot keeping its hash: "Okay go with that"). Cuckoo hashing was
+considered (the user's question) and not chosen: simulated with these
+keys, a lookup by linear probing touches 1.03 index lines (16 slots to a
+line), cuckoo's 1.29, and an absent key's always 2, where linear
+probing's 1.08; what linear probing wasted was reading an entry for each
+slot passed, to compare its kept hash. Done (`eqtable.rs`):
+- an index slot is a word, its entry's number and its kept hash, so a
+  probe reads only the entry whose hash is the key's (image version 16);
+- a list of values compared whole by value, and a product of them, are
+  hashed and compared by loops of their own (`Shape`), the plan looked at
+  once a lookup; the same hash and answer, checked in a debug build.
+Measured, best of six interleaved, Heist's benchmark (3,000,000 asks of
+500,000 lists of three), asked in order and in a new order each pass:
+0.54 s and 1.36 s on step 1's build, run beside it, 0.44 s and 1.20 s
+after; casing's own, 0.27 s and 1.05 s. Tried and not kept: the
+call-out's copy of its operands made a fixed eight words, not a call of
+`memcpy` (no change). Not done: lookups by the call-out with no
+collection check (§328).
+
+Found: `tagcase` on `mapping-lookup` is slower than `mapping-ref`
+(0.63 s against 0.44 s, the same benchmark). It calls out twice a lookup
+(`%fx26-mapping-entry`, then `%fx26-mapping-entry-tag`), the second
+interning `#:some` or `#:none` each time (`intern_text`, the names'
+`find_hashed`: some 7%), and `entry` stores the key it found in the table
+each time (`LAST_KEY`, for `mapping-update!`), a young key written into
+an old table. Open: the tag tested in line against `ABSENT`, with no
+call; the found key kept only where `mapping-update!` will read it.
+
+Also seen, not part of this: the call-out's own cost (11% here, with a
+`memcpy` at its top) is paid by every primitive called from native code.
+Worth a look on its own.
+
 ## 326. Heist's `docs/requests/fixpt-style-costs.md`: where the better-styled program is the slower one (2026-11-30; the user's: review it, then "Go ahead")
 
 Five measurements of Heist's (against 799d0ed5), re-run here at 4fbd1a81
@@ -9852,3 +9978,23 @@ the shared heap at a collection, not at the write. Done (2026-12-01):
    harmless to `par`, allowed in `race`, `attempt` and processes;
    `Atom::Flush`, `a-flush`, ordered after `gensym`). `%fx26-flush`, a
    no-op under Fixpt's scheduler. Not extended to `send`.
+
+## 328. `mapping-ref` takes three operands; the call-out that skips the collection check takes one or two (the user's, 2026-12-02, filed)
+
+Register code calls a primitive that never collects
+(`fixpt_runtime::never_collects`) by `prim1`, `prim2` and `prim2imm`, or
+`prim3imm` when the third operand is a constant: the registers kept
+around the call, no frames walked, no `collection_due` at the call-out.
+`%fx26-eqtable-ref` (`mapping-ref`) and `%fx26-eqtable-set!` take three
+operands, so they go by the general `prim` call-out. Heist's
+`hashcons-eqtable-big.fx` (as `mapping`) pays `collection_due` there,
+3 to 5% of the run, and part of the call-out's 11%. What a path for
+three would gain is not measured.
+
+What it takes: a `prim3` in register code (the Rust compiler and the one
+written in FX-26) and in every native machine (direct, on arm64 and
+x64; the cellular machines); then those two in `never_collects`, which
+`-set!` may join, since allocation never collects. Measure first.
+`mapping-lookup` (`%fx26-mapping-entry`, of two) cannot stand in for that
+measurement: its path is slower for reasons of its own (§325, step 2).
+
