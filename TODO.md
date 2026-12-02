@@ -9731,19 +9731,40 @@ on a copy (Heist's `run.sh` deletes and writes `.fasl`s in its own tree):
      binding them as `%fasl-inlines`, which the compiler keeps
      (`compile-note-loaded!`). `across-modules.fx` 0.83 s to 0.46 s from
      source, 0.44 s from its `.fasl` (`docs/performance.md`, "A loaded
-     file's members inlined through re-exports"). Not done: such a chain
-     inside a module file (a file importing another's member and calling
-     it), which would be inlined in the module's code behind a guard on
-     the load's hidden global (a program may define a `%shared:` name
-     again, so not unguarded); and the `.fasl` keeps only a few forms
-     (literals, calls, `if`, `let`, `begin`, `extract`, `the`).
+     file's members inlined through re-exports"). Not done: the `.fasl`
+     keeps only a few forms (literals, calls, `if`, `let`, `begin`,
+     `extract`, `the`).
+   - **Stage 2 in a module file, done (2026-12-02):** a file importing
+     another's member and calling it, inlined behind a guard on the
+     load's hidden global (a program may define a `%shared:` name again);
+     and a body that loops as `this` (a module's member, a `letrec`'s) may
+     have a fast version, its guards at its start. The same loop in a
+     module file 0.82 s to 0.49 s (`docs/performance.md`, "A file's
+     members inlined in another module file").
    - **Stage 3:** members naming other members, those references read
-     through the slot that holds the module.
+     through the slot that holds the module. Measured first (2026-12-02,
+     the user's): of the members compiled, those small and not calling
+     themselves that name only other members, Heist's programs 0 of 7,
+     Kayak's own code (`kc`, `stage`, `kfx`) 14 (most in small tests), our
+     front end 410 of 6859 (501 inlined now; 5765 too big). Not built: a
+     count of the calls into those 410 from outside their modules, while
+     the checker runs, would decide.
 2. **A quoted symbol in a test**: misdiagnosed. The benchmark's chain calls
    `(string->symbol "=")` (and `"+"`, `"*"`, `"/"`) at each test it
    reaches; those four hoisted, the quotes left, 0.10 s, as fast as ints
    (0.63 s before). A quote is a constant (`quote_value`); `'=` reads.
-   For Heist to correct.
+   For Heist to correct. Then (2026-12-02, the user's: code generators
+   write it) every compiler makes `(string->symbol "name")` of a literal
+   as the quote `'name` (`cellular::symbol_literal`, `c-symbol-literal`,
+   the register compilers' and the lowering's): `b-dispatch-symbol.fx`
+   0.61 s to 0.11 s, as the hoisted one (`programs/run/string-symbol.fx`;
+   `register_code.rs`'s `a_literal_strings_symbol_is_its_quote`). 41 such
+   calls in Kayak's code, 137 in Heist's tree. Not done (the user's: not
+   for now): the number parses on a literal (`parse-nat`, pure, a fixnum,
+   exact to fold; `parse-number` and `string->f64`, whose list is fresh at
+   a region that may be written, the parse alone, or the whole a constant
+   where the checker instantiated the region frozen); neither Kayak nor
+   Heist calls one on a literal.
 3. **`equal?` of two symbols**: done (2026-11-30). `structural` set up a
    work stack and cycle classes before it looked, and `datum_atoms` looked
    for numbers and contents of two symbols. Now two atoms are compared at
@@ -9751,9 +9772,28 @@ on a copy (Heist's `run.sh` deletes and writes `.fasl`s in its own tree):
    the classes kept only after 64 pairs of compounds (which changes no
    answer: they only add assumptions of equality). `dispatch-by-match.fx`
    0.98 s to 0.51 s; the symbols-first library 0.35 s, the rest the call
-   out of native code, which compiling `(equal? x 'sym)` as `eq?` would
-   save (exact: a quoted symbol is equal only to itself); not done, every
-   compiler's.
+   out of native code. Then (2026-12-02) `(equal? x 'sym)` compiled as
+   `eq?` by every compiler (exact: a quoted symbol is equal only to
+   itself, and is one object; `cellular::run_as`, `c-run-as`, the
+   lowering's `App`): 0.51 s to 0.26 s, faster than the symbols-first
+   library (`programs/run/equal-symbol.fx`; `register_code.rs`'s
+   `equal_of_a_quoted_symbol_is_eq`). Then (2026-12-02, the user's: "do
+   that") by its operands' types, in both checkers (`NodeFacts::equal_as`,
+   `k-note-equal`; to the FX-26 compiler `n-equal`): `eq?` where one's
+   values are all atoms equal to themselves alone (`symbol`, `bool`,
+   `char`, `unit`, `i8` to `u32`, `nil`, `false`, unions of them), and a
+   literal integer, character, boolean or unit; `=` of two `int`s;
+   `string=?`, `utf8=?`, `bytevector=?` of two of those. What two checks
+   of one call find otherwise (an `allof`'s members, a split) makes it
+   `equal?`, never an error. `equal?` of two `int`s 1.12 s to 0.07 s, of
+   two strings 3.57 s to 0.21 s (`docs/performance.md`); and the runtime's
+   `equal?` compares strings a word at a time (3.6 s to 1.95 s where it
+   is still called). `programs/run/equal-kinds.fx` (every machine:
+   `equal.rs`), `register_code.rs`'s `equal_runs_as_its_operands_types_say`.
+   Open: of a string and a wider type (a datum), the string's comparison
+   behind a test of the other's tag; an `f64`'s by its bits (not `f64=`,
+   which is numeric: `0.0` and `-0.0`, NaN); a constant string's length
+   tested in line first.
 4. **A table keyed by a list of ints**: out of date. Ported to `mapping`,
    0.51 s against casing's 0.26 s (their 1.69 s); the rest is §325.
 5. **A procedural macro at start**: +18.7 ms with `.fasl`s, +156 ms from

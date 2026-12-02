@@ -3171,6 +3171,72 @@ Tests: `register_code.rs`, `members_reexported_through_a_chain_are_inlined`
 `a_fasl_keeps_small_members_to_inline` (which members are kept, and
 `,inliners` the same from source and from the `.fasl`);
 `programs/modules/inline-members.fx` on every machine
-(`module_members.rs`), and with its file compiled (`fasl.rs`'s suite). A
-member of another file that a module file imports and calls is not yet
-inlined there (stage 2's in-module part).
+(`module_members.rs`), and with its file compiled (`fasl.rs`'s suite).
+
+## A file's members inlined in another module file (2026-12-02)
+
+Stage 2's in-module part (`TODO.md` §326). A module file that imports
+another's member, `(import lib f)` with `lib` the other's load, calls it
+through a slot of its own, `(with lib f)`. Unlike a module's own member,
+that is not certain to be the lambda the compiler saw: the load is read
+from a global, `%shared:…`, which a program may define again. So a call
+is inlined behind a guard on that global's cell (`imported_inlines`,
+`p-imported`; the guard by call in `c-member-guards`), the call through
+the slot after it should the guard fail.
+
+The guards would cost one test each a call, in a loop. A top-level
+procedure has a fast version, its guards at its start and none in the
+loop, because it loops through its own global; a module's member loops
+as `this`, which did not count. Now a body that mentions its name as
+`this` may pay for a fast version too, and its loop marks it as having
+looped (`r_fast_may_pay`, `r_loop`; `r-fast-may-pay?`, `r-loop`). That
+holds for every `letrec` loop that inlines something guarded, not only a
+module's.
+
+| `1-small-procedures/` (scratch copies) | before | after  |
+| -------------------------------------- | -----: | -----: |
+| `across-modules.fx` (top level)        | 0.46 s | 0.47 s |
+| the same loop in a module file of its own, from source | 0.82 s | 0.49 s |
+| the same, both files from their `.fasl`s | | 0.49 s |
+
+Tests: `register_code.rs`,
+`members_imported_by_a_module_file_are_inlined_behind_a_guard` (the guard
+before the frame is made, both compilers the same code);
+`programs/modules/import-members.fx` on every machine
+(`module_members.rs`).
+
+## `equal?` as its operands' types say (2026-12-02)
+
+`TODO.md` §326, 3, the user's question: a typed program says what its
+`equal?` compares, so it need not ask at run time. `equal?` always called
+out of native code to the runtime's walk; `=` of fixnums is in line, and
+`string=?` compiles to native code that compares the strings itself. Now
+each checker notes, of each `equal?`, what its operands' types say it runs
+as (`eq?`, `=`, `string=?`, `utf8=?`, `bytevector=?`; `docs/fx26.md`), and
+every compiler runs it so. And the runtime's walk, where it is still
+called, compares two strings a word at a time (`Heap::string_cmp`), as
+`string=?` does, not a character each looked up.
+
+A loop of 20,000,000 comparisons of two globals (`scratchpad` copies):
+
+| operands                          | `equal?` before | after  | the specific one |
+| --------------------------------- | --------------: | -----: | ---------------: |
+| two `int`s                        | 1.12 s          | 0.07 s | `=`: 0.06 s      |
+| two `string`s, 11 characters      | 3.57 s          | 0.21 s | `string=?`: 0.19–0.21 s |
+| the same, the runtime's walk only | 3.57 s          | 1.95 s |                  |
+
+`string=?`'s loop, the same code in both builds, is 0.19 s or 0.21 s by
+where its strings land in the heap: one string allocated before them
+moves the old build's to 0.22 s.
+
+## `(string->symbol "name")` as the quote (2026-12-02)
+
+`TODO.md` §326, 2. Heist's dispatch chain, as a code generator writes it,
+called `(string->symbol "=")` (and `"+"`, `"*"`, `"/"`) at each test it
+reached: each a call out to intern the string. Every compiler now makes
+`string->symbol` of a literal string the quote of its name, a constant.
+
+| Heist's `2-symbol-tests/` (scratch copies) | before | after  |
+| ------------------------------------------ | -----: | -----: |
+| `b-dispatch-symbol.fx`                     | 0.61 s | 0.11 s |
+| `b-dispatch-symbol-hoisted.fx` (by hand)   | 0.11 s | 0.11 s |
