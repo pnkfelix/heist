@@ -793,7 +793,20 @@ impl Lowerer<'_> {
                 Sx::call("lambda", [Sx::List(ps), self.body(&names, body)])
             }
             Exp::App { fun, args } => {
-                let mut parts = vec![self.go(fun)];
+                // `(string->symbol "name")`: the quote `'name`
+                // (`cellular::symbol_literal`).
+                if let Some(t) = self.c.facts.standard_operator.get(&e).and_then(|s| crate::cellular::symbol_literal(self.c, self.c.interner.name(*s), &args)) {
+                    return Sx::quote(Sx::sym(&t));
+                }
+                // `equal?` as its operands say it runs (`cellular::run_as`):
+                // `eq?`, `=`, `string=?` and so on, as each is lowered.
+                let run_as = self.c.facts.standard_operator.get(&e).and_then(|s| {
+                    let name = self.c.interner.name(*s).to_string();
+                    let ran = if name == "equal?" { crate::cellular::run_as(self.c, e, name, &args) } else { name };
+                    (ran != "equal?" && self.c.interner.name(*s) == "equal?").then_some(ran)
+                });
+                let lowered = run_as.and_then(|n| STANDARD.iter().find(|(m, _, _)| *m == n).map(|(_, l, _)| Sx::sym(*l)));
+                let mut parts = vec![lowered.unwrap_or_else(|| self.go(fun))];
                 parts.extend(args.iter().map(|a| self.go(*a)));
                 Sx::List(parts)
             }

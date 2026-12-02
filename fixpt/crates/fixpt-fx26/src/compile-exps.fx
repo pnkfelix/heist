@@ -487,7 +487,7 @@
           (c-app-other x f args e depth c tail))))
   (c-app-other (->* (exp exp exps cenv int code bool) unit)
     (lambda (x f args e depth c tail)
-      (let ((k (c-lifted-at f e)) (standard (c-standard-name f e)))
+      (let ((k (c-lifted-at f e)) (standard (c-run-as-of (c-standard-name f e) args x)))
         (cond ((>= k 0) (c-app-lifted k args e depth c tail))
               ((string=? standard "")
                (let ((n (c-exps args e depth c)))
@@ -495,6 +495,9 @@
                         ;; In the callee's convention, as its type says
                         ;; (`c-call-conv`).
                         (c-call-in c n tail (c-call-conv f)))))
+              ;; `(string->symbol "name")`: the quote `'name`.
+              ((not (null? (c-symbol-literal standard args)))
+               (c-exp (car (c-symbol-literal standard args)) e depth c tail))
               ;; In tail position, the mark replaces this frame's: a loop
               ;; that marks each iteration runs in constant space.
               ((and tail (string=? standard "with-mark"))

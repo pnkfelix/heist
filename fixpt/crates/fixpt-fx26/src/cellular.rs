@@ -354,13 +354,16 @@ struct Spec {
 
 /// A small global procedure a call may inline, guarded, in register code
 /// (`regcode::r_inline`); or a module's member (`member`), inlined where
-/// another member calls it, unguarded (`member_calls`).
+/// another member calls it (`member_calls`): unguarded, or, a member
+/// imported from a loaded file's module, behind the guard of the global
+/// holding that module (`guard`, `TODO.md` §326, stage 2).
 struct Inline {
     name: Sym,
     params: Vec<Sym>,
     body: ExpId,
     genv_len: usize,
     member: bool,
+    guard: Option<Value>,
 }
 
 /// The most parser-tree nodes a body may have to be inlined.
@@ -1549,7 +1552,7 @@ impl<'a> Compiler<'a> {
         let (params, body, genv_len) = (params.clone(), *body, *genv_len);
         let stays = self.c.interner.get("stay-cellular").is_some_and(|s| self.mentions(body, s));
         if !stays && self.inline_room(body, INLINE_LIMIT) >= 0 && !self.mentions(body, f) {
-            self.inlines.push(Inline { name, params, body, genv_len, member: false });
+            self.inlines.push(Inline { name, params, body, genv_len, member: false, guard: None });
         }
     }
 
@@ -2087,7 +2090,14 @@ impl<'a> Compiler<'a> {
             self.op1(code, if tail { "ttailcall" } else { "tcall" }, Value::fixnum((added.len() + n) as i64));
             return Ok(());
         }
-        let standard = self.standard_name(f, e);
+        let standard = self.standard_name(f, e).map(|s| run_as(self.c, x, s, args));
+        // `(string->symbol "name")`: the quote `'name`.
+        if let Some(t) = standard.as_deref().and_then(|s| symbol_literal(self.c, s, args)) {
+            let v = self.heap.intern(&t);
+            self.lit(code, v);
+            self.done(code, tail);
+            return Ok(());
+        }
         match standard {
             None => {
                 let n = self.exps(args, e, depth, code)?;
@@ -2501,7 +2511,10 @@ impl<'a> Compiler<'a> {
         // run time) has none to note: what it says of its argument's type
         // the verifier has from the test that allowed it.
         if self.certs.is_some() && standard_primitive(name) != Some("%fx26-identity") {
-            let inst = self.c.facts.insts.get(&x).cloned().unwrap_or_default();
+            // Run as another operation than the one checked (`run_as`: an
+            // `equal?` as `utf8=?`), one of no binders: at its own type.
+            let own = self.c.interner.get(name).and_then(|s| self.c.standard_type(s)).is_some_and(|t| self.c.binders_of(t).0.is_empty());
+            let inst = if own { Vec::new() } else { self.c.facts.insts.get(&x).cloned().unwrap_or_default() };
             self.ops.push((name.to_string(), inst));
             self.fact_of.insert((true, self.ops.len() - 1), (x, Fact::Insts));
             code.push(Item::Op(self.ops.len() - 1));
@@ -3328,7 +3341,7 @@ impl<'a> Compiler<'a> {
                             && !stays(self, body)
                         {
                             let genv_len = self.genv.len();
-                            self.inlines.push(Inline { name: *name, params, body, genv_len, member: false });
+                            self.inlines.push(Inline { name: *name, params, body, genv_len, member: false, guard: None });
                         } else if let Some((params, body, None)) = self.lambda_of(*exp)
                             && self.inline_room(body, SPECIAL_LIMIT) >= 0
                             && !stays(self, body)
@@ -3353,7 +3366,7 @@ impl<'a> Compiler<'a> {
                             && !stays(self, body)
                         {
                             let genv_len = self.genv.len();
-                            self.unrolls.push(Inline { name: *name, params, body, genv_len, member: false });
+                            self.unrolls.push(Inline { name: *name, params, body, genv_len, member: false, guard: None });
                         }
                         g
                     };
@@ -3424,6 +3437,41 @@ pub(crate) fn app_op(arena: &crate::ast::Arena, s: ExpId) -> ExpId {
         Exp::App { fun, .. } => *fun,
         _ => s,
     }
+}
+
+/// The name of the symbol `name` applied to `args` makes, if it is
+/// `(string->symbol "name")` (`TODO.md` §326, 2; `c-symbol-literal`): a
+/// string's symbol is the interned one of its name, a quote's, and a
+/// literal's text never changes, so the call is that quote, made once.
+pub(crate) fn symbol_literal(c: &Checker, name: &str, args: &[ExpId]) -> Option<String> {
+    match (name, args) {
+        ("string->symbol", [a]) => match c.arena.exp_at(*a) {
+            Exp::Str(t) => Some(t.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Standard operation `name` as the compilers run it on `args`, the call
+/// `x` (`TODO.md` §326, 3; `c-run-as`): `equal?` of a literal that is one
+/// object equal to itself alone, an immediate, is `eq?`, exactly: a quoted
+/// symbol, a character, a boolean, unit, or an integer that is a fixnum,
+/// tested here (the parsers write a larger one as arithmetic, but that is
+/// theirs to keep, not this rule's to assume); else what its operands'
+/// types say it runs as (`NodeFacts::equal_as`).
+pub(crate) fn run_as(c: &Checker, x: ExpId, name: String, args: &[ExpId]) -> String {
+    if name != "equal?" || args.len() != 2 {
+        return name;
+    }
+    let atom = |a: &ExpId| match c.arena.exp_at(*a) {
+        Exp::Int(n) => fixpt_heap::Value::try_fixnum(*n).is_some(),
+        x => matches!(x, Exp::Symbol(_) | Exp::Char(_) | Exp::Bool(_) | Exp::Unit),
+    };
+    if args.iter().any(atom) {
+        return "eq?".to_string();
+    }
+    crate::check::EqualAs::name_of(c.facts.equal_as.get(&x).copied().flatten()).to_string()
 }
 
 /// Of `s`, a call of the standard `mapping-lookup` (`name` its operator's

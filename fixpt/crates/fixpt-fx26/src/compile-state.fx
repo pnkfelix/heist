@@ -379,6 +379,51 @@
       ;; `(with #%fx n)` where `n` is shadowed: the standard `n`.
       (e-with (m body a b abk abkr wrl) (c-fx-name m body))
       (else y ""))))
+;; Standard operation `name` as it runs on `args`, the call at `a` `b` `k`
+;; `kr` (`TODO.md` §326, 3; the Rust compilers' `run_as`): `equal?` of a
+;; literal that is one object equal to itself alone, an immediate, is
+;; `eq?`, exactly: a quoted symbol, a character, a boolean, unit, or an
+;; integer that is a fixnum, tested here (`c-fixnum?`: the parsers write a
+;; larger one as arithmetic, but that is theirs to keep, not this rule's to
+;; assume); else what its operands' types say it runs as (`c-equal-at`, the
+;; checker's `n-equal`).
+(define c-run-as (->* (string exps int int int int) string)
+  (lambda (name args a b k kr)
+    (cond ((not (and (string=? name "equal?") (= (c-count-exps args) 2))) name)
+          ((c-atom-among? args) "eq?")
+          (else (c-equal-name (c-equal-at a b k kr))))))
+;; The same of the call `x`.
+(define c-run-as-of (->* (string exps exp) string)
+  (lambda (name args x) (c-run-as name args (exp-start x) (exp-end x) (exp-kth x) (exp-reading x))))
+;; `(string->symbol "name")`, `name` applied to `args`: the quote `'name`, at
+;; the string's place, in a list (`TODO.md` §326, 2; the Rust compilers'
+;; `symbol_literal`), which each compiler makes as it makes a quote: a
+;; string's symbol is the interned one of its name, and a literal's text
+;; never changes. Else nil.
+(define c-symbol-literal (->* (string exps) (listof exp @k))
+  (lambda (name args)
+    (if (and (string=? name "string->symbol") (= (c-count-exps args) 1))
+        (tagcase (car args)
+          (e-str (v a b abk abkr) (cons (e-sym (string->symbol v) a b abk abkr) nil))
+          (else y nil))
+        nil)))
+;; The standard operation of the checker's code `k` (`n-equal`).
+(define c-equal-name (->* (int) string)
+  (lambda (k)
+    (cond ((= k 1) "eq?") ((= k 2) "=") ((= k 3) "string=?") ((= k 4) "utf8=?")
+          ((= k 5) "bytevector=?") (else "equal?"))))
+;; Whether `n` is a fixnum, 61 bits (`fixpt_heap::Value::try_fixnum`).
+(define c-fixnum? (subr pure (int) bool)
+  (lambda (n) (and (<= n 1152921504606846975) (>= n -1152921504606846976))))
+(define c-atom-among? (->* (exps) bool)
+  (lambda (xs)
+    (and (not (null? xs))
+         (or (tagcase (car xs)
+               (e-sym (s a b abk abkr) #t) (e-int (n a b abk abkr) (c-fixnum? n))
+               (e-char (v a b abk abkr) #t)
+               (e-bool (v a b abk abkr) #t) (e-unit (a b abk abkr) #t)
+               (else y #f))
+             (c-atom-among? (cdr xs))))))
 
 ;; A quote's constant, `e-quote`'s `x`, as a constant's cell, made now and
 ;; interned (`wcell-interned`): the one object equal to it, at every copy

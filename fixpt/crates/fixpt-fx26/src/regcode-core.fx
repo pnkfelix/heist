@@ -239,7 +239,7 @@
                (let ((o (car (get r-own-now))) (cell (car (r-own-self env f args))))
                  (r-self-guarded g cell (extract o 4) f args env te tail)))
               (else
-               (let ((name (r-standard-name env f)))
+               (let ((name (c-run-as (r-standard-name env f) args a b abk abkr)))
                  (if (string=? name "")
                      (r-call g f args a b abk abkr env te tail)
                      (cond ((and tail (and (string=? name "with-mark") (= n 3)))
@@ -837,7 +837,7 @@
              (made (r-loop-make g args env te)))
         (begin
           (r-loop-move g made 0)
-          (r-emit g (r-branch #f (extract g start)))
+          (r-emit g (r-branch #f (extract g start))) (set r-looped #t)
           (r-restore g regs slots)))))
   (r-loop-make (->* (rgen exps renv cenv) (listof int @k))
     (lambda (g args env te)
