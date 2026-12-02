@@ -611,6 +611,9 @@ impl Checker {
             if self.name(sym) == "gensym" {
                 return Ok(Effect::atom(Atom::Gensym));
             }
+            if self.name(sym) == "flush" {
+                return Ok(Effect::atom(Atom::Flush));
+            }
             let (withs, given) = self.withs_reading(sym);
             if let Some(m) = given {
                 let e = Effect::atom(Atom::Var(self.effect_select(m, sym)));
@@ -1880,7 +1883,7 @@ impl Checker {
     /// to one, or one of `parse_effect`'s atoms or `maxeff`.
     pub(crate) fn effect_shaped(&self, s: &Syn) -> bool {
         if let Some(sym) = s.sym() {
-            return matches!(self.name(sym), "pure" | "spin" | "nondet" | "stage" | "gensym") || matches!(self.lookup_desc(sym), Some(DScope::Eff(_) | DScope::Var(_, Kind::Effect)));
+            return matches!(self.name(sym), "pure" | "spin" | "nondet" | "stage" | "gensym" | "flush") || matches!(self.lookup_desc(sym), Some(DScope::Eff(_) | DScope::Var(_, Kind::Effect)));
         }
         matches!(
             self.head(&self.items(s, "").unwrap_or_default()),
@@ -1919,6 +1922,9 @@ impl Checker {
             }
             if name == "gensym" {
                 return Ok(D::Effect(Effect::atom(Atom::Gensym)));
+            }
+            if name == "flush" {
+                return Ok(D::Effect(Effect::atom(Atom::Flush)));
             }
             if name == "const" {
                 return Ok(D::Region(Region::Frozen(None, false)));
@@ -3736,10 +3742,11 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                     }
                 }
                 // The type its load is checked at, for a `.fasl` of it.
-                if let Some((crate::top::Top::Define { ty, .. }, _)) = made.run.first()
+                if let Some((crate::top::Top::Define { ty, exp, .. }, _)) = made.run.first()
                     && let Some(f) = self.shared_files.get_mut(&name)
                 {
                     f.ty = Some(*ty);
+                    f.exp = f.fasl.is_none().then_some(*exp);
                 }
                 self.hoisted.extend(made.hoisted);
                 self.hoisted.extend(made.run);
@@ -3999,7 +4006,7 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
         let deps = self.reading_deps.pop().unwrap_or_default();
         let stamps: Vec<u64> = deps.iter().map(|(_, _, n)| self.shared_files.get(n).map_or(0, |f| f.stamp)).collect();
         let stamp = crate::fasl::stamp(source, &stamps);
-        let file = crate::fasl::SharedFile { key: key.to_string(), path: at.to_path_buf(), input, source, stamp, deps, ty: None, fasl: None };
+        let file = crate::fasl::SharedFile { key: key.to_string(), path: at.to_path_buf(), input, source, stamp, deps, ty: None, exp: None, fasl: None };
         self.shared_files.insert(name, file);
         r
     }
