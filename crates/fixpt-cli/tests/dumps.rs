@@ -7,17 +7,19 @@
 //! one of its files has changed (one given, or one they load), as is a file
 //! that is no dump. The REPL dumps its session (`,dump IMAGE [START]`).
 
-use std::path::{Path, PathBuf};
+mod scratch;
+
+use scratch::Scratch;
+use std::path::Path;
 use std::process::Command;
 
 const FIXPT: &str = env!("CARGO_BIN_EXE_fixpt");
 const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/dump");
 
-/// A directory of this test's own, with `tests/programs/dump`'s files in it.
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("dumps-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("made");
+/// A directory of this test's own, with `tests/programs/dump`'s files in
+/// it; removed if the test passes.
+fn scratch(name: &str) -> Scratch {
+    let dir = Scratch::new(&format!("dumps-{name}"));
     for e in std::fs::read_dir(PROGRAMS).expect("the programs").flatten() {
         std::fs::copy(e.path(), dir.join(e.file_name())).expect("copied");
     }
@@ -52,6 +54,23 @@ fn a_dump_resumes_where_fx26_compiles_natively() {
     assert_eq!(code, Some(0), "{err}");
     let (code, out, err) = fixpt(&dir, &[&m[..], &["resume", "counter.img", "--", "a", "b"]].concat());
     assert_eq!((code, out.as_str()), (Some(7), "count 3, args 2\n"), "{err}");
+}
+
+/// What the load left, written or looked up after a resume, as before the
+/// dump (Heist's `fixpt-mapping-in-dump.md`): no write faults in the half
+/// of the image mapped read-only, and a mapping by identity hashes again.
+#[test]
+fn what_a_dump_keeps_is_written_and_found_after_a_resume() {
+    let dir = scratch("kept");
+    for p in ["written-after", "found-after"] {
+        let (code, _, err) = fixpt(&dir, &["run", &format!("{p}.fx")]);
+        assert_eq!(code, Some(0), "{p}, run: {err}");
+        let img = format!("{p}.img");
+        let (code, _, err) = fixpt(&dir, &["dump", &img, &format!("{p}.fx")]);
+        assert_eq!(code, Some(0), "{p}, dump: {err}");
+        let (code, _, err) = fixpt(&dir, &["resume", &img]);
+        assert_eq!(code, Some(0), "{p}, resume: {err}");
+    }
 }
 
 #[test]
