@@ -5,7 +5,7 @@
 //! reason recorded, so a later "simplification" of the profile mechanism has to
 //! argue with the evidence.
 
-use fixpt_read::{Datum, Interner, Num, SourceMap, SyntaxProfile, Syntax, read_string, write_syntax};
+use fixpt_read::{Datum, FormStatus, Interner, Num, SourceMap, SyntaxProfile, Syntax, form_status, read_string, write_syntax};
 
 fn read(profile: SyntaxProfile, text: &str) -> (Vec<Syntax>, Interner) {
     let mut sources = SourceMap::new();
@@ -143,6 +143,31 @@ fn pipe_symbols_escape_everything() {
     // …and writing them back out re-escapes, matching Racket.
     assert_eq!(show(SyntaxProfile::SCHEME, "|#t|"), "|#t|");
     assert_eq!(show(SyntaxProfile::SCHEME, "|123|"), "|123|");
+}
+
+/// Inside `|…|`, a string's escapes (R7RS's), but for one before a line
+/// break; and a name written between bars with them reads back.
+#[test]
+fn pipe_symbols_take_a_strings_escapes() {
+    let (forms, interner) = read(SyntaxProfile::SCHEME, r"|x\x41;y| |a\|b| |n\nt\t| |q\z|");
+    let names: Vec<String> = forms.iter().map(|f| interner.name(f.as_symbol().unwrap()).to_string()).collect();
+    assert_eq!(names, ["xAy", "a|b", "n\nt\t", "qz"]);
+    assert_eq!(show(SyntaxProfile::SCHEME, r"|n\nt\t\x1;\\|"), r"|n\nt\t\x1;\\|");
+    assert!(err(SyntaxProfile::SCHEME, r"|a\x4g;|").contains("expected `;`"));
+}
+
+/// FX-26's raw strings (Rust's, the user's, 2026-12-02): the text as
+/// written, no escape in it, closed by `"` and as many `#` as opened.
+#[test]
+fn raw_strings_hold_their_text_as_written() {
+    let (forms, _) = read(SyntaxProfile::FX26, r###"#r"a\nb" #r#"say "hi""# #r##"x"#y"## #r"""###);
+    let texts: Vec<&str> = forms.iter().map(|f| f.as_str().unwrap()).collect();
+    assert_eq!(texts, ["a\\nb", "say \"hi\"", "x\"#y", ""]);
+    let incomplete = |t: &str| matches!(form_status(t, SyntaxProfile::FX26), FormStatus::Incomplete);
+    assert!(incomplete(r#"(f #r#"a" b)"#) && incomplete("#r\"") && !incomplete(r##"#r#"a"#"##));
+    assert!(err(SyntaxProfile::FX26, "#r#x").contains("expected `\"` after `#r`"));
+    let (forms, _) = read(SyntaxProfile::FX26, r###"#utf8r##"a "# \n"## #utf8r"""###);
+    assert!(matches!(&forms[0].datum, Datum::Utf8(t) if t == "a \"# \\n") && matches!(&forms[1].datum, Datum::Utf8(t) if t.is_empty()));
 }
 
 #[test]
@@ -436,6 +461,9 @@ mod tokenising {
         let t = kinds("(f |a(b|)");
         assert_eq!(t.iter().filter(|(k, _)| *k == TokenKind::Open).count(), 1);
         assert!(t.iter().any(|(k, s)| *k == TokenKind::Symbol && s == "|a(b|"));
+        // An escaped bar does not end it.
+        let t = kinds(r"(f |a\|(b|)");
+        assert_eq!(t.iter().filter(|(k, _)| *k == TokenKind::Open).count(), 1);
 
         // And the string, and the character literal.
         assert_eq!(kinds("\"a ) b\"").len(), 1);

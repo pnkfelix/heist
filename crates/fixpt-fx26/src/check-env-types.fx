@@ -80,7 +80,11 @@
   ;; An `equal?`: what its operands' types say it runs as (`k-equal-as`;
   ;; the Rust checker's `EqualAs`), 0 itself. Not compared between an
   ;; `allof`'s members: where two differ, the compiler runs it as itself.
-  (n-equal int))
+  (n-equal int)
+  ;; Of the `n-keys`, an `eqv?`'s witness, which no program sees: the
+  ;; compilers make it its plan (`%keys-plan`, `TODO.md` §325); an
+  ;; `identity-of`'s is a value a program may show, and stays as it is.
+  (n-eqv-plan))
 ;; Each keyed by the expression (its identity, `k-at`).
 (define-type k-fact (productof (1 k-at) (2 k-noted)))
 (define-type k-facts (listof k-fact acyclic))
@@ -248,6 +252,11 @@
    (val k-globals-effects (ref bool @t))
    (val k-checking-staged (ref bool @t))
    (val k-global? (subr (maxeff (read @globals) (read @t) spin) (symbol) bool))
+   (val k-global-binding-type (subr (maxeff (read @globals) (read @t) spin) (symbol) int))
+   (val k-relied (ref (listof symbol acyclic) @t))
+   (val k-relied? (subr (maxeff (read @globals) (read @t) spin) (symbol) bool))
+   (val k-note-relied!
+        (subr (maxeff (read @globals) (read @t) (write @t) (alloc @t) spin) (symbol) unit))
    (val k-fixed? (subr (maxeff (read @globals) (read @t) spin) (symbol) bool))
    (val k-module-vars (ref k-ids @t))
    (val k-bound-depth (subr (maxeff (read @globals) (read @t) spin) (symbol) int))

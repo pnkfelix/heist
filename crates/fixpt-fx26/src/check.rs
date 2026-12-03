@@ -725,6 +725,12 @@ pub struct Checker {
     /// each other in any order; and those filled, to check once all are.
     pub(crate) ahead: Vec<(Sym, TyId)>,
     pub(crate) ahead_filled: Vec<(TyId, fixpt_read::Span)>,
+    /// The globals whose binding a procedure found transmissible reads
+    /// (`processes.rs`'s `crossing_atom_in`), relied on to hold what may
+    /// cross: each definition of one, now or later, must (`relied_defined`).
+    /// Noted where transmissibility is asked, which reads the checker
+    /// alone, so in a cell; put back with a form refused.
+    pub(crate) relied: std::cell::RefCell<Vec<Sym>>,
     /// What checking proved about each expression, for lowering to carry.
     pub facts: NodeFacts,
     /// While a module's order is checked (`crate::modorder`): each earlier
@@ -969,6 +975,11 @@ pub struct NodeFacts {
     /// constant it is (`keys.rs`), for the compiler written in FX-26
     /// (`n-keys`); the Rust compilers read it as the quote it was made.
     pub keys: HashMap<ExpId, Vec<crate::keys::KeyTok>>,
+    /// Of those, each `eqv?`'s witness (`n-eqv-plan`): one no program sees,
+    /// which the compilers make its plan (`fixpt_runtime::eqtable::plan_of`,
+    /// `TODO.md` §325). An `(identity-of T)`'s is a value a program may
+    /// show, so it stays its description, on every machine alike.
+    pub eqv_plans: HashSet<ExpId>,
 }
 
 /// The facts the compilers read of each expression (`rust_facts.rs`), but
@@ -987,6 +998,7 @@ pub(crate) enum CodeFact {
     Reshaped(Vec<Pick>),
     Keys(Vec<crate::keys::KeyTok>),
     EqualAs(Option<EqualAs>),
+    EqvPlan,
 }
 
 /// What an `equal?` runs as, by its operands' types (`TODO.md` §326, 3):
@@ -1041,6 +1053,7 @@ impl NodeFacts {
         out.extend(self.reshaped.iter().map(|(e, v)| ((*e, 7), CodeFact::Reshaped(v.clone()))));
         out.extend(self.keys.iter().map(|(e, k)| ((*e, 8), CodeFact::Keys(k.clone()))));
         out.extend(self.equal_as.iter().map(|(e, k)| ((*e, EQUAL_AS_KIND), CodeFact::EqualAs(*k))));
+        out.extend(self.eqv_plans.iter().map(|e| ((*e, 10), CodeFact::EqvPlan)));
         out
     }
 
@@ -1058,6 +1071,7 @@ impl NodeFacts {
             reshape_bases: self.reshape_bases.clone(),
             keys: self.keys.clone(),
             equal_as: self.equal_as.clone(),
+            eqv_plans: self.eqv_plans.clone(),
         }
     }
 
@@ -1075,6 +1089,7 @@ impl NodeFacts {
         s.reshape_bases.retain(|x, _| !inside(*x));
         s.keys.retain(|x, _| !inside(*x));
         s.equal_as.retain(|x, _| !inside(*x));
+        s.eqv_plans.retain(|x| !inside(*x));
         s
     }
 
@@ -1082,7 +1097,7 @@ impl NodeFacts {
         let s = saved.clone();
         (self.datum, self.converted, self.apply_shares, self.frozen_defines) = (s.datum, s.converted, s.apply_shares, s.frozen_defines);
         (self.fx_plain, self.call_convs, self.with_vals, self.reshaped) = (s.fx_plain, s.call_convs, s.with_vals, s.reshaped);
-        (self.reshape_bases, self.keys, self.equal_as) = (s.reshape_bases, s.keys, s.equal_as);
+        (self.reshape_bases, self.keys, self.equal_as, self.eqv_plans) = (s.reshape_bases, s.keys, s.equal_as, s.eqv_plans);
     }
 }
 
@@ -1121,6 +1136,7 @@ impl NodeFacts {
             CodeFact::Reshaped(v) => _ = self.reshaped.insert(e, v),
             CodeFact::Keys(k) => _ = self.keys.insert(e, k),
             CodeFact::EqualAs(k) => self.note_equal(e, k),
+            CodeFact::EqvPlan => _ = self.eqv_plans.insert(e),
         }
     }
 
@@ -1149,6 +1165,7 @@ pub(crate) struct CodeSaved {
     reshape_bases: HashMap<ExpId, Option<Vec<Pick>>>,
     keys: HashMap<ExpId, Vec<crate::keys::KeyTok>>,
     equal_as: HashMap<ExpId, Option<EqualAs>>,
+    eqv_plans: HashSet<ExpId>,
 }
 
 /// The kind of code fact `equal_as`'s are (`NodeFacts::code_facts`): one
@@ -1646,6 +1663,7 @@ impl Checker {
             macro_files: 0,
             base_dir: None,
             ahead: Vec::new(),
+            relied: Default::default(),
             ahead_filled: Vec::new(),
             facts: NodeFacts::default(),
             hazard_modules: Vec::new(),
@@ -1712,9 +1730,10 @@ impl Checker {
         }
         for (name, params, body) in STANDARD_FAMILIES {
             c.syn(|c| {
-                let (ps, b) = (c.read(params).expect("reads"), c.read(body).expect("reads"));
+                let ps = c.read(params).expect("reads");
                 let sym = c.interner.intern(name);
-                c.define_type_family(sym, &ps[0], &b[0]).unwrap_or_else(|e| panic!("`{name}` is wrong: {e}"));
+                let body = crate::parse::FamilyBody::Text(body);
+                c.define_type_family(sym, &ps[0], body).unwrap_or_else(|e| panic!("`{name}` is wrong: {e}"));
             });
         }
         for (name, ty) in crate::standard::ENTRIES {
@@ -2579,6 +2598,12 @@ impl Checker {
     /// (`standard_type`): for the expander written in FX-26.
     pub fn standard_names(&self) -> Vec<String> {
         (0..self.standard_len).map(|i| self.interner.name(self.env[i].0).to_string()).collect()
+    }
+
+    /// The type of the binding of global `s`, the newest, though a local
+    /// of its name be bound inside it.
+    pub(crate) fn global_binding_type(&self, s: Sym) -> Option<TyId> {
+        self.env.positions(s).find(|i| self.global_slots.contains(i)).map(|i| self.env[i].1)
     }
 
     pub fn global_type(&self, s: Sym) -> Option<TyId> {

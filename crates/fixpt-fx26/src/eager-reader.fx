@@ -570,9 +570,28 @@
           (let ((data (extract in data)))
             (case b ((#\|) (atom-loop in (next-char (+ pos 1) data) (+ pos 1) acc 2))
                     ((#\\)
-                     (let ((e (next-char (+ pos 1) data)))
-                       (atom-bar in (next-char (+ pos 2) data) (+ pos 2) (cons e acc))))
-                    (else (atom-bar in (next-char (+ pos 1) data) (+ pos 1) (cons b acc))))))))))
+                     ;; A string's escapes, but for a line's break: `\n`,
+                     ;; `\xHH;`, and `\c` any other `c` itself.
+                     (let* ((e (next-char (+ pos 1) data)) (code (escape-code e)))
+                       (cond ((>= code 0)
+                              (atom-bar in (next-char (+ pos 2) data) (+ pos 2)
+                                        (cons (integer->char code) acc)))
+                             ((char-in? e "xX") (atom-hex in (+ pos 2) nil acc))
+                             (else
+                              (atom-bar in (next-char (+ pos 2) data) (+ pos 2) (cons e acc))))))
+                    (else (atom-bar in (next-char (+ pos 1) data) (+ pos 1) (cons b acc)))))))))
+  ;; Inside `|…|`, `\x` read, its digits so far `digits`, at `pos` the next.
+  (atom-hex (->* (atom-in int chars chars) result)
+    (lambda (in pos digits acc)
+      (let* ((data (extract in data)) (h (next-char pos data)))
+        (cond ((char=? h #\;)
+               (let ((n (parse-nat (acc->string digits) 16)))
+                 (if (< n 0)
+                     (fail (cursor-at h pos data) "bad `\\x` escape")
+                     (atom-bar in (next-char (+ pos 1) data) (+ pos 1)
+                               (cons (integer->char n) acc)))))
+              ((hex-digit? h) (atom-hex in (+ pos 1) (cons h digits) acc))
+              (else (fail (cursor-at h pos data) "expected `;` after `\\x` escape")))))))
 
 (define read-atom-from (->* (cursor int string) result)
   (lambda (cur start prefix)
@@ -778,6 +797,7 @@
               ((#\u #\U) (read-bytes start cur))
               ((#\L #\l)
                (if (fx26?) (read-tagged start cur) (unknown-hash cur start (char-string c))))
+              ((#\r) (if (fx26?) (raw-open start (advance cur) 0) (unknown-hash cur start "r")))
               ((#\b #\B #\o #\O #\d #\D #\x #\X #\e #\E #\i #\I) (read-atom-from cur start "#"))
               (else
                (cond ((and (char=? c #\%) (fx26?)) (read-fx-module cur start))
@@ -808,6 +828,49 @@
                             start
                             (cur-pos (cdr r)) 0)
                        (cdr r))))))))
+  ;; FX-26's raw string, `#r"…"`, `#r#"…"#`, …: its text as written, no
+  ;; escape in it, to the first `"` and as many `#` as it opened with (the
+  ;; Rust reader's `read_raw`). `cur` past the `r` and `n` `#`s.
+  (raw-open (->* (int cursor int) result)
+    (lambda (start cur n)
+      (case (cur-char cur)
+        ((#\#) (raw-open start (advance cur) (+ n 1)))
+        ((#\")
+         (let ((data (cur-data cur)) (pos (+ (cur-pos cur) 1)))
+           (raw-run start n data (next-char pos data) pos nil)))
+        (else (fail cur "expected `\"` after `#r` and its `#`s")))))
+  ;; Character `c` at `pos` in hand, the text so far `acc`, newest first.
+  ;; Nothing is read past the closing `#`, which may end the input.
+  (raw-run (->* (int int syns char int chars) result)
+    (lambda (start n data c pos acc)
+      (cond ((not (char=? c #\"))
+             (raw-run start n data (next-char (+ pos 1) data) (+ pos 1) (cons c acc)))
+            ((= n 0) (raw-done start data (+ pos 1) acc))
+            (else (raw-close start n data (next-char (+ pos 1) data) (+ pos 1) 0 acc)))))
+  ;; After a `"` and `k` of the `n` `#`s, `c` at `pos` in hand: the end, or
+  ;; the `"` and those `#`s text.
+  (raw-close (->* (int int syns char int int chars) result)
+    (lambda (start n data c pos k acc)
+      (cond ((not (char=? c #\#)) (raw-run start n data c pos (raw-hashes k (cons #\" acc))))
+            ((= (+ k 1) n) (raw-done start data (+ pos 1) acc))
+            (else (raw-close start n data (next-char (+ pos 1) data) (+ pos 1) (+ k 1) acc)))))
+  (raw-done (->* (int syns int chars) result)
+    (lambda (start data end acc)
+      (cons (atom (acc->string acc) start end 0) (make-cursor nil end data nil))))
+  ;; A string read from `start`, `r`, its text made a `utf8`.
+  (utf8-of (->* (int result) result)
+    (lambda (start r)
+      (tagcase (car r)
+        (atom (d a b xpn) (if (string? d) (atom-at (string->utf8 d) start (cdr r)) r))
+        (else x r))))
+  ;; Whether `word` is `utf8r` and `#`s.
+  (raw-utf8-word? (->* (string) bool)
+    (lambda (word)
+      (and (>= (string-length word) 5) (string=? (substring word 0 5) "utf8r")
+           (string=? (substring word 5 (string-length word))
+                     (list->string (raw-hashes (- (string-length word) 5) nil))))))
+  (raw-hashes (->* (int chars) chars)
+    (lambda (k acc) (if (= k 0) acc (raw-hashes (- k 1) (cons #\# acc)))))
   ;; `#u8(…)`, or FX-26's `#u`, `#utf8"…"` or `#u8"…"`: `cur` at the `u`.
   (read-bytes (->* (int cursor) result)
     (lambda (start cur)
@@ -815,16 +878,16 @@
         (cond ((and (string-ci=? word "u") (fx26?))
                ;; FX-26's unit value, beside `#u8(`.
                (atom-at (string->symbol "#u") start cur))
+              ((and (raw-utf8-word? word) (fx26?))
+               ;; UTF-8 text written raw, `#utf8r##"…"##`: the word ends at
+               ;; the `"`, its `#`s in it.
+               (if (char=? (cur-char cur) #\")
+                   (utf8-of start (raw-open start cur (- (string-length word) 5)))
+                   (fail cur "expected `\"` after `#utf8r` and its `#`s")))
               ((and (string=? word "utf8") (fx26?))
                ;; UTF-8 text, a string's escapes.
                (if (char=? (cur-char cur) #\")
-                   (let ((r (read-string (advance cur) start #f)))
-                     (tagcase (car r)
-                       (atom (d a b xpn)
-                         (if (string? d)
-                             (atom-at (string->utf8 d) start (cdr r))
-                             (fail cur "expected `\"` after `#utf8`")))
-                       (else x (fail cur "expected `\"` after `#utf8`"))))
+                   (utf8-of start (read-string (advance cur) start #f))
                    (fail cur "expected `\"` after `#utf8`")))
               ((not (string-ci=? word "u8")) (unknown-hash cur start word))
               ;; A bytevector written as text, SRFI 207's `#u8"…"`.

@@ -253,6 +253,7 @@
          (("string>?") "%fx26-string>?")
          (("acyclic?") "%fx26-acyclic?")
          (("symbol=?") "eq?")
+         (("%written") "%fx26-written")
          (("rep-cell") "%fx26-rep-cell")
          (else "")))
       ((9)
@@ -319,6 +320,7 @@
          (("wcell-word") "%fx26-identity")
          (("wcell-self") "%default-object")
          (("wcell-pair") "%fx26-pair-cell")
+         (("%keys-plan") "%fx26-keys-plan")
          (("dump-heap!") "%fx26-dump-heap")
          (("%reify-rep") "%fx26-reify-rep")
          (else "")))
@@ -551,5 +553,9 @@
       ((25)
        (case n
          (("%macros:expand-procedural") "%fx26-expand-procedural")
+         (else "")))
+      ((27)
+       (case n
+         (("%processes:make-local-icell") "%fx26-make-icell")
          (else "")))
       (else "")))))

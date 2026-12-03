@@ -9889,6 +9889,21 @@ each time (`LAST_KEY`, for `mapping-update!`), a young key written into
 an old table. Open: the tag tested in line against `ABSENT`, with no
 call; the found key kept only where `mapping-update!` will read it.
 
+**Step 3, done** (2026-12-02, the user's: the plan made by the
+compilers, "Go with compiler side plan", then a datum, "(c)"): `eqv?`'s
+witness made its plan as the code is compiled, a datum `(BYTES TAGS
+DESCRIPTION)` (`%keys-plan`, `eqtable::plan_of`, which gives back
+anything not a description, the name being standard), so that no call
+compiles it and a body the FX-26 compiler inlines keeps it. Which
+witness is `eqv?`'s is the checkers' fact, `n-eqv-plan` (`eqv_plans`):
+`(identity-of T)`'s is a value a program may show
+(`run/eqtable-keys.fx` prints one), so it stays its description, the
+same on every machine and the evaluator. `eqv?` of two lists of three ints, 3,000,000 times: 0.70 s to 0.24 s,
+in a helper inlined too. Tables still compile their own plan, once each.
+The design space this sits in (the user's: "this sounds like polytypic
+programming"): `docs/research/key-descriptions.md`. Tests:
+`eqtable.rs`'s `a_plan_compares_as_its_description_does`.
+
 Also seen, not part of this: the call-out's own cost (11% here, with a
 `memcpy` at its top) is paid by every primitive called from native code.
 Worth a look on its own.
@@ -10113,3 +10128,95 @@ information (`debuginfo=2`). `target/release` is 7.4 GB.
 - Not this: `target/tmp`, which tests' scratch directories filled
   (258 GB, cleared the same day), a leak in the tests themselves, fixed.
 
+## 331. Heist's `docs/requests/fixpt-inlined-member-extract.md`: a module's member that reads a field, inlined, cost its caller its native code (2026-12-02, reported to the user)
+
+A module file's member `(lambda (t) (extract t #:count))`, imported by a
+program and inlined there (§326, stage 2), left `main` with no register
+code, so it ran as cellular code, and `fixpt run` said so on standard
+output. Reproduced on b5226f6e, from source and from the file's `.fasl`.
+- **Cause.** An inlined body's `extract` needs its field, a check's fact,
+  resolved (`c-resolve-extracts`); a top-level procedure's is resolved
+  as it is kept. A module's members were resolved only when a re-export
+  of them was noted, in the importing program's form, whose facts hold
+  nothing of the module's. Now `c-keep-members!` resolves them as it
+  keeps them, while the module's form is the one compiled. For a module
+  file read from its `.fasl`, the driver checked the kept members but
+  gave the compiler only the trees: `check_only_noting` now passes the
+  check's facts and numbering too, and `compile-note-loaded!` takes them
+  first (`c-set-facts!`), as `compile-checked` does.
+- **The note's stream.** `fixpt run` writes a form's notes, the lines
+  that begin `; ` (cellular code, a file compiled, a name defined
+  again), to standard error, and a top-level value to standard output
+  (`print_run`); the REPL shows both, inline, as before. `fasl.rs`'s
+  tests that read `; compiled …` of a run read it there.
+Test: `fasl.rs`, `an_imported_member_that_reads_a_field_keeps_its_caller_native`
+(`fixpt-cli/tests/programs/member-extract/`): from source and from the
+`.fasl`, no note, nothing on standard output.
+
+
+## 332. kayak's `docs/requests/fixpt-icell-sendable.md`: every I-cell of what may cross, and a procedure reading a global that may not is not transmissible (2026-12-02, the user's decisions)
+
+kayak will run processes on several workers, each with a heap of its own,
+cells and mailboxes in a heap they share. With a cell that never crosses
+free to hold an array, that heap would hold objects written again, and
+need a barrier on every store into them.
+- **Every I-cell holds what is transmissible.** `make-icell` and
+  `rmake-icell` bind `t` as `sendable` (both checkers' standard types).
+  The scheduler's own cells, of anything (`par`, `race`, `attempt`,
+  `attempt-within`), and the evaluator's, are
+  `%processes:make-local-icell`'s, built in only (lowered as
+  `make-icell` is).
+- **A global's binding read crosses only if the global may** (kayak's
+  question 3, the user's rule: "a procedure that reads a non-sendable
+  global is also not sendable"). `(read (globals g))` is a crossing atom
+  only if `g`'s binding (the global's, under any local of its name) holds
+  what is transmissible; `(read @globals)`, any global's, never (the user:
+  variants of `@globals` restricted to sendable globals, "fine to start
+  without"). Before, a process reached a global array through a global
+  procedure, took its length, moved it into a cell (probes, 2026-12-02).
+- **A global not yet defined is relied on, not refused** (the user's:
+  "Deferring the static check to the end of the definitions that form the
+  cycle", lest code be refused "because some of its obligations were not
+  yet evaluatable"). A check that reads `(globals g)` records `g`
+  (`relied`, `k-relied`); each `define`, `define*` or `define-rec` of a
+  relied-on global, then or later, must be transmissible, else an error
+  at it (`relied_defined`, `k-relied-defined`). So `run/icells.fx`'s knot
+  checks, and a global redefined is held to what it was relied on for.
+  Put back with a refused form (`keep`/`put_back`; `check-try`, stages).
+- **Measured** (`fixpt check` over our and kayak's snapshot's 3,664 test
+  programs, before and after): two refused, both kayak's, both the ones
+  its request named (`kc/tasks/icell-kinds.fx`,
+  `kc/heap/tasks-shared-writes-large.fx`); none else; none accepted anew.
+  The same sweep found `fixpt check` panicking on `datumof` (11b93cca).
+- Not yet: a `define-syscall`'s definitions are not checked against the
+  relied-on globals in the Rust checker (the FX-26 checker's go through
+  `k-defining`), so a syscall named like a relied-on global would make
+  the two disagree; a syscall's procedure is transmissible, so neither
+  would refuse.
+Tests: `processes/reads-array-global.fx`, `reads-any-global.fx`,
+`reads-int-global.fx`, `icell-array.fx`, `relied-defined-later.fx`,
+`relied-redefined.fx`; `run/icells.fx`. `docs/fx26.md`, "What a process
+may hold".
+
+## 333. kayak's `docs/requests/fixpt-sched-workers.md`: a spawn's task offered to a runtime with workers, and what a worker's loop calls (2026-12-02, the user's: "Go ahead with it")
+
+kayak's runtime goes M:N, each worker a heap and a `%sched` state of its
+own, and compiles `processes.fx` unchanged. Added, nothing changed of
+what a program means:
+- **`placed?`** (`%sched`'s operation 56, `sched::op::PLACE`): a spawn
+  offers the runtime the process's task (`process-task`) and its
+  monitor's handler (`#f` for `spawn-process`) before forking it; taken,
+  nothing is forked here. Fixpt's runtime answers `#f`. The handler is
+  made where the process is spawned and stays there (kayak's question 2:
+  `on-fail` is not checked transmissible, and need not be).
+- **`%adopt`** `(subr any (thunk (oneof false handler)) unit)`: a task
+  forked as the spawn would have (`fork`, or `fork-group` with the
+  handler), nothing run.
+- **`%turn`**: the deadlines due fired (30), the queue drained, then at
+  most one parked task run (`pop-any`), as `preempt` runs one for the
+  first task. kayak asked for 30 then `drain`; `drain` runs no parked
+  task, so a process preempted as it spins would never have run again on
+  a worker that only turns (the user and kayak agreed, 2026-12-02).
+Test: `processes/worker-adopt-turn.fx` (every machine). Not tested: a
+parked task run by `%turn` (preemption is by time). `docs/fx26.md`, "A
+runtime with workers".

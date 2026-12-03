@@ -149,6 +149,11 @@ pub mod op {
     /// The clock (`clock_ns`) `a` milliseconds from now: `attempt-within`'s
     /// deadline (`TODO.md` §211, 1).
     pub const DEADLINE_AFTER: i64 = 55;
+    /// Whether the runtime takes a spawned process's task `a`, and its
+    /// monitor's handler `b` (or `#f`), to run elsewhere: a runtime with
+    /// workers (kayak's `docs/requests/fixpt-sched-workers.md`). This one,
+    /// with one, never: the spawn forks it here.
+    pub const PLACE: i64 = 56;
 }
 
 /// The state's vector, made if there is none yet.
@@ -193,12 +198,26 @@ pub fn words_copied(heap: &mut Heap) -> i64 {
     heap.obj_ref(s, COPIED).as_fixnum()
 }
 
-/// After a run that failed: no task is left to resume. The run queue is
-/// emptied, every task but the first ended, and the first made current. A
-/// mailbox or I-cell that a task waits for keeps the waiter, which will
-/// never run: harmless, as nothing else can wake it.
+/// After a run that failed, or before another program's (a session's
+/// `processes_forgotten`): no task is left to resume. The run queue is
+/// emptied, every task but the first ended, and the first made current;
+/// and with them goes all that names one of those tasks, as `forget_task`
+/// lets each go that ends: the groups' parents, the stops of the tasks
+/// that wait (`WAITING`), and the wakers of those waiting for the input,
+/// a process's output, end or news, each of which would resume an old
+/// task's continuation under a number a new task may have. A run that
+/// succeeded may leave a task parked, preempted after its last work for
+/// the program was done; left in `WAITING`, a later program's task of its
+/// number was reaped twice when cancelled, "no such task" (2026-12-02,
+/// `attempt/many.fx` then `within-spins.fx` in one session). The first
+/// task waits in none of these lists (`main-wait`). A mailbox or I-cell a
+/// task waits for keeps the waiter, which will never run: nothing can
+/// reach it to wake it.
 pub fn reset(heap: &mut Heap) {
     let s = state(heap);
+    for slot in [PARENTS, WAITING, STDIN_WAITERS, OUTPUT_WAITERS, EXIT_WAITERS, NEWS_WAITERS] {
+        heap.obj_set(s, slot, Value::NULL);
+    }
     heap.obj_set(s, FRONT, Value::NULL);
     heap.obj_set(s, BACK, Value::NULL);
     heap.obj_set(s, TIMERS, Value::NULL);
@@ -292,6 +311,7 @@ pub fn run_op(rt: &mut Runtime, n: i64, a: Value, b: Value) -> Outcome<Value> {
             let t = crate::prim::fixed_in(rt, a, crate::prim::Width::I64)? as i64;
             return Ok(if n == op::TIMER_DUE { Value::boolean(crate::world::clock_ns() >= t) } else { timer_add(rt, t, b) });
         }
+        op::PLACE => return Ok(Value::FALSE),
         op::DEADLINE_AFTER => {
             let ms = crate::prim::fixed_in(rt, a, crate::prim::Width::I64)? as i64;
             let t = crate::world::clock_ns().saturating_add(ms.max(0).saturating_mul(1_000_000));
@@ -1082,4 +1102,31 @@ pub fn icell_put(rt: &mut Runtime, c: Value, v: Value) -> Outcome<Value> {
         push(heap, w);
     }
     Ok(heap.intern_static("#u"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After `reset`, nothing names a task it ended: a stop left in
+    /// `WAITING` by a task parked as a program ended was reaped again with
+    /// a later task of its number, which ended a task twice.
+    #[test]
+    fn a_reset_forgets_every_task_it_ends() {
+        let mut heap = Heap::new();
+        let s = state(&mut heap);
+        let t = Value::fixnum(heap.task_new() as i64);
+        let entry = heap.cons(t, Value::FALSE);
+        let one = heap.cons(entry, Value::NULL);
+        let slots = [PARENTS, WAITING, STDIN_WAITERS, OUTPUT_WAITERS, EXIT_WAITERS, NEWS_WAITERS, PARKED, GROUPS, MONITORS];
+        for slot in slots {
+            heap.obj_set(s, slot, one);
+        }
+        reset(&mut heap);
+        let s = state(&mut heap);
+        for slot in slots {
+            assert!(heap.obj_ref(s, slot).is_null(), "slot {slot} kept");
+        }
+        assert!(!heap.task_live(t.as_fixnum() as usize));
+    }
 }
