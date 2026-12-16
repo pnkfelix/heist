@@ -403,6 +403,49 @@ fn keep(a: &mut Asm, n: usize, back: bool) {
     }
 }
 
+/// The heap's next free word, which code of the convention whose heap
+/// pointer is in registers holds in `r12` (`TODO.md` §350, `docs/research/
+/// convention-states.md`), given back to its home: the heap's top, a word's
+/// index, in the word the state's `top` points to. A routine of that
+/// convention does this first, so that what it calls finds the heap as
+/// fixpt keeps it. Uses `X13` and `X14`, in which no routine is given
+/// anything.
+fn held_save(a: &mut Asm) {
+    a.e(mov(X13, R12));
+    a.e(alu_rm(Alu::Sub, X13, st(offset_of!(DState, words))));
+    a.e(shr_imm(X13, 3));
+    a.e(load(X14, st(offset_of!(DState, top))));
+    a.e(store(m(X14, 0), X13));
+}
+
+/// The heap's next free word and its limit taken again from their homes,
+/// into `r12` and `r13`, as addresses: what a routine of that convention
+/// does before it returns, whatever moved the heap while it ran. Uses
+/// `X13`.
+fn held_load(a: &mut Asm) {
+    a.e(load(X13, st(offset_of!(DState, top))));
+    a.e(load(R12, m(X13, 0)));
+    a.e(shl_imm(R12, 3));
+    a.e(alu_rm(Alu::Add, R12, st(offset_of!(DState, words))));
+    a.e(load(R13, st(offset_of!(DState, alloc_limit))));
+    a.e(shl_imm(R13, 3));
+    a.e(alu_rm(Alu::Add, R13, st(offset_of!(DState, words))));
+}
+
+/// `held_save`, if `held`.
+fn save_if(a: &mut Asm, held: bool) {
+    if held {
+        held_save(a);
+    }
+}
+
+/// `held_load`, if `held`.
+fn load_if(a: &mut Asm, held: bool) {
+    if held {
+        held_load(a);
+    }
+}
+
 /// The stack cache's underflow: where the last frame on the cache returns,
 /// its value in `RESULT` (REG1…REG8 kept too), as `super::common_underflow`.
 pub(super) fn common_underflow(n: usize) -> Vec<u8> {
@@ -426,9 +469,10 @@ pub(super) fn common_underflow(n: usize) -> Vec<u8> {
 /// a `call` from the site's stub, its code bloblet in `X16`, which of its
 /// registers hold values in `X17`. The return address is kept where
 /// arm64's link is (`kept[11]`), and returned to by pushing it again.
-pub(super) fn common_overflow(n: usize) -> Vec<u8> {
+pub(super) fn common_overflow(n: usize, held: bool) -> Vec<u8> {
     let mut a = Asm::new();
     let kept = offset_of!(DState, kept);
+    save_if(&mut a, held);
     a.e(pop(X11));
     a.e(store(st(kept + 88), X11));
     keep(&mut a, 9, false);
@@ -444,6 +488,7 @@ pub(super) fn common_overflow(n: usize) -> Vec<u8> {
     keep(&mut a, 9, true);
     a.e(load(X9, st(kept + 72)));
     a.e(load(CLO, st(kept + 80)));
+    load_if(&mut a, held);
     a.e(push_m(st(kept + 88)));
     a.e(ret());
     a.bind(failed);
@@ -456,8 +501,9 @@ pub(super) fn common_overflow(n: usize) -> Vec<u8> {
 /// address, one past its site's stub, a `call`); then, for a task of a
 /// monitored process, its failure an abort to the scheduler's prompt
 /// (`Callout::Failed`), on from there; else back to Rust.
-pub(super) fn common_trap() -> Vec<u8> {
+pub(super) fn common_trap(held: bool) -> Vec<u8> {
     let mut a = Asm::new();
+    save_if(&mut a, held);
     a.e(store(st(offset_of!(DState, trap)), X9));
     a.e(pop(X9));
     a.e(sub_imm(X9, 5));
@@ -517,8 +563,9 @@ fn stub_return(a: &mut Asm) {
 /// The common call of what is not native code, as `super::common_foreign`:
 /// the arguments' count in `X9`, the callee in `CLO`, from a `call` or, in
 /// a tail call, a `jmp` (the return address on the stack either way).
-pub(super) fn common_foreign(n: usize) -> Vec<u8> {
+pub(super) fn common_foreign(n: usize, held: bool) -> Vec<u8> {
     let mut a = Asm::new();
+    save_if(&mut a, held);
     push_frame_ret(&mut a, STUB_FRAME);
     a.e(store(st(offset_of!(DState, nargs)), X9));
     a.e(store(st(offset_of!(DState, aux)), CLO));
@@ -529,9 +576,11 @@ pub(super) fn common_foreign(n: usize) -> Vec<u8> {
     // Back with an abort to a prompt in these frames: resumed there.
     a.e(alu_mi(Alu::Cmp, st(offset_of!(DState, foreign_resume)), 0));
     a.jcc(Cond::Ne, resumed);
+    load_if(&mut a, held);
     stub_return(&mut a);
     a.bind(resumed);
     a.e(store_imm(st(offset_of!(DState, foreign_resume)), 0));
+    load_if(&mut a, held);
     resume(&mut a);
     a.bind(failed);
     fail_here(&mut a, PRIM_FAILED);
@@ -561,14 +610,16 @@ pub(super) fn common_closure(n: usize) -> Vec<u8> {
 /// fuel spent, its site the poll's call; the scheduler's `preempt` called
 /// if it would have another task run; and back, every register but the
 /// pinned ones lost.
-pub(super) fn common_poll() -> Vec<u8> {
+pub(super) fn common_poll(held: bool) -> Vec<u8> {
     let mut a = Asm::new();
+    save_if(&mut a, held);
     let spent = a.label();
     a.e(alu_mi(Alu::Cmp, st(offset_of!(DState, reserve)), 0));
     a.jcc(Cond::E, spent);
     push_frame_ret(&mut a, STUB_FRAME);
     call_out(&mut a, POLL);
     preempt(&mut a);
+    load_if(&mut a, held);
     stub_return(&mut a);
     a.bind(spent);
     a.imm(X9, OUT_OF_FUEL as u64);
@@ -593,11 +644,13 @@ fn preempt(a: &mut Asm) {
 
 /// The common cons, for code a program made, as `super::common_cons`: the
 /// car in REG1 and the cdr in REG2, from a `call`; the pair in `RESULT`.
-pub(super) fn common_cons() -> Vec<u8> {
+pub(super) fn common_cons(held: bool) -> Vec<u8> {
     let mut a = Asm::new();
+    save_if(&mut a, held);
     push_frame_ret(&mut a, STUB_FRAME);
     a.regs_to_args(2);
     call_out(&mut a, CONS);
+    load_if(&mut a, held);
     stub_return(&mut a);
     a.finish().expect("labels bound")
 }
@@ -605,16 +658,85 @@ pub(super) fn common_cons() -> Vec<u8> {
 /// The common bloblet, for code a program made, as `super::common_bloblet`:
 /// the suffix's bytes in REG1 and the count of fields in REG2, fixnums,
 /// from a `call`; a plain bloblet in `RESULT`, or the trap.
-pub(super) fn common_bloblet() -> Vec<u8> {
+pub(super) fn common_bloblet(held: bool) -> Vec<u8> {
     let mut a = Asm::new();
+    save_if(&mut a, held);
     push_frame_ret(&mut a, STUB_FRAME);
     a.regs_to_args(2);
     call_out(&mut a, BLOBLET);
     let failed = a.label();
     trapped(&mut a, failed);
+    load_if(&mut a, held);
     stub_return(&mut a);
     a.bind(failed);
     fail_here(&mut a, PRIM_FAILED);
+    a.finish().expect("labels bound")
+}
+
+/// The common remember, for code a program made under the convention
+/// whose barrier calls a routine before a store, as
+/// `super::common_remember` (`TODO.md` §347): from a `call`, the slot's
+/// address in `r11` and the value about to be stored there in `r9`; what
+/// fixpt's heap marks for them (`barrier_remember`), and the allocation
+/// limit it gives written back. Every general register kept, as
+/// `x86_64::stored`'s call keeps them, `rbx` holding the stack pointer
+/// across the call, which is 16-aligned; the `xmm` registers and the flags
+/// lost (`(keeps general)`). It never collects: no frame, no map.
+pub(super) fn common_remember() -> Vec<u8> {
+    const SAVED: [Reg; 10] = [RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, RBX];
+    let mut a = Asm::new();
+    for r in SAVED {
+        a.e(push(r));
+    }
+    a.e(mov(RSI, R11));
+    a.e(mov(RDX, R9));
+    a.e(load(RDI, st(offset_of!(DState, barrier_heap))));
+    a.e(mov(RBX, RSP));
+    a.e(and_imm(RSP, -16));
+    a.imm(RAX, crate::cellular::barrier_remember as *const () as u64);
+    a.e(call_r(RAX));
+    a.e(mov(RSP, RBX));
+    a.e(store(st(offset_of!(DState, alloc_limit)), RAX));
+    for r in SAVED.iter().rev() {
+        a.e(pop(*r));
+    }
+    a.e(ret());
+    a.finish().expect("no labels")
+}
+
+/// The common check, for code a program made in the checking mode, as
+/// `super::common_check` (`TODO.md` §347): from a `call`, the slot's
+/// address in `r11`, the value in `r9`, and in `r10` which of the
+/// barrier's skips held, counted from 1, or 0 (`barrier_check`). Every general register
+/// kept, as `common_remember` keeps them; then, if the check failed, the
+/// trap for a primitive's failure, its site the call's.
+pub(super) fn common_check() -> Vec<u8> {
+    const SAVED: [Reg; 10] = [RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, RBX];
+    let mut a = Asm::new();
+    for r in SAVED {
+        a.e(push(r));
+    }
+    a.e(mov(RSI, R11));
+    a.e(mov(RDX, R9));
+    a.e(mov(RCX, R10));
+    a.e(load(RDI, st(offset_of!(DState, barrier_heap))));
+    a.e(mov(RBX, RSP));
+    a.e(and_imm(RSP, -16));
+    a.imm(RAX, super::barrier_check as *const () as u64);
+    a.e(call_r(RAX));
+    a.e(mov(RSP, RBX));
+    a.e(store(st(offset_of!(DState, alloc_limit)), RAX));
+    a.e(test(RDX, RDX));
+    // The flags as the test left them: no `pop` changes them.
+    for r in SAVED.iter().rev() {
+        a.e(pop(*r));
+    }
+    let failed = a.label();
+    a.jcc(Cond::Ne, failed);
+    a.e(ret());
+    a.bind(failed);
+    a.imm(X9, PRIM_FAILED as u64);
+    a.e(jmp_m(st(offset_of!(DState, trap_stub))));
     a.finish().expect("labels bound")
 }
 
@@ -643,6 +765,33 @@ pub(super) fn adapter() -> Vec<u8> {
     let mut a = Asm::new();
     a.e(load(CLO, fld(CLO, CLOSURE_FREE0)));
     a.e(jmp_m(st(offset_of!(DState, foreign))));
+    a.finish().expect("no labels")
+}
+
+/// `super::held_adapter_code`'s code (`TODO.md` §352, `docs/research/
+/// convention-states.md`): the closure called now `f`, its free value 0,
+/// called as native code calls any closure, its arguments and count as its
+/// caller passed them, in a stub's frame, which keeps nothing, so that
+/// whatever runs inside may walk and flush it. Out of the other state
+/// (code of fixpt's calling code of the state that holds the heap's next
+/// word and limit in `r12` and `r13`): both taken from their homes first,
+/// the next word given back after. Into it (code of that state calling
+/// fixpt's): the next word given back first, both taken again after. No
+/// return point in either is the runtime's to return to but by the
+/// callee's `ret` or the stack cache's underflow, which keeps the
+/// registers: so each point's state is the one its callee ensures.
+pub(super) fn held_adapter(into: bool) -> Vec<u8> {
+    let mut a = Asm::new();
+    save_if(&mut a, into);
+    push_frame_ret(&mut a, STUB_FRAME);
+    load_if(&mut a, !into);
+    a.e(load(CLO, fld(CLO, CLOSURE_FREE0)));
+    a.e(load(X16, fld(CLO, CLOSURE_WORD)));
+    a.e(alu_rm(Alu::Add, X16, st(offset_of!(DState, delta))));
+    a.e(call_r(X16));
+    save_if(&mut a, !into);
+    load_if(&mut a, into);
+    stub_return(&mut a);
     a.finish().expect("no labels")
 }
 
@@ -956,7 +1105,7 @@ impl Compiling<'_> {
             }
             match op {
                 "stack" | "setstk" | "load" | "store" | "reg" | "setreg" | "movereg" | "args" | "setglbl" | "setfield" | "branchf" | "brancht" | "global-guard" => {}
-                "const" | "global" | "lexical" | "field" | "op1" | "prim1" | "prim2" | "prim2imm" | "prim3imm" => held[0] = None,
+                "const" | "global" | "lexical" | "field" | "op1" | "prim1" | "prim2" | "prim2imm" | "prim3imm" | "prim4imm" => held[0] = None,
                 "op2" | "op2imm" => {
                     held[0] = None;
                     if let Some(j) = joinable(si - 1)
@@ -1689,14 +1838,24 @@ impl Compiling<'_> {
                         r => a.get(r, X12),
                     };
                     let raw = reps::is_f64_set(&o, &prim_name) && reps_in[si - 1][k(o(2))] == Rep::F64;
+                    // An `i64` or `u64` element read raw: the slow way's
+                    // value unboxed.
+                    let raw_out = reps::flat_ref_raw(&o, &prim_name);
                     let (slow, done) = (a.label(), a.label());
                     // In line only with `REGk` in a register of its own:
                     // the suffix ref's helpers use `X12` and the rest.
                     let code = x.is_fixnum().then(|| x.as_fixnum()).filter(|_| (1..=3).contains(&k(o(2))));
+                    // A flat array's element uses neither: any `REGk`.
+                    // Nor a multi-byte integer of bytes (`TODO.md` §337, 1).
+                    let any_k = matches!(pname, "%fx26-flatarray-ref-at" | "%fx26-bytevector-int-ref-at" | "%fx26-bytes-int-ref-at");
+                    let code = if any_k { x.is_fixnum().then(|| x.as_fixnum()) } else { code };
                     match (pname, code) {
                         ("%fx26-blobref-index", Some(c)) => blobref_index(&mut a, c, z, slow),
                         ("%fx26-suffix-ref-set!", Some(c)) => suffix_store(&mut a, c, z, raw, slow),
                         ("%fx26-flat-variant!", Some(c)) => flat_variant(&mut a, c, z, slow),
+                        ("%fx26-flatarray-ref-at", Some(c)) => flat_ref_at(&mut a, c, z, raw_out.is_some(), slow),
+                        ("%fx26-bytevector-int-ref-at", Some(c)) => byte_int_ref(&mut a, c, z, false, slow),
+                        ("%fx26-bytes-int-ref-at", Some(c)) => byte_int_ref(&mut a, c, z, true, slow),
                         _ => {}
                     }
                     if a.used(slow) {
@@ -1721,6 +1880,61 @@ impl Compiling<'_> {
                         a.field(X17, f);
                     }
                     pure_call(&mut a, self.callouts, Callout::Pure { p: pn, n: 3 }, &[RESULT, X17, z], RESULT);
+                    a.e(alu_mi(Alu::Cmp, st(offset_of!(DState, trap)), 0));
+                    trap(&mut a, &mut stubs, PRIM_FAILED, Cond::Ne);
+                    if raw_out.is_some() {
+                        unbox_reg(&mut a, self.callouts, RESULT);
+                    }
+                    a.bind(done);
+                }
+                // Of four, `RESULT`, a constant, `REGj` and `REGk`: a flat
+                // array's element written in line, by its layout, the
+                // constant; else the primitive.
+                "prim4imm" => {
+                    let pn = k(o(0));
+                    let pname = fixpt_runtime::PRIMITIVES.get(pn).map_or("?", |d| d.name);
+                    if !fixpt_runtime::never_collects(pname) {
+                        return decline(format!("`{op}` of `{pname}`, which may collect"));
+                    }
+                    let x = o(1);
+                    let reg = |a: &mut Asm, r: usize, tmp: Reg| match r {
+                        0 => {
+                            a.e(mov(tmp, RESULT));
+                            tmp
+                        }
+                        r => a.get(r, tmp),
+                    };
+                    let y = reg(&mut a, k(o(2)), X12);
+                    let z = reg(&mut a, k(o(3)), X11);
+                    let raw = reps::flat_set_raw(&o, &prim_name, &reps_in[si - 1]);
+                    let (slow, done) = (a.label(), a.label());
+                    if let ("%fx26-flatarray-set-at!", true) = (pname, x.is_fixnum()) {
+                        flat_set_at(&mut a, x.as_fixnum(), y, z, raw, slow);
+                        a.jmp(done);
+                    }
+                    if let ("%fx26-bytevector-int-set-at!", true) = (pname, x.is_fixnum()) {
+                        byte_int_set(&mut a, x.as_fixnum(), y, z, slow);
+                        a.jmp(done);
+                    }
+                    a.bind(slow);
+                    // A raw value boxed for the primitive in a copy, `REGk`
+                    // staying raw; the index fetched again, as the boxing
+                    // may call out.
+                    let (y, z) = if raw {
+                        let signed = reps_in[si - 1][k(o(3))] == (Rep::Raw { signed: true });
+                        a.e(mov(X15, z));
+                        box_reg(&mut a, self.callouts, X15, signed);
+                        (reg(&mut a, k(o(2)), X12), X15)
+                    } else {
+                        (y, z)
+                    };
+                    if x.is_fixnum() || x.raw() & 7 == 3 {
+                        a.imm(X17, x.raw());
+                    } else {
+                        let f = self.field(p, Field::Const(x));
+                        a.field(X17, f);
+                    }
+                    pure_call(&mut a, self.callouts, Callout::Pure { p: pn, n: 4 }, &[RESULT, X17, y, z], RESULT);
                     a.e(alu_mi(Alu::Cmp, st(offset_of!(DState, trap)), 0));
                     trap(&mut a, &mut stubs, PRIM_FAILED, Cond::Ne);
                     a.bind(done);
@@ -1960,29 +2174,39 @@ impl Compiling<'_> {
                         a.e(lea(RESULT, m(X11, (8 * (1 + total) + fixpt_heap::value::TAG_BLOBLET as usize) as i32)));
                         a.jmp(done);
                     }
-                    // A sum or product (`%make-frozen`).
+                    // A sum or product (`%make-frozen`, `r1` its kind); or
+                    // `%region-make-frozen`'s, in the region in `r1` as
+                    // `rcons`'s, `r2` its kind, its fields the rest.
                     if let Callout::Prim { p, n } = c
-                        && fixpt_runtime::PRIMITIVES[p].name == "%make-frozen"
-                        && (2..=fixpt_heap::layout::regcode::REGS).contains(&n)
+                        && let name @ ("%make-frozen" | "%region-make-frozen") = fixpt_runtime::PRIMITIVES[p].name
+                        && let region = name == "%region-make-frozen"
+                        && let (kr, first) = if region { (r2, 3) } else { (r1, 2) }
+                        && (first..=fixpt_heap::layout::regcode::REGS).contains(&n)
                     {
                         use fixpt_heap::layout::{H_FIELDS_FROZEN, H_SUFFIX_FROZEN, kind};
-                        let total = n;
+                        let total = n + 2 - first;
                         let (sum_k, product_k) = (const { kind("sum") }, const { kind("product") });
                         let header = |kd: u8| H_SUFFIX_FROZEN.put(H_FIELDS_FROZEN.put(fixpt_heap::value::make_header(kd, total, 0), 1), 1);
                         let (sum, kinded) = (a.label(), a.label());
-                        a.cmp_k(r1, Value::fixnum(sum_k as i64).raw());
+                        a.cmp_k(kr, Value::fixnum(sum_k as i64).raw());
                         a.jcc(Cond::E, sum);
-                        a.cmp_k(r1, Value::fixnum(product_k as i64).raw());
+                        a.cmp_k(kr, Value::fixnum(product_k as i64).raw());
                         a.jcc(Cond::Ne, slow);
                         a.imm(X17, header(product_k));
                         a.jmp(kinded);
                         a.bind(sum);
                         a.imm(X17, header(sum_k));
                         a.bind(kinded);
-                        bump(&mut a, 1 + total as i32);
+                        if region {
+                            region_slot(&mut a);
+                            a.e(lea(X16, m(X14, 1 + total as i32)));
+                            region_room(&mut a);
+                        } else {
+                            bump(&mut a, 1 + total as i32);
+                        }
                         a.e(store(m(X11, 0), X17));
-                        for j in 2..=n {
-                            a.store_reg(m(X11, 8 * (1 + total - j) as i32), j, X17);
+                        for j in first..=n {
+                            a.store_reg(m(X11, 8 * (1 + total - (j + 2 - first)) as i32), j, X17);
                         }
                         let t = fixpt_heap::layout::T_DISTANCE.put(fixpt_heap::value::TAG_TRAILER, total as u64);
                         a.imm(X15, t);
@@ -3491,6 +3715,225 @@ fn flat_element(a: &mut Asm, arr: Reg, y: Reg, slow: Label) {
     a.jcc(Cond::Ae, slow);
     a.e(load(X16, fld(arr, 2)));
     a.e(lea(X15, m(arr, -(fixpt_heap::value::TAG_BLOBLET as i32))));
+}
+
+/// Where element `y` (a value) of the flat array in `arr`, of the layout
+/// `code`, is: X14 the index, X15 the suffix; to `slow` unless the array's
+/// layout is `code` and the index a fixnum in range. What
+/// `%fx26-flatarray-ref-at` and `-set-at!` (`prim3imm`, `prim4imm`) do
+/// first: one compare where `flat_element` asks the layout three times
+/// (Heist's `fx26-surprises.md`, entry 51). Uses X13 and X16.
+fn flat_element_at(a: &mut Asm, arr: Reg, y: Reg, code: i64, slow: Label) {
+    use fixpt_heap::layout::flat_size;
+    a.e(load(X16, fld(arr, 2)));
+    a.e(cmp_imm(X16, (code << 3) as i32));
+    a.jcc(Cond::Ne, slow);
+    a.e(test_imm(y, 7));
+    a.jcc(Cond::Ne, slow);
+    a.e(mov(X14, y));
+    a.e(sar_imm(X14, 3));
+    // The suffix's bytes, over the element's size.
+    a.e(load(X13, m(arr, -28)));
+    a.e(shr_imm(X13, if flat_size(code) == 8 { 35 } else { 34 }));
+    a.e(cmp(X14, X13));
+    a.jcc(Cond::Ae, slow);
+    a.e(lea(X15, m(arr, -(fixpt_heap::value::TAG_BLOBLET as i32))));
+}
+
+/// `%fx26-flatarray-ref-at` of the flat array in `RESULT` at `y`, of the
+/// integer layout `code`, into `RESULT`; to `slow` where it is not that
+/// layout, or an `i64` or `u64` is past a fixnum. `RESULT` and `y` are kept
+/// until the element is. `raw`: an `i64` or `u64` as its 64 bits
+/// (`reps::flat_ref_raw`), which always fit.
+fn flat_ref_at(a: &mut Asm, code: i64, y: Reg, raw: bool, slow: Label) {
+    use fixpt_heap::layout::*;
+    flat_element_at(a, RESULT, y, code, slow);
+    match code {
+        FLAT_I32 => a.e(load32s(X13, mi(X15, X14, 4, 0))),
+        FLAT_U32 => a.e(load32(X13, mi(X15, X14, 4, 0))),
+        _ if raw => {
+            a.e(load(RESULT, mi(X15, X14, 8, 0)));
+            return;
+        }
+        _ => a.e(load(X13, mi(X15, X14, 8, 0))),
+    }
+    match code {
+        FLAT_I64 => {
+            a.e(mov(X14, X13));
+            a.e(shl_imm(X14, 3));
+            a.e(mov(X15, X14));
+            a.e(sar_imm(X15, 3));
+            a.e(cmp(X15, X13));
+            a.jcc(Cond::Ne, slow);
+            a.e(mov(RESULT, X14));
+        }
+        FLAT_U64 => {
+            a.e(mov(X15, X13));
+            a.e(shr_imm(X15, 60));
+            a.jcc(Cond::Ne, slow);
+            a.e(shl_imm(X13, 3));
+            a.e(mov(RESULT, X13));
+        }
+        _ => {
+            a.e(shl_imm(X13, 3));
+            a.e(mov(RESULT, X13));
+        }
+    }
+}
+
+/// `%fx26-flatarray-set-at!` of the flat array in `RESULT` at `y` to `v`,
+/// of the integer layout `code`; unit into `RESULT`. To `slow` where it is
+/// not that layout, or a wide element's value is not a fixnum (a 32-bit
+/// one always is), with `RESULT`, `y` and `v` as they were. `raw`: `v` an
+/// `i64` or `u64`'s 64 bits (`reps::flat_set_raw`), stored as they are.
+fn flat_set_at(a: &mut Asm, code: i64, y: Reg, v: Reg, raw: bool, slow: Label) {
+    use fixpt_heap::layout::*;
+    flat_element_at(a, RESULT, y, code, slow);
+    if raw {
+        a.e(store(mi(X15, X14, 8, 0), v));
+        a.imm(RESULT, Value::UNIT.raw());
+        return;
+    }
+    if flat_size(code) == 8 {
+        a.e(test_imm(v, 7));
+        a.jcc(Cond::Ne, slow);
+    }
+    a.e(mov(X13, v));
+    a.e(sar_imm(X13, 3));
+    if flat_size(code) == 8 {
+        a.e(store(mi(X15, X14, 8, 0), X13));
+    } else {
+        a.e(store32(mi(X15, X14, 4, 0), X13));
+    }
+    a.imm(RESULT, Value::UNIT.raw());
+}
+
+/// Where a multi-byte integer of bytes (`TODO.md` §337, 1) of code `code`
+/// (`fixpt_runtime::prim::byte_int`) is, at byte `y` of bytes whose count
+/// is in X14: X15 the index; to `slow` unless `y` is a fixnum and all the
+/// integer's bytes are within the count. Uses X13.
+fn byte_int_at(a: &mut Asm, code: i64, y: Reg, slow: Label) {
+    let w = fixpt_runtime::prim::byte_int::width(code) as i32;
+    a.e(test_imm(y, 7));
+    a.jcc(Cond::Ne, slow);
+    a.e(mov(X15, y));
+    a.e(sar_imm(X15, 3));
+    a.e(cmp(X15, X14));
+    a.jcc(Cond::Ae, slow);
+    a.e(lea(X13, m(X15, w)));
+    a.e(cmp(X13, X14));
+    a.jcc(Cond::A, slow);
+}
+
+/// `%fx26-bytevector-int-ref-at` (or, `view`, `%fx26-bytes-int-ref-at`) of
+/// the bytevector (or bytes view) in `RESULT` at `y`, the integer of code
+/// `code`, into `RESULT`; to `slow`, `RESULT` and `y` kept, where it is not
+/// all within the bytes, or a 64-bit one is past a fixnum: its bytes loaded
+/// zero-extended, reversed for big-endian and brought down, sign-extended
+/// for a signed one, made a fixnum.
+fn byte_int_ref(a: &mut Asm, code: i64, y: Reg, view: bool, slow: Label) {
+    let base = if view {
+        view_span(a, RESULT, 0);
+        a.e(mov(X14, X15));
+        a.e(sar_imm(X14, 3));
+        X16
+    } else {
+        a.e(load(X14, m(RESULT, -4)));
+        RESULT
+    };
+    byte_int_read(a, code, y, base, slow);
+}
+
+/// [`byte_int_ref`]'s read, the bytes counted in X14 from `base` (as a
+/// whole buffer's value is, its bytes from its second word): what the
+/// oracle compares (`byte-int-read`).
+fn byte_int_read(a: &mut Asm, code: i64, y: Reg, base: Reg, slow: Label) {
+    use fixpt_runtime::prim::byte_int::{width, BIG, SIGNED};
+    byte_int_at(a, code, y, slow);
+    let (w, signed) = (width(code), code & SIGNED != 0);
+    let at = mi(base, X15, 1, 4);
+    match w {
+        2 => a.e(load16(X13, at)),
+        4 => a.e(load32(X13, at)),
+        _ => a.e(load(X13, at)),
+    }
+    let shift = (64 - 8 * w) as u8;
+    if code & BIG != 0 {
+        a.e(bswap(X13));
+        if shift > 0 {
+            a.e(if signed { sar_imm(X13, shift) } else { shr_imm(X13, shift) });
+        }
+    } else if signed && shift > 0 {
+        a.e(shl_imm(X13, shift));
+        a.e(sar_imm(X13, shift));
+    }
+    if w < 8 {
+        a.e(shl_imm(X13, 3));
+        a.e(mov(RESULT, X13));
+    } else if signed {
+        a.e(mov(X14, X13));
+        a.e(shl_imm(X14, 3));
+        a.e(mov(X15, X14));
+        a.e(sar_imm(X15, 3));
+        a.e(cmp(X15, X13));
+        a.jcc(Cond::Ne, slow);
+        a.e(mov(RESULT, X14));
+    } else {
+        a.e(mov(X15, X13));
+        a.e(shr_imm(X15, 60));
+        a.jcc(Cond::Ne, slow);
+        a.e(shl_imm(X13, 3));
+        a.e(mov(RESULT, X13));
+    }
+}
+
+/// `%fx26-bytevector-int-set-at!` of the bytevector in `RESULT` at `y` to
+/// `v`, the integer of code `code`; unit into `RESULT`. To `slow`, `RESULT`,
+/// `y` and `v` kept, where it is not all within the bytes, or `v` is not a
+/// fixnum of the width's range: reversed for big-endian, then stored.
+/// Uses X13 to X16.
+fn byte_int_set(a: &mut Asm, code: i64, y: Reg, v: Reg, slow: Label) {
+    use fixpt_runtime::prim::byte_int::{width, BIG, SIGNED};
+    a.e(load(X14, m(RESULT, -4)));
+    byte_int_at(a, code, y, slow);
+    let (w, signed) = (width(code), code & SIGNED != 0);
+    a.e(test_imm(v, 7));
+    a.jcc(Cond::Ne, slow);
+    a.e(mov(X13, v));
+    a.e(sar_imm(X13, 3));
+    let shift = (64 - 8 * w) as u8;
+    match (w, signed) {
+        (8, true) => {}
+        (8, false) => {
+            a.e(test(X13, X13));
+            a.jcc(Cond::S, slow);
+        }
+        (_, true) => {
+            a.e(mov(X16, X13));
+            a.e(shl_imm(X16, shift));
+            a.e(sar_imm(X16, shift));
+            a.e(cmp(X16, X13));
+            a.jcc(Cond::Ne, slow);
+        }
+        (_, false) => {
+            a.e(mov(X16, X13));
+            a.e(shr_imm(X16, 8 * w as u8));
+            a.jcc(Cond::Ne, slow);
+        }
+    }
+    if code & BIG != 0 {
+        a.e(bswap(X13));
+        if shift > 0 {
+            a.e(shr_imm(X13, shift));
+        }
+    }
+    let at = mi(RESULT, X15, 1, 4);
+    match w {
+        2 => a.e(store16(at, X13)),
+        4 => a.e(store32(at, X13)),
+        _ => a.e(store(at, X13)),
+    }
+    a.imm(RESULT, Value::UNIT.raw());
 }
 
 /// `flatarray-ref` of the flat array in `RESULT` at `y`, into `RESULT`, by

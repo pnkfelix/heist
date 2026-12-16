@@ -15,8 +15,8 @@
 (import parser-module syn-start syn-end syn-symbol? syn-name syn-symbol len nth mk-list
         (type syns-a names))
 (import types-module split syn-nil? reserved-syn? name-in? proper-items ellipsis? ellipsis-of
-        (type addr marked))
-(import align-module mark-now)
+        kind-of (type addr marked))
+(import align-module mark-now shadowed? use-named name-kind? (type pvars))
 
 ;;; ------------------------------------------------------------ matching
 
@@ -45,10 +45,15 @@
            nil))
       ((syn-symbol? p)
        (cond ((string=? (syn-name p) "_") (list bs))
-             ((reserved-syn? p)
-              (if (and (syn-symbol? s) (symbol=? (syn-symbol s) (syn-symbol p))) (list bs) nil))
+             ;; A trailmark, `else` too where the clause lists it, by its
+             ;; binding: an alias of it matches (`TODO.md` §341, 5, B).
              ((> (marked-id (syn-symbol p) ks) 0)
-              (if (and (syn-symbol? s) (= (mark-now (syn-symbol s)) (marked-id (syn-symbol p) ks)))
+              (if (and (syn-symbol? s) (not (shadowed? s))
+                       (= (mark-now (use-named s)) (marked-id (syn-symbol p) ks)))
+                  (list bs)
+                  nil))
+             ((reserved-syn? p)
+              (if (and (syn-symbol? s) (symbol=? (syn-symbol s) (syn-symbol p)) (not (shadowed? s)))
                   (list bs)
                   nil))
              ((and (name-in? (syn-symbol p) ns) (not (syn-symbol? s))) nil)
@@ -147,3 +152,16 @@
 ;; The first `d` of `is`.
 (define ints-prefix (->* ((listof int acyclic) int) (listof int acyclic))
   (lambda (is d) (if (or (= d 0) (null? is)) nil (cons (car is) (ints-prefix (cdr is) (- d 1))))))
+;; The pattern variables of `ps` that are names (`bvar`, `dvar`, `id`),
+;; which match a name alone (a `label` may be a keyword).
+(define name-pvars (->* (pvars) names)
+  (lambda (ps)
+    (cond ((null? ps) nil)
+          ((let ((k (kind-of (extract (extract (car ps) 2) 1))))
+             (and (name-kind? k) (not (= k 5))))
+           (cons (extract (car ps) 1) (name-pvars (cdr ps))))
+          (else (name-pvars (cdr ps))))))
+;; Whether a clause of pattern variables `ps` has a typed hole: checked once.
+(define holed? (->* (pvars) bool)
+  (lambda (ps)
+    (and (not (null? ps)) (or (not (null? (extract (extract (car ps) 2) 4))) (holed? (cdr ps))))))

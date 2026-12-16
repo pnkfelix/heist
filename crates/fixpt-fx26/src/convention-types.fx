@@ -70,13 +70,15 @@
 
 ;; The state's fields that code reads or writes, by offset; `reg4` is
 ;; x86_64's REG4, REG5 … REG8 the four words after it, 0 where a machine
-;; has none (arm64, whose are registers).
+;; has none (arm64, whose are registers). `names`, every field the
+;; declaration names, in its order, these and any other (a barrier's, say),
+;; which a place in the state is named by.
 (define-type cv-state
   (productof (fuel int) (reserve int) (trap int) (pc int) (args int) (nargs int) (aux int)
              (callout int) (rust-sp int) (native-sp int) (fp int) (top int) (words int)
              (alloc-limit int) (code int) (clo int) (delta int) (code-lo int) (trap-stub int)
              (foreign int) (closure int) (cards int) (stack-limit int) (overflow int) (poll int)
-             (cons int) (bloblet int) (reg4 int)))
+             (cons int) (bloblet int) (reg4 int) (names cv-names)))
 
 ;; A routine: its entry's offset in the state, called by `blr` (by `call`
 ;; on x86_64); its inputs, each a role and its places; its output's place,
@@ -101,14 +103,64 @@
 ;; Fuel: in the place `register`, less `subtract` on entry and on a back
 ;; edge; below zero, a call of `poll`.
 (define-type cv-fuel (productof (register int) (subtract int)))
-;; A store of a value marks `mark` at the card table (at `cards` in the
-;; state) plus the address shifted right by `card-shift`.
-(define-type cv-barrier (productof (cards int) (card-shift int) (mark int)))
+;; A store of a value into a heap object's field, and its barrier
+;; (`TODO.md` §347): `cards`, after the store, `mark` stored at the card
+;; table (at `cards` in the state) plus the field's address shifted right
+;; by `card-shift`; or `before`, a routine called before the store unless
+;; a test in line says nothing is needed.
+(define-type cv-cards (productof (cards int) (card-shift int) (mark int)))
+;; A barrier's test reads terms: `new`, the value to be stored, `old`, what
+;; the field holds, `slot`, its address (a `ct-value` of one of those
+;; names); an integer; a tag's number, by its name; a word of the state, by
+;; its offset; the low `width` bits of a term; the byte of a table (a word
+;; of the state, by its offset) at a term shifted right by `shift`, a
+;; table biased as the card table is.
+(define-datatype cv-term
+  (ct-value string) (ct-int int) (ct-tag (productof (name string) (number int))) (ct-state int)
+  (ct-low (productof (of cv-term) (width int)))
+  (ct-byte (productof (table int) (of cv-term) (shift int))))
+;; A comparison, `op` "eq", "ne" or "le" (unsigned): `a` and `b`, equal,
+;; not, `a` no more than `b`.
+(define-type cv-atom (productof (op string) (a cv-term) (b cv-term)))
+;; A `skip`: the routine is not called when all its comparisons hold; the
+;; skips, tried in order, the first that holds deciding.
+(define-type cv-skip (listof cv-atom acyclic))
+(define-type cv-skips (listof cv-skip acyclic))
+;; The routine: its entry's offset in the state, called before the store,
+;; the field's address in `slot` and the value in `value`; it keeps
+;; `keeps`, "all" registers or every "general" one (none of the
+;; floating-point ones), but what the call itself writes (arm64's `x30`),
+;; and never collects. With `checks`, the runtime offers a routine that
+;; checks what the skips decided, for code made in the checking mode: its
+;; entry, called as the routine is, given the same and, in `check-skip`,
+;; which skip held, counted from 1, or 0 if none; it fails if a skip passed
+;; a store the heap needs remembered, and does the routine's work if none
+;; held. Then the skips.
+(define-type cv-before
+  (productof (entry int) (slot int) (value int) (keeps string) (checks bool) (check-entry int)
+             (check-skip int) (check-keeps string) (skips cv-skips)))
+(define-type cv-barrier (sumof (cards cv-cards) (before cv-before)))
+
+;; Where the heap's next free word and its limit are (`TODO.md` §350,
+;; `docs/research/convention-states.md`), for an allocation made in line:
+;; `next + bytes <= limit`, the object written from `next` and `next` moved
+;; past it; else the `cons` or `bloblet` routine. A place: a register's
+;; number (`reg`); or -1, and a word of the state (`state`, its offset),
+;; or the word that word points to (`through`). A place that holds a word's
+;; index holds an address `scale` times it past the state's word at `base`
+;; (`scale` 0: an address). A value in a register is required on entry and
+;; ensured on exit of every call and routine; its `home`, if it has one
+;; (`homed`), is where it is given back and taken again from. `stated`:
+;; whether the declaration has a `heap` clause; with none, nothing is made
+;; in line.
+(define-type cv-place (productof (reg int) (state int) (through bool) (scale int) (base int)))
+(define-type cv-held (productof (at cv-place) (homed bool) (home cv-place)))
+(define-type cv-heap (productof (stated bool) (next cv-held) (limit cv-held)))
 
 (define-type convention
   (productof (target string) (registers cv-registers) (values cv-values)
              (closures cv-closures) (code cv-code) (frames cv-frames) (state cv-state)
-             (routines cv-routines) (fuel cv-fuel) (barrier cv-barrier)))
+             (routines cv-routines) (fuel cv-fuel) (barrier cv-barrier) (heap cv-heap)))
 
 ;; How a convention names its places, as printed: x86_64's or arm64's
 ;; registers, and the state's fields, each its name and offset.

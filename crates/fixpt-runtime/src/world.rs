@@ -35,6 +35,8 @@ pub struct World {
     /// has ended (Heist's F6), so that a scheduler waiting for one can
     /// `poll` it with the standard input: made with the first process.
     wake: Option<(std::io::PipeReader, std::io::PipeWriter)>,
+    /// Its sockets (`TODO.md` §337, 7).
+    pub sockets: crate::sockets::Sockets,
 }
 
 /// One of the standard streams a program writes.
@@ -216,6 +218,85 @@ pub fn read_regular_file(path: &str) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A regular file's bytes: mapped, or read where the system would not map
+/// it.
+pub enum FileBytes {
+    Mapped(fixpt_memmgmt::Mapped),
+    Read(Vec<u8>),
+}
+
+impl std::ops::Deref for FileBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            FileBytes::Mapped(m) => m,
+            FileBytes::Read(v) => v,
+        }
+    }
+}
+
+/// The file at `path`, mapped, if it is a regular file, as
+/// [`read_regular_file`] reads one (`mmap-file`, `TODO.md` §337, 2):
+/// nothing read until touched. Read whole instead where the system will
+/// not map it (a file system that cannot, `ENODEV`; no address space or
+/// mappings left, `ENOMEM`): the same bytes, so a failure is only the
+/// read's.
+pub fn map_regular_file(path: &str) -> std::io::Result<FileBytes> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let meta = f.metadata()?;
+    if meta.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::IsADirectory, "is a directory"));
+    }
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a regular file, which could wait on another program"));
+    }
+    let mut kept = f.try_clone()?;
+    match fixpt_memmgmt::Mapped::from_file(f, false) {
+        Ok(m) => Ok(FileBytes::Mapped(m)),
+        Err(_) => {
+            use std::io::Read;
+            let mut bytes = Vec::with_capacity(meta.len() as usize);
+            kept.read_to_end(&mut bytes)?;
+            Ok(FileBytes::Read(bytes))
+        }
+    }
+}
+
+/// `bytes` written at the end of the file at `path`, made if there is none
+/// (`append-file`, `TODO.md` §337, 6): one write, `O_APPEND`, so that
+/// another appender's write is never interleaved inside it on a local
+/// file system; not flushed to the disk (as `write-file-unflushed`).
+pub fn append_file(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    std::fs::OpenOptions::new().append(true).create(true).open(path)?.write_all(bytes)
+}
+
+/// The file at `from` renamed `to`, replacing what is there, atomically as
+/// POSIX's `rename` is: a reader of `to` sees the old file or the new.
+pub fn rename_file(from: &str, to: &str) -> std::io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+/// The file at `path` deleted: whether it was there (`gone` if not).
+pub fn delete_file(path: &str) -> std::io::Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// A directory made at `path`: whether it was made (`exists` if a
+/// directory is there already; anything else there, a failure).
+pub fn make_directory(path: &str) -> std::io::Result<bool> {
+    match std::fs::create_dir(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && std::fs::metadata(path).is_ok_and(|m| m.is_dir()) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// The names in directory `path`, sorted by their bytes; one that is not
 /// UTF-8 is an error of kind `invalid-data`, since FX-26's strings are.
 pub fn list_dir(path: &str) -> std::io::Result<Vec<String>> {
@@ -287,6 +368,13 @@ pub enum Flush {
 /// beside it, flushed to the disk if `flush` says so, and renamed over it,
 /// so that a reader sees the old contents or the new, never part of either.
 pub fn replace_file(path: &str, bytes: &[u8], flush: Flush) -> std::io::Result<()> {
+    replace_file_with(path, flush, |w| w.write_all(bytes))
+}
+
+/// The file at `path` replaced as [`replace_file`] replaces it, by what
+/// `write` writes, buffered: so that a file larger than memory is written
+/// without being held whole.
+pub fn replace_file_with(path: &str, flush: Flush, write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>) -> std::io::Result<()> {
     let target = std::path::Path::new(path);
     let name = target.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("no file name in {path:?}")))?;
     let mut temp_name = std::ffi::OsString::from(".");
@@ -294,8 +382,9 @@ pub fn replace_file(path: &str, bytes: &[u8], flush: Flush) -> std::io::Result<(
     temp_name.push(format!(".fixpt-{}.tmp", std::process::id()));
     let temp = target.with_file_name(temp_name);
     let written = (|| {
-        let mut f = std::fs::File::create(&temp)?;
-        f.write_all(bytes)?;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&temp)?);
+        write(&mut w)?;
+        let f = w.into_inner().map_err(|e| e.into_error())?;
         match flush {
             Flush::Durable => f.sync_all(),
             Flush::Unflushed => Ok(()),
@@ -545,6 +634,43 @@ impl World {
         use std::io::Read as _;
         let mut buf = [0u8; 256];
         while matches!((&*r).read(&mut buf), Ok(n) if n > 0) {}
+    }
+
+    /// Waits until a process has news, or the standard input is ready if
+    /// `stdin`, or a socket's read or accept may have completed if
+    /// `sockets`, or the clock reaches `until`; the processes' news taken
+    /// from the wake pipe, the sockets' completions settled.
+    pub fn wait_any(&mut self, until: Option<i64>, stdin: bool, sockets: bool) {
+        use std::os::fd::AsRawFd as _;
+        if stdin && self.stdin_ready() {
+            return;
+        }
+        let mut fds = Vec::new();
+        if let Some((r, _)) = &self.wake {
+            fds.push(r.as_raw_fd());
+        }
+        if stdin {
+            fds.push(0);
+        }
+        if sockets {
+            fds.extend(self.sockets.wait_fds().into_iter().map(|(fd, _)| fd));
+        }
+        if fds.is_empty() {
+            if let Some(t) = until {
+                sleep_until(t);
+            }
+            return;
+        }
+        let ms = until.map_or(-1, |t| ((t - clock_ns()).max(0) as u64).div_ceil(1_000_000).min(i32::MAX as u64) as i32);
+        crate::tty::ready_any(&fds, ms);
+        if let Some((r, _)) = &self.wake {
+            use std::io::Read as _;
+            let mut buf = [0u8; 256];
+            while matches!((&*r).read(&mut buf), Ok(n) if n > 0) {}
+        }
+        if sockets {
+            self.sockets.settle();
+        }
     }
 
     /// `bytes` written to process `p`'s input.

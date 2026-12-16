@@ -58,12 +58,13 @@ fn values_with(machine: &str, name: &str, n: usize, vars: &[(&str, &str)]) -> Ve
 }
 
 /// A leaf that adds two fixnums, and one that reads its own field, a pair,
-/// across the collections a loop's allocation makes.
+/// across the collections a loop's allocation makes; the adder again,
+/// passed as a procedure of the program's convention and called so.
 #[test]
 fn leaves_made_and_run() {
-    let runs: Vec<_> = machines().into_iter().map(|(m, native)| (m, native, std::thread::spawn(move || values(m, "leaves.fx", 3)))).collect();
+    let runs: Vec<_> = machines().into_iter().map(|(m, native)| (m, native, std::thread::spawn(move || values(m, "leaves.fx", 5)))).collect();
     for (m, native, t) in runs {
-        let want = [if native { "#t" } else { "#f" }, "42", "41"];
+        let want = [if native { "#t" } else { "#f" }, "42", "41", "apply2", "40"];
         assert_eq!(t.join().expect("ran"), want, "{m}");
     }
 }
@@ -205,13 +206,81 @@ fn a_bloblet_made_by_the_routine() {
     }
 }
 
+/// A store into an object made code is given, with each barrier this
+/// implementation supports (`TODO.md` §347, `programs/made-code-arm64/
+/// barrier.fx`): the cards' after the store, and the routine's before it
+/// with its tests in line; new strings and fixnums stored into bloblets
+/// collections made old, a minor collection after nearly every one in a
+/// nursery of 4096 words, each field still holding what was stored. Then
+/// the checking mode: the runtime's `check` at every store agreeing with
+/// the declared skips, and failing at the first store a wrong fast path
+/// (one that always skips) passed.
+#[test]
+fn a_store_with_each_barrier_into_an_old_object() {
+    let small = [("FIXPT_NURSERY", "4096")];
+    let runs: Vec<_> = machines().into_iter().map(|(m, _)| (m, std::thread::spawn(move || values_with(m, "barrier.fx", 5, &small)))).collect();
+    for (m, t) in runs {
+        // The last form's value, none, then why it failed.
+        let got = t.join().expect("ran");
+        assert_eq!(got[..3], ["3000", "3000", "3000"], "{m}");
+        assert!(got[4].contains("the barrier's skip 1 passed a store that needs the barrier"), "{m}: {got:?}");
+    }
+}
+
+/// An allocation made in line, in each state of the heap (`TODO.md` §350,
+/// `programs/made-code-x86_64/heap.fx`): a list 100000 long, each pair made
+/// by `cvx-bump` after a recursive call, or by `cons`, in fixpt's own state
+/// and in the one that holds the heap's next word and limit in registers
+/// (`held-cons`, `held-poll`, `held-overflow`), each entered from fixpt's;
+/// collections in a nursery of 4096 words, and a stack cache of 1024 words,
+/// its frames flushed and returned into. On arm64, fixpt's own state only:
+/// it supports no convention that holds the heap in registers.
+#[test]
+fn a_heap_allocated_in_line_in_each_state() {
+    let small = [("FIXPT_NURSERY", "4096"), ("FIXPT_NATIVE_STACK_CACHE", "1024")];
+    let n = if cfg!(target_arch = "x86_64") { 2 } else { 1 };
+    let runs: Vec<_> = machines().into_iter().map(|(m, _)| (m, std::thread::spawn(move || values_with(m, "heap.fx", n, &small)))).collect();
+    for (m, t) in runs {
+        assert_eq!(t.join().expect("ran"), vec!["5000050000"; n], "{m}");
+    }
+}
+
+/// Procedures of the other state and the program's meeting through the
+/// adapters the checkers insert (`TODO.md` §352, `programs/made-code-x86_64/
+/// states.fx`): `walk`, made code holding the heap's next word and limit in
+/// registers, called by the program, as `fx`, as `native`, through a
+/// procedure polymorphic in its argument's convention and from a small
+/// procedure's body; given the program's procedure, which allocates, as
+/// one of its state; collections moving the heap under it and the stack
+/// cache flushing its frames. x86_64's alone: arm64's runtime has no second
+/// state. On the bytecode VM, `walk`'s call of the program's procedure is
+/// refused, as any call back from native code is.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn procedures_of_another_state_called_and_given() {
+    let small = [("FIXPT_NURSERY", "4096"), ("FIXPT_NATIVE_STACK_CACHE", "1024")];
+    let runs: Vec<_> = machines().into_iter().map(|(m, _)| (m, std::thread::spawn(move || values_with(m, "states.fx", 11, &small)))).collect();
+    for (m, t) in runs {
+        let got = t.join().expect("ran");
+        if m == "rs-scheme-vm" {
+            assert!(got[10].contains("native code cannot call back a procedure of the bytecode VM"), "{m}: {got:?}");
+            continue;
+        }
+        // The values, past the names of the definitions among them.
+        let values: Vec<&String> = got.iter().filter(|l| l.bytes().all(|b| b.is_ascii_digit())).collect();
+        assert_eq!(values, vec!["600030000"; 6], "{m}: {got:?}");
+    }
+}
+
 /// Both machines' declarations, read as data (`fx26:convention.fx`) on
 /// this one and printed back clause for clause: arm64's registers and
 /// x86_64's, and x86_64's places in the state (`(state reg4)`, `(state
-/// fuel)`, …) and its `pushed` return address.
+/// fuel)`, …) and its `pushed` return address; and each with the barrier
+/// that calls a routine before a store (§347); and x86_64's that holds the
+/// heap's next word and limit in registers (§350).
 #[test]
 fn both_declarations_read_as_data() {
-    for target in ["arm64", "x86_64"] {
+    for target in ["arm64", "x86_64", "arm64-before", "x86_64-before", "x86_64-held"] {
         let conv = std::fs::read_to_string(format!("{}/../fixpt-runtime/src/native-{target}.conv", env!("CARGO_MANIFEST_DIR"))).expect("reads");
         let lines: Vec<String> = conv.lines().map(|l| format!("{l:?}")).collect();
         let program = format!(
@@ -222,7 +291,26 @@ fn both_declarations_read_as_data() {
         std::fs::write(&path, program).expect("writes");
         let out = Command::new(FIXPT).args(["--fx26-machine", "fx-cells-rsinterp", "eval", &path]).output().expect("fixpt runs");
         let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.lines().last().is_some_and(|l| l.starts_with(&format!("{target:?} :"))), "{target}: {text}{}", String::from_utf8_lossy(&out.stderr));
+        let machine = target.trim_end_matches("-before").trim_end_matches("-held");
+        assert!(text.lines().last().is_some_and(|l| l.starts_with(&format!("{machine:?} :"))), "{target}: {text}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// A closure of the program's passed to made code as a procedure of the
+/// native convention, called there with no test of what it is
+/// (`programs/made-code-arm64/callback.fx`, `TODO.md` §348): an adapter
+/// that runs it; on the bytecode VM, the Scheme procedure itself, whose
+/// code field is the `foreign` stub, so `foreign` refuses the call.
+#[test]
+fn a_closure_passed_as_native_code_runs_or_is_refused() {
+    let runs: Vec<_> = machines().into_iter().map(|(m, _)| (m, std::thread::spawn(move || values(m, "callback.fx", 1)))).collect();
+    for (m, t) in runs {
+        let got = t.join().expect("ran");
+        if m == "rs-scheme-vm" {
+            assert!(got[0].contains("native code cannot call back a procedure of the bytecode VM"), "{m}: {got:?}");
+            continue;
+        }
+        assert_eq!(got, ["43"], "{m}");
     }
 }
 

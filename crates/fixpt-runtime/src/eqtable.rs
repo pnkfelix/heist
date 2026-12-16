@@ -124,8 +124,9 @@ pub fn make(heap: &mut Heap, keys: Value, ordered: bool) -> Value {
 /// a string's characters one at a time. MurmurHash3's finalizer mixes the
 /// key's hash once, at its end, so that its low bits, an index's slot,
 /// depend on every bit. Every constant fits a fixnum and every value a
-/// `u32`, so FX-26 code makes the same hash with no bignum
-/// (`%eqtable-hash` gives this one, for the test that they agree).
+/// `u32`, so FX-26 code could make the same hash with no bignum. Fixed,
+/// so that a file may keep it (`TODO.md` §337, 4): specified in `fx26.md`
+/// ("The hash of a key"), held to by `tests/table_hash.rs`.
 const BASIS: u32 = 2_166_136_261;
 const PRIME: u32 = 16_777_619;
 /// The word a list's end is, and what a keyword's symbol is set apart by.
@@ -1066,7 +1067,8 @@ pub const WALK_NOWHERE: &str = "mapping-walk: the walk is at no entry";
 pub fn walk(heap: &mut Heap, t: Value) -> Value {
     let w = heap.make_vector(WALK_WORDS, Value::FALSE);
     heap.obj_set(w, WALK_MAPPING, t);
-    let version = heap.bloblet_slot(t, VERSION);
+    // A mapping read from a file never changes (`mapfile`).
+    let version = if crate::mapfile::is_mapped(heap, t) { Value::FALSE } else { heap.bloblet_slot(t, VERSION) };
     heap.obj_set(w, WALK_VERSION, version);
     heap.obj_set(w, WALK_PLACE, Value::fixnum(BEFORE));
     w
@@ -1075,6 +1077,9 @@ pub fn walk(heap: &mut Heap, t: Value) -> Value {
 /// `w`'s mapping, if it has not changed since `w` began.
 fn walked(heap: &Heap, w: Value) -> Result<Value, &'static str> {
     let t = heap.obj_ref(w, WALK_MAPPING);
+    if crate::mapfile::is_mapped(heap, t) {
+        return Ok(t);
+    }
     if heap.obj_ref(w, WALK_VERSION) == heap.bloblet_slot(t, VERSION) { Ok(t) } else { Err(WALK_CHANGED) }
 }
 
@@ -1085,6 +1090,12 @@ pub fn walk_next(heap: &mut Heap, w: Value) -> Result<bool, &'static str> {
     let at = heap.obj_ref(w, WALK_PLACE).as_fixnum();
     if at == AFTER {
         return Ok(false);
+    }
+    // A file's: its entries in their order, by their offsets.
+    if crate::mapfile::is_mapped(heap, t) {
+        let next = crate::mapfile::walk_next(heap, t, at)?;
+        heap.obj_set(w, WALK_PLACE, Value::fixnum(next));
+        return Ok(next != AFTER);
     }
     let (es, used) = (heap.bloblet_slot(t, ENTRIES), heap.bloblet_slot(t, USED).as_fixnum() as usize);
     let mut i = (at + 1) as usize;
@@ -1097,11 +1108,15 @@ pub fn walk_next(heap: &mut Heap, w: Value) -> Result<bool, &'static str> {
 }
 
 /// The key and value of the entry `w` is at.
-pub fn walk_entry(heap: &Heap, w: Value) -> Result<(Value, Value), &'static str> {
+pub fn walk_entry(heap: &mut Heap, w: Value) -> Result<(Value, Value), &'static str> {
     let t = walked(heap, w)?;
     let at = heap.obj_ref(w, WALK_PLACE).as_fixnum();
     if at < 0 {
         return Err(WALK_NOWHERE);
+    }
+    // A file's, decoded.
+    if crate::mapfile::is_mapped(heap, t) {
+        return crate::mapfile::entry_at(heap, t, at);
     }
     // The version unchanged, the place the walk found is an entry still.
     let es = heap.bloblet_slot(t, ENTRIES);
@@ -1200,14 +1215,14 @@ mod tests {
             set(&mut heap, t, Value::fixnum(k), Value::fixnum(k));
         }
         let w = walk(&mut heap, t);
-        assert_eq!(walk_entry(&heap, w), Err(WALK_NOWHERE));
+        assert_eq!(walk_entry(&mut heap, w), Err(WALK_NOWHERE));
         assert_eq!(walk_next(&mut heap, w), Ok(true));
         // A value written over another is no change; a key added is.
         set(&mut heap, t, Value::fixnum(0), Value::fixnum(9));
-        assert_eq!(walk_entry(&heap, w), Ok((Value::fixnum(0), Value::fixnum(9))));
+        assert_eq!(walk_entry(&mut heap, w), Ok((Value::fixnum(0), Value::fixnum(9))));
         set(&mut heap, t, Value::fixnum(7), Value::fixnum(7));
         assert_eq!(walk_next(&mut heap, w), Err(WALK_CHANGED));
-        assert_eq!(walk_entry(&heap, w), Err(WALK_CHANGED));
+        assert_eq!(walk_entry(&mut heap, w), Err(WALK_CHANGED));
         // A key deleted, and one missing deleted (no change).
         let w = walk(&mut heap, t);
         delete(&mut heap, t, Value::fixnum(42));

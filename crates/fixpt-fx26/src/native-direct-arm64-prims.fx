@@ -34,7 +34,7 @@
       (include flat) (include proc))
 
 ;; Given on, what `native-direct-arm64-strings.fx` defines.
-(import native-direct-arm64-strings adq-pure-fast adq-string-eq)
+(import native-direct-arm64-strings adq-pure-fast adq-string-eq adq-view-span)
 
 ;; Strings joined.
 (define adq-cat (subr pure (string string) string) (lambda (a b) (string-append a b)))
@@ -360,11 +360,21 @@
           (let* ((z k)
                  (raw (and (nr-is-f64-set? (get adp-cells) i)
                            (= (nr-rep (adp-in (- (get adp-si) 1)) k) nr-f64)))
+                 ;; An `i64` or `u64` element read raw: the slow way's unboxed.
+                 (raw-out (not (= (nr-flat-ref-raw (get adp-cells) i) nr-value)))
                  (slow (ada-label))
                  (done (ada-label))
                  (c (adp-o i 1)))
             (begin
               (cond ((not (adp-ofix? i 1)) #u)
+                    ((string=? pname "%fx26-flatarray-ref-at") (adf-flat-ref-at c z raw-out slow))
+                    ;; A multi-byte integer of bytes (`TODO.md` §337, 1).
+                    ((string=? pname "%fx26-bytevector-int-ref-at")
+                     (begin (ada-e (arm-ldur d-x14 d-result -4))
+                            (adf-byte-int-read c z d-result slow)))
+                    ((string=? pname "%fx26-bytes-int-ref-at")
+                     (begin (adq-view-span d-result 0) (ada-e (arm-asr-imm d-x14 d-x15 3))
+                            (adf-byte-int-read c z d-x16 slow)))
                     ((string=? pname "%fx26-blobref-index") (adf-blobref-index c z slow))
                     ((string=? pname "%fx26-suffix-ref-set!") (adf-suffix-store c z raw slow))
                     ((string=? pname "%fx26-flat-variant!") (adf-flat-variant c z slow))
@@ -374,7 +384,39 @@
               (let ((z (if raw (begin (ada-mov d-x12 z) (adr-box-f64 d-x12) d-x12) z)))
                 (begin
                   (adq-constant d-x17 i 1)
-                  (adq-pure-call pn 3 (ada-args3 d-result d-x17 z))))
+                  (adq-pure-call pn 3 (ada-args3 d-result d-x17 z))
+                  (if raw-out (adr-unbox-reg d-result) #u)))
+              (ada-bind done)))))))
+
+;; Of four, `RESULT`, a constant, `REGj` and `REGk`: a flat array's element
+;; written in line, by its layout, the constant; else the primitive
+;; (`direct.rs`'s `prim4imm`).
+(define adq-prim4 (subr da-assembles (int) unit)
+  (lambda (i)
+    (let* ((pn (adp-o i 0)) (pname (d-prim-name pn)))
+      (if (not (d-never-collects? pn))
+          (adp-decline (adq-cat4 "`prim4imm` of `" pname "`, " "which may collect"))
+          (let* ((y (adp-o i 2)) (z (adp-o i 3)) (slow (ada-label)) (done (ada-label))
+                 (in (adp-in (- (get adp-si) 1)))
+                 (raw (nr-flat-set-raw? (get adp-cells) i in)))
+            (begin
+              (cond ((not (adp-ofix? i 1)) #u)
+                    ((string=? pname "%fx26-flatarray-set-at!")
+                     (begin (adf-flat-set-at (adp-o i 1) y z raw slow) (ada-b done)))
+                    ((string=? pname "%fx26-bytevector-int-set-at!")
+                     (begin (adf-byte-int-set (adp-o i 1) y z slow) (ada-b done)))
+                    (else #u))
+              (ada-bind slow)
+              ;; A raw value boxed in a copy: `REGk` stays raw.
+              (let ((z (if raw
+                           (begin (ada-mov d-x12 z)
+                                  (adr-box-reg d-x12 (= (nr-rep in z) nr-raw-signed))
+                                  d-x12)
+                           z)))
+                (begin
+                  (adq-constant d-x17 i 1)
+                  ;; cons-chain: in `@k`, the assembler's region
+                  (adq-pure-call pn 4 (cons d-result (cons d-x17 (cons y (cons z nil)))))))
               (ada-bind done)))))))
 
 ;;; ------------------------------------------------------------ call-outs
@@ -517,12 +559,16 @@
             (ada-sto d-x16 d-x13 0)
             (ada-imm d-x15 (ada-header d-kind-bloblet arity 0))
             (ada-sto d-x15 d-x11 0)
-            (adq-fields-from 2 arity arity)
+            (adq-fields-from 2 2 arity arity)
             (adq-bloblet-done arity done))
           #u)
-      ;; A sum or product (`%make-frozen`).
+      ;; A sum or product (`%make-frozen`), or one in a region's chunk
+      ;; (`%region-make-frozen`).
       (if (and (string=? pname "%make-frozen") (>= arity 2) (<= arity d-regs))
-          (adq-frozen arity slow done)
+          (adq-frozen arity #f slow done)
+          #u)
+      (if (and (string=? pname "%region-make-frozen") (>= arity 3) (<= arity d-regs))
+          (adq-frozen arity #t slow done)
           #u)
       (if (= kind d-co-cons)
           (begin
@@ -652,11 +698,12 @@
         (ada-b done)))))
 
 ;; Fields `x2`…`xn` of the bloblet of `total` fields at X11.
-(define adq-fields-from (subr da-assembles (int int int) unit)
-  (lambda (j n total)
+(define adq-fields-from (subr da-assembles (int int int int) unit)
+  (lambda (j k n total)
     (if (> j n)
         #u
-        (begin (ada-sto j d-x11 (* 8 (- (+ 1 total) j))) (adq-fields-from (+ j 1) n total)))))
+        (begin (ada-sto j d-x11 (* 8 (- (+ 1 total) k)))
+               (adq-fields-from (+ j 1) (+ k 1) n total)))))
 ;; Its trailer, and `RESULT` the bloblet.
 (define adq-bloblet-done (subr da-assembles (int int) unit)
   (lambda (total done)
@@ -682,31 +729,35 @@
                          (ada-e (arm-sub-imm d-result d-result 8)))))
       (ada-b done))))
 
-;; A sum or product (`%make-frozen`, `x1` its kind) of `total` fields: its
-;; header, frozen fields and suffix; its fields from `x2`…; its trailer.
+;; A sum or product (`%make-frozen`, `x1` its kind) of `n` fields: its
+;; header, frozen fields and suffix; its fields from `x2`…; its trailer. Or,
+;; `region?`, `%region-make-frozen`'s, in the region in `x1` as `rcons`'s,
+;; `x2` its kind, its fields from `x3`.
 (define adq-frozen-header (subr pure (int int) int)
   (lambda (kind total)
     (+ (ada-header kind total 0)
        (+ (arithmetic-shift 1 d-h-fields-frozen-lo) (arithmetic-shift 1 d-h-suffix-frozen-lo)))))
-(define adq-frozen (subr da-assembles (int int int) unit)
-  (lambda (total slow done)
-    (let* ((sum (ada-label)) (kinded (ada-label)))
+(define adq-frozen (subr da-assembles (int bool int int) unit)
+  (lambda (n region? slow done)
+    (let* ((sum (ada-label)) (kinded (ada-label))
+           (kr (if region? 2 1)) (first (+ kr 1)) (total (- (+ n 2) first)))
       (begin
         (ada-imm d-x15 (ada-fixnum d-kind-sum))
-        (ada-e (arm-cmp 1 d-x15))
+        (ada-e (arm-cmp kr d-x15))
         (ada-bc ada-c-eq sum)
         (ada-imm d-x15 (ada-fixnum d-kind-product))
-        (ada-e (arm-cmp 1 d-x15))
+        (ada-e (arm-cmp kr d-x15))
         (ada-bc ada-c-ne slow)
         (ada-imm d-x17 (adq-frozen-header d-kind-product total))
         (ada-b kinded)
         (ada-bind sum)
         (ada-imm d-x17 (adq-frozen-header d-kind-sum total))
         (ada-bind kinded)
-        (adq-bump (+ 1 total) slow)
-        (ada-sto d-x16 d-x13 0)
+        (if region? (adq-region-slot slow) (adq-heap-slot))
+        (ada-e (arm-add-imm d-x16 d-x14 (+ 1 total)))
+        (adq-room slow)
         (ada-sto d-x17 d-x11 0)
-        (adq-fields-from 2 total total)
+        (adq-fields-from first 2 n total)
         (adq-bloblet-done total done)))))
 
 ;; Field `x2` (8k) of the bloblet in `x1` in range, 2 ≤ k ≤ F, its

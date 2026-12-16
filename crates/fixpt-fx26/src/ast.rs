@@ -50,21 +50,29 @@ pub enum Kind {
 
 /// How a procedure is called: a cellular closure, run by an inner
 /// interpreter; native code, run by being called; either of FX-26's own,
-/// which a call finds out from the value (`fx`); or a variable of kind
-/// `conv` (`docs/research/native-conventions.md`).
+/// which a call finds out from the value (`fx`); native code of another
+/// state, its heap's next word and limit in registers (`Held`, a name
+/// `define-convention` binds to `native-x86_64-held.conv`: `TODO.md` §352,
+/// `docs/research/convention-states.md`); or a variable of kind `conv`
+/// (`docs/research/native-conventions.md`), which ranges over the
+/// program's own state only.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Conv {
     Cellular,
     Native,
     Fx,
+    Held,
     Var(DVar),
 }
 
 impl Conv {
     /// Whether a procedure called in `self` may be used as one called in
-    /// `want`: the same convention, or any of FX-26's own as `fx`.
+    /// `want`: the same convention, or any of FX-26's own as `fx`. Not
+    /// one of another state: nothing at run time says a closure's state,
+    /// so it meets `fx` only through an adapter (`convention-states.md`,
+    /// Q8).
     pub fn fits(self, want: Conv) -> bool {
-        self == want || (want == Conv::Fx && !matches!(self, Conv::Var(_)))
+        self == want || (want == Conv::Fx && !matches!(self, Conv::Var(_) | Conv::Held))
     }
 }
 
@@ -107,6 +115,11 @@ pub enum Region {
 }
 
 impl Region {
+    /// The region of a sum or product nothing placed: frozen data in the
+    /// heap, finite (`acyclic`), which is what `(product …)` and `(sum …)`
+    /// make.
+    pub const DATA: Region = Region::Frozen(None, true);
+
     /// `a ≤ b` for frozen data: the same, or finite data seen as possibly
     /// cyclic, in one place.
     pub fn frozen_le(a: Region, b: Region) -> bool {
@@ -158,10 +171,13 @@ pub enum IoKind {
     ProcessControl,
     /// Reading the process's environment, its variables (`get-environment-variable`).
     EnvRead,
+    /// Sockets (`TODO.md` §337, 7): listening, connecting, accepting,
+    /// reading and writing them.
+    Socket,
 }
 
 impl IoKind {
-    pub const ALL: [IoKind; 16] = [
+    pub const ALL: [IoKind; 17] = [
         IoKind::Stdin,
         IoKind::Stdout,
         IoKind::Stderr,
@@ -178,6 +194,7 @@ impl IoKind {
         IoKind::StdinPoll,
         IoKind::ProcessControl,
         IoKind::EnvRead,
+        IoKind::Socket,
     ];
     /// Its name, as `(io k)` writes it.
     pub fn name(self) -> &'static str {
@@ -198,6 +215,7 @@ impl IoKind {
             IoKind::StdinPoll => "stdin-poll",
             IoKind::ProcessControl => "process-control",
             IoKind::EnvRead => "env-read",
+            IoKind::Socket => "socket",
         }
     }
     /// The kind this one is part of, if it is part of one: the part that
@@ -574,13 +592,17 @@ pub enum Ty {
     /// `(mark-key T R)`: a continuation-mark key in region `R` for marks of
     /// type `T`.
     MarkKey(TyId, Region),
-    /// FX-91's `(productof (label T) …)`: an immutable record. Immutable, so
-    /// in no region, and making one is pure; at run time a frozen bloblet
-    /// with a field per label, in order.
-    Product(Vec<(Sym, TyId)>),
-    /// FX-91's `(sumof (tag T) …)`: an immutable tagged union; at run time
-    /// a frozen bloblet of the tag, as a symbol, and the value.
-    Sum(Vec<(Sym, TyId)>),
+    /// FX-91's `(productof (label T) … #:at R)`: an immutable record, at
+    /// run time a frozen bloblet with a field per label, in order. Immutable,
+    /// so its region is frozen data's: `acyclic`, the heap's, unless placed
+    /// (`(product …)` makes one there, and making it is pure), or `(acyclic
+    /// p)` for one `rproduct` made in place `p`, whose reading is an effect
+    /// on `p` (`docs/fx26.md`, "Sums and products in a place").
+    Product(Vec<(Sym, TyId)>, Region),
+    /// FX-91's `(sumof (tag T) … #:at R)`: an immutable tagged union; at
+    /// run time a frozen bloblet of the tag, as a symbol, and the value.
+    /// Its region as a product's.
+    Sum(Vec<(Sym, TyId)>, Region),
     /// `(narrayof T N R)`: a bloblet in region `R` with `N` fields, all of
     /// type `T`, read and written by index; `(arrayof T R)` is one of
     /// length `finite`, any (`TODO.md` §77, N5c).
@@ -829,6 +851,13 @@ pub struct WithTables {
     /// was not taken to give (read past it, to what is outside): which its
     /// type must not give (`Checker::shape_held`).
     pub read_past: fixpt_hash::HashMap<ExpId, Vec<Sym>>,
+    /// By each `with`, the macros used in its body by names written in the
+    /// source, each with the use's place (`Macros::with_uses`, moved here
+    /// as the `with` is parsed); and, by each a template or a path wrote,
+    /// the name it takes and where, and whether a path's
+    /// (`Macros::projections`). Read by `Checker::with_as`.
+    pub macro_uses: fixpt_hash::HashMap<ExpId, Vec<(Sym, fixpt_read::Span)>>,
+    pub projected: fixpt_hash::HashMap<ExpId, (Sym, fixpt_read::Span, bool)>,
     /// The `with`s being parsed whose records the expander wrote, innermost
     /// last: each record, and what is read past it so far
     /// (`Parser::withs_reading`).
@@ -997,6 +1026,16 @@ pub enum BlobletOp {
     Make,
     /// `(rmake-bloblet r bytes e …)`: the same, in the region `r` names.
     RMake,
+    /// A sum or product, `args[1]`, made in the place `args[0]` names, at
+    /// its frozen data's region, `(acyclic p)`: what `(placing-in p e)`
+    /// makes of each construction it places (`Parser::placed`;
+    /// `docs/fx26.md`, "Sums and products in a place"). No form of the
+    /// program's: it is written `placed` where an expression is printed.
+    Placed,
+    /// The same, made as a field of one so made (`placed-field`): in the
+    /// heap if the type it is checked against is the heap's (`acyclic`, a
+    /// type with no `#:at`), as `Datum::InHeap` says; else in the place.
+    PlacedField,
     /// `(bloblet-ref b i)`.
     Ref(usize),
     /// `(bloblet-set! b i e)`.
@@ -1037,7 +1076,7 @@ pub enum BlobletOp {
 impl BlobletOp {
     pub const NAMES: &[&str] =
         &["make-bloblet", "rmake-bloblet", "bloblet-ref", "bloblet-set!", "bloblet-freeze", "bloblet-byte", "bloblet-set-byte!", "bloblet-bytes",
-          "blobref-at", "blobref+", "blobref-owner", "blobref-offset", "blobref-get", "blobref-set!", "blobref-index", "blobref-length", "blobref-variant!"];
+          "blobref-at", "blobref+", "blobref-get", "blobref-set!", "blobref-index", "blobref-length", "blobref-variant!"];
 }
 
 #[derive(Default)]
@@ -1194,6 +1233,11 @@ impl Arena {
         }
     }
 
+    /// The most parameters an arrow kind made here has.
+    pub fn arrow_arity(&self) -> usize {
+        self.arrows.iter().map(|(p, _)| p.len()).max().unwrap_or(0)
+    }
+
     /// Description variable `v`'s kind.
     pub fn dvar_kind(&self, v: DVar) -> Kind {
         self.dvar_kinds[v.0 as usize]
@@ -1259,14 +1303,15 @@ impl Arena {
         self.dvar_outer[v.0 as usize].contains(&w) || self.bound(v).is_some_and(|c| c != a && self.outlived(c, b))
     }
 
-    /// Whether region `r` is a place: a variable bound as one.
     /// Whether `v` is a type variable of kind `data`.
     pub fn is_data_var(&self, v: DVar) -> bool {
         self.dvar_data[v.0 as usize]
     }
 
+    /// Whether region `r` is a place: a variable bound as one, the heap, or
+    /// a constant (`@name`), whose place is the heap's (`(place-of @c)`).
     pub fn is_place(&self, r: Region) -> bool {
-        matches!(r, Region::Heap) || matches!(r, Region::Var(v) if self.dvar_places[v.0 as usize])
+        matches!(r, Region::Heap | Region::Const(_)) || matches!(r, Region::Var(v) if self.dvar_places[v.0 as usize])
     }
 
     /// The region and place variables bound around `v`'s binder.

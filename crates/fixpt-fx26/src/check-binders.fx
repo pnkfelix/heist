@@ -131,7 +131,32 @@
 ;; `default_regions`.
 (define k-default-regions (->* (k-binders k-solved k-ids) unit)
   (lambda (kinds solved keep)
-    (begin (k-default-bounded kinds kinds solved) (k-default-free kinds kinds solved keep))))
+    (begin (k-default-places kinds kinds solved)
+           (k-default-bounded kinds kinds solved)
+           (k-default-free kinds kinds solved keep))))
+;; A place binder nothing solves is the heap: it outlives every place, so
+;; allocating there is always sound (`k-unify-region`); but a `data`
+;; binder's place, found from its data (`k-data-places-solved`, F13). As
+;; `infer.rs`'s `default_regions`.
+(define k-default-places (->* (k-binders k-binders k-solved) unit)
+  (lambda (all kinds solved)
+    (if (null? kinds)
+        #u
+        (let ((v (extract (car kinds) 1)))
+          (begin
+            (if (and (= (extract (car kinds) 2) 3) (null? (k-map-find (get solved) v))
+                     (not (k-data-place? all v)))
+                (k-solve solved v (dr (r-heap)))
+                #u)
+            (k-default-places all (cdr kinds) solved))))))
+;; Whether place binder `p` is a `data` binder's place among `kinds`.
+(define k-data-place? (->* (k-binders int) bool)
+  (lambda (kinds p)
+    (and (not (null? kinds))
+         (or (and (= (extract (car kinds) 2) 4)
+                  (let ((bd (k-bound-of (extract (car kinds) 1))))
+                    (and (not (null? bd)) (tagcase (car bd) (r-var (q) (= q p)) (else y #f)))))
+             (k-data-place? (cdr kinds) p)))))
 (define k-ids-has? (->* (k-ids int) bool)
   (lambda (l v) (cond ((null? l) #f) ((= (car l) v) #t) (else (k-ids-has? (cdr l) v)))))
 ;; The region variables `t` uses other than as a pair's region, or in an
@@ -175,8 +200,8 @@
                 (ty-comp (x y e r once)
                   (begin (k-nd-eff e out) (k-nd-reg r out)
                          (k-nd-walk x seen out) (k-nd-walk y seen out)))
-                (ty-product (ps) (k-nd-parts ps seen out))
-                (ty-sum (ps) (k-nd-parts ps seen out))
+                (ty-product (ps prg) (k-nd-parts ps seen out))
+                (ty-sum (ps prg) (k-nd-parts ps seen out))
                 (ty-union (ms) (k-nd-list ms seen out))
                 (ty-allof (ms) (k-nd-list ms seen out))
                 (ty-module (abs ds vs) (begin (k-nd-parts ds seen out) (k-nd-parts vs seen out)))
@@ -217,7 +242,7 @@
 (define k-finitizes? (->* (k-ty) bool)
   (lambda (n)
     (tagcase n
-      (ty-pair (a b r nl) #t) (ty-product (ps) #t) (ty-sum (ps) #t) (ty-bloblet (fs z r) #t)
+      (ty-pair (a b r nl) #t) (ty-product (ps prg) #t) (ty-sum (ps prg) #t) (ty-bloblet (fs z r) #t)
       (ty-union (ms) #t) (else y #f))))
 (define-rec
   (k-finitize (->* (int k-smemo) int)
@@ -238,8 +263,8 @@
         (ty-pair (a b r nl)
           (let* ((a2 (k-finitize a memo)) (b2 (k-finitize b memo)))
             (ty-pair a2 b2 (k-fin-region r) nl)))
-        (ty-product (ps) (ty-product (k-finitize-parts ps memo)))
-        (ty-sum (ps) (ty-sum (k-finitize-parts ps memo)))
+        (ty-product (ps prg) (ty-product (k-finitize-parts ps memo) (k-fin-region prg)))
+        (ty-sum (ps prg) (ty-sum (k-finitize-parts ps memo) (k-fin-region prg)))
         (ty-bloblet (fs z r) (ty-bloblet (k-finitize-list fs memo) z (k-fin-region r)))
         (ty-union (ms) (ty-union (k-finitize-list ms memo)))
         (else y (k-get t)))))
@@ -442,8 +467,8 @@
                   (let ((p (tagcase r (r-frozen (q f) pol) (else w 0))))
                     (+ (k-size-walk x p v seen) (k-size-walk y p v seen))))
                 (ty-bloblet (fs z r) (k-size-walk-list fs (if z pol 0) v seen))
-                (ty-product (ps) (k-size-walk-parts ps pol v seen))
-                (ty-sum (ps) (k-size-walk-parts ps pol v seen))
+                (ty-product (ps prg) (k-size-walk-parts ps pol v seen))
+                (ty-sum (ps prg) (k-size-walk-parts ps pol v seen))
                 (ty-union (ms) (k-size-walk-list ms pol v seen))
                 (ty-allof (ms) (k-size-walk-list ms pol v seen))
                 (ty-ref (x r) (k-size-walk x 0 v seen))

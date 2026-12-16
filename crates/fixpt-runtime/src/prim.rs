@@ -429,7 +429,7 @@ fn exact_i128(rt: &Runtime, v: Value) -> Option<i128> {
     if v.is_fixnum() {
         return Some(v.as_fixnum() as i128);
     }
-    crate::num::N::load(&rt.heap, v).filter(|n| matches!(n, crate::num::N::Big(_))).and_then(|n| n.to_bigint()).and_then(|b| i128::try_from(b).ok())
+    crate::num::bignum_i128(&rt.heap, v)
 }
 
 /// A value of width `w`: the integer it stands for.
@@ -442,7 +442,7 @@ pub(crate) fn fixed_in(rt: &mut Runtime, v: Value, w: Width) -> Outcome<i128> {
 
 /// The integer `x`, as the runtime keeps it: a fixnum where it fits.
 fn exact_out(rt: &mut Runtime, x: i128) -> Value {
-    crate::num::N::big(num_bigint::BigInt::from(x)).store(&mut rt.heap)
+    crate::num::store_i128(&mut rt.heap, x)
 }
 
 /// The integer `x` as the runtime keeps it: a fixnum where it fits, else a
@@ -460,14 +460,10 @@ pub fn integer_value(rt: &mut Runtime, x: i128) -> Value {
 /// An exact integer's low 64 bits, two's complement: an `i64` or `u64`
 /// raw, or `int->u64` wrapping. 0 for what is no exact integer.
 pub fn low_64_bits(rt: &Runtime, v: Value) -> u64 {
-    match exact_bigint(rt, v) {
-        Some(b) => {
-            let m = num_bigint::BigInt::from(1u8) << 64;
-            let low = ((b % &m) + &m) % &m;
-            u64::try_from(low).expect("under 2^64")
-        }
-        None => 0,
+    if v.is_fixnum() {
+        return v.as_fixnum() as u64;
     }
+    crate::num::bignum_low_64(&rt.heap, v).unwrap_or(0)
 }
 
 /// An `f64`: a flonum's double.
@@ -671,6 +667,12 @@ pub fn never_collects(name: &str) -> bool {
         // Of three (`prim3imm`): an element's ref, a scalar written, a flat
         // sum's variant set.
         || matches!(name, "%fx26-blobref-index" | "%fx26-suffix-ref-set!" | "%fx26-flat-variant!")
+        // A flat array's element read (`prim3imm`) and written (`prim4imm`),
+        // its layout given: raw bits, an `i64` past a fixnum a bignum.
+        || matches!(name, "%fx26-flatarray-ref-at" | "%fx26-flatarray-set-at!")
+        // Multi-byte integers in bytes (`TODO.md` §337, 1), the compilers'
+        // forms: a 64-bit one past a fixnum allocates, which never collects.
+        || matches!(name, "%fx26-bytevector-int-ref-at" | "%fx26-bytevector-int-set-at!" | "%fx26-bytes-int-ref-at")
         // Characters and strings looked at, never made (strings compared in
         // place, `Heap::string_cmp`): each of a fixed arity, as `pure_call`
         // passes by the primitive's.
@@ -1049,6 +1051,32 @@ fn stage_refused(rt: &mut Runtime, why: &str) -> Value {
 /// value found, or `Value::ABSENT`): `(sum some v)`, or the one `(sum none
 /// #u)`, kept in a global made the first time, so that a lookup that finds
 /// nothing allocates nothing.
+/// `key`'s value in mapped table `t` (`mapfile`), if it has one; a file
+/// found malformed fails the run.
+fn mapped_lookup(rt: &mut Runtime, t: Value, key: Value) -> Outcome<Option<Value>> {
+    match crate::mapfile::lookup(&mut rt.data_plans, &mut rt.heap, t, key) {
+        Ok(v) => Ok(v),
+        Err(why) => rt.fail(&why, &[]),
+    }
+}
+
+/// `key`'s value in mapping `t`, or `Value::ABSENT` (`eqtable::entry`).
+fn mapping_entry(rt: &mut Runtime, t: Value, key: Value) -> Outcome<Value> {
+    if crate::mapfile::is_mapped(&rt.heap, t) {
+        return Ok(mapped_lookup(rt, t, key)?.unwrap_or(Value::ABSENT));
+    }
+    Ok(crate::eqtable::entry(&mut rt.heap, t, key))
+}
+
+/// That mapping `t` is not one read from a file, which nothing writes: its
+/// type is at `const`, so this never fails a checked program.
+fn unwritten(rt: &mut Runtime, t: Value) -> Outcome<()> {
+    if crate::mapfile::is_mapped(&rt.heap, t) {
+        return rt.fail("a mapping read from a file is never written", &[]);
+    }
+    Ok(())
+}
+
 fn mapping_entry_sum(rt: &mut Runtime, e: Value) -> Value {
     if e != Value::ABSENT {
         return fx26_sum(rt, "some", e);
@@ -2153,14 +2181,36 @@ prims! {
     // tables, keyed as their description says (`TODO.md` §317).
     "%fx26-address-identity", 0, Some(0), simple!(|_rt, _a| Ok(Value::fixnum(0)));
     "%fx26-make-eqtable", 1, Some(1), simple!(|rt, a| Ok(crate::eqtable::make(&mut rt.heap, a[0], false)));
-    "%fx26-eqtable-ref", 3, Some(3), simple!(|rt, a| Ok(crate::eqtable::get(&mut rt.heap, a[0], a[1], a[2])));
-    "%fx26-eqtable-has?", 2, Some(2), simple!(|rt, a| Ok(Value::boolean(crate::eqtable::has(&mut rt.heap, a[0], a[1]))));
-    "%fx26-eqtable-count", 1, Some(1), simple!(|rt, a| Ok(Value::fixnum(crate::eqtable::count(&rt.heap, a[0]))));
+    // Each read of a mapping read from a file is its own (`mapfile`); a
+    // write of one its type refuses (`const`), and the runtime too.
+    "%fx26-eqtable-ref", 3, Some(3), simple!(|rt, a| {
+        if crate::mapfile::is_mapped(&rt.heap, a[0]) {
+            return Ok(mapped_lookup(rt, a[0], a[1])?.unwrap_or(a[2]));
+        }
+        Ok(crate::eqtable::get(&mut rt.heap, a[0], a[1], a[2]))
+    });
+    "%fx26-eqtable-has?", 2, Some(2), simple!(|rt, a| {
+        if crate::mapfile::is_mapped(&rt.heap, a[0]) {
+            return match crate::mapfile::has(&mut rt.data_plans, &rt.heap, a[0], a[1]) {
+                Ok(b) => Ok(Value::boolean(b)),
+                Err(why) => rt.fail(&why, &[]),
+            };
+        }
+        Ok(Value::boolean(crate::eqtable::has(&mut rt.heap, a[0], a[1])))
+    });
+    "%fx26-eqtable-count", 1, Some(1), simple!(|rt, a| {
+        if crate::mapfile::is_mapped(&rt.heap, a[0]) {
+            return Ok(Value::fixnum(crate::mapfile::count(&rt.heap, a[0])));
+        }
+        Ok(Value::fixnum(crate::eqtable::count(&rt.heap, a[0])))
+    });
     "%fx26-eqtable-set!", 3, Some(3), simple!(|rt, a| {
+        unwritten(rt, a[0])?;
         crate::eqtable::set(&mut rt.heap, a[0], a[1], a[2]);
         Ok(Value::UNIT)
     });
     "%fx26-eqtable-delete!", 2, Some(2), simple!(|rt, a| {
+        unwritten(rt, a[0])?;
         crate::eqtable::delete(&mut rt.heap, a[0], a[1]);
         Ok(Value::UNIT)
     });
@@ -2170,10 +2220,10 @@ prims! {
     // tag, its payload, and the sum, for an `else` that binds it. And a
     // mapping emptied.
     "%fx26-mapping-lookup", 2, Some(2), simple!(|rt, a| {
-        let e = crate::eqtable::entry(&mut rt.heap, a[0], a[1]);
+        let e = mapping_entry(rt, a[0], a[1])?;
         Ok(mapping_entry_sum(rt, e))
     });
-    "%fx26-mapping-entry", 2, Some(2), simple!(|rt, a| Ok(crate::eqtable::entry(&mut rt.heap, a[0], a[1])));
+    "%fx26-mapping-entry", 2, Some(2), simple!(|rt, a| mapping_entry(rt, a[0], a[1]));
     "%fx26-mapping-entry-tag", 1, Some(1), simple!(|rt, a| Ok(rt.heap.intern(if a[0] == Value::ABSENT { "none" } else { "some" })));
     "%fx26-mapping-entry-payload", 1, Some(1), simple!(|_rt, a| Ok(if a[0] == Value::ABSENT { Value::UNIT } else { a[0] }));
     "%fx26-mapping-entry-sum", 1, Some(1), simple!(|rt, a| Ok(mapping_entry_sum(rt, a[0])));
@@ -2181,10 +2231,12 @@ prims! {
     // new value written to the entry if it is still the mapping's, else set.
     "%fx26-mapping-entry-value", 2, Some(2), simple!(|_rt, a| Ok(if a[0] == Value::ABSENT { a[1] } else { a[0] }));
     "%fx26-mapping-entry-set!", 4, Some(4), simple!(|rt, a| {
+        unwritten(rt, a[0])?;
         crate::eqtable::entry_set(&mut rt.heap, a[0], a[1], a[2], a[3]);
         Ok(Value::UNIT)
     });
     "%fx26-mapping-clear!", 1, Some(1), simple!(|rt, a| {
+        unwritten(rt, a[0])?;
         crate::eqtable::clear(&mut rt.heap, a[0]);
         Ok(Value::UNIT)
     });
@@ -2202,11 +2254,11 @@ prims! {
         Ok(more) => Ok(Value::boolean(more)),
         Err(why) => rt.fail(why, &[]),
     });
-    "%fx26-mapping-walk-key", 1, Some(1), simple!(|rt, a| match crate::eqtable::walk_entry(&rt.heap, a[0]) {
+    "%fx26-mapping-walk-key", 1, Some(1), simple!(|rt, a| match crate::eqtable::walk_entry(&mut rt.heap, a[0]) {
         Ok((k, _)) => Ok(k),
         Err(why) => rt.fail(why, &[]),
     });
-    "%fx26-mapping-walk-value", 1, Some(1), simple!(|rt, a| match crate::eqtable::walk_entry(&rt.heap, a[0]) {
+    "%fx26-mapping-walk-value", 1, Some(1), simple!(|rt, a| match crate::eqtable::walk_entry(&mut rt.heap, a[0]) {
         Ok((_, v)) => Ok(v),
         Err(why) => rt.fail(why, &[]),
     });
@@ -2514,25 +2566,43 @@ prims! {
         Ok(rt.heap.intern("#u"))
     });
     // A procedure converted to a convention (`docs/research/native-conventions.md`):
-    // `a[1]` is its arity times 4, plus 1 for `cellular` or 2 for `native`.
-    // A procedure already of that convention is itself; one of the other,
-    // an adapter (`Runtime::adapt`); anything else is itself, as every
-    // machine's call looks at its callee's kind.
+    // `a[1]` is its arity times `convert::ARITY`, plus what it is converted
+    // to (`runtime::convert`). Of the program's own state, a procedure
+    // already of that convention is itself; one of the other, an adapter
+    // (`Runtime::adapt`); anything else is itself, as every machine's call
+    // looks at its callee's kind. To or from the other state (`TODO.md`
+    // §352), always an adapter: nothing at run time says a native closure's
+    // state, so the checker's knowing it is what makes the call sound; into
+    // it, any procedure but a native closure made native first.
     "%fx26-convert", 2, Some(2), simple!(|rt, a| {
+        use crate::runtime::{convert, AdaptTo};
         let (f, code) = (a[0], a[1].as_fixnum());
-        let native = code & 3 == 2;
-        let is = |rt: &Runtime, k: &str| f.is_bloblet() && rt.heap.bloblet_kind(f) == fixpt_heap::layout::kind(k);
-        let (cellular, is_native) = (is(rt, "cellular-closure") || is(rt, "cellular-continuation"), is(rt, "native-closure"));
-        if (native && cellular) || (!native && is_native) {
-            let Some(adapt) = rt.adapt else {
-                return rt.fail("no procedure of the other convention can be made here", &[f]);
-            };
-            return match adapt(rt, f, (code >> 2) as usize, native) {
-                Ok(v) => Ok(v),
-                Err(m) => rt.fail(&m, &[f]),
+        let (n, to) = ((code / convert::ARITY) as usize, code % convert::ARITY);
+        let is = |rt: &Runtime, f: Value, k: &str| f.is_bloblet() && rt.heap.bloblet_kind(f) == fixpt_heap::layout::kind(k);
+        let cellular = |rt: &Runtime, f: Value| is(rt, f, "cellular-closure") || is(rt, f, "cellular-continuation");
+        let steps: &[AdaptTo] = match to {
+            convert::NATIVE if cellular(rt, f) => &[AdaptTo::Native],
+            convert::CELLULAR if is(rt, f, "native-closure") => &[AdaptTo::Cellular],
+            convert::HELD if is(rt, f, "native-closure") => &[AdaptTo::IntoHeld],
+            convert::HELD => &[AdaptTo::Native, AdaptTo::IntoHeld],
+            convert::HELD_TO_NATIVE => &[AdaptTo::OutOfHeld],
+            convert::HELD_TO_CELLULAR => &[AdaptTo::OutOfHeld, AdaptTo::Cellular],
+            _ => &[],
+        };
+        if steps.is_empty() {
+            return Ok(f);
+        }
+        let Some(adapt) = rt.adapt else {
+            return rt.fail("no procedure of the other convention can be made here", &[f]);
+        };
+        let mut v = f;
+        for &step in steps {
+            v = match adapt(rt, v, n, step) {
+                Ok(v) => v,
+                Err(m) => return rt.fail(&m, &[f]),
             };
         }
-        Ok(f)
+        Ok(v)
     });
     // The closure an `nclosure`'s adapter calls, which a `letrec`'s patch
     // writes into (`TODO.md` §97). Natively nothing: the closure made there
@@ -3135,7 +3205,7 @@ prims! {
             let Some(adapt) = rt.adapt else {
                 return rt.fail("no closure in the native convention can be made here", &[c]);
             };
-            if let Err(m) = adapt(rt, c, 0, true) {
+            if let Err(m) = adapt(rt, c, 0, crate::runtime::AdaptTo::Native) {
                 return rt.fail(&m, &[c]);
             }
         }
@@ -3382,11 +3452,10 @@ prims! {
             Err(why) => stage_refused(rt, &why),
         })
     });
-    // `stage` on the evaluator written in FX-26 (`fx-ast-eval`): the
-    // module's type, the effect, the result type and the code, as text,
-    // checked by the checker written in Rust (the session installs it,
-    // `stage_check`): `(sum checked text)`, the code as checked, for the
-    // evaluator to parse and run; or `(sum failed why)`.
+    // `stage` on the evaluator written in FX-26 (`fx-ast-eval`): the code,
+    // as text, wrapped, with the type it is checked as and the files it
+    // loads (the session installs it, `stage_wrap`), for the evaluator's
+    // own front end to check and the evaluator to run; or `(sum failed why)`.
     // Sessions (`docs/research/eval.md`, "Sessions"): one made, of module
     // `a[0]`, a vector of it, the number of its state, kept by the checker's
     // side (`fixpt-fx26`'s `sessions.rs`), none yet, and that side's own
@@ -3401,7 +3470,7 @@ prims! {
     // (`fixpt-fx26`'s `sessions26.rs`).
     "%fx26-make-session", 1, Some(1), simple!(|rt, a| {
         let n = SESSIONS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(rt.heap.vector_from(&[a[0], Value::fixnum(-1), Value::FALSE, Value::FALSE, Value::FALSE, Value::NULL, Value::fixnum(n as i64), Value::NULL, Value::NULL, Value::NULL]))
+        Ok(rt.heap.vector_from(&[a[0], Value::fixnum(-1), Value::FALSE, Value::FALSE, Value::FALSE, Value::NULL, Value::fixnum(n as i64), Value::NULL]))
     });
     "%fx26-session-check", 3, Some(3), reenters!(|rt, a| session_op(rt, "check", a));
     "%fx26-session-redefines", 2, Some(2), reenters!(|rt, a| session_op(rt, "redefines", a));
@@ -3412,12 +3481,12 @@ prims! {
     // The evaluator's `stage` (`fx-ast-eval`): its code as text, the names of
     // the variables its type names, what it is checked as, as a rep (or
     // `#f`), and the evidence's reps' binary forms.
-    "%fx26-stage-check", 4, Some(4), reenters!(|rt, a| {
+    "%fx26-stage-wrap", 4, Some(4), reenters!(|rt, a| {
         let text = get_string(rt, a[0])?;
         let given = crate::evidence::Given::of_bytes(rt, a[1], a[3]);
         let rep = fixpt_reps::heap::from_heap(&rt.heap, a[2], true).ok();
-        Ok(match rt.stage_check {
-            Some(check) => check(rt, &text, &given, rep),
+        Ok(match rt.stage_wrap {
+            Some(wrap) => wrap(rt, &text, &given, rep),
             None => stage_refused(rt, "this machine cannot stage code"),
         })
     });
@@ -3733,9 +3802,6 @@ prims! {
         rt.heap.obj_set(a[0], SESSION_DIR, s);
         Ok(Value::UNIT)
     });
-    // The evaluator's (`fx-ast-eval`): the files a session's text loads, for
-    // its parser, before it runs the text.
-    "%fx26-session-eval-loads", 2, Some(2), reenters!(|rt, a| session_op(rt, "eval-loads", a));
     // `(identity-of T)` (`TODO.md` §317): its operand, `T`'s keys'
     // description, a constant the checker put there, which `make-eqtable`
     // keeps (`crate::eqtable`).
@@ -3757,6 +3823,629 @@ prims! {
         let s = write_value(&rt.heap, a[0]);
         Ok(rt.heap.make_string(&s))
     });
+    // A flat array's element read and written, the element's layout a
+    // constant the checker found (`flatarray-ref` and `flatarray-set!` of a
+    // known integer element, in register code's `prim3imm` and `prim4imm`
+    // order: the array, the layout, the index, the value), so that machine
+    // code reads or writes it with no look at the layout but one compare
+    // (Heist's `fx26-surprises.md`, entry 51; `TODO.md` §335). Here the
+    // layout given is only a hint: the array's own is what is read.
+    "%fx26-flatarray-ref-at", 3, Some(3), simple!(|rt, a| {
+        let i = flat_at(rt, a[0], a[2])?;
+        let code = rt.heap.flat_array_code(a[0]);
+        let bits = rt.heap.flat_bits(a[0], i);
+        Ok(flat_value(rt, code, bits))
+    });
+    "%fx26-flatarray-set-at!", 4, Some(4), simple!(|rt, a| {
+        let i = flat_at(rt, a[0], a[2])?;
+        let code = rt.heap.flat_array_code(a[0]);
+        let bits = flat_bits_of(rt, code, a[3])?;
+        rt.heap.set_flat_bits(a[0], i, bits);
+        Ok(Value::UNIT)
+    });
+    // A bytevector that never moves while it lives (`TODO.md` §336, B:
+    // `Heap::make_pinned_bytevector`), its length and its byte as
+    // `make-bytevector`'s.
+    "make-pinned-bytevector", 1, Some(2), simple!(|rt, a| {
+        let n = int(rt, a[0])?;
+        if n < 0 { return rt.fail("bytevector length must be non-negative", &[a[0]]); }
+        let fill = if a.len() > 1 { int(rt, a[1])? } else { 0 };
+        if !(0..=255).contains(&fill) { return rt.fail("byte out of range", &[a[1]]); }
+        if (n as u64).div_ceil(8) + 1 > fixpt_heap::layout::H_BYTES.max() / 8 {
+            return rt.fail("bytevector length too large", &[a[0]]);
+        }
+        Ok(rt.heap.make_pinned_bytevector(n as usize, fill as u8))
+    });
+    // Multi-byte integers in bytes (`TODO.md` §337, 1): R6RS's, the
+    // endianness a symbol, `little` or `big`, as `(endianness little)` is
+    // there. Each by its own name, the width and sign in it
+    // (`byte_int::code`); and, where the endianness is a constant, the
+    // compilers' forms of a bytevector's read and write and a view's read,
+    // all three in the code (`prim3imm`, `prim4imm`).
+    "bytevector-u16-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::U16, false));
+    "bytevector-s16-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::S16, false));
+    "bytevector-u32-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::U32, false));
+    "bytevector-s32-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::S32, false));
+    "bytevector-u64-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::U64, false));
+    "bytevector-s64-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::S64, false));
+    "bytevector-u16-set!", 4, Some(4), simple!(|rt, a| byte_int_set_by(rt, a, byte_int::U16));
+    "bytevector-s16-set!", 4, Some(4), simple!(|rt, a| byte_int_set_by(rt, a, byte_int::S16));
+    "bytevector-u32-set!", 4, Some(4), simple!(|rt, a| byte_int_set_by(rt, a, byte_int::U32));
+    "bytevector-s32-set!", 4, Some(4), simple!(|rt, a| byte_int_set_by(rt, a, byte_int::S32));
+    "bytevector-u64-set!", 4, Some(4), simple!(|rt, a| byte_int_set_by(rt, a, byte_int::U64));
+    "bytevector-s64-set!", 4, Some(4), simple!(|rt, a| byte_int_set_by(rt, a, byte_int::S64));
+    "%fx26-bytes-u16-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::U16, true));
+    "%fx26-bytes-s16-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::S16, true));
+    "%fx26-bytes-u32-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::U32, true));
+    "%fx26-bytes-s32-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::S32, true));
+    "%fx26-bytes-u64-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::U64, true));
+    "%fx26-bytes-s64-ref", 3, Some(3), simple!(|rt, a| byte_int_ref_by(rt, a, byte_int::S64, true));
+    "%fx26-bytevector-int-ref-at", 3, Some(3), simple!(|rt, a| byte_int_ref_at(rt, a, false));
+    "%fx26-bytevector-int-set-at!", 4, Some(4), simple!(|rt, a| {
+        let code = int(rt, a[1])?;
+        byte_int_set(rt, a[0], a[2], a[3], code)
+    });
+    "%fx26-bytes-int-ref-at", 3, Some(3), simple!(|rt, a| byte_int_ref_at(rt, a, true));
+    // A file as frozen bytes, mapped (`TODO.md` §337, 2): only the pages
+    // touched read (`Heap::map_bytes`); one smaller than a chunk, or one
+    // that cannot be mapped, read whole, as `read-file` reads it. `full`
+    // where the area mapped files share is, after a full collection (so
+    // it collects: `Reenters`).
+    "%fx26-mmap-file", 1, Some(1), reenters!(|rt, a| {
+        let path = get_string(rt, a[0])?;
+        match mapped_file(rt, &path) {
+            Ok(Some(bv)) => Ok(fx26_sum(rt, "data", bv)),
+            Ok(None) => Ok(fx26_sum(rt, "full", Value::UNIT)),
+            Err(e) => Ok(fx26_io_result(rt, Err(e))),
+        }
+    });
+    // Files appended to, renamed, deleted, and directories made (`TODO.md`
+    // §337, 6; kayak's), so that a program starts no `rm` or `mkdir`.
+    "%fx26-append-file", 2, Some(2), simple!(|rt, a| {
+        let path = get_string(rt, a[0])?;
+        bytes_view(rt, a[1])?;
+        let bytes = rt.heap.bytes_of(a[1]);
+        let r = crate::world::append_file(&path, &bytes);
+        Ok(fx26_io_result(rt, r))
+    });
+    "%fx26-rename-file", 2, Some(2), simple!(|rt, a| {
+        let (from, to) = (get_string(rt, a[0])?, get_string(rt, a[1])?);
+        let r = crate::world::rename_file(&from, &to);
+        Ok(fx26_io_result(rt, r))
+    });
+    "%fx26-delete-file", 1, Some(1), simple!(|rt, a| {
+        let path = get_string(rt, a[0])?;
+        let r = crate::world::delete_file(&path);
+        Ok(fx26_io_either(rt, r, "gone"))
+    });
+    "%fx26-make-directory", 1, Some(1), simple!(|rt, a| {
+        let path = get_string(rt, a[0])?;
+        let r = crate::world::make_directory(&path);
+        Ok(fx26_io_either(rt, r, "exists"))
+    });
+    // Fingerprints (`TODO.md` §337, 4; kayak's): FNV-1a 64 of bytes, of a
+    // `utf8`'s, of a string's UTF-8, the same on every machine, run and
+    // version, so that a file may keep one; an `i64`.
+    "%fx26-bytes-fingerprint", 1, Some(1), simple!(|rt, a| {
+        bytes_view(rt, a[0])?;
+        let h = fingerprint(rt.heap.bytes_text(a[0]).expect("a bytes view").iter().copied());
+        Ok(exact_out(rt, i128::from(h as i64)))
+    });
+    "%fx26-utf8-fingerprint", 1, Some(1), simple!(|rt, a| {
+        if !rt.heap.is_utf8(a[0]) { return rt.type_error("a utf8", a[0]); }
+        let h = fingerprint(rt.heap.utf8_text(a[0]).iter().copied());
+        Ok(exact_out(rt, i128::from(h as i64)))
+    });
+    "%fx26-string-fingerprint", 1, Some(1), simple!(|rt, a| {
+        let (owner, start, len) = str_view(rt, a[0])?;
+        let heap = &rt.heap;
+        let utf8 = (start..start + len).flat_map(|i| {
+            let mut buf = [0u8; 4];
+            let n = heap.string_ref(owner, i).encode_utf8(&mut buf).len();
+            buf.into_iter().take(n)
+        });
+        let h = fingerprint(utf8);
+        Ok(exact_out(rt, i128::from(h as i64)))
+    });
+    // Data as bytes (`TODO.md` §337, 3; `data.rs`): the type's data
+    // description, a constant the checkers made, first.
+    "%fx26-data->bytes", 2, Some(2), simple!(|rt, a| {
+        let plan = match rt.data_plans.get(&rt.heap, a[0]) {
+            Ok(p) => p,
+            Err(why) => return rt.fail(&why, &[]),
+        };
+        match crate::data::encode(&rt.heap, &plan, a[1]) {
+            Ok(Ok(bytes)) => {
+                let bv = rt.heap.make_bytevector(&bytes);
+                rt.heap.freeze_bloblet(bv, false, true);
+                Ok(fx26_sum(rt, "data", bv))
+            }
+            Ok(Err(crate::data::Unwritable::Cyclic)) => Ok(fx26_sum(rt, "cyclic", Value::UNIT)),
+            Ok(Err(crate::data::Unwritable::Gensym)) => Ok(fx26_sum(rt, "gensym", Value::UNIT)),
+            Err(why) => rt.fail(&why, &[a[1]]),
+        }
+    });
+    // Whether a symbol was made by `gensym` (the user's, 2026-12-04), so
+    // that a program need not compare it with the symbol of its name.
+    "%fx26-gensym?", 1, Some(1), simple!(|rt, a| {
+        if !rt.heap.is_a(a[0], ObjType::Symbol) { return rt.type_error("a symbol", a[0]); }
+        Ok(Value::boolean(rt.heap.gensym_parts(a[0]).is_some()))
+    });
+    // A mapping whose table lives in a file (`TODO.md` §337, 5; `mapfile`):
+    // written, the keys' and values' description first; mapped, its header
+    // checked and nothing more read.
+    "%fx26-mapping->file", 3, Some(3), simple!(|rt, a| {
+        let path = get_string(rt, a[2])?;
+        match crate::mapfile::write(&mut rt.data_plans, &mut rt.heap, a[0], a[1]) {
+            Ok(Ok(bytes)) => {
+                // Replaced as `write-file` replaces, by a rename: a program
+                // that has the old file mapped keeps it.
+                let r = crate::world::replace_file(&path, &bytes, crate::world::Flush::Durable);
+                Ok(fx26_io_result(rt, r))
+            }
+            Ok(Err(crate::data::Unwritable::Cyclic)) => Ok(fx26_sum(rt, "cyclic", Value::UNIT)),
+            Ok(Err(crate::data::Unwritable::Gensym)) => Ok(fx26_sum(rt, "gensym", Value::UNIT)),
+            Err(why) => rt.fail(&why, &[]),
+        }
+    });
+    // `full` as `mmap-file`'s; it too collects, so the description is
+    // rooted across it (a primitive's arguments are its own to root).
+    "%fx26-mmap-mapping-file", 2, Some(2), reenters!(|rt, a| {
+        let path = get_string(rt, a[1])?;
+        let at = rt.heap.push_root(a[0]);
+        let got = mapped_file(rt, &path);
+        let desc = rt.heap.root_at(at);
+        rt.heap.pop_roots_to(at);
+        let bv = match got {
+            Ok(Some(bv)) => bv,
+            Ok(None) => return Ok(fx26_sum(rt, "full", Value::UNIT)),
+            Err(e) => return Ok(fx26_io_result(rt, Err(e))),
+        };
+        match crate::mapfile::open(&mut rt.data_plans, &mut rt.heap, desc, bv) {
+            Ok(Ok(t)) => Ok(fx26_sum(rt, "data", t)),
+            Ok(Err(k)) => Ok(fx26_sum(rt, "bad", Value::fixnum(k as i64))),
+            Err(why) => rt.fail(&why, &[]),
+        }
+    });
+    // Sockets (`TODO.md` §337, 7; `sockets.rs`): Unix-domain, their reads,
+    // accepts and writes completion-shaped. A direct read, accept or write
+    // waits as `read-byte` does; a `pselect` arm waits its task alone.
+    "%fx26-listen-local", 1, Some(1), simple!(|rt, a| {
+        let path = get_string(rt, a[0])?;
+        match rt.world.sockets.listen(&mut rt.heap, &path) {
+            Ok(h) => Ok(fx26_sum(rt, "listening", h)),
+            Err(e) => Ok(fx26_io_result(rt, Err(e))),
+        }
+    });
+    "%fx26-connect-local", 1, Some(1), simple!(|rt, a| {
+        let path = get_string(rt, a[0])?;
+        match rt.world.sockets.connect(&mut rt.heap, &path) {
+            Ok(h) => Ok(fx26_sum(rt, "connected", h)),
+            Err(e) => Ok(fx26_io_result(rt, Err(e))),
+        }
+    });
+    "%fx26-accept", 1, Some(1), simple!(|rt, a| {
+        let r = match rt.world.sockets.number(&rt.heap, a[0], true) {
+            Some(n) => rt.world.sockets.accept(&mut rt.heap, n),
+            None => Err(socket_closed()),
+        };
+        match r {
+            Ok(h) => Ok(fx26_sum(rt, "connected", h)),
+            Err(e) => Ok(fx26_io_result(rt, Err(e))),
+        }
+    });
+    "%fx26-socket-read", 1, Some(1), simple!(|rt, a| {
+        let r = match rt.world.sockets.number(&rt.heap, a[0], false) {
+            Some(n) => rt.world.sockets.read(n, crate::sockets::MAX_READ),
+            None => crate::sockets::Read::Failed(socket_closed()),
+        };
+        Ok(socket_read_result(rt, r))
+    });
+    "%fx26-socket-read-exactly", 2, Some(2), simple!(|rt, a| {
+        let count = usize::try_from(int(rt, a[1])?).map_err(|_| ()).or_else(|()| rt.fail("socket-read-exactly: a count is a natural", &[a[1]]))?;
+        let r = match rt.world.sockets.number(&rt.heap, a[0], false) {
+            Some(n) => rt.world.sockets.read_exactly(n, count),
+            None => crate::sockets::Read::Failed(socket_closed()),
+        };
+        Ok(socket_read_result(rt, r))
+    });
+    "%fx26-socket-write", 2, Some(2), simple!(|rt, a| {
+        bytes_view(rt, a[1])?;
+        let bytes = rt.heap.bytes_text(a[1]).expect("a bytes view").to_vec();
+        let r = match rt.world.sockets.number(&rt.heap, a[0], false) {
+            Some(n) => rt.world.sockets.write(n, &bytes),
+            None => Err(socket_closed()),
+        };
+        Ok(fx26_io_result(rt, r))
+    });
+    "%fx26-socket-close", 1, Some(1), simple!(|rt, a| {
+        if let Some(n) = rt.world.sockets.number(&rt.heap, a[0], false) {
+            rt.world.sockets.close(n);
+        }
+        Ok(rt.heap.intern_static("#u"))
+    });
+    "%fx26-listener-close", 1, Some(1), simple!(|rt, a| {
+        if let Some(n) = rt.world.sockets.number(&rt.heap, a[0], true) {
+            rt.world.sockets.close(n);
+        }
+        Ok(rt.heap.intern_static("#u"))
+    });
+    "%fx26-sockets-reclaim!", 0, Some(0), simple!(|rt, _a| {
+        let n = rt.world.sockets.reclaim(&mut rt.heap);
+        Ok(Value::fixnum(n as i64))
+    });
+    "%fx26-bytes->data", 2, Some(2), simple!(|rt, a| {
+        let plan = match rt.data_plans.get(&rt.heap, a[0]) {
+            Ok(p) => p,
+            Err(why) => return rt.fail(&why, &[]),
+        };
+        bytes_view(rt, a[1])?;
+        // Copied: decoding allocates, and the bytes may be a mapped file's.
+        let bytes = rt.heap.bytes_text(a[1]).expect("a bytes view").to_vec();
+        match crate::data::decode(&mut rt.heap, &plan, &bytes) {
+            Ok(v) => Ok(fx26_sum(rt, "data", v)),
+            Err(k) => Ok(fx26_sum(rt, "bad", Value::fixnum(k as i64))),
+        }
+    });
+    // A mapping's store (the user's, 2026-12-07; `mapstore.rs`): a
+    // directory of layers, opened as one mapping, a layer added, all
+    // merged. Opening maps each layer as `mmap-mapping-file` maps its file,
+    // so it may collect: its description rooted across.
+    "%fx26-mmap-mapping-store", 2, Some(2), reenters!(|rt, a| {
+        let dir = get_string(rt, a[1])?;
+        let at = rt.heap.push_root(a[0]);
+        let r = store_open(rt, at, &dir);
+        rt.heap.pop_roots_to(at);
+        r
+    });
+    "%fx26-mapping-store-add!", 4, Some(4), simple!(|rt, a| {
+        let dir = get_string(rt, a[1])?;
+        match crate::mapstore::add(&mut rt.data_plans, &mut rt.heap, a[0], &dir, a[2], a[3]) {
+            Ok(o) => Ok(store_outcome(rt, o)),
+            Err(why) => rt.fail(&why, &[]),
+        }
+    });
+    "%fx26-mapping-store-merge!", 2, Some(2), simple!(|rt, a| {
+        let dir = get_string(rt, a[1])?;
+        match crate::mapstore::merge(&mut rt.data_plans, &rt.heap, a[0], &dir) {
+            Ok(o) => Ok(store_outcome(rt, o)),
+            Err(why) => rt.fail(&why, &[]),
+        }
+    });
+    // A store's transactions, optimistic (the user's, 2026-12-07): a layer
+    // committed against the snapshot `a[1]` is, a conflict if the store
+    // moved since. Last, so that no primitive's number moves.
+    "%fx26-mapping-store-commit!", 4, Some(4), simple!(|rt, a| {
+        match crate::mapstore::commit(&mut rt.data_plans, &mut rt.heap, a[0], a[1], a[2], a[3]) {
+            Ok(o) => Ok(store_outcome(rt, o)),
+            Err(why) => rt.fail(&why, &[]),
+        }
+    });
+    // A mapping's file's bytes published on a store, as made against a
+    // version, added or as a merge (`mapstore::publish_bytes`): checked
+    // whole, so that no program makes a store that is not one; how the
+    // evaluator written in FX-26 writes a store, taking the same lock.
+    "%fx26-mapping-store-publish!", 4, Some(4), simple!(|rt, a| {
+        let dir = get_string(rt, a[0])?;
+        bytes_view(rt, a[1])?;
+        let bytes = rt.heap.bytes_of(a[1]);
+        let version = int(rt, a[2])?;
+        let merging = a[3] != Value::FALSE;
+        let o = match u64::try_from(version) {
+            Ok(v) => crate::mapstore::publish_bytes(&dir, &bytes, v, merging),
+            // No store is at a version below 0.
+            Err(_) if merging => crate::mapstore::Outcome::Done,
+            Err(_) => crate::mapstore::Outcome::Conflict,
+        };
+        Ok(store_outcome(rt, o))
+    });
+    // A sum or product made in the place `a[0]` names, of kind `a[1]` and
+    // fields `a[2..]`, as `%make-frozen` makes one in the heap: what
+    // `(placing-in p e)` makes of each construction it places, built there,
+    // never copied (`docs/fx26.md`, "Sums and products in a place"). The
+    // heap's place (`#f`) is the heap.
+    "%region-make-frozen", 2, None, simple!(|rt, a| {
+        let kind = int(rt, a[1])?;
+        if kind != SUM_KIND as i64 && kind != PRODUCT_KIND as i64 {
+            return rt.fail("%region-make-frozen makes sums and products", &[a[1]]);
+        }
+        let h = region_handle(a[0]);
+        Ok(rt.heap.in_region(h, |heap| heap.make_frozen(kind as u8, &a[2..])))
+    });
+    // A region constant's place, `(place-of @c)` (`docs/fx26.md`, "A region
+    // constant's place"): the heap's, which a region handle that is no
+    // fixnum means (`region_handle`).
+    "%fx26-heap-place", 0, Some(0), simple!(|_rt, _a| Ok(Value::FALSE));
+    // Every native convention this implementation supports, each its
+    // clauses as `%fx26-native-convention` gives them, that one first
+    // (`TODO.md` §347): its barrier a card's mark after the store, or a
+    // routine before it.
+    "%fx26-native-conventions", 0, Some(0), simple!(|rt, _a| {
+        // As `%fx26-native-convention`'s: allocating here never collects.
+        let mut all = Value::NULL;
+        for conv in crate::NATIVE_CONVENTIONS.iter().rev() {
+            let mut list = Value::NULL;
+            for line in conv.lines().rev() {
+                let s = rt.heap.make_string(line);
+                list = rt.heap.cons(s, list);
+            }
+            all = rt.heap.cons(list, all);
+        }
+        Ok(all)
+    });
+}
+
+/// The store in directory `dir` as a mapped table, its description at root
+/// `at`: each layer the manifest names mapped (`mapped_file`, which may
+/// collect: each rooted as it comes), its header checked. A layer found
+/// gone, the manifest read again (a merge removed it).
+fn store_open(rt: &mut Runtime, at: usize, dir: &str) -> Outcome<Value> {
+    use crate::mapstore::{layer_name, manifest, path, TRIES};
+    let fingerprint = match crate::mapfile::plan_of(&mut rt.data_plans, &rt.heap, rt.heap.root_at(at)) {
+        Ok((plan, _, _)) => plan.fingerprint(),
+        Err(why) => return rt.fail(&why, &[]),
+    };
+    // The snapshot's directory, rooted after the description.
+    let d = rt.heap.make_string(dir);
+    rt.heap.push_root(d);
+    'tries: for _ in 0..TRIES {
+        rt.heap.pop_roots_to(at + 2);
+        let m = match manifest(dir, fingerprint) {
+            Ok(Ok(m)) => m,
+            Ok(Err(k)) => return Ok(fx26_sum(rt, "bad", Value::fixnum(k as i64))),
+            Err(e) => return Ok(fx26_io_result(rt, Err(e))),
+        };
+        for &l in &m.layers {
+            match mapped_file(rt, &path(dir, &layer_name(l))) {
+                Ok(Some(bv)) => {
+                    let b = rt.heap.bytes_text(bv).expect("a bytevector");
+                    if let Err(k) = crate::mapfile::check_head(b, fingerprint) {
+                        return Ok(fx26_sum(rt, "bad", Value::fixnum(k as i64)));
+                    }
+                    rt.heap.push_root(bv);
+                }
+                Ok(None) => return Ok(fx26_sum(rt, "full", Value::UNIT)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue 'tries,
+                Err(e) => return Ok(fx26_io_result(rt, Err(e))),
+            }
+        }
+        let layers: Vec<Value> = (0..m.layers.len()).map(|j| rt.heap.root_at(at + 2 + j)).collect();
+        let (desc, d) = (rt.heap.root_at(at), rt.heap.root_at(at + 1));
+        let t = crate::mapfile::table(&mut rt.heap, desc, m.count as usize, Some((d, m.next)), &layers);
+        return Ok(fx26_sum(rt, "data", t));
+    }
+    Ok(fx26_io_result(rt, Err(crate::mapstore::gone())))
+}
+
+/// What a store's operation came to, as its sum.
+fn store_outcome(rt: &mut Runtime, o: crate::mapstore::Outcome) -> Value {
+    use crate::mapstore::Outcome;
+    match o {
+        Outcome::Done => fx26_sum(rt, "done", Value::UNIT),
+        Outcome::Unwritable(crate::data::Unwritable::Cyclic) => fx26_sum(rt, "cyclic", Value::UNIT),
+        Outcome::Unwritable(crate::data::Unwritable::Gensym) => fx26_sum(rt, "gensym", Value::UNIT),
+        Outcome::Bad(k) => fx26_sum(rt, "bad", Value::fixnum(k as i64)),
+        Outcome::Conflict => fx26_sum(rt, "conflict", Value::UNIT),
+        Outcome::Unstored => fx26_sum(rt, "unstored", Value::UNIT),
+        Outcome::Failed(e) => fx26_io_result(rt, Err(e)),
+    }
+}
+
+/// FNV-1a 64 of `bytes` (`TODO.md` §337, 4): the basis
+/// `0xcbf29ce484222325`, each byte xored in and the hash multiplied by
+/// `0x100000001b3`, wrapping. Named in `fx26.md`, and so kept: a file may
+/// hold one.
+pub fn fingerprint(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// A socket's or listener's handle that is closed, as a failure.
+fn socket_closed() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NotConnected, "the socket is closed")
+}
+
+/// What a socket's read gives: `(sum data bytes)`, frozen, `(sum eof #u)`,
+/// or a failure.
+fn socket_read_result(rt: &mut Runtime, r: crate::sockets::Read) -> Value {
+    match r {
+        crate::sockets::Read::Data(v) => {
+            let bv = rt.heap.make_bytevector(&v);
+            rt.heap.freeze_bloblet(bv, false, true);
+            fx26_sum(rt, "data", bv)
+        }
+        crate::sockets::Read::End => {
+            let u = rt.heap.intern_static("#u");
+            fx26_sum(rt, "eof", u)
+        }
+        crate::sockets::Read::Failed(e) => fx26_io_result(rt, Err(e)),
+    }
+}
+
+/// What an I/O primitive gives whose success is one of two (`delete-file`'s
+/// `done` or `gone`, `make-directory`'s `done` or `exists`): `yes` if it
+/// did, else `no`; or a failure.
+fn fx26_io_either(rt: &mut Runtime, r: std::io::Result<bool>, no: &str) -> Value {
+    match r {
+        Ok(true) => fx26_sum(rt, "done", Value::UNIT),
+        Ok(false) => fx26_sum(rt, no, Value::UNIT),
+        Err(e) => fx26_io_result(rt, Err(e)),
+    }
+}
+
+/// Regular file `path` as a frozen bytevector: mapped where it is large
+/// enough (`Heap::map_bytes`), read where it is not or cannot be. None if
+/// the reaps' area has no room for it even after a full collection, which
+/// gives back the runs of mapped files no longer reached: what is left is
+/// the program's. Collects, so a caller's values must be rooted.
+fn mapped_file(rt: &mut Runtime, path: &str) -> std::io::Result<Option<Value>> {
+    use fixpt_heap::MapBytes;
+    let read = |rt: &mut Runtime, bytes: &[u8]| {
+        let bv = rt.heap.make_bytevector(bytes);
+        rt.heap.freeze_bloblet(bv, false, true);
+        Some(bv)
+    };
+    let mapped = match crate::world::map_regular_file(path)? {
+        crate::world::FileBytes::Mapped(m) => m,
+        crate::world::FileBytes::Read(bytes) => return Ok(read(rt, &bytes)),
+    };
+    if mapped.len() < MAP_FILE_LEAST {
+        return Ok(read(rt, &mapped));
+    }
+    for collected in [false, true] {
+        match rt.heap.map_bytes(&mapped) {
+            MapBytes::Mapped(bv) => return Ok(Some(bv)),
+            MapBytes::Unmappable => return Ok(read(rt, &mapped)),
+            MapBytes::Full if !collected => rt.heap.collect(&mut []),
+            MapBytes::Full => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The least a file `mmap-file` maps, in bytes: a chunk of the heap's
+/// (64 KiB), the least a pinned run holds; a smaller one is read.
+const MAP_FILE_LEAST: usize = 1 << 16;
+
+/// Multi-byte integers in bytes (`TODO.md` §337, 1): what each is, as a
+/// code the compilers pass as a constant and native code reads: its width
+/// in bytes `1 << (code & 3)` (2, 4 or 8), signed if bit 2, big-endian if
+/// bit 3 (the names' codes are little-endian; the endianness given sets it).
+pub mod byte_int {
+    pub const U16: i64 = 1;
+    pub const U32: i64 = 2;
+    pub const U64: i64 = 3;
+    pub const SIGNED: i64 = 4;
+    pub const S16: i64 = U16 | SIGNED;
+    pub const S32: i64 = U32 | SIGNED;
+    pub const S64: i64 = U64 | SIGNED;
+    pub const BIG: i64 = 8;
+    /// Its width in bytes.
+    pub const fn width(code: i64) -> usize {
+        1 << (code & 3)
+    }
+    /// The code of a standard name's read or write (`bytevector-u32-ref`,
+    /// `bytes-s16-ref`, `bytevector-u64-set!`; a runtime primitive's too),
+    /// little-endian; none for another name. And whether it is a write,
+    /// whether of a view.
+    pub fn of_name(name: &str) -> Option<(i64, bool, bool)> {
+        let name = name.strip_prefix("%fx26-").unwrap_or(name);
+        let (rest, view) = match name.strip_prefix("bytevector-") {
+            Some(r) => (r, false),
+            None => (name.strip_prefix("bytes-")?, true),
+        };
+        let (kind, set) = match rest.strip_suffix("-ref") {
+            Some(k) => (k, false),
+            None => (rest.strip_suffix("-set!").filter(|_| !view)?, true),
+        };
+        let code = match kind {
+            "u16" => U16,
+            "s16" => S16,
+            "u32" => U32,
+            "s32" => S32,
+            "u64" => U64,
+            "s64" => S64,
+            _ => return None,
+        };
+        Some((code, set, view))
+    }
+}
+
+/// Endianness `e`: whether big; `little` and `big` are the symbols, as
+/// R6RS's `(endianness …)` gives them.
+fn byte_int_big(rt: &mut Runtime, e: Value) -> Outcome<bool> {
+    if rt.heap.obj_type(e) == Some(ObjType::Symbol) {
+        match rt.heap.symbol_name(e).as_str() {
+            "little" => return Ok(false),
+            "big" => return Ok(true),
+            _ => {}
+        }
+    }
+    rt.fail("an endianness is `little` or `big`", &[e])
+}
+
+/// A standard name's read (`a`: the buffer, the index, the endianness),
+/// of a view if `view`, else of a bytevector.
+fn byte_int_ref_by(rt: &mut Runtime, a: &[Value], code: i64, view: bool) -> Outcome<Value> {
+    let big = byte_int_big(rt, a[2])?;
+    byte_int_ref(rt, a[0], a[1], code | if big { byte_int::BIG } else { 0 }, view)
+}
+
+/// The compilers' read (`a`: the buffer, the code, the index).
+fn byte_int_ref_at(rt: &mut Runtime, a: &[Value], view: bool) -> Outcome<Value> {
+    let code = int(rt, a[1])?;
+    byte_int_ref(rt, a[0], a[2], code, view)
+}
+
+/// The integer of code `code` at byte `k` of `buf`: a view of bytes if
+/// `view`, else a bytevector. The whole of it within the buffer, or a
+/// failure.
+fn byte_int_ref(rt: &mut Runtime, buf: Value, k: Value, code: i64, view: bool) -> Outcome<Value> {
+    let (owner, start, len) = if view {
+        match rt.heap.bytes_span(buf) {
+            Some(s) => s,
+            None => return rt.type_error("a bytes view", buf),
+        }
+    } else {
+        (buf, 0, bytevector_in(rt, buf)?)
+    };
+    let at = byte_int_at(rt, k, len, code, if view { "bytes" } else { "bytevector" })?;
+    let w = byte_int::width(code);
+    let mut bytes = [0u8; 8];
+    for (i, b) in bytes[..w].iter_mut().enumerate() {
+        *b = rt.heap.bytevector_ref(owner, start + at + i);
+    }
+    if code & byte_int::BIG != 0 {
+        bytes[..w].reverse();
+    }
+    let bits = u64::from_le_bytes(bytes);
+    let x = if code & byte_int::SIGNED != 0 {
+        let shift = 64 - 8 * w as u32;
+        ((bits << shift) as i64 >> shift) as i128
+    } else {
+        bits as i128
+    };
+    Ok(integer_value(rt, x))
+}
+
+/// Where an integer of code `code` at index `k` starts, in bytes of `len`:
+/// all of it within them, or a failure.
+fn byte_int_at(rt: &mut Runtime, k: Value, len: usize, code: i64, what: &str) -> Outcome<usize> {
+    let w = byte_int::width(code);
+    let i = int(rt, k)?;
+    if i < 0 || (i as usize).checked_add(w).is_none_or(|end| end > len) {
+        return rt.fail(&format!("{what} index out of range for {w} bytes (length {len})"), &[k]);
+    }
+    Ok(i as usize)
+}
+
+/// A standard name's write (`a`: the bytevector, the index, the value, the
+/// endianness).
+fn byte_int_set_by(rt: &mut Runtime, a: &[Value], code: i64) -> Outcome<Value> {
+    let big = byte_int_big(rt, a[3])?;
+    byte_int_set(rt, a[0], a[1], a[2], code | if big { byte_int::BIG } else { 0 })
+}
+
+/// Integer `x` written at byte `k` of bytevector `bv` as code `code` says:
+/// within the bytevector, and of the width's range, or a failure.
+fn byte_int_set(rt: &mut Runtime, bv: Value, k: Value, x: Value, code: i64) -> Outcome<Value> {
+    let len = bytevector_in(rt, bv)?;
+    let at = byte_int_at(rt, k, len, code, "bytevector")?;
+    let w = byte_int::width(code);
+    let bits = 8 * w as u32;
+    let (lo, hi): (i128, i128) = if code & byte_int::SIGNED != 0 { (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) } else { (0, (1 << bits) - 1) };
+    let n = exact_bigint(rt, x).and_then(|b| i128::try_from(b).ok()).filter(|n| (lo..=hi).contains(n));
+    let Some(n) = n else {
+        let kind = if code & byte_int::SIGNED != 0 { "s" } else { "u" };
+        return rt.fail(&format!("not an integer of {kind}{bits}'s range"), &[x]);
+    };
+    let mut bytes = (n as u64).to_le_bytes();
+    if code & byte_int::BIG != 0 {
+        bytes[..w].reverse();
+    }
+    for (i, b) in bytes[..w].iter().enumerate() {
+        rt.heap.bytevector_set(bv, at + i, *b);
+    }
+    Ok(Value::UNIT)
 }
 
 /// A session's fields past those `fixpt-fx26` keeps: its directory (a
@@ -3765,15 +4454,9 @@ prims! {
 pub const SESSION_DIR: usize = 4;
 pub const SESSION_MADE: usize = 5;
 pub const SESSION_NUMBER: usize = 6;
-/// The keys of the files whose modules the evaluator has made in it
-/// (`fx-ast-eval`, `%fx26-session-eval-loads`).
-pub const SESSION_EVAL_MADE: usize = 7;
-/// Its macros committed, each `(name . text)`, newest first: what the
-/// evaluator reads before each of its texts (`fx-ast-eval`).
-pub const SESSION_SYNTAX: usize = 8;
 /// Its definitions committed of a name by a load, `(define m (load-module
 /// "path"))`, each `(m . path)`: what an `import-with-syntax` of `m` reads.
-pub const SESSION_LOADS: usize = 9;
+pub const SESSION_LOADS: usize = 7;
 
 /// How many sessions have been made, each its number.
 static SESSIONS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

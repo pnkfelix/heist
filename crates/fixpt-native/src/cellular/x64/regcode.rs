@@ -95,6 +95,7 @@ pub(super) fn inline_prim(p: usize, count: usize) -> Option<&'static str> {
         (2, "%region-new") => Some("rnew"),
         (_, "%region-closure") if count >= 2 && count <= REGS => Some("region-closure"),
         (_, "%make-frozen") if count >= 1 => Some("frozen"),
+        (_, "%region-make-frozen") if count >= 3 && count <= REGS => Some("region-frozen"),
         (_, "%make-bloblet") if count >= 1 => Some("bloblet"),
         _ => None,
     }
@@ -324,6 +325,40 @@ impl Asm {
             self.e(pop(*r));
         }
         // `PureOut`: the value in `rax`, whether it failed in `rdx`.
+        self.e(test(RDX, RDX));
+        self.trap_if(Cond::Ne, Trap::Prim(String::new()));
+    }
+
+    /// The same of `RESULT`, the constant in `X16`, `REGj` and `REGk`
+    /// (`prim4imm`), each put where Rust takes it once the registers are
+    /// kept: `REGk` into `R9` (`CLO`, kept) first, since it may be in `R8`,
+    /// where `REGj` goes. `j` and `k` are not 0 (`CLO`).
+    fn pure_call4(&mut self, p: usize, j: usize, k: usize) {
+        let saved = [RDI, RSI, R8, CLO, TABLE];
+        for r in saved {
+            self.e(push(r));
+        }
+        if !self.link_pushed {
+            self.e(sub_imm(RSP_, 8));
+        }
+        for (into, r) in [(R9, k), (R8, j)] {
+            match loc(r) {
+                Loc::R(from) if from == into => {}
+                Loc::R(from) => self.e(mov(into, from)),
+                Loc::M(mem) => self.e(load(into, mem)),
+            }
+        }
+        self.e(mov(RDX, RESULT));
+        self.e(mov(RCX, X16));
+        self.e(mov(RDI, ST));
+        self.e(mov_imm(RSI, p as u64));
+        self.e(call_m(st(offset_of!(State, pure))));
+        if !self.link_pushed {
+            self.e(add_imm(RSP_, 8));
+        }
+        for r in saved.iter().rev() {
+            self.e(pop(*r));
+        }
         self.e(test(RDX, RDX));
         self.trap_if(Cond::Ne, Trap::Prim(String::new()));
     }
@@ -737,17 +772,21 @@ impl Asm {
             }
             // A sum or a product (`%make-frozen`): `REG1` its kind, a fixnum,
             // whose bits are the header's kind as they are; its fields frozen.
-            "frozen" => {
-                let total = count;
-                self.bump_words(1 + total as u32, false, slow);
+            // Or `%region-make-frozen`'s, `region-frozen`, in the region in
+            // `REG1` (`rcons`'s way), `REG2` its kind, its fields the rest.
+            "frozen" | "region-frozen" => {
+                let region = what == "region-frozen";
+                let (kind, first) = if region { (r2, 3) } else { (r1, 2) };
+                let total = count + 2 - first;
+                self.bump_words(1 + total as u32, region, slow);
                 let h = make_header(0, total, 0);
                 let h = fixpt_heap::layout::H_FIELDS_FROZEN.put(h, 1);
                 let h = fixpt_heap::layout::H_SUFFIX_FROZEN.put(h, 1);
                 self.e(mov_imm(T, h));
-                self.e(add(T, r1));
+                self.e(add(T, kind));
                 self.bloblet_at(total);
-                for j in 2..=count {
-                    self.reg_field_at(j, j, total);
+                for j in first..=count {
+                    self.reg_field_at(j, j + 2 - first, total);
                 }
                 self.bloblet_done(total);
             }
@@ -1304,6 +1343,15 @@ pub fn assemble_register_word(heap: &Heap, rw: Value) -> Result<(Vec<u8>, Vec<i6
                 let z = a.get(k(o(2)), T);
                 a.pure_call3(p, X16, Some(z));
             }
+            // Of four: `RESULT`, a constant, `REGj` and `REGk`.
+            "prim4imm" => {
+                let p = k(o(0));
+                if !fixpt_runtime::PRIMITIVES.get(p).is_some_and(|d| fixpt_runtime::never_collects(d.name)) {
+                    return Err(format!("`{name}` of primitive {p}, which may collect"));
+                }
+                a.constant(X16, o(1), f(1));
+                a.pure_call4(p, k(o(2)), k(o(3)));
+            }
             "field" => a.e(load(RESULT, field(RESULT, k(o(0))))),
             "setfield" => {
                 let v = a.get(k(o(1)), T);
@@ -1598,6 +1646,7 @@ pub(crate) const NAMED_PRIMITIVES: &[&str] = &[
     "%fx26-box?", "%fx26-sum?", "%fx26-product?", "%fx26-procedure?", "%fx26-char-in?", "string=?", "modulo",
     "%make-box", "%region-new", "%region-closure", "%make-frozen", "%make-bloblet",
     "%fx26-quotient", "%fx26-mul", "%fx26-arithmetic-shift", "%fx26-add", "%fx26-sub", "%fx26-int-less", "%fx26-int-eq",
+    "%region-make-frozen",
 ];
 
 /// What the compiler of register code written in FX-26

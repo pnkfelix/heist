@@ -39,6 +39,11 @@ enum Desc {
     /// `d` named `n`, for a `Name(n)` within it.
     Named(i64, Box<Desc>),
     Name(i64),
+    /// A data description's union of atoms, their kinds (`(8 k …)`).
+    Kinds(Vec<i64>),
+    /// A data description's product, its fields labeled (`(5 (label d) …)`),
+    /// as the evaluator's products are and the shape names them.
+    Fields(Vec<(Sym, Desc)>),
 }
 
 /// A description written out, for the facts the compiler written in FX-26
@@ -55,6 +60,15 @@ pub enum KeyTok {
 const BY_IDENTITY: i64 = 0;
 const BY_VALUE: i64 = 1;
 
+/// A data description's atoms (`fixpt_runtime::data`, `TODO.md` §337, 3):
+/// each kind its own code, so that decoding gives what the type says.
+fn atom_kind(name: &str) -> Option<i64> {
+    let kinds = [
+        "int", "i8", "u8", "i32", "u32", "i64", "u64", "nat", "f64", "f32", "char", "bool", "false", "unit", "symbol", "keyword", "nil",
+    ];
+    kinds.iter().position(|k| *k == name).map(|i| 11 + i as i64)
+}
+
 /// What a derivation keeps: the types it is inside, outermost first, each
 /// with whether a part within it is it again (so it is named by its depth
 /// there, as the checker written in FX-26 names it, `k-key-desc`); and the
@@ -64,7 +78,19 @@ struct Walk {
     regions: Vec<Region>,
     /// What is derived for, as its refusals name it.
     what: &'static str,
+    /// A data description (`data->bytes`, `bytes->data`): atoms by kind,
+    /// no part mutable or abstract.
+    data: bool,
 }
+
+/// How a mapping's store's forms are written: opened, a layer added,
+/// merged, a layer committed.
+pub(crate) const STORE_USAGE: [&str; 4] = [
+    "`(mmap-mapping-store key-type value-type directory)`",
+    "`(mapping-store-add! key-type value-type directory changes removed)`",
+    "`(mapping-store-merge! key-type value-type directory)`",
+    "`(mapping-store-commit! key-type value-type snapshot changes removed)`",
+];
 
 impl Checker {
     /// A call of `(proj %identity-of T)`, as `(identity-of T)` is read:
@@ -77,16 +103,46 @@ impl Checker {
     pub(crate) fn identity_of_call(&mut self, fun: ExpId, args: &[ExpId]) -> R<Vec<Region>> {
         let span = self.arena.span_of(fun);
         let Exp::Proj { body, args: ds } = self.arena.exp_at(fun).clone() else { return Ok(Vec::new()) };
-        if !self.is_identity_of(body) {
+        // `(data->bytes T x)` and `(bytes->data T b)` (`TODO.md` §337, 3),
+        // read as `((proj %data->bytes T) '(0) x)`: their first operand
+        // `T`'s data description, so.
+        // A mapping's file (§337, 5), `((proj %mmap-mapping-file K V) '(0)
+        // path)`: the pair of `K`'s and `V`'s, `(7 k v)`.
+        let name = self.standard_ref(body).map(|s| self.interner.name(s).to_string());
+        // Each: its name, whether its description is data's, its shape, how
+        // many types and operands it has.
+        let (what, data, usage, types, operands) = match name.as_deref() {
+            Some("%identity-of") => ("identity-of", false, "`(identity-of type)`", 1, 1),
+            Some("%data->bytes") => ("data->bytes", true, "`(data->bytes type value)`", 1, 2),
+            Some("%bytes->data") => ("bytes->data", true, "`(bytes->data type bytes)`", 1, 2),
+            Some("%mmap-mapping-file") => ("mmap-mapping-file", true, "`(mmap-mapping-file key-type value-type path)`", 2, 2),
+            Some("%mapping->file") => ("mapping->file", true, "`(mapping->file key-type value-type mapping path)`", 2, 3),
+            Some("%mmap-mapping-store") => ("mmap-mapping-store", true, STORE_USAGE[0], 2, 2),
+            Some("%mapping-store-add!") => ("mapping-store-add!", true, STORE_USAGE[1], 2, 4),
+            Some("%mapping-store-merge!") => ("mapping-store-merge!", true, STORE_USAGE[2], 2, 2),
+            Some("%mapping-store-commit!") => ("mapping-store-commit!", true, STORE_USAGE[3], 2, 4),
+            _ => return Ok(Vec::new()),
+        };
+        let mut ts = Vec::new();
+        for d in &ds {
+            let D::Type(t) = d else { return Ok(Vec::new()) };
+            ts.push(self.resolve_selects(*t, span)?);
+        }
+        if ts.len() != types {
             return Ok(Vec::new());
         }
-        let [D::Type(t)] = &ds[..] else { return Ok(Vec::new()) };
-        let t = self.resolve_selects(*t, span)?;
-        let [arg] = args else {
-            return Err(FxError::at(span, "`(identity-of type)`"));
+        let Some(arg) = args.first().filter(|_| args.len() == operands) else {
+            return Err(FxError::at(span, usage));
         };
-        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "identity-of" };
-        let d = self.key_desc(t, t, &mut walk, span)?;
+        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what, data };
+        let mut parts = Vec::new();
+        for t in ts {
+            parts.push(self.key_desc(t, t, &mut walk, span)?);
+        }
+        let d = match <[Desc; 2]>::try_from(parts) {
+            Ok([k, v]) => Desc::Pair(Box::new(k), Box::new(v)),
+            Err(mut one) => one.pop().expect("one type"),
+        };
         let datum = self.desc_syn(&d, span);
         let Some(ty) = self.standard_datum() else { unreachable!("`datum` is standard") };
         self.arena.replace_exp(*arg, Exp::Quote { datum: crate::heap_syn::Form::new(datum), ty });
@@ -103,7 +159,7 @@ impl Checker {
     /// only where each check finds it the same; and the call `e` noted as
     /// what it runs as (`eqv_as`).
     pub(crate) fn eqv_keys(&mut self, e: ExpId, w: ExpId, k: TyId, span: Span) -> R<()> {
-        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "eqv?" };
+        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "eqv?", data: false };
         let d = self.key_desc(k, k, &mut walk, span)?;
         let datum = self.desc_syn(&d, span);
         let Some(ty) = self.standard_datum() else { unreachable!("`datum` is standard") };
@@ -135,11 +191,6 @@ impl Checker {
         }
     }
 
-    /// Whether `e` names the standard `%identity-of`.
-    fn is_identity_of(&self, e: ExpId) -> bool {
-        self.standard_ref(e).is_some_and(|s| self.interner.name(s) == "%identity-of")
-    }
-
     /// The description of keys of type `t`, a part of keys of type `whole`.
     fn key_desc(&mut self, t: TyId, whole: TyId, walk: &mut Walk, span: Span) -> R<Desc> {
         let t = self.arena.resolve(t);
@@ -148,20 +199,36 @@ impl Checker {
             return Ok(Desc::Name(i as i64));
         }
         let what = walk.what;
+        let of = if walk.data { "no bytes hold data of type" } else { "no table compares keys of type" };
         let refused = |c: &Self, why: &str| {
             let (w, p) = (c.show_ty(whole), c.show_ty(t));
             let part = if w == p { String::new() } else { format!(": `{p}` is {why}") };
             let part = if part.is_empty() { format!(", {why}") } else { part };
-            Err(FxError::at(span, format!("`{}`: no table compares keys of type `{w}`{part}", what)))
+            Err(FxError::at(span, format!("`{what}`: {of} `{w}`{part}")))
         };
         let frozen = |r: Region| matches!(r, Region::Frozen(..));
+        let data = walk.data;
+        // A part compared by identity: none in data.
+        let identity = |c: &mut Self, walk: &mut Walk, r: Region| -> R<Desc> {
+            if walk.data {
+                return refused(c, "mutable");
+            }
+            c.by_identity(r, walk)
+        };
         let whole_by = |c: &mut Self, walk: &mut Walk, r: Region, frozen_by: i64| -> R<Desc> {
             if frozen(r) {
                 return Ok(Desc::Whole(frozen_by));
             }
-            c.by_identity(r, walk)
+            identity(c, walk, r)
         };
         match self.arena.get(t).clone() {
+            Ty::Base(s) if data && let Some(k) = atom_kind(self.interner.name(s)) => Ok(Desc::Whole(k)),
+            Ty::Nat(z) if data => match z {
+                crate::ast::Size::Finite => Ok(Desc::Whole(atom_kind("nat").expect("a kind"))),
+                _ => refused(self, "a natural of a size, which no bytes hold yet"),
+            },
+            Ty::Nil if data => Ok(Desc::Whole(atom_kind("nil").expect("a kind"))),
+            Ty::False if data => Ok(Desc::Whole(atom_kind("false").expect("a kind"))),
             Ty::Base(s) => match self.interner.name(s) {
                 "int" | "bool" | "char" | "unit" | "symbol" | "keyword" | "f64" | "f32" | "i8" | "u8" | "i32" | "u32" | "i64" | "u64" => {
                     Ok(Desc::Whole(BY_VALUE))
@@ -180,8 +247,8 @@ impl Checker {
                 Some(D::Region(r)) => whole_by(self, walk, *r, 4),
                 _ => refused(self, "of no comparison yet"),
             },
-            Ty::Ref(_, r) | Ty::ICell(_, r) | Ty::Array(_, _, r) if !frozen(r) => self.by_identity(r, walk),
-            Ty::Pair(_, _, r, _) if !frozen(r) => self.by_identity(r, walk),
+            Ty::Ref(_, r) | Ty::ICell(_, r) | Ty::Array(_, _, r) if !frozen(r) => identity(self, walk, r),
+            Ty::Pair(_, _, r, _) if !frozen(r) => identity(self, walk, r),
             Ty::Pair(a, b, _, _) => self.within(t, walk, |c, walk| {
                 let a = c.key_desc(a, whole, walk, span)?;
                 let b = c.key_desc(b, whole, walk, span)?;
@@ -196,14 +263,29 @@ impl Checker {
                 let e = e?;
                 Ok(Desc::Named(n, Box::new(Desc::Pair(Box::new(e), Box::new(Desc::Name(n))))))
             }
-            Ty::Product(fields) => self.within(t, walk, |c, walk| {
+            Ty::Product(fields, _) if data => self.within(t, walk, |c, walk| {
+                let ds = fields.iter().map(|(l, f)| Ok((*l, c.key_desc(*f, whole, walk, span)?))).collect::<R<Vec<_>>>()?;
+                Ok(Desc::Fields(ds))
+            }),
+            Ty::Product(fields, _) => self.within(t, walk, |c, walk| {
                 let ds = fields.iter().map(|(_, f)| c.key_desc(*f, whole, walk, span)).collect::<R<Vec<_>>>()?;
                 Ok(Desc::Product(ds))
             }),
-            Ty::Sum(arms) => self.within(t, walk, |c, walk| {
+            Ty::Sum(arms, _) => self.within(t, walk, |c, walk| {
                 let ds = arms.iter().map(|(tag, a)| Ok((*tag, c.key_desc(*a, whole, walk, span)?))).collect::<R<Vec<_>>>()?;
                 Ok(Desc::Sum(ds))
             }),
+            // A union of atoms, in data each one's kind.
+            Ty::Union(ms) if data => {
+                let mut ks = Vec::new();
+                for m in ms {
+                    match self.key_desc(m, whole, walk, span)? {
+                        Desc::Whole(k) if k >= 11 => ks.push(k),
+                        _ => return refused(self, "a union of more than atoms"),
+                    }
+                }
+                Ok(Desc::Kinds(ks))
+            }
             // A union of atoms: by value, as `eqv?` tells them apart.
             Ty::Union(ms) => {
                 for m in ms {
@@ -214,6 +296,9 @@ impl Checker {
                 Ok(Desc::Whole(BY_VALUE))
             }
             Ty::Subr { .. } | Ty::AllOf(_) | Ty::Composable { .. } => refused(self, "a procedure"),
+            // Abstract: in data, refused, since bytes from outside would make
+            // one its own operations never made.
+            Ty::Var(_) | Ty::Named { .. } if data => refused(self, "abstract, which bytes may not make"),
             // Abstract, declared `#:identity-via-rep`: as its representation.
             Ty::Var(v) if let Some(&rep) = self.keyed.get(&v) => self.key_desc(rep, whole, walk, span),
             Ty::Named { which, ref args } if args.is_empty() && self.generatives.get(which as usize).is_some_and(|g| g.via_rep) => {
@@ -271,7 +356,7 @@ impl Checker {
 
     /// That `rep` is compared, no part by identity.
     fn via_rep_checked(&mut self, rep: TyId, span: Span) -> R<()> {
-        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "#:identity-via-rep" };
+        let mut walk = Walk { inside: Vec::new(), regions: Vec::new(), what: "#:identity-via-rep", data: false };
         self.key_desc(rep, rep, &mut walk, span)?;
         if !walk.regions.is_empty() {
             return Err(FxError::at(span, "`#:identity-via-rep`: a part compared by identity, not yet (an importer would write its region)"));
@@ -309,7 +394,7 @@ impl Checker {
         match d {
             Desc::Whole(c) => out.push(KeyTok::Int(*c)),
             Desc::Product(ds) => list(5, out, &|c, out| ds.iter().for_each(|d| c.desc_toks(d, out))),
-            Desc::Sum(arms) => list(6, out, &|c, out| {
+            Desc::Sum(arms) | Desc::Fields(arms) => list(if matches!(d, Desc::Sum(_)) { 6 } else { 5 }, out, &|c, out| {
                 for (tag, d) in arms {
                     out.push(KeyTok::Open);
                     out.push(KeyTok::Sym(c.interner.name(*tag).to_string()));
@@ -326,6 +411,7 @@ impl Checker {
                 c.desc_toks(d, out);
             }),
             Desc::Name(n) => list(10, out, &|_, out| out.push(KeyTok::Int(*n))),
+            Desc::Kinds(ks) => list(8, out, &|_, out| ks.iter().for_each(|k| out.push(KeyTok::Int(*k)))),
         }
     }
 
@@ -343,14 +429,14 @@ impl Checker {
                 let parts = ds.iter().map(|d| self.desc_syn(d, span)).collect();
                 list(5, parts)
             }
-            Desc::Sum(arms) => {
+            Desc::Sum(arms) | Desc::Fields(arms) => {
                 let mut parts = Vec::new();
                 for (tag, d) in arms {
                     let tag = Syn::symbol(span, *tag, &self.interner);
                     let d = self.desc_syn(d, span);
                     parts.push(Syn::lst(span, vec![tag, d]));
                 }
-                list(6, parts)
+                list(if matches!(d, Desc::Sum(_)) { 6 } else { 5 }, parts)
             }
             Desc::Pair(a, b) => {
                 let (a, b) = (self.desc_syn(a, span), self.desc_syn(b, span));
@@ -361,6 +447,7 @@ impl Checker {
                 list(9, vec![num(*n), d])
             }
             Desc::Name(n) => list(10, vec![num(*n)]),
+            Desc::Kinds(ks) => list(8, ks.iter().map(|k| num(*k)).collect()),
         }
     }
 }

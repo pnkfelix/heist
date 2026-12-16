@@ -27,7 +27,7 @@
         ev-arg as-mstr ev-eq? list->val the-unit val->vals vals->val ev-make-eqt ev-eqt-ref
         ev-eqt-has? ev-eqt-set! ev-eqt-delete! ev-eqt-count ev-eqt-lookup ev-eqt-clear!
         ev-eqt-entry-value ev-walk ev-walk-next! ev-walk-key ev-walk-value
-        ev-equal? ev-eqv?)
+        ev-equal? ev-eqv? ev-sched-socket)
 ;; What it uses of the modules it is given: all of each, hidden.
 (hide (include tables) (include check-types))
 
@@ -37,6 +37,13 @@
 (define prim! (->* (symbol vproc) unit)
   (lambda (n f) (table-set! ev-prims n f)))
 
+;; A blobref's bloblet (`owner`), else its offset (`blobref-owner`,
+;; `blobref-offset`, standard procedures: `TODO.md` §341, 3).
+(define bref-part (->* (val bool) val)
+  (lambda (r owner)
+    (tagcase (as-other r "a blobref")
+      (o-bref (o at) (if owner o at))
+      (else y (efail "a blobref is expected here")))))
 (define int2 (->* (vals (subr pure (int int) int)) val)
   (lambda (xs f) (f (as-int (ev-arg xs 0)) (as-int (ev-arg xs 1)))))
 
@@ -114,8 +121,7 @@
   (lambda (xs bits signed f)
     (fw-wrap bits signed (f (as-int (ev-arg xs 0)) (as-int (ev-arg xs 1))))))
 
-;; `quotient` or `remainder`, which truncate as the runtime's do; by zero, a
-;; failure, as there.
+;; `quotient` or `remainder`, which truncate as the runtime's do; by zero, a failure, as there.
 (define fw-div (->* (vals int bool (subr pure (int int) int)) val)
   (lambda (xs bits signed f)
     (if (zero? (as-int (ev-arg xs 1))) (efail "division by zero") (fw-2 xs bits signed f))))
@@ -188,6 +194,7 @@
       (prim! 'string->symbol (lambda (xs) (string->symbol (as-str (ev-arg xs 0)))))
       (prim! 'symbol->string (lambda (xs) (symbol->string (as-sym (ev-arg xs 0)))))
       (prim! 'gensym (lambda (xs) (gensym (as-str (ev-arg xs 0)) (as-sym (ev-arg xs 1)))))
+      (prim! 'gensym? (lambda (xs) (gensym? (as-sym (ev-arg xs 0)))))
       (prim! 'symbol=? (lambda (xs) (symbol=? (as-sym (ev-arg xs 0)) (as-sym (ev-arg xs 1)))))
       (prim! 'symbol->keyword (lambda (xs) (symbol->keyword (as-sym (ev-arg xs 0)))))
       (prim! 'keyword->symbol (lambda (xs) (keyword->symbol (as-keyword (ev-arg xs 0)))))
@@ -250,8 +257,7 @@
 ;; What the scheduler (`fx26:processes.fx`, which a program's processes
 ;; and `par` load, and this runs) asks of the runtime, `%sched`'s operation
 ;; `n`: given the machines' i-cell where one is taken, and the one sum an
-;; operation makes, the scheduler's prompt tag or none, made one of the
-;; program's.
+;; operation makes, the scheduler's prompt tag or none, made one of the program's.
 (define ev-sched (->* (vals) val)
   (lambda (xs)
     (let ((n (as-int (ev-arg xs 0))) (a (ev-arg xs 1)) (b (ev-arg xs 2)))
@@ -260,6 +266,7 @@
             ((or (= n 10) (= n 11) (= n 14) (= n 15) (= n 22) (= n 34))
              ((proj %sched (icell val @v) val val) n (as-icell a) b))
             ((= n 26) (begin (ev-preempt-set! a) the-unit))
+            ((and (>= n 59) (<= n 61)) (ev-sched-socket n a b))
             ((= n 12)
              (tagcase ((proj %sched val val (sumof (some val) (none unit))) n a b)
                (some t (o-sum 'some t))
@@ -279,8 +286,7 @@
 (define ev-make-array (->* (val val) val)
   (lambda (n x) (the (arrayof val @v) (make-array (as-int n) x))))
 
-;; Strings at a region (`(stringof r)`): made, read and written in place,
-;; a `string` read as it is.
+;; Strings at a region (`(stringof r)`): made, read and written in place, a `string` read as it is.
 (define ev-make-string (->* (val val) val)
   (lambda (n c) (the val (o-mstr (make-string (as-int n) (as-char c))))))
 (define ev-string? (->* (val) bool)
@@ -337,6 +343,8 @@
           (made (lambda ((b (bytevectorof @v))) (the val (o-bytes b)))))
       (begin
         (prim! 'make-bytevector (lambda (xs) (made (make-bytevector (n xs 0) (int->u8 (n xs 1))))))
+        (prim! 'make-pinned-bytevector
+               (lambda (xs) (made (make-pinned-bytevector (n xs 0) (int->u8 (n xs 1))))))
         (prim! 'bytevector-length (lambda (xs) (bytevector-length (b xs 0))))
         (prim! 'bytevector-u8-ref (lambda (xs) (u8->int (bytevector-u8-ref (b xs 0) (n xs 1)))))
         (prim! 'datum-bytevector-length (lambda (xs) (bytevector-length (b xs 0))))
@@ -368,8 +376,7 @@
         (prim! 'utf8=? (lambda (xs) (utf8=? (u xs 0) (u xs 1))))
         (prim! 'equal? (lambda (xs) (ev-equal? (ev-arg xs 0) (ev-arg xs 1))))))))
 
-;; `(sum failed e)`, `e` an `io-error`, as the evaluator's value: a
-;; product of its kind and detail.
+;; `(sum failed e)`, `e` an `io-error`, as the evaluator's value: a product of its kind and detail.
 (define ev-io-failed (->* (io-error) val)
   (lambda (e)
     (let ((kind (tagcase (extract e kind)
@@ -381,8 +388,7 @@
         (o-sum 'failed
                (o-product (list (cons 'kind (the val (o-sum kind the-unit)))
                                 (cons 'detail (the val (extract e detail))))))))))
-;; What an I/O primitive gave, as the evaluator's value: `(sum done #u)`,
-;; or a failure.
+;; What an I/O primitive gave, as the evaluator's value: `(sum done #u)`, or a failure.
 (define ev-io-result (->* ((sumof (done unit) (failed io-error))) val)
   (lambda (r) (tagcase r (done u (the val (o-sum 'done the-unit))) (failed e (ev-io-failed e)))))
 ;; What a terminal's primitive gave, as the evaluator's value.
@@ -393,8 +399,7 @@
       (done u (the val (o-sum 'done the-unit)))
       (not-a-terminal u (the val (o-sum 'not-a-terminal the-unit)))
       (failed e (ev-io-failed e)))))
-;; A terminal's size, `(productof (rows int) (columns int))`, as the
-;; evaluator's value.
+;; A terminal's size, `(productof (rows int) (columns int))`, as the evaluator's value.
 (define ev-size (->* (int int) val)
   (lambda (rows columns)
     (the val (o-product (list (cons 'rows (the val rows)) (cons 'columns (the val columns)))))))
@@ -414,12 +419,12 @@
   (lambda (message)
     (the val (o-product (list (cons 'kind (the val (o-sum 'refused the-unit)))
                               (cons 'message (the val message))
-                              (cons 'start (the val 0))
-                              (cons 'end (the val 0)))))))
+                              (cons 'start (the val 0)) (cons 'end (the val 0)))))))
 ;; Strings `ns`, as the evaluator's list of them.
 (define ev-strings (->* ((listof string @v)) val)
   (lambda (ns) (if (null? ns) nil (cons (car ns) (ev-strings (cdr ns))))))
-
+(define ev-strings-lists (->* ((listof (listof string @v) @v)) val)
+  (lambda (ns) (if (null? ns) nil (cons (ev-strings (car ns)) (ev-strings-lists (cdr ns))))))
 ;; The evaluator's list of strings `v`, as one of strings.
 (define ev-string-list (->* (val) (listof string @v))
   (lambda (v)
@@ -428,8 +433,7 @@
 ;; The program's I/O (`TODO.md` §84), done by the primitives themselves.
 ;; Syscalls (`docs/research/syscalls.md`): this evaluator's own, a runtime
 ;; of its own, has the four Fixpt's runtime has, as it has them
-;; (`fixpt_runtime::syscall`): each host name's type in canonical form, ""
-;; for one it has not.
+;; (`fixpt_runtime::syscall`): each host name's type in canonical form, "" for one it has not.
 (define ev-sys-type (->* (string) string)
   (lambda (h)
     (cond ((string=? h "code:exec-view/1")
@@ -509,14 +513,16 @@
       (prim! '%syscall-available?
              (lambda (xs) (ev-sys-has? (as-str (ev-arg xs 0)) (as-str (ev-arg xs 1)))))
       (prim! '%syscall-require
-             (lambda (xs)
-               (ev-sys-require (as-str (ev-arg xs 0)) (as-str (ev-arg xs 1))
-                               (as-str (ev-arg xs 2)))))
+             (lambda (xs) (ev-sys-require (as-str (ev-arg xs 0)) (as-str (ev-arg xs 1))
+                                          (as-str (ev-arg xs 2)))))
       (prim! '%syscall0 ev-syscall) (prim! '%syscall1 ev-syscall) (prim! '%syscall2 ev-syscall)
       (prim! '%syscall3 ev-syscall) (prim! '%syscall4 ev-syscall) (prim! '%syscall5 ev-syscall)
       (prim! '%syscall6 ev-syscall)
       (prim! 'native-convention
              (lambda (xs) (ev-strings (the (listof string @v) (native-convention)))))
+      (prim! 'native-conventions
+             (lambda (xs)
+               (ev-strings-lists (the (listof (listof string @v) @v) (native-conventions)))))
       (prim! 'seal-code (lambda (xs) (efail "seal-code: this machine runs no native code")))
       (prim! 'native-procedure
              (lambda (xs) (efail "native-procedure: this machine runs no native code")))
@@ -526,8 +532,7 @@
       (prim! '%stage
              (lambda (xs)
                (the val (o-sum 'failed (ev-stage-refused "`%stage` is called only as `stage`")))))
-      ;; A bound made of exact evidence (`docs/fx26.md`, "Evidence"): the
-      ;; same text.
+      ;; A bound made of exact evidence (`docs/fx26.md`, "Evidence"): the same text.
       (prim! 'effect-bound (lambda (xs) (ev-arg xs 0)))
       (prim! 'type-bound (lambda (xs) (ev-arg xs 0)))
       ;; Sessions: `eval-core.fx`'s, but `%session-check`, named only as
@@ -546,8 +551,14 @@
                              (read-file (as-str (ev-arg xs 0))))
                  (data b (the val (o-sum 'data (o-bytes b))))
                  (failed e (ev-io-failed e)))))
-      (prim! 'type-at
-             (lambda (xs) (type-at (as-str (ev-arg xs 0)) (as-int (ev-arg xs 1)))))
+      ;; `mmap-file` read whole: the evaluator's bytes are its region's.
+      (prim! 'mmap-file
+             (lambda (xs)
+               (tagcase (the (sumof (data (bytevectorof @v)) (failed io-error))
+                             (read-file (as-str (ev-arg xs 0))))
+                 (data b (the val (o-sum 'data (o-bytes b))))
+                 (failed e (ev-io-failed e)))))
+      (prim! 'type-at (lambda (xs) (type-at (as-str (ev-arg xs 0)) (as-int (ev-arg xs 1)))))
       (prim! 'list-dir
              (lambda (xs)
                (tagcase (the (sumof (names (listof string @v)) (failed io-error))
@@ -662,6 +673,7 @@
       (prim! 'rmake-array (lambda (xs) (ev-make-array (ev-arg xs 1) (ev-arg xs 2))))
       (prim! 'rmake-string (lambda (xs) (ev-make-string (ev-arg xs 1) (ev-arg xs 2))))
       (prim! 'rmake-icell (lambda (xs) (ev-make-icell)))
+      (prim! '%place-of (lambda (xs) the-unit))
       ;; Flat arrays: here, arrays of their values; a layout, its number.
       (prim! 'make-flatarray (lambda (xs) (ev-make-array (ev-arg xs 1) (ev-arg xs 2))))
       (prim! 'flatarray-ref
@@ -943,6 +955,8 @@
         (prim! 'mapping-set! (lambda (xs) (ev-eqt-set! (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2))))
         (prim! 'mapping-delete! (lambda (xs) (ev-eqt-delete! (ev-arg xs 0) (ev-arg xs 1))))
         (prim! 'mapping-count (lambda (xs) (ev-eqt-count (ev-arg xs 0))))
+        (prim! 'blobref-owner (lambda (xs) (bref-part (ev-arg xs 0) #t)))
+        (prim! 'blobref-offset (lambda (xs) (bref-part (ev-arg xs 0) #f)))
         (prim! 'mapping-lookup (lambda (xs) (ev-eqt-lookup (ev-arg xs 0) (ev-arg xs 1))))
         (prim! 'mapping-clear! (lambda (xs) (ev-eqt-clear! (ev-arg xs 0))))
         (prim! '%mapping-entry (lambda (xs) (ev-eqt-lookup (ev-arg xs 0) (ev-arg xs 1))))

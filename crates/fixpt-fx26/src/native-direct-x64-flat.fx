@@ -131,6 +131,157 @@
         (df-shl d-x13 3)
         (da-mov d-result d-x13)))))
 
+;; Where element `y` of the flat array in `arr`, of the layout `code`, is:
+;; X14 the index, X15 the suffix; to `slow` unless the array's layout is
+;; `code` and the index a fixnum in range (`flat_element_at`). What
+;; `%fx26-flatarray-ref-at` and `-set-at!` do first: one compare where
+;; `df-flat-element` asks the layout three times (Heist's
+;; `fx26-surprises.md`, entry 51). Uses X13 and X16.
+(define df-flat-element-at (subr da-assembles (int int int int) unit)
+  (lambda (arr y code slow)
+    (begin
+      (da-ld d-x16 arr (da-field-off 2))
+      (df-cmp-imm d-x16 (* code 8))
+      (da-jcc da-c-ne slow)
+      (df-test-imm y 7)
+      (da-jcc da-c-ne slow)
+      (da-mov d-x14 y)
+      (df-sar d-x14 3)
+      ;; The suffix's bytes, over the element's size.
+      (da-ld d-x13 arr -28)
+      (df-shr d-x13 (if (= (df-flat-size code) 8) 35 34))
+      (df-cmp d-x14 d-x13)
+      (da-jcc da-c-ae slow)
+      (da-e (x86-lea d-x15 arr (- 0 d-tag-bloblet))))))
+;; `%fx26-flatarray-ref-at` of the flat array in `RESULT` at `y`, of the
+;; integer layout `code`, into `RESULT` (`flat_ref_at`); to `slow` where it
+;; is not that layout, or an `i64` or `u64` is past a fixnum. `raw`: an
+;; `i64` or `u64` as its 64 bits, which always fit.
+(define df-flat-ref-at (subr da-assembles (int int bool int) unit)
+  (lambda (code y raw slow)
+    (begin
+      (df-flat-element-at d-result y code slow)
+      (cond ((= code d-flat-i32) (da-e (x86-load32s-ix d-x13 d-x15 d-x14 4 0)))
+            ((= code d-flat-u32) (da-e (x86-load32-ix d-x13 d-x15 d-x14 4 0)))
+            (raw (da-e (x86-load-ix d-result d-x15 d-x14 8 0)))
+            (else (da-e (x86-load-ix d-x13 d-x15 d-x14 8 0))))
+      (cond ((and raw (= (df-flat-size code) 8)) #u)
+            ((= code d-flat-i64)
+             (begin (da-mov d-x14 d-x13)
+                    (df-shl d-x14 3)
+                    (da-mov d-x15 d-x14)
+                    (df-sar d-x15 3)
+                    (df-cmp d-x15 d-x13)
+                    (da-jcc da-c-ne slow)
+                    (da-mov d-result d-x14)))
+            ((= code d-flat-u64)
+             (begin (da-mov d-x15 d-x13)
+                    (df-shr d-x15 60)
+                    (da-jcc da-c-ne slow)
+                    (df-shl d-x13 3)
+                    (da-mov d-result d-x13)))
+            (else (begin (df-shl d-x13 3) (da-mov d-result d-x13)))))))
+;; `%fx26-flatarray-set-at!` of the flat array in `RESULT` at `y` to `v`, of
+;; the integer layout `code`, unit into `RESULT` (`flat_set_at`); to `slow`
+;; where it is not that layout, or a wide element's value is not a fixnum.
+;; `raw`: `v` an `i64` or `u64`'s 64 bits, stored as they are.
+(define df-flat-set-at (subr da-assembles (int int int bool int) unit)
+  (lambda (code y v raw slow)
+    (let ((wide (= (df-flat-size code) 8)))
+      (begin
+        (df-flat-element-at d-result y code slow)
+        (cond (raw (da-e (x86-store-ix d-x15 d-x14 8 0 v)))
+              (else (begin
+                      (if wide (begin (df-test-imm v 7) (da-jcc da-c-ne slow)) #u)
+                      (da-mov d-x13 v)
+                      (df-sar d-x13 3)
+                      (if wide
+                          (da-e (x86-store-ix d-x15 d-x14 8 0 d-x13))
+                          (da-e (x86-store32-ix d-x15 d-x14 4 0 d-x13))))))
+        (da-imm d-result d-unit)))))
+;; A multi-byte integer of bytes (`TODO.md` §337, 1) of code `code`: its
+;; width in bytes; whether signed; whether big-endian.
+(define df-byte-int-width (subr pure (int) int)
+  (lambda (code) (let ((k (modulo code 4))) (cond ((= k 1) 2) ((= k 2) 4) (else 8)))))
+(define df-byte-int-signed? (subr pure (int) bool) (lambda (code) (>= (modulo code 8) 4)))
+(define df-byte-int-big? (subr pure (int) bool) (lambda (code) (>= code 8)))
+;; Where one of code `code` is, at byte `y` of bytes counted in X14: X15
+;; the index; to `slow` unless `y` is a fixnum and all of it is within them
+;; (`byte_int_at`). Uses X13.
+(define df-byte-int-at (subr da-assembles (int int int) unit)
+  (lambda (code y slow)
+    (begin
+      (df-test-imm y 7)
+      (da-jcc da-c-ne slow)
+      (da-mov d-x15 y)
+      (df-sar d-x15 3)
+      (df-cmp d-x15 d-x14)
+      (da-jcc da-c-ae slow)
+      (da-e (x86-lea d-x13 d-x15 (df-byte-int-width code)))
+      (df-cmp d-x13 d-x14)
+      (da-jcc da-c-a slow))))
+;; The read of `%fx26-bytevector-int-ref-at` and `%fx26-bytes-int-ref-at`,
+;; the bytes counted in X14 from `base` (`byte_int_read`): loaded
+;; zero-extended, reversed for big-endian and brought down, sign-extended
+;; for a signed one, made a fixnum into `RESULT`; to `slow` where it is not
+;; all within them, or a 64-bit one is past a fixnum.
+(define df-byte-int-read (subr da-assembles (int int int int) unit)
+  (lambda (code y base slow)
+    (let* ((w (df-byte-int-width code)) (signed (df-byte-int-signed? code)) (shift (- 64 (* 8 w))))
+      (begin
+        (df-byte-int-at code y slow)
+        (cond ((= w 2) (da-e (x86-load16-ix d-x13 base d-x15 1 4)))
+              ((= w 4) (da-e (x86-load32-ix d-x13 base d-x15 1 4)))
+              (else (da-e (x86-load-ix d-x13 base d-x15 1 4))))
+        (cond ((df-byte-int-big? code)
+               (begin (da-e (x86-bswap d-x13))
+                      (cond ((= shift 0) #u)
+                            (signed (df-sar d-x13 shift))
+                            (else (df-shr d-x13 shift)))))
+              ((and signed (> shift 0)) (begin (df-shl d-x13 shift) (df-sar d-x13 shift)))
+              (else #u))
+        (cond ((< w 8) (begin (df-shl d-x13 3) (da-mov d-result d-x13)))
+              (signed (begin (da-mov d-x14 d-x13)
+                             (df-shl d-x14 3)
+                             (da-mov d-x15 d-x14)
+                             (df-sar d-x15 3)
+                             (df-cmp d-x15 d-x13)
+                             (da-jcc da-c-ne slow)
+                             (da-mov d-result d-x14)))
+              (else (begin (da-mov d-x15 d-x13)
+                           (df-shr d-x15 60)
+                           (da-jcc da-c-ne slow)
+                           (df-shl d-x13 3)
+                           (da-mov d-result d-x13))))))))
+;; `%fx26-bytevector-int-set-at!` of the bytevector in `RESULT` at `y` to
+;; `v`, the integer of code `code`, unit into `RESULT` (`byte_int_set`); to
+;; `slow` where it is not all within the bytes, or `v` is not a fixnum of
+;; the width's range. Uses X13 to X16.
+(define df-byte-int-set (subr da-assembles (int int int int) unit)
+  (lambda (code y v slow)
+    (let* ((w (df-byte-int-width code)) (signed (df-byte-int-signed? code)) (shift (- 64 (* 8 w))))
+      (begin
+        (da-ld d-x14 d-result -4)
+        (df-byte-int-at code y slow)
+        (df-test-imm v 7)
+        (da-jcc da-c-ne slow)
+        (da-mov d-x13 v)
+        (df-sar d-x13 3)
+        (cond ((and (= w 8) signed) #u)
+              ((= w 8) (begin (da-e (x86-test d-x13 d-x13)) (da-jcc da-c-s slow)))
+              (signed (begin (da-mov d-x16 d-x13)
+                             (df-shl d-x16 shift)
+                             (df-sar d-x16 shift)
+                             (df-cmp d-x16 d-x13)
+                             (da-jcc da-c-ne slow)))
+              (else (begin (da-mov d-x16 d-x13) (df-shr d-x16 (* 8 w)) (da-jcc da-c-ne slow))))
+        (if (df-byte-int-big? code)
+            (begin (da-e (x86-bswap d-x13)) (if (> shift 0) (df-shr d-x13 shift) #u))
+            #u)
+        (cond ((= w 2) (da-e (x86-store16-ix d-result d-x15 1 4 d-x13)))
+              ((= w 4) (da-e (x86-store32-ix d-result d-x15 1 4 d-x13)))
+              (else (da-e (x86-store-ix d-result d-x15 1 4 d-x13))))
+        (da-imm d-result d-unit)))))
 ;; `flatarray-ref` of the flat array in `RESULT` at `y`, into `RESULT`.
 (define df-flat-ref (subr da-assembles (int int) unit)
   (lambda (y slow)

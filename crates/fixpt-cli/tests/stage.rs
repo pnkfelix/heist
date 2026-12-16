@@ -113,6 +113,39 @@ fn a_stage_leaves_nothing_bound_for_the_next() {
     }
 }
 
+/// Staged code runs with what its checker found: a module's macro, and the
+/// modules `extend` and `include` reshape (`checked-facts.fx`).
+#[test]
+fn staged_code_runs_with_what_its_checker_found() {
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "checked-facts.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), "41\n321\n321\n"), "{m}: {err}");
+    }
+}
+
+/// A session's steps run with what its checker found, on the evaluator as
+/// it checked them (`session-checked-facts.fx`, `TODO.md` §346).
+#[test]
+fn session_steps_run_with_what_their_checker_found() {
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "session-checked-facts.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), "41\n321\ndefined m\n321\n41\n"), "{m}: {err}");
+    }
+}
+
+/// Staged code's module macros name the stage module's descriptions, each
+/// with its kind, from the type it is checked as (`module-macro-kinds.fx`).
+#[test]
+fn staged_module_macros_name_the_modules_descriptions() {
+    let runs: Vec<_> = STAGING.iter().filter(|m| runs_here(m)).map(|m| (*m, std::thread::spawn(move || run(m, "module-macro-kinds.fx")))).collect();
+    for (m, t) in runs {
+        let (status, out, err) = t.join().expect("ran");
+        assert_eq!((status, out.as_str()), (Some(0), "41\n3\n4\n5\n7\n8\n9\n"), "{m}: {err}");
+    }
+}
+
 /// A stage against a module whose type names the program's own generative
 /// types: the stage's checker makes each from the definition its rep
 /// carries (`TODO.md` §206); refused, by text, before.

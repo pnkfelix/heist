@@ -241,12 +241,39 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // The native convention's clauses, one to a string, as `define-convention`
     // compares them.
     ("native-convention", "(poly ((r region)) (subr (alloc r) () (listof string r)))"),
+    ("native-conventions", "(poly ((r region)) (subr (alloc r) () (listof (listof string r) r)))"),
     // The clock: monotonic nanoseconds since the run began, and a sleep
     // until a time on it. The program's own arguments.
     ("clock", "(subr (io clock-read) () i64)"),
     ("sleep-until", "(subr (io clock) (i64) unit)"),
     ("args", "(poly ((r region)) (subr (maxeff (io args) (alloc r)) () (listof string r)))"),
     ("read-file", "(poly ((r region)) (subr (maxeff (io fs-read) (alloc r)) (string) (sumof (data (bytevectorof r)) (failed io-error))))"),
+    // A file as frozen bytes, mapped: only the pages touched read
+    // (`TODO.md` §337, 2).
+    ("mmap-file", "(subr (io fs-read) (string) (sumof (data bytes) (full unit) (failed io-error)))"),
+    // Files appended to, renamed, deleted; directories made (`TODO.md`
+    // §337, 6).
+    ("append-file", "(poly ((r region)) (subr (maxeff (io fs-write) (read r)) (string (bytesof r)) (sumof (done unit) (failed io-error))))"),
+    ("rename-file", "(subr (io fs-write) (string string) (sumof (done unit) (failed io-error)))"),
+    ("delete-file", "(subr (io fs-write) (string) (sumof (done unit) (gone unit) (failed io-error)))"),
+    ("make-directory", "(subr (io fs-write) (string) (sumof (done unit) (exists unit) (failed io-error)))"),
+    // Sockets (`TODO.md` §337, 7): Unix-domain, a read giving what has come
+    // (at most 64 KiB), frozen; a direct read, accept or write waits as
+    // `read-byte` does, a `pselect` arm its task alone.
+    ("listen-local", "(subr (io socket) (string) (sumof (listening listener) (failed io-error)))"),
+    ("connect-local", "(subr (io socket) (string) (sumof (connected socket) (failed io-error)))"),
+    ("accept", "(subr (io socket) (listener) (sumof (connected socket) (failed io-error)))"),
+    ("socket-read", "(subr (io socket) (socket) (sumof (data bytes) (eof unit) (failed io-error)))"),
+    ("socket-read-exactly", "(subr (io socket) (socket int) (sumof (data bytes) (eof unit) (failed io-error)))"),
+    ("socket-write", "(poly ((r region)) (subr (maxeff (io socket) (read r)) (socket (bytesof r)) (sumof (done unit) (failed io-error))))"),
+    ("socket-close", "(subr (io socket) (socket) unit)"),
+    ("listener-close", "(subr (io socket) (listener) unit)"),
+    ("sockets-reclaim!", "(subr (io socket) () int)"),
+    // Fingerprints, FNV-1a 64, kept on disk (`TODO.md` §337, 4): of bytes,
+    // of a `utf8`'s, of a string's UTF-8, so the last two agree.
+    ("bytes-fingerprint", "(poly ((r region)) (subr (read r) ((bytesof r)) i64))"),
+    ("utf8-fingerprint", "(subr pure (utf8) i64)"),
+    ("string-fingerprint", "(poly ((r region)) (subr (read r) ((strof r)) i64))"),
     // A procedural macro's transformer run, for the expander written in
     // FX-26 (`macros-procedural.fx`; `TODO.md` §228): FX-26 text in, `=` and
     // its last form's value or `!` and why not out. It only computes, and
@@ -267,9 +294,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // builds. Checked at each call, where `m`'s type is a module's
     // (`made_staged`): each checker gives the compilers `m`'s type, `E` and
     // `R`, printed, to give the checker that runs with `text`.
-    // On the evaluator written in FX-26, which runs what it is given:
-    // `stage`'s code checked by the checker written in Rust, the text as
-    // checked or why not (`stage.rs`'s `check_staged`).
+    // On the evaluator written in FX-26, which checks and runs it itself:
+    // `stage`'s code wrapped, the type it is checked as, as a rep, its
+    // holes filled, and the files it loads; or why not (`stage.rs`'s
+    // `wrap_staged`).
     // Evidence of an effect, a region and a type (`docs/research/eval.md`,
     // "Evidence"): the forms `reify-effect`, `reify-region` and
     // `reify-type`, each called with the evidence `given` it, a product,
@@ -288,11 +316,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // empty if none.
     ("%reify-rep", "(poly ((r region)) (subr (maxeff (alloc r) (read r)) (string wcell string (listof (bytevectorof r) acyclic)) (bytevectorof r)))"),
     (
-        "%stage-check",
+        "%stage-wrap",
         concat!(
-            "(poly ((r region)) (subr (maxeff spin (io fs-read) (read r)) (string string wcell ",
-            "(listof (bytevectorof r) acyclic)) (sumof (checked (productof (1 string) ",
-            "(2 (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic)))) ",
+            "(poly ((r region) (o region)) (subr (maxeff spin (io fs-read) (read r) (alloc o)) (string string wcell ",
+            "(listof (bytevectorof r) acyclic)) (sumof (wrapped (productof (1 string) (2 int) (3 int) (4 (bytevectorof o)) ",
+            "(5 (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic)))) ",
             "(failed stage-failure))))",
         ),
     ),
@@ -307,10 +335,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "%session-eval-check",
         concat!(
             "(poly ((r region) (t type) (s region)) (subr (maxeff spin (io fs-read) (read s)) ((arrayof t r) string string ",
-            "wcell (listof (bytevectorof s) acyclic)) (sumof (run (listof string acyclic)) (ok (sumof (definition (arrayof t r)))) (failed stage-failure))))",
+            "wcell (listof (bytevectorof s) acyclic)) (sumof (run int) (ok (sumof (definition (arrayof t r)))) (failed stage-failure))))",
         ),
     ),
-    ("%session-eval-ready", "(poly ((r region)) (poly ((t type)) (subr (maxeff spin (io fs-read) (read r) (write r)) ((arrayof t r) (arrayof t r) string) (sumof (run (listof (productof (text string) (keeps bool)) acyclic)) (failed stage-failure)))))"),
+    ("%session-eval-ready", "(poly ((r region)) (poly ((t type)) (subr (maxeff spin (io fs-read) (read r) (write r)) ((arrayof t r) (arrayof t r) string) (sumof (run int) (failed stage-failure)))))"),
     ("%session-eval-make", "(poly ((r region)) (poly ((t type)) (subr (alloc r) (t) (arrayof t r))))"),
     ("%session-eval-committed!", "(poly ((r region)) (poly ((t type)) (subr (maxeff (read r) (write r)) ((arrayof t r) (arrayof t r)) (sumof (defined string) (failed stage-failure)))))"),
     ("%session-eval-redefines", "(poly ((r region)) (poly ((t type)) (subr (read r) ((arrayof t r) (arrayof t r)) (sumof (fresh unit) (redefines session-redefinition)))))"),
@@ -325,7 +353,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("stage-directory!", "(subr stage (string) unit)"),
     ("%stage-eval-directory!", "(subr (io fs-read) (string) unit)"),
     ("session-directory!", "(poly ((m type) (r region)) (subr (write r) ((sessionof m r) string) unit))"),
-    ("%session-eval-loads", "(poly ((r region)) (poly ((t type)) (subr (maxeff (io fs-read) (read r) (write r)) ((arrayof t r) string) (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic))))"),
     ("%session-eval-directory!", "(poly ((r region)) (poly ((t type)) (subr (write r) ((arrayof t r) string) unit)))"),
     ("make-session", "(poly ((r region)) (poly ((m type)) (subr (alloc r) (m) (sessionof m r))))"),
     ("%session-check", "(poly ((e effect) (t type)) (poly ((m type) (r region) (g type)) (subr (maxeff stage spin (read r)) ((sessionof m r) datum g) (sumof (ok (sumof (expression (subr e () t)) (definition (pending e r)))) (failed stage-failure)))))"),
@@ -391,6 +418,29 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // arrays are; R7RS's names. `bytevector-copy` takes a start and an end,
     // `bytevector-copy!` R7RS's `to at from start end`.
     ("make-bytevector", "(poly ((r region)) (subr (alloc r) (int u8) (bytevectorof r)))"),
+    // One that never moves while it lives (`TODO.md` §336): for a buffer
+    // something outside the heap holds by its address.
+    ("make-pinned-bytevector", "(poly ((r region)) (subr (alloc r) (int u8) (bytevectorof r)))"),
+    // Multi-byte integers in bytes (`TODO.md` §337, 1): R6RS's, the
+    // endianness the symbol `little` or `big`.
+    ("bytevector-u16-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int symbol) int))"),
+    ("bytevector-s16-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int symbol) int))"),
+    ("bytevector-u32-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int symbol) int))"),
+    ("bytevector-s32-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int symbol) int))"),
+    ("bytevector-u64-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int symbol) int))"),
+    ("bytevector-s64-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int symbol) int))"),
+    ("bytevector-u16-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int int symbol) unit))"),
+    ("bytevector-s16-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int int symbol) unit))"),
+    ("bytevector-u32-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int int symbol) unit))"),
+    ("bytevector-s32-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int int symbol) unit))"),
+    ("bytevector-u64-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int int symbol) unit))"),
+    ("bytevector-s64-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int int symbol) unit))"),
+    ("bytes-u16-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int symbol) int))"),
+    ("bytes-s16-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int symbol) int))"),
+    ("bytes-u32-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int symbol) int))"),
+    ("bytes-s32-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int symbol) int))"),
+    ("bytes-u64-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int symbol) int))"),
+    ("bytes-s64-ref", "(poly ((r region)) (subr (read r) ((bytesof r) int symbol) int))"),
     ("bytevector-length", "(poly ((r region)) (subr pure ((bytevectorof r)) nat))"),
     ("bytevector-u8-ref", "(poly ((r region)) (subr (read r) ((bytevectorof r) int) u8))"),
     ("bytevector-u8-set!", "(poly ((r region)) (subr (write r) ((bytevectorof r) int u8) unit))"),
@@ -637,6 +687,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // (`TODO.md` §292): its own effect, so no compiler makes two of one
     // call, or one of two.
     ("gensym", "(subr gensym (string symbol) symbol)"),
+    // Whether a symbol is one `gensym` made: pure, as which it is never
+    // changes (the user's, 2026-12-04).
+    ("gensym?", "(subr pure (symbol) bool)"),
     ("symbol->string", "(subr pure (symbol) string)"),
     ("symbol=?", "(subr pure (symbol symbol) bool)"),
     // Keywords, `#:name` (`docs/fx26.md`, "Keywords"): the keyword of a
@@ -686,6 +739,61 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // shared: the one place that is guarded, so that a mapping's
     // operations need not be.
     ("%identity-of", "(poly ((k type)) (subr pure (datum) (identity k)))"),
+    // `(place-of @c)`, read as `((proj %place-of @c))` (Kayak's,
+    // 2026-12-08): a place's value, the heap's at run time, which may stand
+    // for any place, since what is allocated in the heap never ends. The
+    // parser gives it only a constant.
+    ("%place-of", "(poly ((p place)) (subr pure () (place p)))"),
+    // A blobref's bloblet and offset: standard procedures, once forms
+    // (`TODO.md` §341, 3).
+    // What `fx26:prelude.fx`'s members are, as their standard names see
+    // them (`check::MODULE_BINDINGS`).
+    (
+        "%prelude:mapping-update!",
+        "(poly ((r region)) (poly ((k type) (v type)) (poly ((e effect)) (subr (maxeff (read r) (write r) (alloc r) e) ((mapping k v r) k (subr e (v) v) v) unit))))",
+    ),
+    (
+        "%prelude:session-commit!",
+        "(poly ((m type) (r region) (e effect)) (subr (maxeff e (read r) (write r)) ((sessionof m r) (pending e r) session-decision) (sumof (defined string) (failed stage-failure))))",
+    ),
+    ("blobref-owner", "(poly ((b type) (f flat)) (subr pure ((blobref b f)) b))"),
+    ("blobref-offset", "(poly ((b type) (f flat)) (subr pure ((blobref b f)) int))"),
+    // `(data->bytes T x)` and `(bytes->data T b)` (`TODO.md` §337, 3), read
+    // as `((proj %data->bytes T) 0 x)`: the checker puts `T`'s data
+    // description in the first operand (`keys.rs`), as `%identity-of`'s.
+    // Frozen data, so pure: no part of `T` is mutable. `bad`, the offset of
+    // the first byte found wrong.
+    ("%data->bytes", "(poly ((t type)) (subr pure (datum t) (sumof (data bytes) (cyclic unit) (gensym unit))))"),
+    ("%bytes->data", "(poly ((t type)) (poly ((r region)) (subr (read r) (datum (bytesof r)) (sumof (data t) (bad int)))))"),
+    // A mapping whose table lives in a file (`TODO.md` §337, 5): `(mapping->file
+    // K V m path)` and `(mmap-mapping-file K V path)`, read as `((proj
+    // %mapping->file K V) 0 m path)`, the first operand the pair of `K`'s and
+    // `V`'s data descriptions (`keys.rs`). The mapping mapped is at `const`,
+    // which nothing writes; `bad`, the offset of its header's byte found wrong.
+    ("%mapping->file", "(poly ((k type) (v type)) (poly ((r region)) (subr (maxeff (io fs-write) (read r)) (datum (mapping k v r) string) (sumof (done unit) (cyclic unit) (gensym unit) (failed io-error)))))"),
+    ("%mmap-mapping-file", "(poly ((k type) (v type)) (subr (io fs-read) (datum string) (sumof (data (mapping k v const)) (bad int) (full unit) (failed io-error))))"),
+    // A mapping's store (the user's, 2026-12-07): a directory of layers,
+    // `(mmap-mapping-store K V dir)` one mapping, `(mapping-store-add! K V
+    // dir changes removed)` a layer added, `(mapping-store-merge! K V dir)`
+    // all made one; read as the two above are. `bad`, the offset of the
+    // field found wrong, in the manifest or a layer's header.
+    ("%mmap-mapping-store", "(poly ((k type) (v type)) (subr (io fs-read) (datum string) (sumof (data (mapping k v const)) (bad int) (full unit) (failed io-error))))"),
+    ("%mapping-store-add!", "(poly ((k type) (v type)) (poly ((r region) (s region)) (subr (maxeff (io fs-read) (io fs-write) (read r) (read s)) (datum string (mapping k v r) (listof k s)) (sumof (done unit) (cyclic unit) (gensym unit) (bad int) (failed io-error)))))"),
+    ("%mapping-store-merge!", "(poly ((k type) (v type)) (subr (maxeff (io fs-read) (io fs-write)) (datum string) (sumof (done unit) (bad int) (failed io-error))))"),
+    // Its transactions, optimistic (the user's, 2026-12-07): `(mapping-store-
+    // commit! K V snapshot changes removed)`, a layer committed against the
+    // snapshot an opening gave, `conflict` if the store moved since,
+    // `unstored` if it is no store's; and a mapping's file's bytes published
+    // on a store as made against a version, added or as a merge, checked
+    // whole first: how the evaluator written in FX-26 writes a store.
+    (
+        "%mapping-store-commit!",
+        concat!(
+            "(poly ((k type) (v type)) (poly ((q region) (r region) (s region)) (subr (maxeff (io fs-read) (io fs-write) (read q) (read r) (read s)) ",
+            "(datum (mapping k v q) (mapping k v r) (listof k s)) (sumof (done unit) (conflict unit) (cyclic unit) (gensym unit) (bad int) (unstored unit) (failed io-error)))))"
+        ),
+    ),
+    ("%mapping-store-publish!", "(poly ((r region)) (subr (maxeff (io fs-read) (io fs-write) (read r)) (string (bytesof r) int bool) (sumof (done unit) (conflict unit) (bad int) (failed io-error))))"),
     // Two data at any regions, cyclic or not, the same tree (`TODO.md`
     // §321; `fixpt_runtime::equal::datum_equal`).
     ("equal?", "(poly ((r region) (s region)) (subr (maxeff (read r) (read s)) ((datumof r) (datumof s)) bool))"),
@@ -903,6 +1011,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("%processes:process-output-event", "(subr pure (int) (event (io process)))"),
     ("%processes:process-exit-event", "(subr pure (int) (event (io process)))"),
     ("%processes:process-news-event", "(subr pure (unit) (event (io process)))"),
+    // A socket's read, a listener's accept (`TODO.md` §337, 7).
+    ("%processes:socket-read-event", "(subr pure (socket) (event (io socket)))"),
+    ("%processes:accept-event", "(subr pure (listener) (event (io socket)))"),
     (
         "%processes:or-event",
         "(poly ((e1 effect) (e2 effect)) (subr pure ((event e1) (event e2)) (event (maxeff e1 e2))))",
@@ -980,6 +1091,8 @@ pub fn standard_text() -> String {
         crate::check::MAPPING_ENTRY,
         crate::check::MAPPING_WALK,
         crate::check::ORDERED_MAPPING,
+        crate::check::SOCKET,
+        crate::check::LISTENER,
     ]
         .iter()
         // Its conversions named as they were (`docs/research/generative-types.md`

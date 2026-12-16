@@ -33,12 +33,17 @@ const WRAPPERS: &[Wrapper] = &[
     ("suffix-set", &[], 2, "(adf-suffix-set l0 l1)"),
     ("bytes-set", &[], 2, "(adf-bytes-set l0 l1)"),
     ("flat-set", &[("raw", "bool")], 2, "(adf-flat-set l0 l1 raw)"),
+    ("flat-element-at", &[("arr", "int"), ("y", "int"), ("code", "int")], 2, "(adf-flat-element-at arr y code l0)"),
+    ("flat-ref-at", &[("code", "int"), ("y", "int"), ("raw", "bool")], 2, "(adf-flat-ref-at code y raw l0)"),
+    ("flat-set-at", &[("code", "int"), ("y", "int"), ("v", "int"), ("raw", "bool")], 2, "(adf-flat-set-at code y v raw l0)"),
+    ("byte-int-read", &[("code", "int"), ("y", "int"), ("base", "int")], 2, "(adf-byte-int-read code y base l0)"),
+    ("byte-int-set", &[("code", "int"), ("y", "int"), ("v", "int")], 2, "(adf-byte-int-set code y v l0)"),
 ];
 
 /// `shape-fast`, which answers whether it knew the shape (`pre`).
 const EXTRA: &str = include_str!("native-direct-arm64/flat-extra.fx");
 
-const PIECES: [&str; 20] = [
+const PIECES: [&str; 25] = [
     "flat-count",
     "flat-element",
     "flat-ref",
@@ -58,6 +63,11 @@ const PIECES: [&str; 20] = [
     "suffix-set",
     "bytes-set",
     "flat-set",
+    "flat-element-at",
+    "flat-ref-at",
+    "flat-set-at",
+    "byte-int-read",
+    "byte-int-set",
     "shape-fast",
 ];
 
@@ -167,6 +177,35 @@ fn every_heap_piece_as_the_rust_compiler_makes_it() {
     add("bytes-set", vec![], vec![]);
     for raw in [false, true] {
         add("flat-set", vec![B(raw)], vec![raw as i64]);
+    }
+    // A flat array's integer element by its layout (`prim3imm`,
+    // `prim4imm`; Heist's `fx26-surprises.md`, entry 51).
+    // An `i64` or `u64` element raw too (`reps::flat_ref_raw`, `flat_set_raw`).
+    for code in 0..=3 {
+        for &x in &regs {
+            for raw in [false, true] {
+                add("flat-ref-at", vec![I(code), I(x), B(raw)], vec![code, x, raw as i64]);
+            }
+            for &y in &[1i64, 2, 7, 12] {
+                add("flat-element-at", vec![I(x), I(y), I(code)], vec![x, y, code]);
+                for raw in [false, true] {
+                    add("flat-set-at", vec![I(code), I(x), I(y), B(raw)], vec![code, x, y, raw as i64]);
+                }
+            }
+        }
+    }
+    // A multi-byte integer of bytes (`TODO.md` §337, 1): each width, sign
+    // and endianness; the index in any register, from a bytevector's
+    // `RESULT` (x0) or a view's X16, and a value in any of a few.
+    for code in [1i64, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15] {
+        for &y in &regs {
+            for base in [0i64, 16] {
+                add("byte-int-read", vec![I(code), I(y), I(base)], vec![code, y, base]);
+            }
+            for &v in &[1i64, 2, 7, 12] {
+                add("byte-int-set", vec![I(code), I(y), I(v)], vec![code, y, v]);
+            }
+        }
     }
     for name in SHAPES {
         add("shape-fast", vec![S(name)], name.bytes().map(i64::from).collect());

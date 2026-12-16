@@ -240,12 +240,12 @@ impl Checker {
             // and a sum against a sum with its tag: the parts are checked
             // against theirs, so their lambdas and projections are inferred.
             Exp::Product(fields)
-                if matches!(&expected_ty, Ty::Product(fs) if fs.len() == fields.len()
+                if matches!(&expected_ty, Ty::Product(fs, _) if fs.len() == fields.len()
                     && fs.iter().zip(&fields).all(|((a, _), (b, _))| a == b)) =>
             {
                 self.check_node_product(e, expected)
             }
-            Exp::Sum(tag, _) if matches!(&expected_ty, Ty::Sum(vs) if vs.iter().any(|(l, _)| *l == tag)) => self.check_node_sum(e, expected),
+            Exp::Sum(tag, _) if matches!(&expected_ty, Ty::Sum(vs, _) if vs.iter().any(|(l, _)| *l == tag)) => self.check_node_sum(e, expected),
             // A natural literal is a `nat`, and a `(nat k)`.
             Exp::Int(k) if k >= 0 && matches!(&expected_ty, Ty::Nat(s) if self.size_le(&Size::lit(k), s)) => Ok(Effect::pure()),
             // A literal in a fixed-width type's range is one; past it, an
@@ -303,7 +303,7 @@ impl Checker {
 
     /// A product against a product type of the same labels, of `check_node`.
     fn check_node_product(&mut self, e: ExpId, expected: TyId) -> R<Effect> {
-        let (Exp::Product(fields), Ty::Product(fs)) = (self.arena.exp_at(e).clone(), self.arena.get(expected).clone()) else {
+        let (Exp::Product(fields), Ty::Product(fs, _)) = (self.arena.exp_at(e).clone(), self.arena.get(expected).clone()) else {
             unreachable!("check_node: a product against a product")
         };
         let mut eff = Effect::pure();
@@ -315,7 +315,7 @@ impl Checker {
 
     /// A sum against a sum type with its tag, of `check_node`.
     fn check_node_sum(&mut self, e: ExpId, expected: TyId) -> R<Effect> {
-        let (Exp::Sum(tag, x), Ty::Sum(vs)) = (self.arena.exp_at(e).clone(), self.arena.get(expected).clone()) else {
+        let (Exp::Sum(tag, x), Ty::Sum(vs, _)) = (self.arena.exp_at(e).clone(), self.arena.get(expected).clone()) else {
             unreachable!("check_node: a sum against a sum")
         };
         let t = vs.iter().find(|(l, _)| *l == tag).expect("matched").1;
@@ -536,6 +536,7 @@ impl Checker {
                         types: self.facts.types.iter().filter(|(x, _)| here(x)).map(|(x, t)| (*x, *t)).collect(),
                         insts: self.facts.insts.iter().filter(|(x, _)| here(x)).map(|(x, i)| (*x, i.clone())).collect(),
                         value_insts: self.facts.value_insts.iter().filter(|(x, _)| here(x)).map(|(x, i)| (*x, i.clone())).collect(),
+                        proj_args: self.facts.proj_args.iter().filter(|(x, _)| here(x)).map(|(x, i)| (*x, i.clone())).collect(),
                     });
                     for (l, sig) in &self.facts.lambdas {
                         if here(l) {
@@ -678,7 +679,7 @@ impl Checker {
                 .collect();
             return Err(FxError::at(span, format!("this call fits no member of a {}: its arguments are {}", self.show_ty(ft), shown.join(", "))));
         };
-        self.facts.call_convs.insert(fun, conv);
+        self.note_call_conv(fun, conv, tys.len());
         // An argument converted or reshaped for a member is one value made
         // once: so only where every member it fits takes the same there.
         for (i, t) in tys.iter().enumerate() {
@@ -783,8 +784,8 @@ impl Checker {
         if self.subtype(got, want) {
             return Ok(());
         }
-        if let Some((c, n)) = self.conversion(got, want) {
-            self.convert_at(e, c, n);
+        if let Some((c, n, held)) = self.conversion(got, want) {
+            self.convert_at(e, c, n, held);
             return Ok(());
         }
         if let Some((at, chosen)) = self.reshape(got, want) {
@@ -812,27 +813,49 @@ impl Checker {
 
     /// The convention `want` asks of `got`, where a procedure differs from
     /// what is expected only in its convention, so that a conversion makes
-    /// it one (`docs/research/native-conventions.md`); and its arity.
-    fn conversion(&mut self, got: TyId, want: TyId) -> Option<(Conv, usize)> {
+    /// it one (`docs/research/native-conventions.md`); its arity; and
+    /// whether it is of the other state (`Conv::Held`, `TODO.md` §352). A
+    /// convention binder is of the program's own state, so none is made of
+    /// a procedure of the other: a binder solved by one is solved to
+    /// `native` (`unify_conv`), and one already bound refuses it.
+    fn conversion(&mut self, got: TyId, want: TyId) -> Option<(Conv, usize, bool)> {
         let (g, w) = (self.arena.resolve(got), self.arena.resolve(want));
         let (Ty::Subr { conv: from, effect, params, result, spec }, Ty::Subr { conv: to, .. }) = (self.arena.get(g).clone(), self.arena.get(w).clone()) else {
             return None;
         };
-        if from == to {
+        if from == to || (from == Conv::Held && matches!(to, Conv::Var(_))) {
             return None;
         }
         let n = params.len();
         let t = self.arena.ty(Ty::Subr { conv: to, effect, params, result, spec });
-        self.subtype(t, want).then_some((to, n))
+        self.subtype(t, want).then_some((to, n, from == Conv::Held))
     }
 
-    /// A conversion of `e`'s procedure, of `arity` arguments, to `to`. To
-    /// `fx` or to a convention binder it does nothing at run time; to
-    /// `cellular` or `native` it is `%fx26-convert`, which gives the value
-    /// if it is already one of those, and otherwise an adapter: a
-    /// procedure of the convention asked for that calls it.
-    pub(crate) fn convert_at(&mut self, e: ExpId, to: Conv, arity: usize) {
-        self.facts.converted.insert(e, (to, arity));
+    /// A conversion of `e`'s procedure, of `arity` arguments, to `to`, from
+    /// the other state if `held`. From the program's own state to `fx` or
+    /// to a convention binder it does nothing at run time; to `cellular`
+    /// or `native` it is `%fx26-convert`, which gives the value if it is
+    /// already one of those, and otherwise an adapter: a procedure of the
+    /// convention asked for that calls it. Into or out of the other state,
+    /// always an adapter (`NodeFacts::conversion_code`).
+    pub(crate) fn convert_at(&mut self, e: ExpId, to: Conv, arity: usize, held: bool) {
+        self.facts.converted.insert(e, (to, arity, held));
+    }
+
+    /// A call whose operator is `fun`, of `arity` arguments, in its
+    /// callee's convention `conv`, noted so for the compilers
+    /// (`NodeFacts::call_conv`). A procedure of the other state is called
+    /// through an adapter, made of it as the call is (a conversion to
+    /// `native` at the operator, every compiler making the operator's
+    /// value as any expression's): the program's code is of its own state
+    /// (`TODO.md` §352).
+    pub(crate) fn note_call_conv(&mut self, fun: ExpId, conv: Conv, arity: usize) {
+        if conv == Conv::Held {
+            self.convert_at(fun, Conv::Native, arity, true);
+            self.facts.call_convs.insert(fun, Conv::Native);
+        } else {
+            self.facts.call_convs.insert(fun, conv);
+        }
     }
 
     // --------------------------------------------------------------- lambda
@@ -1186,7 +1209,7 @@ impl Checker {
         // `(sumof (ok X) …)`: `X` `(subr E () R)`; a session's, `(sumof
         // (expression (subr E () R)) (definition …))`.
         let part = |c: &Self, t: TyId, l: &str| match c.arena.get(c.arena.resolve(t)) {
-            Ty::Sum(parts) => parts.iter().find(|(n, _)| c.interner.name(*n) == l).map(|(_, t)| *t),
+            Ty::Sum(parts, _) => parts.iter().find(|(n, _)| c.interner.name(*n) == l).map(|(_, t)| *t),
             _ => None,
         };
         let Some(ok) = part(self, t, "ok") else { return Ok(()) };
@@ -1258,7 +1281,7 @@ impl Checker {
             Some(g) => {
                 let (t, _) = self.synth(g)?;
                 match self.arena.get(self.arena.resolve(t)).clone() {
-                    Ty::Product(fs) => fs.into_iter().map(|(_, t)| t).collect(),
+                    Ty::Product(fs, _) => fs.into_iter().map(|(_, t)| t).collect(),
                     _ => Vec::new(),
                 }
             }
@@ -1339,8 +1362,8 @@ impl Checker {
         let t = self.arena.resolve(t);
         let span = self.arena.span_of(e);
         match self.arena.get(t) {
-            Ty::Subr { conv: crate::ast::Conv::Native | crate::ast::Conv::Fx, .. } => Ok(t),
-            Ty::Subr { .. } => Err(FxError::at(span, "`native-procedure` makes a native procedure: state `(conv native)` in its type")),
+            Ty::Subr { conv: crate::ast::Conv::Native | crate::ast::Conv::Fx | crate::ast::Conv::Held, .. } => Ok(t),
+            Ty::Subr { .. } => Err(FxError::at(span, "`native-procedure` makes a native procedure: state `(conv native)` in its type, or a convention a `define-convention` names")),
             _ => Err(FxError::at(span, "`native-procedure` makes a procedure, of the type stated: `(the (subr …) (native-procedure c))`")),
         }
     }
@@ -1439,6 +1462,7 @@ impl Checker {
                 };
                 self.facts.note_equal(e, k);
             }
+            self.note_flat_at(e, inst);
             self.no_knot(inst, span)?;
             ft = inst;
             done = cached;
@@ -1577,13 +1601,13 @@ impl Checker {
         match found {
             Some((t, eff)) => {
                 if !self.subtype(t, p) {
-                    let Some((c, n)) = self.conversion(t, p) else {
+                    let Some((c, n, held)) = self.conversion(t, p) else {
                         return Err(FxError::at(
                             self.arena.span_of(a),
                             format!("argument {} is a {}, where a {} is expected{}", i + 1, self.show_ty(t), self.show_ty(p), self.spec_delta(t, p)),
                         ));
                     };
-                    self.convert_at(a, c, n);
+                    self.convert_at(a, c, n, held);
                 }
                 Ok(eff)
             }
@@ -1638,8 +1662,8 @@ impl Checker {
         // Called in its callee's convention, which the compilers read
         // (`NodeFacts::call_conv`), noted at the operator, which every
         // place a compiler makes the call has.
-        if let Ty::Subr { conv, .. } = callee {
-            self.facts.call_convs.insert(fun, conv);
+        if let Ty::Subr { conv, ref params, .. } = callee {
+            self.note_call_conv(fun, conv, params.len());
         }
         if params.len() != args.len() {
             return Err(FxError::at(span, format!("expected {} argument(s), got {}", params.len(), args.len())));
@@ -1806,7 +1830,7 @@ impl Checker {
                 Ty::Ref(a, _) | Ty::Array(a, _, _) | Ty::ICell(a, _) | Ty::MarkKey(a, _) => go(*a, false),
                 Ty::Pair(a, b, _, _) => [*a, *b].into_iter().for_each(|k| go(k, false)),
                 Ty::Bloblet { fields, .. } => fields.iter().for_each(|f| go(*f, false)),
-                Ty::Product(ps) | Ty::Sum(ps) => ps.iter().for_each(|(_, t)| go(*t, false)),
+                Ty::Product(ps, _) | Ty::Sum(ps, _) => ps.iter().for_each(|(_, t)| go(*t, false)),
                 Ty::Union(ms) | Ty::AllOf(ms) => ms.iter().for_each(|t| go(*t, false)),
                 Ty::NList { elem, .. } => go(*elem, false),
                 // Through its representation; what it was given, cautiously,
@@ -2191,6 +2215,17 @@ impl Checker {
     /// or, if it has a bound, its bound, as solved (so `(rcons p x y)`,
     /// with nothing else saying, allocates at `p`'s own region).
     fn default_regions(&mut self, u: &mut Unknowns) {
+        // A place binder nothing solves is the heap: it outlives every
+        // place, so allocating there is always sound; and data frozen into
+        // it is what `(acyclic p)` matched against the heap's (or a
+        // constant's) frozen data, which does not say which place. But a
+        // `data` binder's place, which `finish` finds from its data (F13).
+        for (v, k) in u.kinds.clone() {
+            let data_at = |w: &DVar, j: &Kind| *j == Kind::Data && self.arena.bound(*w) == Some(Region::Var(v));
+            if k == Kind::Place && !u.solved.contains_key(&v) && !u.kinds.iter().any(|(w, j)| data_at(w, j)) {
+                u.solved.insert(v, D::Region(Region::Heap));
+            }
+        }
         for (v, k) in u.kinds.clone() {
             if k == Kind::Region
                 && !u.solved.contains_key(&v)
@@ -2568,9 +2603,9 @@ impl Checker {
                     stack.extend(fields);
                     region(r)
                 }
-                Ty::Product(parts) | Ty::Sum(parts) => {
+                Ty::Product(parts, r) | Ty::Sum(parts, r) => {
                     stack.extend(parts.iter().map(|(_, t)| *t));
-                    false
+                    region(r)
                 }
                 Ty::Union(ms) | Ty::AllOf(ms) => {
                     stack.extend(ms);
@@ -2685,7 +2720,7 @@ impl Checker {
         let Ty::Var(v) = *self.arena.get(self.arena.resolve(param)) else { return None };
         let b = u.bounds.get(&v)?;
         let lower = b.lower.filter(|_| b.upper.is_none() && b.exact.is_none())?;
-        matches!(self.arena.get(self.arena.resolve(lower)), Ty::Sum(_)).then_some(lower)
+        matches!(self.arena.get(self.arena.resolve(lower)), Ty::Sum(..)).then_some(lower)
     }
 
     /// The region variables `t` uses other than as a pair's region, or in an
@@ -2742,7 +2777,7 @@ impl Checker {
                     reg(region, out);
                     fields.iter().for_each(|f| walk(c, *f, seen, out))
                 }
-                Ty::Product(parts) | Ty::Sum(parts) => parts.iter().for_each(|(_, t)| walk(c, *t, seen, out)),
+                Ty::Product(parts, _) | Ty::Sum(parts, _) => parts.iter().for_each(|(_, t)| walk(c, *t, seen, out)),
                 Ty::Union(ms) | Ty::AllOf(ms) => ms.iter().for_each(|t| walk(c, *t, seen, out)),
                 Ty::Pair(a, b, _, _) => {
                     walk(c, a, seen, out);
@@ -2794,7 +2829,7 @@ impl Checker {
             Ty::Poly { body, .. } => self.walk_vars(body, seen, hit),
             Ty::Ref(a, _) | Ty::MarkKey(a, _) | Ty::Array(a, _, _) | Ty::ICell(a, _) => self.walk_vars(a, seen, hit),
             Ty::Bloblet { fields, .. } => fields.iter().any(|f| self.walk_vars(*f, seen, hit)),
-            Ty::Product(parts) | Ty::Sum(parts) => parts.iter().any(|(_, t)| self.walk_vars(*t, seen, hit)),
+            Ty::Product(parts, _) | Ty::Sum(parts, _) => parts.iter().any(|(_, t)| self.walk_vars(*t, seen, hit)),
             Ty::Union(ms) | Ty::AllOf(ms) => ms.iter().any(|t| self.walk_vars(*t, seen, hit)),
             Ty::Pair(a, b, _, _)
             | Ty::PromptTag { answer: a, payload: b, .. }
@@ -2935,7 +2970,8 @@ impl Checker {
                     }
                 }
             }
-            (Ty::Product(pp), Ty::Product(pa)) | (Ty::Sum(pp), Ty::Sum(pa)) => {
+            (Ty::Product(pp, r), Ty::Product(pa, s)) | (Ty::Sum(pp, r), Ty::Sum(pa, s)) => {
+                self.unify_region(r, s, u);
                 for (l, x) in &pp {
                     if let Some((_, y)) = pa.iter().find(|(m, _)| m == l) {
                         self.unify(*x, *y, u, trail);
@@ -3052,13 +3088,15 @@ impl Checker {
         }
     }
 
-    /// A convention binder takes the actual's convention, if nothing has yet.
+    /// A convention binder takes the actual's convention, if nothing has
+    /// yet; `native` for one of the other state, a binder being of the
+    /// program's own (the procedure then converted: `conversion`).
     fn unify_conv(&self, pattern: Conv, actual: Conv, u: &mut Unknowns) {
         if let Conv::Var(v) = pattern
             && u.is_unknown(v)
             && !u.solved.contains_key(&v)
         {
-            u.solved.insert(v, D::Conv(actual));
+            u.solved.insert(v, D::Conv(if actual == Conv::Held { Conv::Native } else { actual }));
         }
     }
 
@@ -3080,7 +3118,7 @@ impl Checker {
             u.solved.insert(v, D::Region(a));
         }
         // A place frozen into, `(acyclic p)` or `(const p)`: the place is
-        // the actual's (the heap's, where that is frozen into the heap).
+        // the actual's, where that is a place variable's.
         if let Region::Frozen(Some(v), _) = p
             && u.is_unknown(v)
             && !u.solved.contains_key(&v)
@@ -3089,9 +3127,10 @@ impl Checker {
                 Region::Frozen(Some(q), _) => {
                     u.solved.insert(v, D::Region(Region::Var(q)));
                 }
-                Region::Frozen(None, _) => {
-                    u.solved.insert(v, D::Region(Region::Heap));
-                }
+                // Data frozen into the heap, or into a constant's place,
+                // which is the heap's (`(place-of @c)`): it does not say
+                // which place, so an argument may (`default_regions`).
+                Region::Frozen(None, _) => {}
                 _ => {}
             }
         }

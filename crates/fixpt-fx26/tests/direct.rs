@@ -359,6 +359,26 @@ fn bytevector_reads_in_line() {
     }
 }
 
+/// Multi-byte integers in bytes (`TODO.md` §337, 1, `programs/native/byte-int-edges.fx`)
+/// read and written in line, a 64-bit one past a fixnum by the primitive,
+/// as the Rust machine gives them, collecting often too; past either end,
+/// or a value past its width's range, refused as the primitive refuses it.
+#[test]
+fn byte_ints_in_line() {
+    for gc_every in [None, Some(7)] {
+        let r = run_collecting(&program("native/byte-int-edges"), "edges", &[3], FUEL, gc_every);
+        assert!(r.direct.as_ref().is_ok_and(|d| *d == r.rust), "collecting every {gc_every:?}: {:?} against {}", r.direct, r.rust);
+    }
+    let defs = "(define* at (subr (alloc @b) (int) int) (lambda (i) (bytevector-u32-ref (the (bytevectorof @b) (make-bytevector 8 (int->u8 1))) i 'big)))";
+    for i in [5, 8, -1] {
+        assert!(matches!(&run(defs, "at", &[i], FUEL).direct, Err(m) if m.contains("out of range")), "{i}");
+    }
+    let defs = "(define* put (subr (alloc @b) (int) unit) (lambda (x) (bytevector-s16-set! (the (bytevectorof @b) (make-bytevector 8 (int->u8 1))) 2 x 'little)))";
+    for x in [32768, -32769] {
+        assert!(matches!(&run(defs, "put", &[x], FUEL).direct, Err(m) if m.contains("range")), "{x}");
+    }
+}
+
 /// A string's length and characters read, and two strings compared, in
 /// line (`TODO.md` §121, `programs/native/string-reads.fx`), as the Rust
 /// machine gives them, collecting often too; and a read past the end
@@ -500,11 +520,19 @@ fn floats_as_the_rust_machine_gives_them() {
         assert!(r.direct.as_ref().is_ok_and(|d| *d == r.rust), "collecting every {gc_every:?}: {:?} against {}", r.direct, r.rust);
     }
     // Flat arrays, of floats and of integers, natively.
-    for (p, f) in [("run/flat-arrays", "flat"), ("native/flat-ints", "flat-ints")] {
+    for (p, f) in [("run/flat-arrays", "flat"), ("native/flat-ints", "flat-ints"), ("native/flat-int-layouts", "layouts")] {
         let r = run_collecting(&program(p), f, &[100], FUEL, Some(7));
         assert!(r.direct.as_ref().is_ok_and(|d| *d == r.rust), "{p}: {:?} against {}", r.direct, r.rust);
     }
     let defs = "(define* at (subr (alloc @heap) (int) f64) (lambda (i) (flatarray-ref (make-flatarray (f64-flat) 3 1.) i)))";
+    assert!(matches!(&run(defs, "at", &[3], FUEL).direct, Err(m) if m.contains("out of range")));
+    // An integer element read by its layout, past the end: the primitive's.
+    let defs = "(define* at (subr (alloc @heap) (int) i32) (lambda (i) (flatarray-ref (make-flatarray (i32-flat) 3 (int->i32 1)) i)))";
+    assert!(matches!(&run(defs, "at", &[3], FUEL).direct, Err(m) if m.contains("out of range")));
+    // An `i64` read raw and written raw, past the end: the slow way's.
+    let defs = "(define* at (subr (alloc @heap) (int) int) (lambda (i) (i64->int (flatarray-ref (make-flatarray (i64-flat) 3 (int->i64 1)) i))))";
+    assert!(matches!(&run(defs, "at", &[3], FUEL).direct, Err(m) if m.contains("out of range")));
+    let defs = "(define* at (subr (alloc @heap) (int) unit) (lambda (i) (flatarray-set! (make-flatarray (u64-flat) 3 (int->u64 1)) i (int->u64 i))))";
     assert!(matches!(&run(defs, "at", &[3], FUEL).direct, Err(m) if m.contains("out of range")));
     // `f32`, immediates, in line (`programs/run/f32.fx`).
     let r = run(&program("run/f32"), "f32s", &[1000], FUEL);
@@ -1179,6 +1207,9 @@ fn native_session_adapters_aborts_and_stack_maps() {
     // `rcons` made inline, in regions' chunks, under those collections too.
     let forms = s.checking(|c| c.read_in(FileId(0), include_str!("programs/native/region-cons.fx"))).expect("reads");
     assert_eq!(values_and_fallbacks(&mut s, &forms), (vec!["500100000".to_string()], vec![]), "region-cons");
+    // `placing-in`'s sums and products (`%region-make-frozen`) likewise.
+    let forms = s.checking(|c| c.read_in(FileId(0), include_str!("programs/native/region-made.fx"))).expect("reads");
+    assert_eq!(values_and_fallbacks(&mut s, &forms), (vec!["1342013440".to_string()], vec![]), "region-made");
     // Deep recursion, under those collections too.
     let forms = s.checking(|c| c.read_in(FileId(0), include_str!("programs/native/deep.fx"))).expect("reads");
     assert_eq!(values_and_fallbacks(&mut s, &forms), (vec!["500000500000".to_string()], vec![]), "deep");
@@ -1263,7 +1294,7 @@ fn crossings_too_deep_for_the_rust_stack_overflow() {
         values_and_fallbacks(&mut s, &forms)
     });
     let (values, fell) = run.expect("spawns").join().expect("no crash");
-    assert_eq!(values, ["1000", "error: stack overflow", "1001"], "crossing overflow");
+    assert_eq!(values, ["500", "error: stack overflow", "501"], "crossing overflow");
     assert_eq!(fell, ["deep-c"], "only the one that stays cellular does");
 }
 

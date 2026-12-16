@@ -53,7 +53,7 @@ use std::mem::offset_of;
 
 mod reps;
 mod declare;
-pub use declare::{closures_before_stubs, native_convention, native_convention_of};
+pub use declare::{closures_before_stubs, native_convention, native_convention_before_of, native_convention_held_of, native_convention_of};
 mod x64;
 mod fx;
 pub use fx::{describe, fx_abandon, fx_begin, fx_emitted, fx_finish, fx_next, fx_park, fx_unpark, Each, FxCompile, FxEmitted, FxRequest};
@@ -208,6 +208,25 @@ struct DState {
     gens: u64,
     barrier: u64,
     barrier_heap: u64,
+    /// The machine's `remember` routine, where it runs (`common_remember`):
+    /// the barrier's call before a store, for code a program made under
+    /// the convention that declares one (`TODO.md` §347).
+    remember: u64,
+    /// The machine's `check` routine, where it runs (`common_check`): the
+    /// barrier's check of what its test in line decided, for code made in
+    /// the checking mode (§347).
+    check: u64,
+    /// The routines of the convention whose heap pointer is in registers
+    /// (`TODO.md` §350): each as its own, but the heap's next free word
+    /// given back to its home first and taken again with the limit before
+    /// it returns (`x64::held_save`, `held_load`); x86_64's only, 0 on
+    /// arm64, which supports no such convention.
+    held_cons: u64,
+    held_bloblet: u64,
+    held_poll: u64,
+    held_foreign: u64,
+    held_overflow: u64,
+    held_trap: u64,
 }
 
 /// What the stack cache did: overflows and collections, and the frames and
@@ -631,6 +650,11 @@ struct Runner {
     poll: u64,
     cons: u64,
     bloblet: u64,
+    remember: u64,
+    check: u64,
+    /// The routines of the convention whose heap is in registers, where
+    /// they run; 0 where there are none.
+    held: [u64; 6],
     table: u64,
     /// The stack cache's size, and the most its chain may hold, in words.
     cache_words: u64,
@@ -699,10 +723,24 @@ pub fn compile_closure(heap: &mut Heap, closure: Value) -> Result<Value, String>
 /// machine, so only where that machine runs it (`compile_when_adapting`):
 /// compiled code names its call-outs by their number in the machine that
 /// compiled it.
-pub fn adapt(rt: &mut fixpt_runtime::Runtime, f: Value, arity: usize, native: bool) -> Result<Value, String> {
+///
+/// Into or out of the other state (`TODO.md` §352): a native closure over
+/// `f` of the code `held_adapter_code` makes, `IntoHeld`'s given only
+/// native closures (`%fx26-convert` makes a cellular one native first).
+pub fn adapt(rt: &mut fixpt_runtime::Runtime, f: Value, arity: usize, to: fixpt_runtime::runtime::AdaptTo) -> Result<Value, String> {
+    use fixpt_runtime::runtime::AdaptTo;
     let heap = &mut rt.heap;
-    if !native {
-        return Ok(fixpt_engine::cellular::cellular_adapter(heap, f, arity));
+    match to {
+        AdaptTo::Cellular => return Ok(fixpt_engine::cellular::cellular_adapter(heap, f, arity)),
+        AdaptTo::Native => {}
+        AdaptTo::IntoHeld | AdaptTo::OutOfHeld => {
+            let into = to == AdaptTo::IntoHeld;
+            if !(f.is_bloblet() && heap.bloblet_kind(f) == const { fixpt_heap::layout::kind("native-closure") }) {
+                return Err(format!("only a native closure is adapted {} the other state", if into { "into" } else { "out of" }));
+            }
+            let blob = held_adapter_code(heap, into)?;
+            return Ok(native_closure(heap, blob, &[f]));
+        }
     }
     if COMPILE_ADAPTED.get()
         && heap.bloblet_kind(f) == const { fixpt_heap::layout::kind("cellular-closure") }
@@ -729,6 +767,31 @@ pub fn native_adapter_code(heap: &mut Heap) -> Result<Value, String> {
     heap.flush_code(blob);
     crate::symbols::note(heap.code_exec_address(blob), bytes.len(), "native convention: an adapter");
     heap.set_adapter_code(blob);
+    Ok(blob)
+}
+
+/// The code of the adapters into and out of the other state (`adapt`,
+/// `TODO.md` §352, `x64::held_adapter`): made once each and kept by a
+/// global, as `native_adapter_code` is. Only x86_64's runtime supports
+/// that state (`native-x86_64-held.conv`).
+fn held_adapter_code(heap: &mut Heap, into: bool) -> Result<Value, String> {
+    if !X86 {
+        return Err("this machine's runtime has no convention of another state".into());
+    }
+    let name = if into { "%fx26-held-in-code" } else { "%fx26-held-out-code" };
+    let sym = heap.intern(name);
+    let have = heap.global_of(sym);
+    if have.is_bloblet() {
+        return Ok(have);
+    }
+    let bytes = x64::held_adapter(into);
+    let blob = heap.make_code_bloblet(const { fixpt_heap::layout::kind("bloblet") }, 1, bytes.len(), false);
+    heap.set_bloblet_slot(blob, CODE_SELF, blob);
+    heap.set_bloblet_bytes(blob, 0, &bytes).map_err(|e| format!("{e:?}"))?;
+    heap.flush_code(blob);
+    let what = if into { "an adapter into the other state" } else { "an adapter out of the other state" };
+    crate::symbols::note(heap.code_exec_address(blob), bytes.len(), &format!("native convention: {what}"));
+    heap.set_global_of(sym, blob);
     Ok(blob)
 }
 
@@ -1199,6 +1262,12 @@ pub struct DirectMachine {
     poll: Offset,
     cons: Offset,
     bloblet: Offset,
+    remember: Offset,
+    check: Offset,
+    /// The routines of the convention whose heap pointer is in registers
+    /// (`TODO.md` §350): `cons`, `bloblet`, `poll`, `foreign`, `overflow`
+    /// and the trap, as `DState`'s `held_*`; x86_64's only.
+    held: Option<[Offset; 6]>,
     cache_words: u64,
     max_words: u64,
     /// The machine's own call-outs (`OWN_CALLOUTS`), which its code calls
@@ -1304,21 +1373,31 @@ impl DirectMachine {
         let a64 = |w: Vec<u32>| crate::arm64::bytes(&w);
         // Its own call-outs, in their order (`own_callouts`).
         let own: Box<[Callout]> = Box::new(own_callouts());
-        let pieces: [(Vec<u8>, &str); 10] = if X86 {
-            [
+        // x86_64's then has the routines of the convention whose heap
+        // pointer is in registers (§350), in `held`'s order.
+        let pieces: Vec<(Vec<u8>, &str)> = if X86 {
+            vec![
                 (x64::trampoline(), "trampoline"),
                 (x64::mark_ret(), "a mark's return"),
-                (x64::common_trap(), "common trap"),
-                (x64::common_foreign(0), "common foreign call"),
+                (x64::common_trap(false), "common trap"),
+                (x64::common_foreign(0, false), "common foreign call"),
                 (x64::common_closure(1), "common closure"),
                 (x64::common_underflow(2), "stack cache underflow"),
-                (x64::common_overflow(3), "stack cache overflow"),
-                (x64::common_poll(), "common poll"),
-                (x64::common_cons(), "common cons"),
-                (x64::common_bloblet(), "common bloblet"),
+                (x64::common_overflow(3, false), "stack cache overflow"),
+                (x64::common_poll(false), "common poll"),
+                (x64::common_cons(false), "common cons"),
+                (x64::common_bloblet(false), "common bloblet"),
+                (x64::common_remember(), "common remember"),
+                (x64::common_check(), "common check"),
+                (x64::common_cons(true), "common cons, heap held"),
+                (x64::common_bloblet(true), "common bloblet, heap held"),
+                (x64::common_poll(true), "common poll, heap held"),
+                (x64::common_foreign(0, true), "common foreign call, heap held"),
+                (x64::common_overflow(3, true), "stack cache overflow, heap held"),
+                (x64::common_trap(true), "common trap, heap held"),
             ]
         } else {
-            [
+            vec![
                 (a64(trampoline()), "trampoline"),
                 (a64(vec![ldp(FRAME, LINK, SP, 8), add_imm(SP, SP, CONTROL_FRAME as u32), ret()]), "a mark's return"),
                 (a64(common_trap()), "common trap"),
@@ -1329,16 +1408,19 @@ impl DirectMachine {
                 (a64(common_poll()), "common poll"),
                 (a64(common_cons()), "common cons"),
                 (a64(common_bloblet()), "common bloblet"),
+                (a64(common_remember()), "common remember"),
+                (a64(common_check()), "common check"),
             ]
         };
-        let mut at = [0; 10];
+        let mut at = vec![0; pieces.len()];
         for (k, (code, what)) in pieces.iter().enumerate() {
             at[k] = space.alloc(code.len(), 16).ok_or_else(|| format!("no room for the {what}"))?;
             space.write(at[k], code);
             space.flush(at[k], code.len());
             crate::symbols::note(space.exec_addr(at[k]), code.len(), &format!("native convention: {what}"));
         }
-        let [entry, mark_ret, trap_stub, foreign, closure, underflow, overflow, poll, cons, bloblet] = at;
+        let held = at.get(12..18).map(|h| <[Offset; 6]>::try_from(h).expect("six"));
+        let [entry, mark_ret, trap_stub, foreign, closure, underflow, overflow, poll, cons, bloblet, remember, check] = <[Offset; 12]>::try_from(&at[..12]).expect("twelve");
         let (cache_words, max_words) = stack_words_wanted();
         Ok(DirectMachine {
             space,
@@ -1352,6 +1434,9 @@ impl DirectMachine {
             poll,
             cons,
             bloblet,
+            remember,
+            check,
+            held,
             cache_words,
             max_words,
             own,
@@ -1500,6 +1585,9 @@ impl DirectMachine {
             poll: self.space.exec_addr(self.poll) as u64,
             cons: self.space.exec_addr(self.cons) as u64,
             bloblet: self.space.exec_addr(self.bloblet) as u64,
+            remember: self.space.exec_addr(self.remember) as u64,
+            check: self.space.exec_addr(self.check) as u64,
+            held: self.held.map_or([0; 6], |h| h.map(|o| self.space.exec_addr(o) as u64)),
             table: self.own.as_ptr() as u64,
             cache_words: self.cache_words,
             max_words: self.max_words,
@@ -1588,7 +1676,8 @@ fn run(r: &Runner, rt: &mut fixpt_runtime::Runtime, p: Compiled, args: &[Value],
     st.delta = target.wrapping_sub(p.code.raw());
     st.code_lo = rt.heap.native_code_address() as u64;
     (st.mark_ret, st.trap_stub, st.foreign, st.closure) = (r.mark_ret, r.trap_stub, r.foreign, r.closure);
-    (st.poll, st.cons, st.bloblet) = (r.poll, r.cons, r.bloblet);
+    (st.poll, st.cons, st.bloblet, st.remember, st.check) = (r.poll, r.cons, r.bloblet, r.remember, r.check);
+    [st.held_cons, st.held_bloblet, st.held_poll, st.held_foreign, st.held_overflow, st.held_trap] = r.held;
     // SAFETY: the trampoline follows the C convention, saves what it
     // must, runs on the machine's stack from `top` (which outlives the
     // call, and which nothing else uses below `top` while it runs),
@@ -1869,6 +1958,76 @@ fn common_bloblet() -> Vec<u32> {
     a.e(ldr(X16, ST, st_off(offset_of!(DState, trap_stub))));
     a.e(br(X16));
     a.finish().expect("labels bound")
+}
+
+/// The common remember, for code a program made under the convention
+/// whose barrier calls a routine before a store (`TODO.md` §347): from its
+/// call, by `blr` (from `x30`, which it so loses, as any call does), the
+/// slot's address in X16 and the value about to be stored there in X17;
+/// what fixpt's heap marks for them (`barrier_remember`), and the
+/// allocation limit it gives written back. Every general register but the
+/// link kept, the stack kept aligned: it never collects, so no frame and
+/// no map. The floating-point registers are lost, as the declaration says
+/// (`(keeps general)`).
+fn common_remember() -> Vec<u32> {
+    const PAIRS: [(Reg, Reg); 10] = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13), (14, 15), (16, 17), (30, 31)];
+    let mut w: Vec<u32> = PAIRS.iter().map(|&(a, c)| stp_pre(a, c, SP, -16)).collect();
+    w.extend([mov(1, X16), mov(2, X17), ldr(0, ST, st_off(offset_of!(DState, barrier_heap)))]);
+    w.extend(crate::arm64::mov_imm64(X16, crate::cellular::barrier_remember as *const () as u64));
+    w.extend([blr(X16), str(0, ST, st_off(offset_of!(DState, alloc_limit)))]);
+    w.extend(PAIRS.iter().rev().map(|&(a, c)| ldp_post(a, c, SP, 16)));
+    w.push(ret());
+    w
+}
+
+/// The common check, for code a program made in the checking mode under
+/// the convention whose barrier calls a routine before a store (`TODO.md`
+/// §347): from its call, by `blr` (from `x30`), the slot's address in X16,
+/// the value about to be stored there in X17, and in X14 which of the
+/// barrier's skips held, counted from 1, or 0 if none did (`barrier_check`). Every general
+/// register but the link kept, as `common_remember` keeps them; then, if
+/// the check failed, the trap for a primitive's failure, its site the
+/// call's, the message `barrier_check` left.
+fn common_check() -> Vec<u32> {
+    const PAIRS: [(Reg, Reg); 10] = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13), (14, 15), (16, 17), (30, 31)];
+    let mut w: Vec<u32> = PAIRS.iter().map(|&(a, c)| stp_pre(a, c, SP, -16)).collect();
+    w.extend([mov(1, X16), mov(2, X17), mov(3, 14), ldr(0, ST, st_off(offset_of!(DState, barrier_heap)))]);
+    w.extend(crate::arm64::mov_imm64(X16, barrier_check as *const () as u64));
+    w.extend([blr(X16), str(0, ST, st_off(offset_of!(DState, alloc_limit))), cmp_imm(1, 0)]);
+    w.extend(PAIRS.iter().rev().map(|&(a, c)| ldp_post(a, c, SP, 16)));
+    // The flags as the comparison left them: no load changes them.
+    w.extend([b_cond(Cond::Ne, 2), ret(), movz(X9, PRIM_FAILED, 0), ldr(X16, ST, st_off(offset_of!(DState, trap_stub))), br(X16)]);
+    w
+}
+
+/// What a barrier's check gives its stub: the allocation limit now, and
+/// whether the check failed.
+#[repr(C)]
+pub(crate) struct CheckOut {
+    limit: u64,
+    failed: u64,
+}
+
+/// The `check` routine's rest (`common_check`, `x64::common_check`): the
+/// store of `v` at address `at` that the barrier's test in line decided by
+/// skip `k`, counted from 1 (0: by none), checked against the heap's own
+/// test. A skip that
+/// passed a store the heap needs remembered fails, with a message; one
+/// that passed a store needing nothing is right; none holding, the
+/// heap's rest done as `barrier_remember` does it, if needed.
+pub(crate) extern "C" fn barrier_check(heap: *mut fixpt_heap::Heap, at: u64, v: u64, k: u64) -> CheckOut {
+    // SAFETY: as `barrier_store`'s.
+    let heap = unsafe { &mut *heap };
+    let v = Value::from_raw(v);
+    let needs = heap.needs_barrier_at(at, v);
+    let failed = k > 0 && needs;
+    if failed {
+        let m = format!("the barrier's skip {k} passed a store that needs the barrier: {v:?} into the word at {at:#x}");
+        LAST_MESSAGE.with(|c| *c.borrow_mut() = Some(m));
+    } else if needs {
+        heap.remember_at_address(at, v);
+    }
+    CheckOut { limit: heap.inline_limit() as u64, failed: failed as u64 }
 }
 
 /// What `%make-bloblet-filled` accepts: a suffix of 0 to 4 GiB, and a
@@ -2526,7 +2685,7 @@ impl Compiling<'_> {
             }
             match op {
                 "stack" | "setstk" | "load" | "store" | "reg" | "setreg" | "movereg" | "args" | "setglbl" | "setfield" | "branchf" | "brancht" | "global-guard" => {}
-                "const" | "global" | "lexical" | "field" | "op1" | "prim1" | "prim2" | "prim2imm" | "prim3imm" => held[0] = None,
+                "const" | "global" | "lexical" | "field" | "op1" | "prim1" | "prim2" | "prim2imm" | "prim3imm" | "prim4imm" => held[0] = None,
                 "op2" | "op2imm" => {
                     held[0] = None;
                     if let Some(j) = joinable(si - 1)
@@ -3303,12 +3462,18 @@ impl Compiling<'_> {
                     }
                     let (x, z) = (o(1), reg(o(2)));
                     let raw = reps::is_f64_set(&o, &prim_name) && reps_in[si - 1][k(o(2))] == Rep::F64;
+                    // An `i64` or `u64` element read raw: the slow way's
+                    // value unboxed.
+                    let raw_out = reps::flat_ref_raw(&o, &prim_name);
                     let (slow, done) = (a.label(), a.label());
                     let code = x.is_fixnum().then(|| x.as_fixnum());
                     match (name, code) {
                         ("%fx26-blobref-index", Some(c)) => blobref_index(&mut a, c, z, slow),
                         ("%fx26-suffix-ref-set!", Some(c)) => suffix_store(&mut a, c, z, raw, slow),
                         ("%fx26-flat-variant!", Some(c)) => flat_variant(&mut a, c, z, slow),
+                        ("%fx26-flatarray-ref-at", Some(c)) => flat_ref_at(&mut a, c, z, raw_out.is_some(), slow),
+                        ("%fx26-bytevector-int-ref-at", Some(c)) => byte_int_ref(&mut a, c, z, false, slow),
+                        ("%fx26-bytes-int-ref-at", Some(c)) => byte_int_ref(&mut a, c, z, true, slow),
                         _ => {}
                     }
                     if a.used(slow) {
@@ -3331,6 +3496,51 @@ impl Compiling<'_> {
                         ldr_field(&mut a, X17, f);
                     }
                     pure_call(&mut a, self.callouts, Callout::Pure { p: pn, n: 3 }, &[RESULT, X17, z], RESULT);
+                    a.e(ldr(X9, ST, st_off(offset_of!(DState, trap))));
+                    a.e(cmp_imm(X9, 0));
+                    trap(&mut a, &mut stubs, PRIM_FAILED, Cond::Ne);
+                    if raw_out.is_some() {
+                        unbox_reg(&mut a, self.callouts, RESULT);
+                    }
+                    a.bind(done);
+                }
+                // Of four, `RESULT`, a constant, `REGj` and `REGk`: a flat
+                // array's element written in line, by its layout, the
+                // constant; else the primitive.
+                "prim4imm" => {
+                    let pn = k(o(0));
+                    let name = fixpt_runtime::PRIMITIVES.get(pn).map_or("?", |d| d.name);
+                    if !fixpt_runtime::never_collects(name) {
+                        return decline(format!("`{op}` of `{name}`, which may collect"));
+                    }
+                    let (x, y, z) = (o(1), reg(o(2)), reg(o(3)));
+                    let raw = reps::flat_set_raw(&o, &prim_name, &reps_in[si - 1]);
+                    let (slow, done) = (a.label(), a.label());
+                    if let ("%fx26-flatarray-set-at!", true) = (name, x.is_fixnum()) {
+                        flat_set_at(&mut a, x.as_fixnum(), y, z, raw, slow);
+                        a.to(done, Fix::B);
+                    }
+                    if let ("%fx26-bytevector-int-set-at!", true) = (name, x.is_fixnum()) {
+                        byte_int_set(&mut a, x.as_fixnum(), y, z, slow);
+                        a.to(done, Fix::B);
+                    }
+                    a.bind(slow);
+                    // A raw value boxed for the primitive in a copy: `REGk`
+                    // stays raw for what follows.
+                    let z = if raw {
+                        a.e(mov(X12, z));
+                        box_reg(&mut a, self.callouts, X12, reps_in[si - 1][k(o(3))] == (Rep::Raw { signed: true }));
+                        X12
+                    } else {
+                        z
+                    };
+                    if x.is_fixnum() || x.raw() & 7 == 3 {
+                        a.es(&mov_imm64(X17, x.raw()));
+                    } else {
+                        let f = self.field(p, Field::Const(x));
+                        ldr_field(&mut a, X17, f);
+                    }
+                    pure_call(&mut a, self.callouts, Callout::Pure { p: pn, n: 4 }, &[RESULT, X17, y, z], RESULT);
                     a.e(ldr(X9, ST, st_off(offset_of!(DState, trap))));
                     a.e(cmp_imm(X9, 0));
                     trap(&mut a, &mut stubs, PRIM_FAILED, Cond::Ne);
@@ -3609,30 +3819,44 @@ impl Compiling<'_> {
                     // A sum or product (`%make-frozen`, `x1` its kind, else the
                     // call-out), from the free space likewise:
                     // its header, frozen fields and suffix; its fields from
-                    // `x2`…; its trailer (`Heap::make_frozen`'s layout).
+                    // `x2`…; its trailer (`Heap::make_frozen`'s layout). Or
+                    // `%region-make-frozen`'s, in the region in `x1` as
+                    // `rcons`'s, `x2` its kind, its fields from `x3`.
                     if let Callout::Prim { p, n } = c
-                        && fixpt_runtime::PRIMITIVES[p].name == "%make-frozen"
-                        && (2..=fixpt_heap::layout::regcode::REGS).contains(&n)
+                        && let name @ ("%make-frozen" | "%region-make-frozen") = fixpt_runtime::PRIMITIVES[p].name
+                        && let region = name == "%region-make-frozen"
+                        && let (kr, first) = if region { (2, 3) } else { (1, 2) }
+                        && (first..=fixpt_heap::layout::regcode::REGS).contains(&n)
                     {
                         use fixpt_heap::layout::{H_FIELDS_FROZEN, H_SUFFIX_FROZEN, kind};
-                        let total = n;
+                        let total = n + 2 - first;
                         let (sum_k, product_k) = (const { kind("sum") }, const { kind("product") });
                         let header = |k: u8| H_SUFFIX_FROZEN.put(H_FIELDS_FROZEN.put(fixpt_heap::value::make_header(k, total, 0), 1), 1);
                         let (sum, kinded) = (a.label(), a.label());
                         a.es(&mov_imm64(X15, Value::fixnum(sum_k as i64).raw()));
-                        a.e(cmp(1, X15));
+                        a.e(cmp(kr, X15));
                         a.to(sum, Fix::If(Cond::Eq));
                         a.es(&mov_imm64(X15, Value::fixnum(product_k as i64).raw()));
-                        a.e(cmp(1, X15));
+                        a.e(cmp(kr, X15));
                         a.to(slow, Fix::If(Cond::Ne));
                         a.es(&mov_imm64(X17, header(product_k)));
                         a.to(kinded, Fix::B);
                         a.bind(sum);
                         a.es(&mov_imm64(X17, header(sum_k)));
                         a.bind(kinded);
-                        a.e(ldr(X13, ST, st_off(offset_of!(DState, top))));
-                        a.e(ldr(X14, X13, 0));
-                        a.e(ldr(X15, ST, st_off(offset_of!(DState, alloc_limit))));
+                        if region {
+                            a.e(tst_low(1, 3));
+                            a.to(slow, Fix::If(Cond::Ne));
+                            a.e(cmp_imm(1, 8 * fixpt_heap::heap::REGION_SLOTS as u32));
+                            a.to(slow, Fix::If(Cond::Hs));
+                            a.e(ldr(X13, ST, st_off(offset_of!(DState, region_table))));
+                            a.e(add_lsl(X13, X13, 1, 1));
+                            a.e(ldp(X14, X15, X13, 0));
+                        } else {
+                            a.e(ldr(X13, ST, st_off(offset_of!(DState, top))));
+                            a.e(ldr(X14, X13, 0));
+                            a.e(ldr(X15, ST, st_off(offset_of!(DState, alloc_limit))));
+                        }
                         a.e(add_imm(X16, X14, 1 + total as u32));
                         a.e(cmp(X16, X15));
                         a.to(slow, Fix::If(Cond::Hi));
@@ -3640,8 +3864,8 @@ impl Compiling<'_> {
                         a.e(add_lsl(X11, X9, X14, 3));
                         a.e(str(X16, X13, 0));
                         a.e(str(X17, X11, 0));
-                        for j in 2..=n {
-                            a.e(str(j as Reg, X11, 8 * (1 + total - j) as u32));
+                        for j in first..=n {
+                            a.e(str(j as Reg, X11, 8 * (1 + total - (j + 2 - first)) as u32));
                         }
                         let t = fixpt_heap::layout::T_DISTANCE.put(fixpt_heap::value::TAG_TRAILER, total as u64);
                         a.es(&mov_imm64(X15, t));
@@ -4342,6 +4566,211 @@ fn flat_element(a: &mut Asm, arr: Reg, y: Reg, slow: Label) {
     a.to(slow, Fix::If(Cond::Hs));
     a.e(ldur(X16, arr, field_off(2)));
     a.e(sub_imm(X15, arr, fixpt_heap::value::TAG_BLOBLET as u32));
+}
+
+/// Where element `y` (a value) of the flat array in `arr`, of the layout
+/// `code`, is: X14 the index, X15 the suffix; to `slow` unless the array's
+/// layout is `code` and the index a fixnum in range. What
+/// `%fx26-flatarray-ref-at` and `-set-at!` (`prim3imm`, `prim4imm`) do
+/// first: one compare where `flat_element` works the size out of the
+/// layout (Heist's `fx26-surprises.md`, entry 51). Uses X13 and X16.
+fn flat_element_at(a: &mut Asm, arr: Reg, y: Reg, code: i64, slow: Label) {
+    use fixpt_heap::layout::flat_size;
+    a.e(ldur(X16, arr, field_off(2)));
+    a.e(cmp_imm(X16, (code << 3) as u32));
+    a.to(slow, Fix::If(Cond::Ne));
+    a.e(tst_low(y, 3));
+    a.to(slow, Fix::If(Cond::Ne));
+    a.e(asr_imm(X14, y, 3));
+    // The suffix's bytes, over the element's size.
+    a.e(ldur(X13, arr, -28));
+    a.e(lsr_imm(X13, X13, if flat_size(code) == 8 { 35 } else { 34 }));
+    a.e(cmp(X14, X13));
+    a.to(slow, Fix::If(Cond::Hs));
+    a.e(sub_imm(X15, arr, fixpt_heap::value::TAG_BLOBLET as u32));
+}
+
+/// `%fx26-flatarray-ref-at` of the flat array in `RESULT` at `y`, of the
+/// integer layout `code`, into `RESULT`; to `slow` where it is not that
+/// layout, or an `i64` or `u64` is past a fixnum, `RESULT` and `y` kept.
+/// `raw`: an `i64` or `u64` as its 64 bits (`reps::flat_ref_raw`), which
+/// always fit.
+fn flat_ref_at(a: &mut Asm, code: i64, y: Reg, raw: bool, slow: Label) {
+    use fixpt_heap::layout::*;
+    flat_element_at(a, RESULT, y, code, slow);
+    match code {
+        FLAT_I64 | FLAT_U64 if raw => a.e(ldr_x8(RESULT, X15, X14)),
+        FLAT_I32 => {
+            a.e(ldrsw_4(X13, X15, X14));
+            a.e(lsl_imm(RESULT, X13, 3));
+        }
+        FLAT_U32 => {
+            a.e(ldr_w4(X13, X15, X14));
+            a.e(lsl_imm(RESULT, X13, 3));
+        }
+        FLAT_I64 => {
+            a.e(ldr_x8(X13, X15, X14));
+            a.e(lsl_imm(X14, X13, 3));
+            a.e(asr_imm(X15, X14, 3));
+            a.e(cmp(X15, X13));
+            a.to(slow, Fix::If(Cond::Ne));
+            a.e(mov(RESULT, X14));
+        }
+        _ => {
+            a.e(ldr_x8(X13, X15, X14));
+            a.e(lsr_imm(X15, X13, 60));
+            a.e(cmp_imm(X15, 0));
+            a.to(slow, Fix::If(Cond::Ne));
+            a.e(lsl_imm(RESULT, X13, 3));
+        }
+    }
+}
+
+/// `%fx26-flatarray-set-at!` of the flat array in `RESULT` at `y` to `v`,
+/// of the integer layout `code`; unit into `RESULT`. To `slow` where it is
+/// not that layout, or a wide element's value is not a fixnum (a 32-bit
+/// one always is), with `RESULT`, `y` and `v` as they were. `raw`: `v` an
+/// `i64` or `u64`'s 64 bits (`reps::flat_set_raw`), stored as they are.
+fn flat_set_at(a: &mut Asm, code: i64, y: Reg, v: Reg, raw: bool, slow: Label) {
+    use fixpt_heap::layout::flat_size;
+    flat_element_at(a, RESULT, y, code, slow);
+    if raw {
+        a.e(str_x8(v, X15, X14));
+        a.es(&mov_imm64(RESULT, Value::UNIT.raw()));
+        return;
+    }
+    let wide = flat_size(code) == 8;
+    if wide {
+        a.e(tst_low(v, 3));
+        a.to(slow, Fix::If(Cond::Ne));
+    }
+    a.e(asr_imm(X13, v, 3));
+    if wide {
+        a.e(str_x8(X13, X15, X14));
+    } else {
+        a.e(str_w4(X13, X15, X14));
+    }
+    a.es(&mov_imm64(RESULT, Value::UNIT.raw()));
+}
+
+/// Where a multi-byte integer of bytes (`TODO.md` §337, 1) of code `code`
+/// (`fixpt_runtime::prim::byte_int`) is, at byte `y` of bytes whose count
+/// is in X14: X15 the index; to `slow` unless `y` is a fixnum and all the
+/// integer's bytes are within the count. Uses X13.
+fn byte_int_at(a: &mut Asm, code: i64, y: Reg, slow: Label) {
+    let w = fixpt_runtime::prim::byte_int::width(code) as u32;
+    a.e(tst_low(y, 3));
+    a.to(slow, Fix::If(Cond::Ne));
+    a.e(asr_imm(X15, y, 3));
+    a.e(cmp(X15, X14));
+    a.to(slow, Fix::If(Cond::Hs));
+    a.e(add_imm(X13, X15, w));
+    a.e(cmp(X13, X14));
+    a.to(slow, Fix::If(Cond::Hi));
+}
+
+/// `%fx26-bytevector-int-ref-at` (or, `view`, `%fx26-bytes-int-ref-at`) of
+/// the bytevector (or bytes view) in `RESULT` at `y`, the integer of code
+/// `code`, into `RESULT`; to `slow`, `RESULT` and `y` kept, where it is not
+/// all within the bytes, or a 64-bit one is past a fixnum: its bytes loaded
+/// zero-extended, reversed for big-endian and brought down, sign-extended
+/// for a signed one, made a fixnum.
+fn byte_int_ref(a: &mut Asm, code: i64, y: Reg, view: bool, slow: Label) {
+    let base = if view {
+        view_span(a, RESULT, 0);
+        a.e(asr_imm(X14, X15, 3));
+        X16
+    } else {
+        a.e(ldur(X14, RESULT, -4));
+        RESULT
+    };
+    byte_int_read(a, code, y, base, slow);
+}
+
+/// [`byte_int_ref`]'s read, the bytes counted in X14 from `base` (as a
+/// whole buffer's value is, its bytes from its second word): what the
+/// oracle compares (`byte-int-read`).
+fn byte_int_read(a: &mut Asm, code: i64, y: Reg, base: Reg, slow: Label) {
+    use fixpt_runtime::prim::byte_int::{width, BIG, SIGNED};
+    byte_int_at(a, code, y, slow);
+    let (w, signed) = (width(code), code & SIGNED != 0);
+    a.e(add(X13, base, X15));
+    match w {
+        2 => a.e(ldurh(X13, X13, 4)),
+        4 => a.e(ldur_w(X13, X13, 4)),
+        _ => a.e(ldur(X13, X13, 4)),
+    }
+    let shift = 64 - 8 * w as u32;
+    if code & BIG != 0 {
+        a.e(rev(X13, X13));
+        if shift > 0 {
+            a.e(if signed { asr_imm(X13, X13, shift) } else { lsr_imm(X13, X13, shift) });
+        }
+    } else if signed && shift > 0 {
+        a.e(lsl_imm(X13, X13, shift));
+        a.e(asr_imm(X13, X13, shift));
+    }
+    if w < 8 {
+        a.e(lsl_imm(RESULT, X13, 3));
+    } else if signed {
+        a.e(lsl_imm(X14, X13, 3));
+        a.e(asr_imm(X15, X14, 3));
+        a.e(cmp(X15, X13));
+        a.to(slow, Fix::If(Cond::Ne));
+        a.e(mov(RESULT, X14));
+    } else {
+        a.e(lsr_imm(X15, X13, 60));
+        a.e(cmp_imm(X15, 0));
+        a.to(slow, Fix::If(Cond::Ne));
+        a.e(lsl_imm(RESULT, X13, 3));
+    }
+}
+
+/// `%fx26-bytevector-int-set-at!` of the bytevector in `RESULT` at `y` to
+/// `v`, the integer of code `code`; unit into `RESULT`. To `slow`, `RESULT`,
+/// `y` and `v` kept, where it is not all within the bytes, or `v` is not a
+/// fixnum of the width's range: reversed for big-endian, then stored.
+/// Uses X13 to X16.
+fn byte_int_set(a: &mut Asm, code: i64, y: Reg, v: Reg, slow: Label) {
+    use fixpt_runtime::prim::byte_int::{width, BIG, SIGNED};
+    a.e(ldur(X14, RESULT, -4));
+    byte_int_at(a, code, y, slow);
+    let (w, signed) = (width(code), code & SIGNED != 0);
+    a.e(tst_low(v, 3));
+    a.to(slow, Fix::If(Cond::Ne));
+    a.e(asr_imm(X13, v, 3));
+    let shift = 64 - 8 * w as u32;
+    match (w, signed) {
+        (8, true) => {}
+        (8, false) => {
+            a.e(cmp_imm(X13, 0));
+            a.to(slow, Fix::If(Cond::Lt));
+        }
+        (_, true) => {
+            a.e(lsl_imm(X16, X13, shift));
+            a.e(asr_imm(X16, X16, shift));
+            a.e(cmp(X16, X13));
+            a.to(slow, Fix::If(Cond::Ne));
+        }
+        (_, false) => {
+            a.e(lsr_imm(X16, X13, 8 * w as u32));
+            a.e(cmp_imm(X16, 0));
+            a.to(slow, Fix::If(Cond::Ne));
+        }
+    }
+    if code & BIG != 0 {
+        a.e(rev(X13, X13));
+        if shift > 0 {
+            a.e(lsr_imm(X13, X13, shift));
+        }
+    }
+    a.e(add(X16, RESULT, X15));
+    match w {
+        2 => a.e(sturh(X13, X16, 4)),
+        4 => a.e(stur_w(X13, X16, 4)),
+        _ => a.e(stur(X13, X16, 4)),
+    }
+    a.es(&mov_imm64(RESULT, Value::UNIT.raw()));
 }
 
 /// `flatarray-ref` of the flat array in `RESULT` at `y`, into `RESULT`, by

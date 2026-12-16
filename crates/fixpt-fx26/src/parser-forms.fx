@@ -16,48 +16,192 @@
 (define reader-types (with parser-module reader-types))
 (import reader-types atom lst dotted vec (type syn))
 (import parser-module syn-symbol? syn-symbol syn-name syn-head syn-start syn-end len nth drop
-        rl-none rl-unknown rl-names e-var e-with e-app e-let e-tagcase e-begin e-sum
-        (type syns-a exp names relied)
+        rl-none rl-unknown rl-names e-var e-with e-app e-let e-tagcase e-begin e-sum e-if
+        e-letrec e-the e-product e-bloblet e-lambda e-module t-define t-define-rec t-define-type
+        t-define-effect t-define-convention t-define-generative
+        (type syns-a exp names relied exp-list let-list arm-list top top-list letrec-list)
         (effect parses))
 
-;; `(mapping-update! m k f d)` (`TODO.md` §324), its parts parsed, at `a`…`b`: `k`'s value
-;; in `m`, or `d`, given to `f`, and what it gives written as `k`'s, the key hashed once,
-;; each operation the standard one, as `parse.rs`'s `parse_mapping_update_form`.
-(define mapping-update-exp (->* (exp exp exp exp int int) exp)
-  (lambda (m k f d a b)
-    (let* ((v (lambda ((n symbol)) (e-var n a b 0 0)))
-           (std (lambda ((n symbol)) (e-with '#%fx (v n) a b 0 0 (rl-none))))
-           (call (lambda ((f exp) (xs (listof exp acyclic))) (e-app f xs a b 0 0)))
-           (value (call (std '%mapping-entry-value) (list (v '%entry) (v '%default))))
-           (write (call (std '%mapping-entry-set!)
-                        (list (v '%mapping) (v '%entry) (v '%key)
-                              (call (v '%update) (list value))))))
-      (e-let (list (product (1 '%mapping) (2 m)) (product (1 '%key) (2 k))
-                   (product (1 '%update) (2 f)) (product (1 '%default) (2 d)))
-             (e-let (list (product (1 '%entry)
-                                   (2 (call (std '%mapping-entry) (list (v '%mapping) (v '%key))))))
-                    write a b 0 0)
-             a b 0 0))))
-;; `(session-commit! s d decision)`, its parts parsed, at `a`…`b`: the initializer, which
-;; the program runs, then what it made recorded, or why not, as `parse.rs`.
-(define session-commit-exp (->* (exp exp exp int int) exp)
-  (lambda (sess pending decision a b)
-    (let* ((v (lambda ((n symbol)) (e-var n a b 0 0)))
-           (call (lambda ((f symbol) (xs (listof exp acyclic))) (e-app (v f) xs a b 0 0)))
-           (ready (call '%session-ready (list (v '%session) (v '%pending) (v '%decision))))
-           (done (call '%session-committed! (list (v '%session) (v '%pending)))))
-      (e-let (list (product (1 '%session) (2 sess)) (product (1 '%pending) (2 pending))
-                   (product (1 '%decision) (2 decision)))
-             (e-tagcase ready
-                        (list (product (1 'go) (2 #f) (3 (list '%run))
-                                       (4 (e-begin (list (call '%run nil) done) a b 0 0)))
-                              (product (1 'failed) (2 #f) (3 (list '%why))
-                                       (4 (e-sum 'failed (v '%why) a b 0 0))))
-                        nil nil a b 0 0)
-             a b 0 0))))
 ;; How a form here fails: the caller's `pfail-at`, as this file's instance
 ;; of `parser.fx` is not the caller's, and its prompt tag no prompt's.
 (define-type fails (subr parses (string int int) void))
+;; Names `ns` bound or defined at `a`…`b`, each one that may be: no `#%` name (`#%fx`,
+;; `#%toplevel`, their qualified names: the language's; as `parse.rs`'s `bindable`; §218).
+(define bindable! (->* (fails names int int) unit)
+  (lambda (fail ns a b)
+    (cond ((null? ns) #u)
+          ((let ((n (symbol->string (car ns))))
+             (and (>= (string-length n) 2) (string=? (substring n 0 2) "#%")))
+           (fail (string-append "`" (symbol->string (car ns))
+                                "` may not be bound or defined: a `#%` name is the language's")
+                 a b))
+          (else (bindable! fail (cdr ns) a b)))))
+;; The names a `let`'s, `letrec`'s, `tagcase`'s, module's and `lambda`'s lists bind.
+(define let-names (->* (let-list) names)
+  (lambda (xs) (if (null? xs) nil (cons (extract (car xs) 1) (let-names (cdr xs))))))
+(define rec-names (->* (letrec-list) names)
+  (lambda (xs) (if (null? xs) nil (cons (extract (car xs) 1) (rec-names (cdr xs))))))
+(define arm-names (->* (arm-list) names)
+  (lambda (xs) (if (null? xs) nil (append (extract (car xs) 3) (arm-names (cdr xs))))))
+(define item-names
+  (->* ((listof (productof (1 int) (2 names) (3 syns-a) (4 exp-list)) acyclic)) names)
+  (lambda (xs) (if (null? xs) nil (append (extract (car xs) 2) (item-names (cdr xs))))))
+(define param-names (->* ((listof (productof (1 symbol) (2 syns-a)) acyclic)) names)
+  (lambda (xs) (if (null? xs) nil (cons (extract (car xs) 1) (param-names (cdr xs))))))
+;; `x`, parsed from `a`…`b`, each name it binds one that may be (`bindable!`).
+(define exp-bindable! (->* (fails exp int int) exp)
+  (lambda (fail x a b)
+    (begin
+      (bindable! fail
+                 (tagcase x
+                   (e-lambda (ps body la lb k kr) (param-names ps))
+                   (e-let (bs body la lb k kr) (let-names bs))
+                   (e-letrec (bs body la lb k kr) (rec-names bs))
+                   (e-tagcase (s arms els g la lb k kr) (append (arm-names arms) (let-names els)))
+                   (e-module (is la lb k kr) (item-names is))
+                   (else y nil))
+                 a b)
+      x)))
+;; A definition's name `s`, or its head's (`(define-type (t …) …)`).
+(define head-name (->* (syn) names)
+  (lambda (s)
+    (tagcase s
+      (atom (d da db x) (if (symbol? d) (the names (list d)) nil))
+      (lst (xs d la lb x) (if (null? xs) nil (head-name (car xs))))
+      (else y nil))))
+;; `ts`, the top-level forms parsed from `s`, each name they define one that may be.
+(define tops-bindable! (->* (fails syn top-list) top-list)
+  (lambda (fail s ts)
+    (if (null? ts) ts
+        (begin
+          (bindable! fail
+                     (tagcase (car ts)
+                       (t-define (n ty x la lb) (the names (list n)))
+                       (t-define-rec (bs la lb) (rec-names bs))
+                       (t-define-type (n ty la lb) (head-name n))
+                       (t-define-effect (n e la lb) (head-name n))
+                       (t-define-convention (n f la lb) (head-name n))
+                       (t-define-generative (h r cs la lb) (head-name h))
+                       (else y nil))
+                     (syn-start s) (syn-end s))
+          (tops-bindable! fail s (cdr ts))
+          ts))))
+;; `(placing-in p e)` (`docs/fx26.md`, "Sums and products in a place"), its parts parsed,
+;; at `a`…`b`, as `parse.rs`'s `parse_placing_in_form`: `(let ((%placing-in p)) e')`, `e'`
+;; being `e` with each sum, product or `cons` it builds made in the place (`placed`; a pair
+;; only where its type is the place's, `k-placed-pair`): each that is
+;; its value, through `if`, `let`, `letrec`, `begin`, `tagcase` and `the`; and each that is a
+;; field of one so made, unless the field's type is the heap's (`placed-field`). A value it
+;; does not build is refused, there, through `fail`.
+(define placing-none string
+  (string-append "`placing-in` makes in its place the sums, products and pairs it builds, and this "
+                 "value is not built here: build it here, or pass the place to what builds it"))
+(define placing-in-exp (->* (fails exp exp int int) exp)
+  (lambda (fail p e a b)
+    (letrec ((one (subr (maxeff (read @globals) spin parses) (exp bool) exp)
+               (lambda (x tail)
+                 (let ((kept (lambda ((c int) (d int)) (if tail (fail placing-none c d) x))))
+                   (tagcase x
+                     (e-sum (t v c d k kr) (made (e-sum t (one v #f) c d k kr) tail c d))
+                     (e-product (fs c d k kr) (made (e-product (fields fs) c d k kr) tail c d))
+                     (e-if (s y n c d k kr) (e-if s (one y tail) (one n tail) c d k kr))
+                     (e-let (bs body c d k kr) (e-let bs (one body tail) c d k kr))
+                     (e-letrec (bs body c d k kr) (e-letrec bs (one body tail) c d k kr))
+                     (e-begin (xs c d k kr) (e-begin (last xs tail) c d k kr))
+                     (e-tagcase (s arms els ds c d k kr)
+                       (e-tagcase s (arms-in arms tail) (fields-in els tail) ds c d k kr))
+                     (e-the (ty body c d k kr) (e-the ty (one body tail) c d k kr))
+                     ;; Made in a place already, by a `placing-in` inside.
+                     (e-bloblet (op i xs ds c d k kr)
+                       (if (or (symbol=? op 'placed) (symbol=? op 'placed-field)) x (kept c d)))
+                     (e-var (n c d k kr) (kept c d)) (e-int (n c d k kr) (kept c d))
+                     (e-bool (n c d k kr) (kept c d)) (e-str (n c d k kr) (kept c d))
+                     (e-char (n c d k kr) (kept c d)) (e-float (n c d k kr) (kept c d))
+                     (e-sym (n c d k kr) (kept c d)) (e-quote (n c d k kr) (kept c d))
+                     (e-unit (c d k kr) (kept c d)) (e-lambda (ps body c d k kr) (kept c d))
+                     ;; A pair, its head and tail fields of it (`k-placed-pair`).
+                     (e-app (f xs c d k kr)
+                       (if (cons-call? f xs)
+                           (made (e-app f (list (one (car xs) #f) (one (car (cdr xs)) #f)) c d k kr)
+                                 tail c d)
+                           (kept c d)))
+                     (e-plambda (bs body c d k kr) (kept c d))
+                     (e-proj (body ds c d k kr) (kept c d))
+                     (e-prompt (t body h c d k kr) (kept c d))
+                     (e-letregion (m r into body c d k kr) (kept c d))
+                     (e-rlambda (r l c d k kr) (kept c d))
+                     (e-convention (cv body c d k kr) (kept c d))
+                     (e-extract (body l ds c d k kr) (kept c d))
+                     (e-module (items c d k kr) (kept c d))
+                     (e-with (m body c d k kr rl) (kept c d))))))
+             (cons-call? (subr pure (exp exp-list) bool)
+               (lambda (f xs)
+                 (and (tagcase f (e-var (n c d k kr) (symbol=? n 'cons)) (else y #f))
+                      (not (null? xs)) (not (null? (cdr xs))) (null? (cdr (cdr xs))))))
+             (made (subr pure (exp bool int int) exp)
+               (lambda (x tail c d)
+                 (e-bloblet (if tail 'placed 'placed-field) -1
+                            (list (e-var '%placing-in c d 0 0) x) nil c d 0 0)))
+             (fields (subr (maxeff (read @globals) spin parses) (let-list) let-list)
+               (lambda (fs) (fields-in fs #f)))
+             (fields-in (subr (maxeff (read @globals) spin parses) (let-list bool) let-list)
+               (lambda (fs tail)
+                 (if (null? fs)
+                     fs
+                     (cons (product (1 (extract (car fs) 1)) (2 (one (extract (car fs) 2) tail)))
+                           (fields-in (cdr fs) tail)))))
+             (arms-in (subr (maxeff (read @globals) spin parses) (arm-list bool) arm-list)
+               (lambda (arms tail)
+                 (if (null? arms)
+                     arms
+                     (let ((m (car arms)))
+                       (cons (product (1 (extract m 1)) (2 (extract m 2)) (3 (extract m 3))
+                                      (4 (one (extract m 4) tail)))
+                             (arms-in (cdr arms) tail))))))
+             (last (subr (maxeff (read @globals) spin parses) (exp-list bool) exp-list)
+               (lambda (xs tail)
+                 (cond ((null? xs) xs)
+                       ((null? (cdr xs)) (list (one (car xs) tail)))
+                       (else (cons (car xs) (last (cdr xs) tail)))))))
+      (e-let (list (product (1 '%placing-in) (2 p))) (one e #t) a b 0 0))))
+;; Whether any of `xs` has a load in a type, as `type-loaded` finds them.
+(define type-loads? (->* (syns-a) bool)
+  (lambda (xs)
+    (and (not (null? xs))
+         (or (tagcase (car xs)
+               (lst (items d a b xpn)
+                 (let ((h (if (and (not (null? items)) (syn-symbol? (car items)))
+                              (syn-symbol (car items))
+                              '|()|)))
+                   (cond ((or (symbol=? h 'quote) (symbol=? h 'quasiquote)) #f)
+                         ((or (symbol=? h 'load-moduleof) (symbol=? h 'load-input-moduleof)) #t)
+                         (else (type-loads? items)))))
+               (else y #f))
+             (type-loads? (cdr xs))))))
+;; `(place-of @c)`, of `items` at `a`..`b` (`docs/fx26.md`, "A region constant's place"), as
+;; `parse.rs`'s `parse_place_of`: `((proj %place-of @c))`, refused through `fail` but of a
+;; region constant.
+(define place-of-form (->* (fails syns-a int int) syn)
+  (lambda (fail items a b)
+    (begin
+      (arity fail items 2 "`(place-of @name)`" a b)
+      (let ((r (nth items 1)))
+        (if (at-name? r)
+            (let ((proj (list (mk-symbol "proj" a b) (mk-symbol "%place-of" a b) r)))
+              (mk-list (list (mk-list proj a b)) a b))
+            (fail-at-syn fail (string-append "`place-of` takes a region constant, `@name`; a place "
+                                             "variable is its place's value already")
+                         r))))))
+;; A `placing-in`'s place `p`: `(place-of @c)` if it is a constant `@c`, short for it.
+(define placing-place (->* (syn) syn)
+  (lambda (p)
+    (let ((a (syn-start p)) (b (syn-end p)))
+      (if (at-name? p) (mk-list (list (mk-symbol "place-of" a b) p) a b) p))))
+;; Whether `s` is a name `@…`, a region constant's.
+(define at-name? (->* (syn) bool)
+  (lambda (s)
+    (and (syn-symbol? s)
+         (let ((n (syn-name s))) (and (> (string-length n) 0) (char=? (string-ref n 0) #\@))))))
 ;; A `define-generative`'s conversions' names, from its parts after its
 ;; type, `rest`, `#:seal mk #:unseal get` (`docs/research/generative-types.md`
 ;; §7), which it must name. What is wrong said through `fail`, at `s`, the
@@ -166,6 +310,31 @@
 ;; form's operator is given; with no item `i`, `(product)`.
 (define given-usage string "evidence is given as `(given variable …)`")
 (define reify-usage string "`(reify-… description (given g …))`, the last if any")
+;; The forms whose operand is a type's description, made where it is checked
+;; (`TODO.md` §317, §337): how many types each names, how many items it has,
+;; and its shape.
+(define desc-form-types (->* (symbol) int)
+  (lambda (h) (case (symbol->string h) (("identity-of" "data->bytes" "bytes->data") 1) (else 2))))
+(define desc-form-arity (->* (symbol) int)
+  (lambda (h)
+    (case (symbol->string h)
+      (("identity-of") 2) (("data->bytes" "bytes->data") 3)
+      (("mmap-mapping-file" "mmap-mapping-store" "mapping-store-merge!") 4)
+      (("mapping-store-add!" "mapping-store-commit!") 6) (else 5))))
+(define desc-form-usage (->* (symbol) string)
+  (lambda (h)
+    (case (symbol->string h)
+      (("identity-of") "`(identity-of type)`")
+      (("data->bytes") "`(data->bytes type value)`")
+      (("bytes->data") "`(bytes->data type bytes)`")
+      (("mmap-mapping-file") "`(mmap-mapping-file key-type value-type path)`")
+      (("mmap-mapping-store") "`(mmap-mapping-store key-type value-type directory)`")
+      (("mapping-store-add!")
+       "`(mapping-store-add! key-type value-type directory changes removed)`")
+      (("mapping-store-merge!") "`(mapping-store-merge! key-type value-type directory)`")
+      (("mapping-store-commit!")
+       "`(mapping-store-commit! key-type value-type snapshot changes removed)`")
+      (else "`(mapping->file key-type value-type mapping path)`"))))
 (define given-form (->* (fails syns-a int int int) syn)
   (lambda (fail items i a b)
     (let ((product (mk-symbol "product" a b)))
@@ -190,6 +359,27 @@
 
 ;; The scheduler's module file, which each form loads.
 (define processes string "fx26:processes.fx")
+;; The file built in that gives standard name `n`'s value, if one does
+;; (`check.rs`'s `MODULE_BINDINGS`, `TODO.md` §341, 3); else "".
+(define module-file (->* (syn) string)
+  (lambda (n)
+    (if (syn-symbol? n)
+        (case (syn-symbol n)
+          ((send receive self icell-get icell-put!) processes)
+          ((mapping-update! session-commit!) "fx26:prelude.fx")
+          (else ""))
+        "")))
+;; Whether `items` are `(with #%fx n)` of such a name.
+(define module-with? (->* (syns-a) bool)
+  (lambda (items)
+    (and (= (len items) 3) (syn-symbol? (nth items 1)) (string=? (syn-name (nth items 1)) "#%fx")
+         (not (string=? (module-file (nth items 2)) "")))))
+;; `(with #%fx n)` of such a name: the file's member, `(with lib n)`, `load`
+;; the file's hidden global.
+(define module-member (->* (syn exp int int) syn)
+  (lambda (n load a b)
+    (let ((lib (tagcase load (e-var (x c d k kr) x) (else y '%none))))
+      (mk-list (the syns-a (list (mk-symbol "with" a b) (atom lib a b 0) n)) a b))))
 ;; Form `items`, as a call through the scheduler's load,
 ;; `load` (its hidden global), at `a`..`b`.
 (define process-form (->* (fails syns-a exp int int) syn)
@@ -205,11 +395,6 @@
            (fixed (lambda ((n int) (shape string) (name string))
                     (begin (arity fail items n shape a b) (call name (cdr items))))))
       (case (syn-head (car items))
-        ((send) (fixed 3 "`(send address message)`" "send"))
-        ((receive) (fixed 2 "`(receive mailbox)`" "receive"))
-        ((self) (fixed 2 "`(self mailbox)`" "self"))
-        ((icell-get) (fixed 2 "`(icell-get i-cell)`" "icell-get"))
-        ((icell-put!) (fixed 3 "`(icell-put! i-cell value)`" "icell-put!"))
         ((spawn) (call "spawn-process" (the syns-a (list (spawn-body fail items a b)))))
         ((spawn-monitored) (spawn-monitored-form fail items call a b))
         ((pselect) (select-form fail items lib a b))
@@ -394,7 +579,7 @@
                               a b))
                (bind (mk-list (the syns-a (list (pair-syn sel sync a b))) a b))
                (inner (mk-list (the syns-a (list (mk-symbol "let" a b) bind
-                                                 (select-arms arms 0 sel a b)))
+                                                 (select-arms arms 0 sel lib a b)))
                                a b)))
           (mk-list (the syns-a (list (mk-symbol "let" a b) (mk-list (select-binds arms 0 a b) a b)
                                      inner))
@@ -404,12 +589,14 @@
   (string-append "`(pselect ((icell-get i-cell) name body …) ((receive mailbox) name body …) "
                  "((sleep-until time) name body …) ((read-byte) name body …) "
                  "((process-output process) name body …) "
-                 "((process-exit process) name body …) ((process-news) name body …) …)`"))
+                 "((process-exit process) name body …) ((process-news) name body …) "
+                 "((socket-read socket) name body …) ((accept listener) name body …) …)`"))
 (define select-arm-usage string
   (string-append "a `pselect` arm is `((icell-get i-cell) name body …)`, "
                  "`((receive mailbox) name body …)`, `((sleep-until time) name body …)`, "
                  "`((read-byte) name body …)`, `((process-output process) name body …)`, "
-                 "`((process-exit process) name body …)` or `((process-news) name body …)`"))
+                 "`((process-exit process) name body …)`, `((process-news) name body …)`, "
+                 "`((socket-read socket) name body …)` or `((accept listener) name body …)`"))
 ;; The event of a `pselect` arm whose wait is named `w`, or "" if none.
 (define wait-event (->* (symbol) string)
   (lambda (w)
@@ -420,6 +607,8 @@
           ((symbol=? w 'process-output) "process-output-event")
           ((symbol=? w 'process-exit) "process-exit-event")
           ((symbol=? w 'process-news) "process-news-event")
+          ((symbol=? w 'socket-read) "socket-read-event")
+          ((symbol=? w 'accept) "accept-event")
           (else ""))))
 ;; How many items a `pselect` arm's wait named `w` has: `(read-byte)` and
 ;; `(process-news)` one.
@@ -475,13 +664,16 @@
                                      (select-events (cdr arms) (+ i 1) lib a b)))
                    a b)))))
 ;; The arms of `arms`, from arm `i`, each chosen when `sel` is its number.
-(define select-arms (->* (syns-a int syn int int) syn)
-  (lambda (arms i sel a b)
+(define select-arms (->* (syns-a int syn symbol int int) syn)
+  (lambda (arms i sel lib a b)
     (let* ((arm (car arms)) (sa (syn-start arm)) (sb (syn-end arm)) (x (items-of arm))
-           (w (arm-wait arm))
+           (w (arm-wait arm)) (h (car (items-of w)))
+           ;; `receive`, `icell-get`: the scheduler's, standard procedures
+           ;; now, not forms (`TODO.md` §341, 3).
+           (op (if (string=? (module-file h) "") h (lib-op lib (syn-name h) sa sb)))
            (get (mk-list (if (null? (cdr (items-of w)))
-                             (the syns-a (list (car (items-of w))))
-                             (the syns-a (list (car (items-of w)) (sel-name i a b))))
+                             (the syns-a (list op))
+                             (the syns-a (list op (sel-name i a b))))
                          (syn-start w) (syn-end w)))
            (bind (mk-list (the syns-a (list (pair-syn (nth x 1) get sa sb))) sa sb))
            (this (mk-list (cons (mk-symbol "let" sa sb) (cons bind (drop x 2))) sa sb)))
@@ -490,7 +682,7 @@
           (let ((test (mk-list (the syns-a (list (mk-symbol "=" sa sb) sel (mk-int i sa sb)))
                                sa sb)))
             (mk-list (the syns-a (list (mk-symbol "if" a b) test this
-                                       (select-arms (cdr arms) (+ i 1) sel a b)))
+                                       (select-arms (cdr arms) (+ i 1) sel lib a b)))
                      a b))))))
 
 ;;; ------------------------------------------------------------ module files
@@ -603,6 +795,20 @@
                #t)
               (else #f))))
       (else y #t))))
+;; Of a module's item `f`: 1 if a top-level module's macro's, `(%module-syntax name made)`,
+;; which its shape reads (`macros.rs`'s `module_syntax_written`); 2 if a `define-syntax`, which
+;; only such a module has, there; else 0.
+(define syntax-item (->* (syn) int)
+  (lambda (f)
+    (tagcase f
+      (lst (xs d a b xpn)
+        (if (null? xs)
+            0
+            (case (syn-head (car xs))
+              ((%module-syntax) 1)
+              ((define-syntax define-syntax-rec) 2)
+              (else 0))))
+      (else y 0))))
 ;; How many expressions among the items of the module being read have been
 ;; made hidden definitions.
 (define run-count (ref int rs) (new 0))
@@ -692,19 +898,35 @@
 (define relied-usage string
   (string-append "a module's shape: `((value …) (description …))`, "
                  "the names it gives that the program asked of it"))
-;; The module a `with` opens, `s`: a variable, or a path to a module
-;; (`path-written`), the binder of the `let` of it around the `with`,
-;; `%with:(with m x)`; a failure if neither (`parse_with_form`).
+;; The module a `with` opens, `s`: a variable (`#%opened`, the innermost `with` of an
+;; expression's module); or a path to a module (`path-written`) or an expression, the binder of
+;; the `let` of it around the `with`, `%with:(with m x)` or `%opened:start.end`, the expression's
+;; place (`parse_with_form`).
 (define with-module (->* (fails syn) symbol)
   (lambda (fail s)
     (let ((p (path-written s)))
       (cond ((not (string=? p "")) (string->symbol (string-append "%with:" p)))
-            ((syn-symbol? s) (syn-head s))
-            (else (begin (fail-at-syn fail (string-append "`with` opens a module named by a "
-                                                          "variable, or by a path to one, "
-                                                          "`(with module name)`")
-                                      s)
-                         '||))))))
+            ((and (syn-symbol? s) (symbol=? (syn-head s) '|#%opened|) (null? (get opened-stack)))
+             (begin (fail-at-syn fail (string-append "`#%opened`, the module a `with` of an "
+                                                     "expression around opens: none is around")
+                                 s)
+                    '||))
+            ((syn-symbol? s) (opened-named (syn-head s)))
+            (else (string->symbol (string-append "%opened:" (int->string (syn-start s)) "."
+                                                 (int->string (syn-end s)))))))))
+;; The names the `with`s of expressions being parsed bind their modules to, innermost first.
+(define opened-stack (ref names rs) (new nil))
+;; Name `n`, or, if it is `#%opened`, the innermost of `opened-stack`.
+(define opened-named (->* (symbol) symbol)
+  (lambda (n)
+    (if (and (symbol=? n '|#%opened|) (not (null? (get opened-stack))))
+        (car (get opened-stack))
+        n)))
+;; Whether `m`, a `with`'s module's name, is an expression's.
+(define opened-binder? (->* (symbol) bool)
+  (lambda (m)
+    (let ((n (symbol->string m)))
+      (and (> (string-length n) 8) (string=? (substring n 0 8) "%opened:")))))
 ;; A path to a module, `(with m x)`, `m` a variable or a path, `x` a value
 ;; of it, as written, the expander's records in it left out (`#:relied`);
 ;; "" if `s` is no path (`parse.rs`'s `module_named`).
@@ -715,11 +937,12 @@
         (let ((items (if (and (= (len xs) 5) (relied-word? (nth xs 2)))
                          (cons (car xs) (cons (nth xs 1) (drop xs 4)))
                          xs)))
-          (if (and (= (len items) 3) (string=? (syn-name (car items)) "with")
-                   (syn-symbol? (nth items 2)))
+          (if (and (= (len items) 3) (syn-symbol? (nth items 2))
+                   (or (string=? (syn-name (car items)) "with")
+                       (string=? (syn-name (car items)) "#%fx::with")))
               (let* ((m (nth items 1)) (n (syn-name m))
                      (base (cond ((or (string=? n "#%fx") (string=? n "#%toplevel")) "")
-                                 ((syn-symbol? m) n)
+                                 ((syn-symbol? m) (symbol->string (opened-named (syn-symbol m))))
                                  (else (path-written m)))))
                 (if (string=? base "")
                     ""

@@ -162,6 +162,20 @@ fn the_parsers_agree_on_small_programs() {
         "(proj (plambda ((r region)) (lambda () 1)) @q)",
         "(define-generative (box (t type +)) (productof (v t)) #:seal up-box #:unseal down-box) (down-box (up-box (product (v 1))))",
         "(define f (subr pure ((listof int const)) int) (lambda (xs) (acyclic xs (ok 1) 0)))",
+        concat!(
+            "(letrena r (begin (placing-in r (if #t (sum #:a (product (#:x (sum #:b 1)))) (let ((y 2))",
+            " (begin y (tagcase (sum #:c y) (#:c z (sum #:a (product (#:x (sum #:b z)))))))))) 0))"
+        ),
+        "(letrena r (begin (placing-in r (sum #:a (placing-in r (product (#:x 1))))) 0))",
+        // A constant's place, and `placing-in`'s shorthand for it.
+        "(begin (place-of @db) (placing-in @db (sum #:a 1)))",
+        // Pairs `placing-in` builds, and a field's; `list`'s not.
+        "(letrena r (begin (placing-in r (cons 1 (cons (sum #:a 2) (list 3)))) 0))",
+        // A kernel's word a local binder binds, an application there
+        // (`TODO.md` §341, 1); the form outside its scope.
+        "(let ((if (lambda ((a int) (b int) (c int)) a))) (if 1 2 3))",
+        "(if #t (let ((sum (lambda ((x int)) x))) (sum 4)) (if #f 1 2))",
+        "(let ((f (lambda ((lambda (subr pure (int) int))) (lambda 5)))) (f (lambda ((x int)) x)))",
     ] {
         same_trees(&mut s, text);
     }
@@ -213,10 +227,38 @@ fn module_parse_errors_agree() {
         "(module (define-rec (f int)))",
         "(module (define-generative (t) int #:seal up-t #:unseal down-t))",
         "(module (define-type 3 int))",
-        "(with (module (define x 1)) x)",
+        "(with |#%opened| x)",
         "(with)",
         "(define m (module)) (with m)",
     ] {
+        let ours = s.parse_with_own_parser(text).expect_err("refused");
+        let mut c = Checker::new();
+        let forms = c.read_in(FileId(0), text).expect("reads");
+        let rust = forms.iter().find_map(|f| c.top(f).err()).expect("refused");
+        assert_eq!((ours.message, ours.span.start, ours.span.end), (rust.message, rust.span.start, rust.span.end), "{text}");
+    }
+}
+
+/// A `placing-in` of a value it does not build, or written wrong, which
+/// each parser refuses alike, where that value is; and a `place-of` of
+/// what is no region constant, or written wrong.
+#[test]
+fn placing_in_parse_errors_agree() {
+    let mut s = common::front_end_session();
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs/regions");
+    let files = ["placing-in-made.fx", "placing-in-call.fx", "placing-in-branch.fx", "data-not-data.fx", "place-of-variable.fx"];
+    let programs = files.map(|f| std::fs::read_to_string(format!("{dir}/{f}")).unwrap());
+    let written = [
+        "(placing-in)",
+        "(placing-in r)",
+        "(letrena r (placing-in r 5 6))",
+        "(letrena r (placing-in r #u))",
+        "(place-of)",
+        "(place-of acyclic)",
+        "(place-of @a @b)",
+        "(placing-in @db 5)",
+    ];
+    for text in programs.iter().map(String::as_str).chain(written) {
         let ours = s.parse_with_own_parser(text).expect_err("refused");
         let mut c = Checker::new();
         let forms = c.read_in(FileId(0), text).expect("reads");
@@ -357,9 +399,9 @@ fn a_reading_is_not_of_how_its_text_is_written() {
     assert_ne!(r("(f #t)"), r("(f #f)"));
     assert_ne!(r("(f) (g)"), r("(f (g))"));
     assert_ne!(r("ab"), r("|a b|"));
-    assert_eq!(r("'(6/4 #x10)"), r("'(3/2 16)"));
+    assert_eq!(r("'(#b110 #x10)"), r("'(6 16)"));
     assert_ne!(r("#u8(1 2)"), r("#u8(1 3)"));
-    assert_ne!(r("1/2"), r("1/3"));
+    assert_ne!(r("1.5"), r("2.5"));
 }
 
 /// The digest written in FX-26 is the one in Rust, each of the trees its
@@ -367,7 +409,7 @@ fn a_reading_is_not_of_how_its_text_is_written() {
 /// agree (`readings.fx`, `ids::reading_of`).
 #[test]
 fn the_readings_agree() {
-    let texts = ["", "(+ 1 2)", "λx → ü #\\ü", "'(a . b) #(1 \"s\") #:k", "(-1.5 1e300 123456789012345678901234567890 -7)", "'(6/4 -1/3 #u8(1 2 255))"];
+    let texts = ["", "(+ 1 2)", "λx → ü #\\ü", "'(a . b) #(1 \"s\") #:k", "(-1.5 1e300 123456789012345678901234567890 -7)", "'(#x10 -3 #u8(1 2 255))"];
     let cases: Vec<(i64, &str)> = texts.iter().zip([0, -1, 987_654_321_012, 5, 0, 3]).map(|(t, s)| (s, *t)).collect();
     let read = |t: &str| format!("(car ((with er read-text-at) {t:?} 0))");
     let calls: Vec<String> = cases.iter().map(|(s, t)| format!("((with r reading-of) {s} {})", read(t))).collect();

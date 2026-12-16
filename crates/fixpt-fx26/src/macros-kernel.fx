@@ -168,14 +168,17 @@
     (form reify-type (desc . given-opt))
     (form identity-of (desc))
     (form eqv? (expr expr))
-    (form mapping-update! (expr expr expr expr))
-    (form session-commit! (expr expr expr))
+    (form data->bytes (desc expr))
+    (form bytes->data (desc expr))
+    (form mapping->file (desc desc expr expr))
+    (form mmap-mapping-file (desc desc expr))
+    (form mmap-mapping-store (desc desc expr))
+    (form mapping-store-add! (desc desc expr expr expr))
+    (form mapping-store-merge! (desc desc expr))
+    (form mapping-store-commit! (desc desc expr expr expr))
+    (form placing-in (expr expr))
+    (form place-of (desc))
     (form syscall-available? (data))
-    (form send (expr expr))
-    (form receive (expr))
-    (form self (expr))
-    (form icell-get (expr))
-    (form icell-put! (expr expr))
     ;; `(spawn (mailbox message-type place) body …)`: the mailbox and the
     ;; place (a description, and a value of it) in the body, the place in
     ;; the message's type.
@@ -205,8 +208,6 @@
     (form bloblet-bytes exprs)
     (form blobref-at exprs)
     (form blobref+ exprs)
-    (form blobref-owner exprs)
-    (form blobref-offset exprs)
     (form blobref-get exprs)
     (form blobref-set! exprs)
     (form blobref-index exprs)
@@ -235,7 +236,8 @@
     (definition module-parameters (data))
     (definition import-with-syntax (union (export (expr) (shape A)) (export (expr data) (shape A))))
     (definition define-syntax data)
-    (definition define-syntax-rec data))))
+    (definition define-syntax-rec data)
+    (definition %module-syntax data))))
 
 ;; The kernel's keywords (`top::KEYWORDS`, which a test holds this to); with
 ;; `#%fx`, `#%toplevel` and `define-syntax`, the names that are reserved.
@@ -250,11 +252,13 @@
     productof sumof product tupleof tuple extract sum tagcase module moduleof with select
     load-module import define-datatype make-bloblet bloblet-ref bloblet-set! bloblet-freeze
     bloblet-byte bloblet-set-byte! bloblet-bytes rmake-bloblet dlambda => blobref-at blobref+
-    blobref-owner blobref-offset blobref-get blobref-set! blobref-index blobref-length
-    blobref-variant! vlambda stage session-check session-commit! typecase reify-type reify-effect
-    reify-region confirm-length confirm-nat convention extend load-input quasiquote letregion
-    letfreeze spawn spawn-monitored send receive self par race attempt attempt-within pselect
-    icell-get icell-put! acyclic identity-of eqv? mapping-update!)))
+    blobref-get blobref-set! blobref-index blobref-length
+    blobref-variant! placing-in place-of vlambda stage session-check typecase
+    reify-type reify-effect reify-region confirm-length confirm-nat convention extend load-input
+    quasiquote letregion letfreeze spawn spawn-monitored par race attempt
+    attempt-within pselect acyclic identity-of eqv?
+    data->bytes bytes->data mapping->file mmap-mapping-file mmap-mapping-store mapping-store-add!
+    mapping-store-merge! mapping-store-commit!)))
 
 ;; The words of descriptions (`typed-macros.md`, "Decided: a template's free
 ;; description names, one qualified name each"), which a template's

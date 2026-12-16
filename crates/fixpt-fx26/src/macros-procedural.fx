@@ -36,7 +36,8 @@
         act-frame-type (type macro clause clauses def-env def-envs macro-env scopes pvars levels
                              found action))
 (import scopes-module list-at)
-(import files-module signature-of)
+(import files-module signature-of macro-name-said define-alias aliased?)
+(import types-module proper-items)
 (import contracts-module contract-renames renamed-use contract-held defined-held syn-same?
         file-macros made-syntax-reset! made-syntax-add! made-syntax-count made-syntax-taken!
         syntax-held
@@ -100,17 +101,14 @@
 
 ;;; ------------------------------------------------------------ places
 
-;; Where a part a template made is: a key of its own, which no other part
-;; and no text has, a place past every text's (`source-base`, above the
-;; positions of every file loaded, `load-base` apart); and, by its key,
-;; where the template wrote it and which expansion made it, for what is
-;; said of it (`source-of`; the driver's `fx26_span`), as the Rust front
-;; end's `Span` has a template's place and its `expansion`. Provenance
-;; only: what the checkers find of an expression is keyed by its place in
-;; the parser's walk (`docs/research/loads-and-places.md`), so parts that
-;; share a key, or a part placed twice, are told apart. Keys are made
-;; in order, a list's start before its parts' and its end after, so that
-;; a part is within its list. One table for the session, so that no key is
+;; Where a part a template made is: a key of its own, which no other part and no text has, a place
+;; past every text's (`source-base`, above the positions of every file loaded, `load-base` apart);
+;; and, by its key, where the template wrote it and which expansion made it, for what is said of it
+;; (`source-of`; the driver's `fx26_span`), as the Rust front end's `Span` has a template's place
+;; and its `expansion`. Provenance only: what the checkers find of an expression is keyed by its
+;; place in the parser's walk (`docs/research/loads-and-places.md`), so parts that share a key, or a
+;; part placed twice, are told apart. Keys are made in order, a list's start before its parts' and
+;; its end after, so that a part is within its list. One table for the session, so that no key is
 ;; given twice.
 (define source-base int 1125899906842624)
 (define sources (ref (arrayof (tupleof int int) rs) rs) (new (make-array 1024 (tuple 0 0))))
@@ -186,6 +184,22 @@
     (cond ((null? ms) nil)
           ((symbol=? n (extract (car ms) 1)) (list (extract (car ms) 2)))
           (else (macro-of-defined n (cdr ms))))))
+;; An alias `form`, `(define-syntax new old)`, defined (`macros-files.fx`'s
+;; `define-alias`), of a procedural macro its procedure too.
+(define alias-defined! (->* (fails syn) names)
+  (lambda (fail form)
+    (let ((xs (proper-items form)))
+      (begin (set procedurals (append (procedural-as (syn-symbol (nth xs 1)) (syn-symbol (nth xs 2))
+                                                     (get procedurals))
+                                      (get procedurals)))
+             (define-alias fail form)))))
+(define procedural-as (->* (symbol symbol (listof procedural acyclic)) (listof procedural acyclic))
+  (lambda (n o ps)
+    (cond ((null? ps) nil)
+          ((symbol=? o (extract (car ps) 1))
+           (list (tuple n (extract (car ps) 2) (extract (car ps) 3) (extract (car ps) 4)
+                        (extract (car ps) 5) (extract (car ps) 6))))
+          (else (procedural-as n o (cdr ps))))))
 ;;; ------------------------------------------------------------ uses checked once
 
 ;; A template's checked uses (`Clause::checked_uses`), by where each starts:
@@ -596,7 +610,8 @@
     ;; of a contract, which has no clauses; a `syntax-rules` macro since
     ;; defined of the name is not one.
     (let ((m (macro-of-defined n (get defined))))
-      (if (and (not (null? m)) (or (= (extract (car m) 4) 3) (null? (extract (car m) 2))))
+      (if (and (not (null? m)) (or (= (extract (car m) 4) 3) (null? (extract (car m) 2)))
+               (not (aliased? (car m))))
           (procedural-in n (get procedurals))
           nil))))
 (define procedural-in
@@ -640,8 +655,11 @@
            (signed (if (null? (extract p 4)) nil (list (signature-of fail (car (extract p 4))))))
            (sig (if (null? signed) (s-expr) (extract (car signed) 2))))
       (cond
-        ((or (not (syn-symbol? name)) (reserved? (syn-name name)))
-         (begin (fail "a macro's name, not a form's" (syn-start name) (syn-end name)) nil))
+        ((not (string=? (macro-name-said name "") ""))
+         (begin (fail (let ((m (macro-name-said name ""))) (if (string=? (substring m 0 2) ": ")
+                                                             (substring m 2 (string-length m)) m))
+                      (syn-start name) (syn-end name))
+                nil))
         ((and (not (null? signed))
               (or (not (null? (extract (car signed) 1))) (= (extract (car signed) 3) 2)))
          (begin (fail-at fail (string-append "`" (syn-name name) "`'s contract: a procedural "
@@ -736,7 +754,7 @@
         (get def-env-now)
         (tuple (if (= (extract (get def-env-now) 1) 3) 3 1) (extract (car file) 1)
                (extract (car file) 2) (extract (car file) 4) (extract (car file) 6)
-               (extract (car file) 7) (extract (car file) 8)))))
+               (extract (car file) 7) (extract (car file) 8) (extract (def-env-top) 8)))))
 (define def-env-now (ref def-env rs) (new (def-env-top)))
 (define def-env-is (->* () def-env) (lambda () (get def-env-now)))
 (define def-env-now! (->* (def-env) unit) (lambda (h) (set def-env-now h)))
@@ -749,16 +767,35 @@
   (lambda ()
     (let ((saved (tuple (get defined) (get procedurals) (get def-env-now) (get marks)
                         (get phase1-forms))))
-      (begin (set defined nil) (set procedurals nil)
-             (set def-env-now (tuple 2 'within nil nil '- nil nil))
+      ;; The macros files give by the names the expander has them by, which
+      ;; no program writes, kept: what a module a file opens gives (`TODO.md`
+      ;; §341, 5, C).
+      (begin (set defined (internal-entries (get defined))) (set procedurals nil)
+             (set def-env-now (tuple 2 'within nil nil '- nil nil (extract (def-env-top) 8)))
              (set phase1-forms nil)
              (set marks nil)
              saved))))
 (define file-scope-end! (->* (scope-saved) unit)
   (lambda (s)
-    (begin (set defined (extract s 1)) (set procedurals (extract s 2))
+    (begin (set defined (internal-new (get defined) (extract s 1)))
+           (set procedurals (extract s 2))
            (set def-env-now (extract s 3)) (set marks (extract s 4))
            (set phase1-forms (extract s 5)))))
+;; Of `ms`, the internal entries `outer` has not, onto `outer`.
+(define internal-new (->* (macro-env macro-env) macro-env)
+  (lambda (ms outer)
+    (cond ((null? ms) outer)
+          ((or (null? (internal-entries (list (car ms))))
+               (not (null? (macro-of-defined (extract (car ms) 1) outer))))
+           (internal-new (cdr ms) outer))
+          (else (internal-new (cdr ms) (cons (car ms) outer))))))
+(define internal-entries (->* (macro-env) macro-env)
+  (lambda (ms)
+    (cond ((null? ms) nil)
+          ((let ((n (symbol->string (extract (car ms) 1))))
+             (and (> (string-length n) 8) (string=? (substring n 0 8) "%syntax:")))
+           (cons (car ms) (internal-entries (cdr ms))))
+          (else (internal-entries (cdr ms))))))
 ;; Where the macro each expansion's aliases are of was defined, by the
 ;; expansion's tag (`tag-of`), the last first; a template's check's is `0`
 ;; (`macros.rs`'s `Withs::def_envs`). Given to the resolution after expansion

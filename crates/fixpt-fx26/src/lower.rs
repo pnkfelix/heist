@@ -48,10 +48,10 @@ pub(crate) fn total_operation(name: &str) -> bool {
         "+", "-", "*", "<", ">", "=", "<=", ">=", "not", "eq?", "bool=?", "cons", "max", "min", "zero?", "null?",
         "pair?", "int?", "f64?", "f32?", "char?", "bool?", "string?", "symbol?", "procedure?", "array?", "ref?",
         "sum?", "product?", "vector?", "bytevector?", "keyword?", "utf8?", "utf8-length", "utf8-byte-length", "utf8=?", "utf8->string",
-        "bytes-length", "bytes=?", "bytes->bytevector", "str-length", "str=?", "str<?", "str->string", "bitwise-and", "bitwise-ior", "bitwise-xor", "bitwise-not",
+        "bytes-length", "bytes=?", "bytes->bytevector", "str-length", "str=?", "str<?", "str->string", "bytes-fingerprint", "utf8-fingerprint", "string-fingerprint", "bitwise-and", "bitwise-ior", "bitwise-xor", "bitwise-not",
         "string-append", "string-length", "string=?", "string<?", "string<=?", "string>?", "string>=?", "char=?",
         "char<?", "char<=?", "char>?", "char>=?", "char->integer", "char-upcase", "char-downcase", "symbol->string",
-        "string->symbol", "gensym", "symbol=?", "symbol->keyword", "keyword->symbol", "int->f64", "int->f32", "f64->string", "f32->string", "f32->f64", "f64->f32",
+        "string->symbol", "gensym", "gensym?", "symbol=?", "symbol->keyword", "keyword->symbol", "int->f64", "int->f32", "f64->string", "f32->string", "f32->f64", "f64->f32",
         "string-hash", "char-in?", "wcell-nil", "wcell-unit", "wglobal=?", "equal?", "eqv-by?", "%eqv?",
     ];
     // What is lowered to the identity (`wcell-int` and its kin) does nothing.
@@ -219,16 +219,34 @@ pub const STANDARD: &[(&str, &str, bool)] = &[
     ("native-procedure", "%fx26-native-procedure", true),
     ("native-code?", "%fx26-native-code?", true),
     ("native-convention", "%fx26-native-convention", true),
+    ("native-conventions", "%fx26-native-conventions", true),
     ("clock", "%fx26-clock", true),
     ("sleep-until", "%fx26-sleep-until", true),
     ("args", "%fx26-args", true),
     ("read-file", "%fx26-read-file", true),
+    ("mmap-file", "%fx26-mmap-file", true),
+    ("append-file", "%fx26-append-file", true),
+    ("rename-file", "%fx26-rename-file", true),
+    ("delete-file", "%fx26-delete-file", true),
+    ("make-directory", "%fx26-make-directory", true),
+    ("listen-local", "%fx26-listen-local", true),
+    ("connect-local", "%fx26-connect-local", true),
+    ("accept", "%fx26-accept", true),
+    ("socket-read", "%fx26-socket-read", true),
+    ("socket-read-exactly", "%fx26-socket-read-exactly", true),
+    ("socket-write", "%fx26-socket-write", true),
+    ("socket-close", "%fx26-socket-close", true),
+    ("listener-close", "%fx26-listener-close", true),
+    ("sockets-reclaim!", "%fx26-sockets-reclaim!", true),
+    ("bytes-fingerprint", "%fx26-bytes-fingerprint", true),
+    ("utf8-fingerprint", "%fx26-utf8-fingerprint", true),
+    ("string-fingerprint", "%fx26-string-fingerprint", true),
     ("%macros:expand-procedural", "%fx26-expand-procedural", true),
     ("%macros:call-procedural", "%fx26-call-procedural", true),
     ("%macros:limit", "%fx26-macro-limit", true),
     ("type-at", "%fx26-type-at", true),
     ("%stage", "%fx26-stage", false),
-    ("%stage-check", "%fx26-stage-check", false),
+    ("%stage-wrap", "%fx26-stage-wrap", false),
     ("%reify-effect", "%fx26-reify-effect", false),
     ("%reify-region", "%fx26-reify-region", false),
     ("%reify-type", "%fx26-reify-type", false),
@@ -244,7 +262,6 @@ pub const STANDARD: &[(&str, &str, bool)] = &[
     ("%stage-eval-directory!", "%fx26-stage-directory!", false),
     ("session-directory!", "%fx26-session-directory!", false),
     ("%session-eval-directory!", "%fx26-session-directory!", false),
-    ("%session-eval-loads", "%fx26-session-eval-loads", false),
     ("%session-check", "%fx26-session-check", false),
     ("session-redefines", "%fx26-session-redefines", false),
     ("%session-ready", "%fx26-session-ready", false),
@@ -264,6 +281,26 @@ pub const STANDARD: &[(&str, &str, bool)] = &[
     ("write-file", "%fx26-write-file", true),
     ("write-file-unflushed", "%fx26-write-file-unflushed", true),
     ("make-bytevector", "make-bytevector", true),
+    ("make-pinned-bytevector", "make-pinned-bytevector", true),
+    // Multi-byte integers in bytes (`TODO.md` §337, 1), R6RS's.
+    ("bytevector-u16-ref", "bytevector-u16-ref", true),
+    ("bytevector-s16-ref", "bytevector-s16-ref", true),
+    ("bytevector-u32-ref", "bytevector-u32-ref", true),
+    ("bytevector-s32-ref", "bytevector-s32-ref", true),
+    ("bytevector-u64-ref", "bytevector-u64-ref", true),
+    ("bytevector-s64-ref", "bytevector-s64-ref", true),
+    ("bytevector-u16-set!", "bytevector-u16-set!", true),
+    ("bytevector-s16-set!", "bytevector-s16-set!", true),
+    ("bytevector-u32-set!", "bytevector-u32-set!", true),
+    ("bytevector-s32-set!", "bytevector-s32-set!", true),
+    ("bytevector-u64-set!", "bytevector-u64-set!", true),
+    ("bytevector-s64-set!", "bytevector-s64-set!", true),
+    ("bytes-u16-ref", "%fx26-bytes-u16-ref", true),
+    ("bytes-s16-ref", "%fx26-bytes-s16-ref", true),
+    ("bytes-u32-ref", "%fx26-bytes-u32-ref", true),
+    ("bytes-s32-ref", "%fx26-bytes-s32-ref", true),
+    ("bytes-u64-ref", "%fx26-bytes-u64-ref", true),
+    ("bytes-s64-ref", "%fx26-bytes-s64-ref", true),
     ("bytevector-length", "bytevector-length", true),
     ("bytevector-u8-ref", "bytevector-u8-ref", true),
     ("bytevector-u8-set!", "%fx26-bytevector-u8-set!", true),
@@ -476,10 +513,23 @@ pub const STANDARD: &[(&str, &str, bool)] = &[
     ("string->symbol", "string->symbol", true),
     ("symbol->string", "symbol->string", true),
     ("gensym", "%fx26-gensym", false),
+    ("gensym?", "%fx26-gensym?", true),
     ("symbol=?", "eq?", false),
     ("symbol->keyword", "%fx26-symbol->keyword", false),
     ("keyword->symbol", "%fx26-keyword->symbol", false),
     ("%identity-of", "%fx26-identity-of", false),
+    ("%place-of", "%fx26-heap-place", false),
+    ("blobref-owner", "%suffix-ref-owner", true),
+    ("blobref-offset", "%suffix-ref-offset", true),
+    ("%data->bytes", "%fx26-data->bytes", false),
+    ("%bytes->data", "%fx26-bytes->data", false),
+    ("%mapping->file", "%fx26-mapping->file", false),
+    ("%mmap-mapping-file", "%fx26-mmap-mapping-file", false),
+    ("%mmap-mapping-store", "%fx26-mmap-mapping-store", false),
+    ("%mapping-store-add!", "%fx26-mapping-store-add!", false),
+    ("%mapping-store-merge!", "%fx26-mapping-store-merge!", false),
+    ("%mapping-store-commit!", "%fx26-mapping-store-commit!", false),
+    ("%mapping-store-publish!", "%fx26-mapping-store-publish!", false),
     ("equal?", "%fx26-equal?", false),
     ("eqv-by?", "%fx26-eqv-by?", false),
     ("%eqv?", "%fx26-eqv-by?", false),
@@ -860,6 +910,27 @@ impl Lowerer<'_> {
                 Sx::call("let", [Sx::List(bs), self.body(&names, body)])
             }
             Exp::Begin(items) => Sx::call("begin", items.iter().map(|i| self.go(*i)).collect::<Vec<_>>()),
+            // The place, then the sum or product as `%make-frozen`'s
+            // operands, made there; or a pair, `rcons`'s.
+            // A field made in the heap, as its type says: as any.
+            Exp::Bloblet { op: BlobletOp::Placed | BlobletOp::PlacedField, args } if self.c.facts.datum.get(&e) == Some(&Datum::InHeap) => self.go(args[1]),
+            Exp::Bloblet { op: BlobletOp::Placed | BlobletOp::PlacedField, args } => {
+                let place = self.go(args[0]);
+                match self.c.arena.exp_at(args[1]).clone() {
+                    Exp::Sum(tag, x) => {
+                        let tag = Sx::quote(Sx::sym(self.c.interner.name(tag)));
+                        Sx::call("%region-make-frozen", [place, Sx::int(36), tag, self.go(x)])
+                    }
+                    Exp::Product(fields) => {
+                        let mut ops = vec![place, Sx::int(37)];
+                        ops.extend(fields.iter().map(|(_, x)| self.go(*x)));
+                        Sx::call("%region-make-frozen", ops)
+                    }
+                    // A pair, as `rcons`'s.
+                    Exp::App { args: xs, .. } => Sx::call("%region-cons", [place, self.go(xs[0]), self.go(xs[1])]),
+                    _ => unreachable!("placing-in places sums, products and pairs"),
+                }
+            }
             Exp::Bloblet { op, args } => {
                 let mut a: Vec<Sx> = args.iter().map(|x| self.go(*x)).collect();
                 let mut take = || a.remove(0);
@@ -869,6 +940,7 @@ impl Lowerer<'_> {
                 match op {
                     BlobletOp::Make => Sx::call("%make-bloblet", std::mem::take(&mut a)),
                     BlobletOp::RMake => Sx::call("%region-make-bloblet", std::mem::take(&mut a)),
+                    BlobletOp::Placed | BlobletOp::PlacedField => unreachable!("lowered above"),
                     BlobletOp::Ref(i) => Sx::call("%bloblet-ref", [take(), Sx::int(i as i64 + 2)]),
                     BlobletOp::Set(i) => {
                         let (x, v) = (take(), take());
@@ -1036,10 +1108,20 @@ impl Lowerer<'_> {
             }
         };
         // A conversion shows where it went; a Scheme procedure is of
-        // neither convention, so it gives the procedure back.
-        let code = match self.c.facts.conversion_code(e) {
-            Some(k) => Sx::call("%fx26-convert", [code, Sx::int(k as i64)]),
-            None => code,
+        // neither convention, so it gives the procedure back. Only one to
+        // the native convention: the engine calls a native closure as it is
+        // (`vm.rs`'s `apply`), so a procedure of the program's own convention
+        // needs none, and a cellular adapter, which a conversion to it would
+        // make of a native closure, is the one procedure the engine cannot
+        // call (`TODO.md` §348). Into or out of the other state, always:
+        // out of it to `native` where the program asked `cellular` (§352).
+        let code = {
+            use fixpt_runtime::runtime::convert;
+            match self.c.facts.conversion_code(e).map(|k| (k - k % convert::ARITY, k % convert::ARITY)) {
+                Some((_, convert::CELLULAR)) | None => code,
+                Some((n, convert::HELD_TO_CELLULAR)) => Sx::call("%fx26-convert", [code, Sx::int(n + convert::HELD_TO_NATIVE)]),
+                Some((n, to)) => Sx::call("%fx26-convert", [code, Sx::int(n + to)]),
+            }
         };
         // A `stage`'s code, with what it is checked against, as the
         // compilers written in FX-26 give it (`n-staged`), and the names of

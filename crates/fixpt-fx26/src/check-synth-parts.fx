@@ -100,22 +100,51 @@
         #u)))
 ;; Note, for the compilers, call `x` of `f`, of type `ft` (on parameters
 ;; `params`): its callee's convention, which the call is compiled in, noted
-;; at `f` (`n-call`; the Rust checker's `call_convs`); whether it is `apply` of a
+;; at `f` (`n-call`; the Rust checker's `call_convs`), one of the other state
+;; called through an adapter, `f` converted to `native` (`TODO.md` §352,
+;; Rust's `note_call_conv`); whether it is `apply` of a
 ;; list at `acyclic` (below); and, of `equal?`, what it runs as (`k-note-equal`),
 ;; its operands' types those synthesized (`done`).
 (define k-note-call (->* (kx kx int k-ids k-done) unit)
   (lambda (x f ft params done)
     (begin (tagcase (k-get (k-resolve ft))
              (ty-subr (e ps r cv spc)
-               (set k-extracts (cons (product (1 (k-at-of f)) (2 (n-call cv))) (get k-extracts))))
+               (let ((called (tagcase cv (cv-held () (cv-native)) (else y cv))))
+                 (begin (tagcase cv (cv-held () (k-convert-at f ft (cv-native))) (else y #u))
+                        (set k-extracts
+                             (cons (product (1 (k-at-of f)) (2 (n-call called)))
+                                   (get k-extracts))))))
              (else y #u))
            (k-note-apply-shares x f params)
            (k-note-equal x f done)
+           (k-note-flat-at x f ft)
            ;; `(eqv? a b)`: its operands' type described (`k-eqv-keys`), and
            ;; what it runs as (`k-note-eqv`).
            (if (and (string=? (k-std-op f) "%eqv?") (= (k-length params) 3))
                (k-note-eqv x (car (cdr params)) (k-eqv-keys x (car (cdr params))))
                #u))))
+;; Type `t`'s layout as a flat scalar's (`k-flat-code`), -1 if it is none.
+(define k-base-flat-code (->* (int) int)
+  (lambda (t) (tagcase (k-get (k-resolve t)) (ty-base (s) (k-flat-code s)) (else y -1))))
+;; Note, for the compilers, the call `x` of `f`, `flatarray-ref` or
+;; `flatarray-set!` at type `ft`, of an integer element: its layout
+;; (`datum-layout`; the Rust checker's `note_flat_at`), which register code
+;; gives its primitive (Heist's `fx26-surprises.md`, entry 51).
+(define k-note-flat-at (->* (kx kx int) unit)
+  (lambda (x f ft)
+    (let* ((op (k-std-op f)) (read (string=? op "flatarray-ref")))
+      (if (or read (string=? op "flatarray-set!"))
+          (tagcase (k-get (k-resolve ft))
+            (ty-subr (e ps r cv spc)
+              (let* ((el (cond (read r) ((= (k-length ps) 3) (car (cdr (cdr ps)))) (else -1)))
+                     (code (if (< el 0) -1 (k-base-flat-code el))))
+                (if (and (>= code 0) (<= code 3))
+                    (set k-extracts
+                         (cons (product (1 (k-at-of x)) (2 (n-datum (datum-layout code))))
+                               (get k-extracts)))
+                    #u)))
+            (else y #u))
+          #u))))
 ;; Note, for the compilers, what the call `x` of `f`, if `equal?`, runs as
 ;; (`n-equal`; the Rust checker's `equal_as`), by its operands' types as
 ;; synthesized (`done`): 0, itself, where either was not.
@@ -303,11 +332,13 @@
             ((> depth 32) -1)
             (else
              (tagcase (k-get (k-resolve t))
-               (ty-sum (ps)
+               (ty-sum (ps pr)
                  (tagcase (k-get (k-resolve u))
-                   (ty-sum (qs)
-                     (let ((joined (k-join-parts ps qs depth)))
-                       (if (k-parts-known? joined) (k-ty-new (ty-sum joined)) -1)))
+                   (ty-sum (qs qr)
+                     (let ((joined (if (k-data-ordered? pr qr) (k-join-parts ps qs depth) nil)))
+                       (if (and (k-data-ordered? pr qr) (k-parts-known? joined))
+                           (k-ty-new (ty-sum joined (k-data-join pr qr)))
+                           -1)))
                    (else y -1)))
                (else y -1))))))
   ;; `ps` with each of `qs` added: a tag `ps` has, its payload joined (-1 if
@@ -436,7 +467,7 @@
                            (else y (the k-reached nil))))
                        (st-field (l)
                          (tagcase (k-get t)
-                           (ty-product (ps)
+                           (ty-product (ps prg)
                              (let ((f (k-part-find ps l)))
                                (if (< f 0) (the k-reached nil) (k-reached-of f rs))))
                            (else y (the k-reached nil)))))))

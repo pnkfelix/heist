@@ -1647,6 +1647,8 @@ forms written as names a program would want (`product`, `extract`,
 `new`, `get`, `set`, …): a survey of which are keywords, which are
 standard bindings, and which could move from the first to the second.
 
+Folded into §341 (2026-12-08), which plans it whole.
+
 ## 59. Weak tables: ephemerons, and an eqtable that holds keys weakly (the user's, 2026-10-08)
 
 Weak pairs are in both collectors (`docs/research/weak-references.md` §3),
@@ -3468,6 +3470,19 @@ that says the file). Repro: a file `(include (load-module "c.fx"))
 (define z (subr (alloc @heap) () (ref int @heap)) mk)`, `c.fx` defining
 `mk`; loaded by a program in `programs/modules`.
 
+**Done (2026-12-12; the user's, "address all actual bug in FX26 wrt fx26
+language"):** not the facts' keys, which agree. A module read from a file
+has, as its first item, the item that says so (`loaded-mark`, its kind
+the file's base), so the compiler written in FX-26 found no `%include` as
+the first item (`c-included-names`) and took none of the included names:
+each item's `(with %include …)` compiled as any `with`, loading the
+value it names into a slot of its own, where the Rust compiler binds the
+names once, after `%include`. Both ran alike. Now that item is read past
+(`compile.fx`); `compile-plan.fx` uses the same. Test:
+`modules/included-item-main.fx`, its module `module-files/included-item.fx` (14; `rust_compiler.rs`'s
+`every_test_program_compiles_the_same`, which compared 123 fields and 122
+before).
+
 ## 134. `load-typeof` and `load-input-typeof`: a file's value's type (2026-10-27)
 
 Beside `load-moduleof` and `load-input-moduleof` (`DONE.md` §136), which
@@ -3929,6 +3944,21 @@ then (1 run in 4 at 5b0d032a, alone; more under load): native, the
 program sleeps out the 30 s deadline a `pselect` passed over before it
 deadlocks, about 25 s, where lowered it does not. A waker left on the
 deadline's event some of the time.
+
+**Not reproduced at 03338d37 (2026-12-12; the user's, "address all actual
+bug in FX26"; their advice, `rr` for what is not deterministic):** 227
+runs of the test, none slept: 12 alone; 15 recorded under `rr record
+--chaos`; 96 in rounds of 24 at once, under load; 80 over 40 schedule
+seeds (`FIXPT_SCHED_SEED`) at time slices 3 and 7 (`FIXPT_SLICE`), so
+that preemption falls at many places in a `pselect`'s `give-all` and
+`undo-all`. (At a slice of 1 the test's session does not load its
+prelude, "evaluation step limit exceeded": a setting no program uses.)
+Changed since the report, and either may be what removed it:
+fd18a6ec (2026-11-13, the scheduler fires what is due each time round,
+§270) and b7396c3a (2026-12-02, a reset forgets every waker and stop that
+names a task it ends). Not called fixed: no failing run was had to show
+which. The test stays in the suite, failing in 10 s if it comes back;
+then record it with `rr` before anything else.
 
 ## 164. A call-out's encoding in the instruction, not a field (the user's, 2026-10-28)
 
@@ -5158,6 +5188,21 @@ checker's did before Heist's report (`fixpt-nat-int-from-fasl.md`). Not
 seen to happen. Either the reset enters the base types again, or the
 import finds them in `k-base` (which `check-reps.fx` does not see now).
 
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):**
+larger than the base types. Tried with the budget made 200, so that the
+table was let go many times in each check: the checkers disagreed on 240
+test programs ("a t cannot be in a `oneof`: its shape at run time is not
+known", and others), with the base types entered again after each reset
+too. So the checker relies on one type being one id well beyond `(= r
+k-int)`, though choice 149 (2026-10-28) took interning for only a cache.
+And letting the table go saved only the table: its nodes stay in the
+arena until the checker's reset. Now the table is begun again with the
+arena alone (`k-reset`, ids from 0 again), never apart: no id outlives the
+table that made it the one id of its type (`check-types.fx`'s
+`k-ty-new`, `k-intern-reset`; the budget gone). The Rust checker has no
+such budget. To fit, `check-types.fx`'s frozen-base helpers moved to
+`check-types-arena.fx`. CLAUDE_CHOICES.md 139.
+
 ## 210. The cellular machine's code in its words' bloblets, as the native convention's is (the user's, 2026-11-01)
 
 The intention all along (PLAN.md, Phase A′: "a code bloblet's suffix is
@@ -5387,6 +5432,14 @@ several forms of one text (each added once since). Keep the text of each
 entry's forms as written, those of an entry that failed up to the
 failure.
 
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** so:
+the program `,verify` verifies takes each entry's text as written, up to
+the first form the checker refused, in place of each expanded form's
+text (`fx26.rs`'s REPL loop): a `define-syntax`, which makes no form, is
+in it with the forms that use it, and a use of a macro that makes several
+definitions from one text is taken once. Test: `dialects.rs`'s
+`verify_at_the_repl_keeps_a_macro` ("unbound variable `twice`" before).
+
 
 ## 217. Lang items: the standard library's special names, tagged (the user's, 2026-11-08)
 `listof`, `pairof`, `int` and the other built-in type constructors are a
@@ -5408,6 +5461,20 @@ defines them, but both checkers accept `(lambda ((#%toplevel int)) 1)`,
 binding of `#%toplevel:x` likewise is never what `#%toplevel:x` reads; but
 the rule the docs state is not the one checked. Refuse every `#%` name as
 a binder or a definition's name, value or description, in both checkers.
+
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** both
+front ends refuse a `#%` name where it would be bound or defined, saying
+"`#%fx` may not be bound or defined: a `#%` name is the language's": each
+expression's binders as it is parsed (a `lambda`'s parameters, a `let`'s
+and `letrec`'s, a `tagcase`'s, a module's items: `parse.rs`'s
+`parse_exp_syn` over `parse_exp_syn_made`, FX-26's `parse-exp` over
+`parse-exp-made` with `parser-forms.fx`'s `exp-bindable!`); each top-level
+definition's name, a value's, a type's, an effect's, a generative type's
+or a convention's (`top.rs`'s `top_names_bindable`, in `top_syn` and
+`declare_ahead_syn`; FX-26's `parse-made` with `tops-bindable!`); and a
+`plambda`'s or `letregion`'s binders (`parse.rs`'s binders,
+`check-read.fx`'s `k-bindable`). `(with #%fx n)` as before. Test:
+`checker.rs`'s `nothing_binds_a_hash_percent_name`.
 
 ## 219. `define-datatype` as a macro, the macro system's spike goal (the user's, 2026-11-08)
 A user macro whose uses expand to what the built-in `define-datatype`
@@ -5436,6 +5503,28 @@ within t`, `o..t is not within int`. The same procedure bound by a
 a lambda in place does not take the module argument for `o` in the
 parameters' `(select o t)` once the body opens `o`. Found while testing a template's `(with m
 name)` (`macros/with-value.fx`, which binds by `define` instead).
+
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** two
+gaps, neither the checkers' (they gave the lambda its dependent type,
+`(select $1 t)`, and refused a wrong argument). (1) Both compilers made a
+lambda applied where it is written a `let` of its parameters, no closure
+and no call: its body is of the first parameter's types as opened
+(`o..t`), which only a call instantiates from its arguments, so in the
+`let` the verifier had `3` where an `o..t` was wanted, with or without a
+`with` in the body. Now a dependent lambda (a parameter's written type
+selects from an earlier parameter, or a path from one) is called, not made
+a `let` (`cellular.rs`'s `dependent_lambda`, `compile-facts.fx`'s
+`c-dependent-params?`, by one rule, so both compilers make the same
+words). (2) A call of a dependent procedure given a global's module of an
+abstract type, reshaped to the parameter's type, did not verify however
+the procedure was bound (`(f c seven)`: "c..t is not within t"): the
+reshaped module, made of the global's fields, had a fresh abstract type.
+Now each of its abstract types is the global's of that name, where each of
+its members is the global's member of the same name, as a reshape picks
+them (`typed_cells.rs`'s `unpack`; and a binding's own module, or a path's
+from one, its path's variables). Tests: `modules/functor-max-in-place.fx`
+(5), `modules/dependent-global-arg.fx` (7), both verified;
+`modules/dependent-later.fx` still verified, now through the call.
 
 ## 221. Signatures inferred: what is not yet (the user's, 2026-11-08)
 
@@ -5475,6 +5564,13 @@ meanings: the use's environment's against the macro's
 (`docs/research/typed-macros.md`, "Syntactic closures: what an expansion
 means"). Both front ends.
 
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** by
+eaf634ee (2026-11-14), which made a `syntax-rules`' literal a trailmark, a
+binding, `(define-syntax in (trailmark))`, matched by its binding in both
+front ends; this entry was not marked then. Both of its cases now run so:
+a local variable `in` is not the trailmark (`macros/trailmark-shadowed.fx`,
+refused, "no clause of it matches"), and an alias of `in` another macro's
+template passes on is (`macros/trailmark-passed-on.fx`, `(2 4 6)`).
 
 ## 223. A repeated binder's atom is one repetition's or every one's, unsaid (found 2026-11-08)
 
@@ -5548,6 +5644,8 @@ waits, (await @q), on what nothing outside it sees" (`waits_spun`,
 `const`) says no why; and no wait is known fulfilled, even one whose cell
 the same expression fills first, which a proof of fulfilment would let
 masking drop with no `spin`.
+
+**Done (2026-11-09):** as said above; marked so on 2026-12-12.
 
 ## 225. The `io` capabilities that sometimes wait, split (kayak's request, 2026-11-09; done 2026-11-09)
 
@@ -6612,7 +6710,7 @@ written in Rust, the native cellular machine and the direct machine honour
   value below the call stale if the run it starts collects.
 
 Nothing ensures the list is right, either: a primitive runs code through
-the runtime's hooks (`stage_check`, `stage_lower`, `sessions`,
+the runtime's hooks (`stage_wrap`, `stage_lower`, `sessions`,
 `run_word`, `call_native`, …), which no reading by name sees.
 
 The fix, by construction:
@@ -6926,6 +7024,8 @@ sleeper wake. Now `main-wait` fires what is due each time round
 (`processes.fx`); op 30 returns at once when nothing waits on a timer, the
 input or a process. Test: `processes/race-deadline.fx`.
 
+**Done (2026-11-13):** as said above; marked so on 2026-12-12.
+
 ## 271. A top-level `define-generative` run form by form (found 2026-11-14)
 
 `fixpt eval "(define-generative meters int) (define d meters (up-meters 5))
@@ -6938,6 +7038,21 @@ the conversions' definitions reach the FX-26 checker apart from the
 `define-generative` that marks them its own (`k-inside`, set where the
 form is declared), or after the mark is taken. The REPL is likely the
 same. Not yet looked into.
+
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** the
+reader writes a `define-generative`'s conversions as definitions of their
+own after it, and the front end written in FX-26 makes them of the form
+itself, its own conversions seeing inside the type then (`k-inside`, taken
+once). A whole program's run marks those definitions its own and checks
+them no more (`run_forms`'s `own_made`); run form by form (`fixpt eval` of
+an expression, the REPL), nothing did, so the FX-26 checker checked each
+alone, where it does not see inside: refused (on the native machines by
+`native_define`, on the others as the form compiled). Now the session,
+running a `define-generative` form by form, notes its conversions, and the
+reader's definitions of them that follow at once are its own, once each;
+any other form ends that, so a later definition of the name is checked
+and run as any is (`session.rs`'s `generative_made`, in `run_expanded`).
+Test: `fixpt-cli`'s `generative_forms.rs` (every machine, `5`).
 
 ## 272. Two macros' `mu` signatures of one list, written from opposite ends, not taken (found 2026-11-14; *resolved* 2026-11-15: the signature was wrong)
 
@@ -7348,6 +7463,8 @@ form that makes a name a macro (`later-macro-site`, as the Rust checker's
 holds each macro an import defines to the globals at the import itself
 (`top-made`), refused as the Rust checker refuses it, where the import is
 (`main-makes-global-before.fx`).
+
+**Done (2026-11-17):** as said above; marked so on 2026-12-12.
 
 ## 288. The old `(macro (export σ β) defn)` taken out (2026-11-15)
 
@@ -7793,6 +7910,8 @@ from source. Test: fasl.rs, a `.fasl` keeps its maker whatever was
 compiled before it.
 
 ## 295. Local binders and macro names, and `with` and macros (the user's, 2026-11-18: to revisit)
+
+The kernel's forms brought under the same rules: §341 (2026-12-08).
 
 Today a macro's name is reserved: no binder may bind it, nor any
 definition define it (`typed-macros.md`, "Not yet", 2026-11-07; the
@@ -9387,6 +9506,17 @@ FX-26 does not read: 1/2" (`heap_syn.rs`'s `view`). The shared reader
 reads an exact ratio in every profile; FX-26 has none. Its profile should
 refuse one where it is read, as a read error at the literal.
 
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** so,
+in both readers: the shared Rust reader's profile says whether it reads
+exact ratios (`SyntaxProfile::ratios`, off in FX-26's), and refuses one
+where it is written, "`1/2` is an exact ratio: FX-26 has none"
+(`reader.rs`'s `number`); the reader written in FX-26 refuses a token
+`parse-number` reads as neither an integer nor a real, the same
+(`eager-reader.fx`'s `atom-finish`). `a/b` is a symbol, as before. Tests:
+`fixpt-read`'s `a_ratio_is_fx26s_read_error`; `dialects.rs`'s
+`a_ratio_is_refused_where_it_is_read` (the REPL's reader and `fixpt
+eval`'s; an internal error before).
+
 ## 321. ~~`equal?`, of data at any region, cyclic or not~~ (the user's, 2026-11-29: "I *want* it to be able to handle cyclic data"; done the same day)
 
 For a typed `match` (§319) whose literals `eq?` compared by identity, so
@@ -9857,6 +9987,47 @@ programming, in the sense of polyp"; not begun).
   option needs nothing trusted and no compiler's work; near `mapping` or
   past it, it pays only once the compilers specialize a known dictionary.
 
+**The third option measured** (2026-12-03, the user's choice of it over
+options 1 and 2: "measure dictionaries"). In scratch
+(`scratchpad/style/dict/`): `kd`, a product of a hash and a compare;
+`int-key`, `(list-key d)`; a table library polymorphic in its key, laid
+out as casing's (buckets, chains), given a `kd`. Heist's benchmark, 3,000,000
+asks of 500,000 lists of three, in order and in a new order each pass,
+best of three, all native, each giving casing's answer:
+
+| table                                          | in order | new order |
+| ---------------------------------------------- | -------: | --------: |
+| casing's own, its hash (`h*31+x`)              | 0.26 s   | 1.00 s    |
+| casing's, its hash and compare from a `kd`     | 0.33 s   | 1.08 s    |
+| the library, a vector a field                  | 0.31 s   | 1.25 s    |
+| the library, an entry's hash, chain and value together | 0.30 s | 1.11 s |
+| the same, the runtime's hash (FNV-1a, `fmix32`) | 0.50 s  | 1.26 s    |
+| casing's own, the runtime's hash               | 0.42 s   | 1.24 s    |
+| `mapping`                                      | 0.41 s   | 1.19 s    |
+
+- A dictionary costs 0.07 to 0.08 s here, in either order; the hash
+  through it, alone, 0.12 s against 0.11 s in line: the indirect calls are
+  cheap, and nothing is boxed (`u32`s cross them raw).
+- **The gap to casing is its hash, not the call or the plan.** `h*31+x`
+  sends consecutive keys to neighbouring buckets, and the benchmark asks
+  consecutive keys: locality a mixing hash gives up. Casing's own table
+  with the runtime's hash is `mapping`'s speed. So `mapping` is already at
+  par with code written by hand with the same hash, and §325's expected
+  gain (0.30 to 0.35 s) was measured against a hash `mapping` should not
+  take (clustered keys under linear probing).
+- So option 3 buys no speed: with a hash as good as `mapping`'s, a library
+  over a dictionary is `mapping`'s speed or a little slower, and a type of
+  its own. Options 1 and 2 could still take off what instructions the
+  plan's walk and the call-out cost, but on this benchmark the misses are
+  most of it; not worth their mechanism until a benchmark shows it.
+- Heist's `kit/tables.fx` (`htable`, the user's pointer, 2026-12-03) is
+  this option already: generic in key, value, effect and region, its hash
+  and compare kept in the table, casing's layout and hash. On a copy:
+  0.30 s in order, 1.19 to 1.22 s in a new order; `mapping` 0.42 s and
+  1.22 s beside it. Its header's "0.43 s against 0.27 s" was its hash's
+  locality, before step 2. (A difference first seen between starting at
+  16 places and at 1024 was a suite running beside the timings: none.)
+
 **Step 1, done** (2026-12-02): the runtime's hash is item 3's, 32 bits;
 image version 15. Heist's benchmark 0.54 s to 0.51 s.
 
@@ -10089,6 +10260,20 @@ x64; the cellular machines); then those two in `never_collects`, which
 `mapping-lookup` (`%fx26-mapping-entry`, of two) cannot stand in for that
 measurement: its path is slower for reasons of its own (§325, step 2).
 
+**Tabled (2026-12-04, the user's: "Table the callout experiment").** A
+cheaper step, tried and not measured: the call-out (`direct.rs`,
+`callout`) treating a general `Prim` call of a primitive that never
+collects as quiet, so no `collection_due` (a table by number,
+`never_collects_at`), with `%fx26-eqtable-ref` and `-set!` in
+`never_collects` (a rehash allocates, which never collects). The code
+`gate!` gets is byte for byte the same. Heist's `hashcons-eqtable-big.fx`
+(0.42-0.43 s on e30af6fc) has the call-out at 11% of a run: its
+`collection_due` (3.5% more), calls into `fixpt-heap` not inlined
+(`collection_due`, `live_regions`), the arguments copied in, the
+primitive's call. The one timing taken of it (0.54 s) was on a machine at
+load 4 to 47 (kayak's tests, a `rustc`), the same instructions in 25%
+more cycles: not believed. Time again quiet before and after.
+
 ## 329. Heist's `docs/requests/fixpt-mapping-in-dump.md`: a mapping by identity in a heap dump (2026-12-02, reported to the user)
 
 Two faults of a mapping by identity, a global of a dumped program
@@ -10231,3 +10416,1642 @@ what a program means:
 Test: `processes/worker-adopt-turn.fx` (every machine). Not tested: a
 parked task run by `%turn` (preemption is by time). `docs/fx26.md`, "A
 runtime with workers".
+
+## 334. kayak's `docs/requests/fixpt-sched-monitored.md`: a placed monitored process's failure relayed to where it was spawned (2026-12-03, the user's: "Go ahead")
+
+On §333's hooks; nothing of what a program means changes.
+- **`%adopt`** now `(subr any (thunk bool) unit)`: told whether the
+  process is monitored, not given its handler, which stays where it was
+  spawned. A monitored one is forked in a group whose handler hands the
+  failure's message to the runtime (`%sched`'s operation 57,
+  `sched::op::RELAY`).
+- **`relayed`**: a failure the runtime brought back (58, `TAKE_RELAYED`:
+  `(message . handler)` or `#f`) handled as `run-task` handles one
+  (`handle-failure`, which `run-task` now calls too: the handler, then
+  `reap`), with preemption held off around it (29), as in `run-task`
+  (Fixpt's change to kayak's draft). Called once a round in `main-wait`,
+  after operation 30, and in `%turn`. Not in `preempt` (kayak's question
+  2): FX-26 leaves when a monitor's message arrives to the schedule.
+- **Fixpt's runtime**: `TAKE_RELAYED` answers `#f`; `RELAY` fails ("a
+  failure relayed, and no worker to take it"), since it places nothing
+  (Fixpt's change: a fault, not a failure dropped).
+- **Asked of kayak's runtime**: a worker waiting in `main-wait` (operation
+  21, when nothing can run) must count a failure relayed to it as
+  something to wait for, or a supervisor that waits for its `on-fail`
+  message is reported deadlocked.
+Tests: `processes/worker-adopt-turn.fx` (a monitored adoption that does
+not fail), `processes/worker-adopt-relay.fx` (one that fails reaches
+`RELAY`), every machine. Not run here: the way between two workers, which
+is kayak's. `docs/fx26.md`, "A runtime with workers".
+
+## 335. Heist's `docs/fx26-surprises.md` reviewed: what is Fixpt's (the user's, 2026-12-03: "Yes" to filing it)
+
+Every refusal its open entries quote was run again on 4372677f, from
+copies in scratch: each as quoted (7's `e6b-fused`, 43's `mods/v5` and
+44's bare `if` in other words), nothing newly accepted. Fixpt's, none
+filed before:
+1. **Entry 49, second half: a `.fasl` that depends on whether its
+   dependencies' `.fasl`s were current.** After edits to kit, Heist's
+   compile without `--force` left vault "`main` runs as cellular code"
+   and four tests timing out; `--force` twice, the sources the same, all
+   pass. A stale build taken without a word is a correctness matter.
+   **Settled (2026-12-03): §331's fault, fixed, not the `.fasl`s.** On
+   copies of kit, front and vault, `vault.fx -- --outline` of an empty
+   world: on b92fccc7 (built from `git archive` in scratch) `main` runs
+   as cellular code ("`main` makes a closure of `main/serve@33657` has
+   no register code", Heist's words) every way: every `.fasl` fresh,
+   kit's alone made again after a change (front's then stale, loaded
+   from source), front's made while kit's were stale, and with no
+   `.fasl` at all (`FIXPT_NO_FASL`). On 4372677f, no note in any of the
+   four, and each stale `.fasl` is said and its source loaded. So
+   freshness never mattered; it was entry 48's fault (§331, b7396c3a),
+   met in a bigger program. Nothing to do.
+2. **Entry 30: a module file loaded at phase 0, refused at phase 1**
+   when a macro of a file it imports names a standard procedure (`null?`
+   "is neither a value the file defines nor a standard binding"). Every
+   Heist module file imports `kit/macros.fx`, so none loads at phase 1.
+   Repro `heist/docs/fx26-surprises/phase1-macro/`. **Done (2026-12-03).**
+   Phase 1's front end (`Phase1::build_at`, the namespace made now or
+   ahead for the image) was never told the standard names
+   (`standard-names!`), as a stage session's is (`sessions26::E_NAMES`),
+   so its expander took no name for standard. Now told, from one list
+   made once (`syn::standard_names`: every checker's standard environment
+   is the same). The list was also handed to the parser through a
+   thread-local set for the next text and taken by it; now every text is
+   told it, and nothing is set. Test `procedural/for-syntax-load-macro.fx`.
+   Heist's own use (alibi's reader run by a transformer) now meets the
+   next rule, as the entry foresaw: a transformer writes no state.
+3. **Entry 43: a bundle of modules through a file with parameters**:
+   typed, then "`high` gives no value `all`" at its first use. Repro
+   `heist/docs/survey-fx26-features/ratfink/mods/main2.fx`. **Done
+   (2026-12-03).** The Rust expander noted a template's or a path's
+   `with` (`Macros::projections`, and `with_uses`) by its `Span`; a module
+   file with parameters is read on the side, its spans file 0's as the
+   program's are, so `e.fx`'s `high::all` and `main2.fx`'s `m-e::four`,
+   both at characters 132 to 141, were one key, and the file's overwrote
+   the program's. Now keyed by the expander's place (`At`, its text's base
+   and all), and moved to the `with` as it is parsed
+   (`WithTables::projected`, `macro_uses`, by `ExpId`); the FX-26
+   expander's were by place already. Test `modules/side-text-paths.fx`
+   (refused on b92fccc7). `mods/v5`'s refusal, an `include` of a module the
+   file defines, is the rule the entry says, not this.
+   Found on the way: the program runners did not see a regression of the
+   Rust checker's projection refusal (`modules/colons-missing.fx` passed
+   while `fixpt eval` let it through): the FX-26 checker's refusal
+   matched. Not looked at further.
+4. **Entry 50: an effect named through a module parameter** is left a
+   variable in another file's type. Repro
+   `heist/docs/fx26-surprises/effect-alias-through-parameter/user.fx`
+   (`fixpt check --module`). **Done (2026-12-03).** A description is read
+   without its kind known (`parse_d`); a module's effect name came as a
+   type, `(select %include ef)`, or resolved, a function of no parameters
+   to the effect, and where a parameter of kind effect took it, it fitted
+   no kind: `holder`'s `e` left unbound, a `proj` refused. Now taken as
+   the effect wherever a binder of kind effect takes it:
+   `Checker::d_as_kind` (in `apply_fun`, `proj`, `load-moduleof`'s
+   `type_made`), `k-desc-as-kind` in `k-apply-fun` and `k-proj-effect` in
+   `k-proj-map`. A select read so is resolved as an effect, refused unless
+   the module gives one. The cell verifier instantiates a `proj` itself,
+   from its descriptions as written, where a module file's `%include`
+   no longer resolves them: the checker now keeps them as it took them
+   (`NodeFacts::proj_args`, a member's too), which the compiler gives
+   `%proj` (`Fact::ProjArgs`); the verifier's maps take each by its
+   binder's kind too. Test `modules/effect-through-parameter.fx` (a
+   type's parameter and a `proj`'s; refused on b92fccc7; every word
+   verified).
+5. **Entry 37: a macro imported without a mark its patterns use** is
+   taken and matches nothing, at run time. With §323.
+6. **Entry 51: `flatarrayof` is slower than `(arrayof int)`.** Heist's
+   loop (50,000,000 writes and reads, best of three, start included):
+   `(arrayof int)` 0.38 s, `flatarrayof i32` 0.48, `i64` 0.53,
+   `blobref-index` 0.64 (4 KB; at 16 MB 0.43, 0.49, 0.55, 0.66). It is
+   what the entry asks for, missed by Heist; it should be at an array's
+   cost. Scratch `flat51/`. **Cause (2026-12-03):** every access works
+   out the element type at run time (`native-direct-x64-flat.fx`,
+   `df-flat-element`, `df-flat-ref`, `df-store-by`): the layout read,
+   three compares to size the bounds check, then up to five more to
+   choose the load or store. At a site whose type says the element (most),
+   one load would do. Wants the compilers to give the native code the
+   element type at the site (a primitive per type, or an operand), in
+   every machine: a design, to discuss. **Done (2026-12-03; the user's:
+   "try an extra operand"; reads 30% of the gap, writes 70%, and a write's
+   four operands fit no form: "We can live with a four operand
+   dispatcher").** A register-code operation `prim4imm` (`RESULT := p(RESULT,
+   x, REGj, REGk)`), and two primitives, last: `%fx26-flatarray-ref-at`
+   (array, layout, index; by `prim3imm`) and `%fx26-flatarray-set-at!`
+   (array, layout, index, value; by `prim4imm`), the layout a hint to the
+   runtime. Both checkers note the layout of a read or write whose element
+   is an integer known at the call (`note_flat_at`, `k-note-flat-at`,
+   `Datum::Layout` at the call; `f64` and `f32` keep their raw path); both
+   register-code compilers give it (`r_prim4`, `r-prim4`, `r-flat-at?`).
+   Natively, one compare of the array's layout against the constant, the
+   bounds by its width, the access (`flat_element_at`, `flat_ref_at`,
+   `flat_set_at`, and FX-26's `df-`/`adf-` copies, the same bytes, pieces
+   compared by the oracles); the cellular convention's backends call it
+   out with no collection (`pure_call4`, `rg-pure-call4`, `ar-pure-call4`).
+   Heist's loop, native: reads 0.230 s (array 0.252), writes 0.289 (0.301),
+   both 0.336 (0.349; before, 0.48). `i64` 0.420: its conversions, not
+   looked at. Test `native/flat-int-layouts.fx` (every layout, a bignum
+   past a fixnum each way, every machine). arm64 not run here: its pieces
+   compared byte for byte with Rust's on x86_64 only.
+   **`i64` (2026-12-03; the user's: "Look into the i64 stuff"):** each
+   iteration boxed and unboxed the same number twice over (`int->i64`'s
+   raw value boxed for the write, which unboxed it; the read's boxed
+   element unboxed by `i64->int`, which boxed it again). An `i64` or `u64`
+   element read by its layout is now raw, and one written so taken raw
+   where it is raw already (`flat_ref_raw`, `flat_set_raw`, and
+   `native-reps.fx`'s `nr-` copies; the slow ways unbox the primitive's
+   value, or box a copy for it): 0.420 s to 0.34 (`i32` 0.33). The
+   piece oracles compare the raw forms too; the test copies elements raw
+   and passes them boxed, and reads and writes past the end raw.
+7. **Entry 46: docs.** `fx26.md` says `par`'s branches "may run at
+   once"; it should say that Fixpt's runtime runs them as tasks of one
+   scheduler on one thread, so no speedup is to be had here. **Done**
+   (2467fea8).
+Said back to Heist (for their file, not written there): 41's gap is its
+hash's locality (§325), 51 has `flatarrayof`, 46 is one thread, 26's and
+39's "Stands" contradict their fixes.
+
+## 336. Raw bytes in an arena: `rmake-bytevector`, and a place's end that waits for the kernel (the user's, 2026-12-04: "make a todo to add A")
+
+A `letrena` place never moves (its chunks are roots, never copied), so a
+bytevector made in one would hold still for as long as the place lives:
+a buffer a syscall or an asynchronous read may hold, and raw bytes the
+collector never reads. Not yet: `rmake-bytevector` (`fx26.md`,
+"Bytevectors": "Not yet: a bytevector in a place"), nor a flat array in a
+place. For a buffer the kernel holds (io_uring), a place's end, however
+the body ends, must first cancel each operation still pending on it and
+wait for the kernel to say so, or the kernel writes into chunks given
+back. The region checking keeps an operation's handle in the body, but
+not the body from ending while one is in flight. Chosen instead for now
+(the user's, the same day): buffers outside the heap's copying spaces,
+freed by the collector, a pending operation a root of its buffer (B);
+this is A, for later. **B done (2026-12-04):** `make-pinned-bytevector`,
+a bytevector laid out as any is, in a run of the reaps' chunks of its own
+(`Heap::make_pinned_bytevector`, `Regions::pinned`), marked where it is
+by a full collection as a reap's large object is and given back when not
+reached; a weak reference into a large object's run not reached is now
+cleared (a reap's too, which was kept dangling). No pending operation
+roots one yet: there is no asynchronous I/O to hold one.
+
+## 337. Data at the speed of its bytes: kayak's `docs/requests/fixpt-fast-data.md` (drafted 2026-12-04, not yet sent), and a `mapping` read from a file (the user's, 2026-12-04)
+
+Kayak's six, from its incremental compiler's database (an edit of one
+procedure in a program of 1000 costs 362 ms, half of it reading a 4.4 MB
+shard whole as text and parsing it): multi-byte integers in bytes,
+`mmap-file`, a stable fingerprint, `append-file`/`rename-file`/
+`delete-file`/`make-directory`, a binary encoding of data, and later a
+local socket. The user's decisions so far, and the order:
+
+1. **Multi-byte integers.** R7RS-large took R6RS's library unchanged
+   (SRFI 281), so R6RS's form: `(bytevector-u32-ref bv k (endianness
+   little))`, `s`/`u` 16, 32, 64, `-set!`, and `bytes-…-ref` of a view;
+   the endianness a constant the compilers see, one load (and a swap for
+   `big`), in line in every backend; a non-constant one calls out. Results
+   `int`: a `u64` past a fixnum a bignum, the fast path raw with the
+   fixnum test of `i64` (e30af6fc). Not R6RS's aligned `-native-` forms,
+   until asked. Kayak's names took no endianness: not those.
+   **Done (2026-12-04).** The endianness the symbol `little` or `big`, as
+   R6RS's `(endianness little)` gives it; that form itself is not FX-26's
+   (no prelude of macros every program sees, §93), so a misspelled one
+   fails the run, not the check. Eighteen standard names, each its own
+   runtime primitive, and three the compilers give where the endianness is
+   a quoted symbol (`%fx26-bytevector-int-ref-at`, `%fx26-bytes-int-ref-at`
+   by `prim3imm`, `%fx26-bytevector-int-set-at!` by `prim4imm`; the code
+   `byte_int::of_name`'s, `r-byte-int-at?`), in line in all four native
+   backends (`byte_int_read`, `byte_int_set`; FX-26's `df-`/`adf-` copies,
+   the same bytes, every code and register compared by the piece oracles;
+   `bswap` and `rev` added to both encoders and the disassemblers). The
+   evaluator's in FX-26 (`eval-bloblets.fx`, `ev-byte-ints!`). Measured
+   (4 MB, 50 passes, an 8-byte little-endian integer at each 8 bytes, its
+   low byte summed): `bytevector-s64-ref` 0.17 s, eight `bytevector-u8-ref`s
+   and seven shifts 0.74 (FX-26's compiler 0.18 and 0.80; start 0.03).
+2. **`mmap-file`** (named `map-file` until 2026-12-04, the user's: `mmap-`
+   so that it is not read as `map` over a file; kayak's draft request
+   says `map-file`, to be told): `(subr (io fs-read) (string) (sumof (data bytes)
+   (failed io-error)))`, frozen `bytes` over a read-only private mapping,
+   nothing read until touched. On §336's pinned runs: the file mapped over
+   a run's chunks (page-aligned), the header in the word before its first
+   byte, so a genuine frozen bytevector and every view operation takes
+   it; unmapped when a full collection does not reach it; a dump copies
+   it. At most 4 GiB (the header's B). A small file may be read instead.
+   **Soundness (the user's, 2026-12-04):** a file written in place while
+   mapped gives unspecified values, never undefined behavior: the length
+   is the header's, fixed when mapped, so every bounds check holds;
+   `SIGBUS` from a truncated file fails the run with a message; no
+   operation trusts an earlier read (`bytes-as-utf8`'s validation once,
+   each later decode still checked byte by byte: an audit of the `bytes`
+   and `utf8` paths, Rust's and machine code's, is part of this). At the
+   Rust level, the runtime reaches the heap by slices (`mem.words()`), and
+   memory changed under a shared reference is outside Rust's model (why
+   `memmap2`'s map is `unsafe`): **option 1, chosen**: documented and
+   confined, Rust reading a mapped object's bytes only by loads whose
+   values it does not trust, as Rust's users of `mmap` do. **Option 2, the
+   formal one, not done**: `fixpt-memmgmt`'s `Words` giving heap memory by
+   raw pointers or `UnsafeCell`, mapped bytes read by relaxed atomic loads
+   (plain loads on both machines): every heap accessor changed.
+   **Done (2026-12-04).** `Heap::map_bytes`: a pinned run whose first
+   chunk ends in the header and length, the file mapped from the next
+   (`Words::map_from`, read-only), a filler at the run's start; given
+   back, the run anonymous memory again (`Words::map_anonymous`).
+   `fixpt_memmgmt::bus`: a `SIGBUS` in a watched range writes the message
+   and `_exit(70)`s, anything else its default. `world::map_regular_file`
+   opens as `read-file` does (`O_NONBLOCK`, a regular file only); under
+   64 KiB, read. The evaluator reads. The audit: every in-line read of
+   `bytes` and `utf8` checks its bounds against the length in the header
+   or slice, never against what an earlier read found (`view_span`,
+   `utf8_span`, `byte_int_at`); the Rust primitives copy or index with
+   `bytevector_ref`, bounds-checked. Found by it: `heap/utf8.rs` trusted
+   `bytes-as-utf8`'s one validation, a sequence's continuation bytes sliced
+   past the end and an invalid one `expect`ed, which would panic (no
+   undefined behavior: no unchecked conversion anywhere); now a sequence
+   cut short is no character and an invalid one U+FFFD (`utf8_char_at`,
+   `utf8_string`, `utf8_substring`, lossy).
+   4.4 MB, ten integers read: 0.04 s with the start, `read-file` 0.08.
+   **`full`, and a file the system will not map (the user's, 2026-12-04:
+   "return failed, but does the signal indicate *why*?";
+   items 1-3 approved, `io-error` not widened yet).** The area of 16 GiB
+   that mapped files share with pinned bytevectors and reaps used to
+   panic when full; now `mmap-file` (and `mmap-mapping-file`) runs a full
+   collection, which gives back the runs of mapped files not reached, and
+   tries once more; still no room, the new arm `(full unit)`: what fills
+   the area is the program's, its way out its own (let go of other
+   mapped files, read in parts). So both primitives are `Reenters`
+   (`mmap-mapping-file` roots its description across the collection).
+   `Heap::map_bytes` says `MapBytes::{Mapped, Unmappable, Full}`;
+   `pinned_object` gives none where full (`make_pinned_bytevector` still
+   panics, as the area's other users do: an out-of-memory question of its
+   own). A file the kernel will not map (`ENODEV`, as sysfs; `ENOMEM`;
+   too many mappings) is read whole instead, the same bytes, so `failed`
+   is only the opening's or the read's (`world::FileBytes`); the watched
+   ranges' table full was already read instead, in the ordinary heap,
+   never this area. The evaluator reads, never `full`. Tests:
+   `mmap_file.rs` (sysfs's file read on every machine; seven 2 GiB sparse
+   files held, then `full`, then one mapped once let go, on every machine
+   that maps). Not done: `io-error`'s kinds (`no-memory`,
+   `too-many-open`, `unsupported`), for every operation.
+3. **A binary encoding of data**: `(data->bytes x)` of frozen data,
+   `(bytes->data T b)` a form giving `T`'s value or `(sum bad k)`.
+   Typed (kc's values are its own datatypes), specified, versioned, no
+   addresses: the same value the same bytes everywhere. Its plan made from
+   `T`'s description when compiled, as §325's `eqv?` plan is
+   (`docs/research/key-descriptions.md`). Sharing: whether two equal
+   immutable values are one object is unspecified, so the bytes may not
+   depend on it: **a part equal in structure to an earlier one is written
+   as a reference back to it, found by hashing** (the user's, 2026-12-04),
+   canonical, one hash a node. Decoding checks everything (the bytes come
+   from outside); a header with the version and a fingerprint of `T`'s
+   description, so the wrong type is refused, not misread; strings
+   decoded from mapped bytes are slices of them. Not `.fasl` images of a
+   value: those carry relocations and one build's layout.
+   **Decided (the user's, 2026-12-04: "Okay we can do that for now"):**
+   the description's one code for every atom compared by value (`1`)
+   split by kind for the encoding (`int`, `f64`, `char`, `bool`, `unit`,
+   `symbol`, `keyword`), so that decoding gives the type's kind, never
+   another's, and tables hash as before; a reference back only for a part
+   larger than an atom; a header of the version and the fingerprint of
+   `T`'s description; **cyclic data refused, `bad`, for now** ("We will
+   need/want to do cycles eventually but it can wait for later version"):
+   a later version of the format encodes cycles, canonically.
+   **And (the user's, 2026-12-04: "Everything you said sounds good"):**
+   the type named in both forms, `(data->bytes T x)` and `(bytes->data T
+   b)` (not inferred as `eqv?`'s is: a writer's type chosen silently, a
+   `(listof u8)` where the reader names `(listof int)`, would be refused
+   by the fingerprint; kayak, whose draft infers it, to be told); the
+   header's fingerprint of the encoding's shape, every integer type one
+   "integer", each value's range checked against the reader's `T` as it
+   is decoded (300 where `T` says `u8` is `bad`); a symbol or keyword
+   referable as a string is (interned: found by its address; decoded,
+   interned once), not only parts larger than an atom; a sum's tag
+   written as its arm's number. `data->bytes` gives `(sumof (data
+   bytevector) (cyclic unit))`, a cycle found as it walks (a part reached
+   again while it is written); a reference to a part still being decoded
+   is `bad`, so decoding never makes a cycle. A reference read where the
+   reader's type differs from where its part was is checked against that
+   type too, each (part, type) once.
+   **Done (2026-12-04).** `fixpt_runtime::data` (`Plan`, `encode`,
+   `decode`; `%fx26-data->bytes`, `%fx26-bytes->data`); both checkers'
+   data descriptions (`keys.rs`'s `Walk::data`, `check-test-facts.fx`'s
+   `k-key-data?`, `k-data-made`, `k-key-kinds`), both parsers; the
+   evaluator's own in FX-26 (`eval-data.fx`, given to `eval-bloblets.fx`
+   by the conductor). Found as it was made: a product's fields must be
+   labeled in the description (the evaluator's products are, and the
+   shape should say them); FX-26's unit is the symbol `#u` in compiled
+   code, so an atom fits by its tag, not its value, and that symbol is
+   never referred to; an abstract type is refused (bytes would make a
+   value its operations never made). The format in `fx26.md` ("Data as
+   bytes"). 20,000 of kayak's items written and read back in 0.27 s,
+   about 1.3 µs a part. **Later:** cycles (a version 2); the first pass's
+   hashing (most of the time; the maps are `fixpt_hash`'s SipHash) and
+   the plan made once per type, not per call; a decoded string or `utf8`
+   a slice of the bytes when they are frozen (mapped); in the evaluator,
+   the symbol `#u` and unit are two values, in compiled code one, so bytes
+   made by hand can read differently there in one corner (a part referred
+   to whose unit field is read as a symbol elsewhere): the representations'
+   difference, not the format's.
+4. **A stable hash and fingerprint**: §325's 32-bit hash of a frozen key's
+   structure pinned down, the same on every machine, run and version, its
+   algorithm named in `fx26.md`, so that a file may keep it; and kayak's
+   `bytes-fingerprint`, `utf8-fingerprint`, `string-fingerprint` (64 bits;
+   FNV-1a 64 is what kayak writes now; XXH3-64 or SipHash-1-3 are
+   alternatives; the string's of its UTF-8, so the two agree).
+   **Done (2026-12-04), FNV-1a 64** (the user's, "we can do that for
+   now", of the proposal): `%fx26-bytes-fingerprint`, `-utf8-`,
+   `-string-` (the bytes in place, `Heap::bytes_text`; a string's UTF-8
+   made a character at a time, nothing copied), each an `i64`, which is an
+   `int` (kayak folds with `i64-xor`); the evaluator's in
+   `eval-bloblets.fx`. Test `fixpt-cli/tests/fingerprints.rs`, against
+   Python's. Measured, native code: 1.1 ns a byte; a call 0.53 µs at
+   first, nearly all of it the `i64` result boxed and unboxed through
+   `BigInt` (`exact_out`, `low_64_bits`); now one or two limbs directly
+   (`num::store_i128`, `bignum_i128`, `bignum_low_64`, every `i64` and
+   `u64` boxed or unboxed by native code faster too; `tests/small_bignums.rs`
+   agrees with `BigInt` at each edge): 0.15 µs, the general call-out and
+   the box. **Later:** the loop in line in native code, its result raw.
+   §325's table hash fixed as it was: specified in `fx26.md` ("The hash of
+   a key", its representation's words written out: a character `(c << 8)
+   | 0x43`), held to by `fixpt-runtime/tests/table_hash.rs`, values
+   computed in Python from that text. Not stable, said: a part compared by
+   identity, a gensym.
+5. **A `mapping` whose table lives in a file** (the user's, 2026-12-04:
+   "this is what I want"): `(mapping->file m path)` writes a table of
+   frozen keys and values; `(mmap-mapping-file path)` maps it and reads
+   nothing, a read-only `mapping`; a lookup hashes the key (4), probes the
+   table in the mapped pages, and decodes only the entry it finds (3).
+   `mapping-ref` and its kin take it; a write is refused by its type. A
+   header with the format's version and a fingerprint of the key and
+   value types. The file format is a design of its own: open addressing
+   with the kept hash beside each slot, as §325's index has it.
+   Named `mmap-mapping-file` since 2026-12-04 (the user's, with
+   `mmap-file`). **Done (2026-12-04).** `(mapping->file K V m path)`,
+   `(mmap-mapping-file K V path)`, the mapping at `const`; the file in
+   `fx26.md` ("A mapping's file"); `fixpt_runtime::mapfile`, a heap kind
+   of its own (`mapped-table`) whose reads the mapping primitives
+   dispatch to, its writes refused by its type (and the runtime). A key
+   found by its data bytes (canonical, so no decoding to compare), the
+   index's hash FNV-1a 64's low 32 bits of them; not §325's hash, which
+   needs no bytes but would need the key decoded to compare. Both
+   checkers make the operand `(7 k v)`; both parsers' description forms
+   one clause now (`desc-form-*`, `identity-of` among them). The
+   evaluator reads the file whole (`eval-data.fx`), writing the same
+   bytes. Found as it was made: compiling the description at each lookup
+   was 5.9 µs of it; `data::PlanCache` (the runtime's, kept while the
+   heap's count of moves is unchanged) made it 0.5 µs. **Later:** a
+   lookup's key written without the first pass's hashing (a key is small);
+   a value decoded as slices of the mapped bytes; walks through the cache.
+6. Kayak's file operations: `append-file` (`O_APPEND`, one write, not
+   flushed), `rename-file` (POSIX's, atomic), `delete-file` (`gone` if
+   absent), `make-directory` (`exists`). Small. **Done (2026-12-04):**
+   `world::append_file` (the file made if none), `rename_file`,
+   `delete_file`, `make_directory` (`exists` only for a directory there;
+   a file in the way is `already-exists`, failed); the evaluator's in
+   `eval-bloblets.fx` (`ev-files!`). Test `fixpt-cli/tests/file_ops.rs`.
+7. Later, kayak's own item 6: Unix-domain sockets, after it measures a
+   resident `kc serve`. With asynchronous I/O: waiting for readiness
+   (epoll, kqueue) as `pselect` arms first; io_uring a Linux-only fast
+   path under one completion-shaped interface (the user's: Linux-only is
+   fine), its buffers §336's pinned bytevectors, a pending operation a
+   root of its buffer.
+   **Decided (the user's, 2026-12-04):** "jump straight to io_uring":
+   completion-shaped, io_uring on Linux written ourselves in
+   `fixpt-memmgmt` on `libc`'s system calls (no crate), `poll` the
+   fallback (the Mac, a Linux with io_uring off), kqueue later. A new
+   effect, `(io socket)`. Operations: `listen-local`, `connect-local`,
+   `accept`, `socket-read` (what comes, at most `n`), `socket-read-exactly`,
+   `socket-write` (all, copied into a pinned buffer), `socket-close`,
+   `listener-close`; reads given as frozen `bytes`; no `SIGPIPE`; a
+   waiting operation waits its task alone; `pselect` arms for `accept` and
+   `socket-read`. Opaque handles, `socket` and `listener`, not numbers.
+   **Reclaiming (the user's: "an explicit operation we still have to call
+   from time to time ... all we need then is to tell when the other
+   object was collected"):** a weak reference to each handle in the
+   runtime's table of descriptors (`make-weak-pair`'s), `(sockets-reclaim!)`
+   closing those whose handle a collection found unreachable; also run by
+   `listen-local`, `connect-local` and `accept` when the table has doubled
+   since. No finalizer. A read or accept completed is kept in its socket's
+   slot until taken, so a `pselect` arm not chosen loses nothing; a socket
+   reclaimed with an operation in flight has it cancelled, its completion
+   waited for, before its descriptor is closed and its buffer let go.
+   Stages: (1) the rings and the fallback in `fixpt-memmgmt`; (2) the
+   runtime's sockets and the scheduler's wait (completions on an eventfd
+   it polls with its wake pipe); (3) both front ends, the events, the
+   evaluator; (4) tests on every machine, `fx26.md`.
+   **Done (2026-12-04).** (1) `fixpt_memmgmt::aio` (e99906f1): its buffers
+   its own (a read copied out once), not the program's pinned bytevectors:
+   no `unsafe` outside it, and nothing the kernel writes is the program's.
+   (2)-(4) `fixpt_runtime::sockets`, in `World`; `%sched` 59-61 and the
+   idle wait (`World::wait_any`, the ring's eventfd or `poll`'s descriptors
+   beside the wake pipe and the standard input); generative types 27 and
+   28; `(io socket)`, kind 16; `socket-read` and `accept` arms in both
+   parsers, their events in `processes.fx`; the evaluator's handles in
+   `o-socket`, `o-listener` (`ev-sched-socket`). As built: a direct call
+   waits as `read-byte` does (every task), an arm its task alone, the
+   language's way; `socket-read` takes no count (an arm's wait has one
+   operand), at most 64 KiB, and `socket-read-exactly`; `connect-local`
+   synchronous. **Later:** a write arm; zero-copy into pinned
+   bytevectors (a lending of heap memory to the kernel); epoll and kqueue;
+   TCP; fewer `dup`s (each operation takes its own descriptor).
+
+## 338. Affine types: what owns a value used once (research; the user's, 2026-12-04, asked whether io_uring motivates them)
+
+io_uring's buffer is the kernel's while an operation is in flight. With
+§336's pinned buffers, a pending operation rooting its buffer and the
+effects ordering the wait (`(write r)`), nothing is unsafe without
+ownership: a race on a buffer in flight leaves its bytes unspecified.
+Rust's io_uring libraries learned that lending a borrowed buffer is
+unsound under cancellation and pass the buffer in and back
+(tokio-uring, monoio), the shape an affine type would check; Fixpt's
+interface should have that shape even unchecked. A run-time "lent" bit
+would cost every in-line access. Affine types in both checkers (inference,
+`poly`, closures capturing one, macros) are worth it only for more than
+this: a descriptor closed once; process numbers, bare `int`s now; a
+mapping unmapped early; one-shot continuations (`make-one-shot`, checked
+at run time). Not a precondition for any of §337.
+
+## 339. Caches on disk: a mapping's store, and what language servers and incremental compilers need of it (the user's, 2026-12-07: first customers "language servers and incremental compilers (think salsa) that want to store cache information on disk")
+
+Their caches: looked up by key, each result checked against its inputs'
+fingerprints; thrown away rather than ever wrong; mostly the same from one
+session to the next; perhaps shared by a language server and a build; of
+another shape after an upgrade. In the order agreed:
+
+1. **A mapping's store.** **Done (2026-12-07; the user's: "Go ahead").**
+   `(mmap-mapping-store K V dir)`, `(mapping-store-add! K V dir changes
+   removed)`, `(mapping-store-merge! K V dir)`, in both front ends and the
+   evaluator (`fx26.md`, "A mapping's store"). A directory of mapping
+   files, newest first, named by a `MANIFEST` that a rename replaces;
+   a removal a value of no bytes (no data's bytes are empty, so a mapping's
+   file is unchanged and `mmap-mapping-file` passes one by); the count kept
+   in the manifest, an add asking the layers' indexes; a merge streams its
+   layer from the mapped layers (`world::replace_file_with`), the merged
+   entries never held whole, and reads the layers outside the heap
+   (`world::FileBytes`), so it is never `full`. A mapped table holds its
+   layers in its own fields (`mapfile::table`), a walk's place a layer's
+   number and an offset. Cleaning a cache without a callback: removals
+   added, then a merge. `fixpt_runtime::mapstore`, `eval-data.fx`'s
+   `ed-store-*`; tests `fixpt-cli/tests/mapping_store.rs`.
+2. **Writers at once: transactions, optimistic.** **Done (2026-12-07;
+   the user's: "Maybe add transactions as a thing?", then "Go ahead" to the
+   optimistic version).** A snapshot remembers its directory and version;
+   `(mapping-store-commit! K V snapshot changes removed)` publishes only if
+   the store has not moved, else `conflict`; `add!` publishes on the store
+   as it is; a merge replaces only the layers it read, layers published
+   since kept above. Each publishing under `LOCK` (std's `File::lock`),
+   held by the runtime alone, no program's code under it: the layer written
+   beside the store first, then, locked, the version checked, the layer
+   named for the next number, the count found, the manifest replaced, the
+   unnamed layers removed. Lock-free first proposed (a manifest per
+   version, `link` refusing a taken name), dropped: once old manifests are
+   removed a slow writer can make one again and its commit is lost while
+   reported done. The evaluator written in FX-26 makes its layers' bytes
+   and publishes them through `%mapping-store-publish!` (checked whole:
+   `mapfile::check_whole`), so it takes the same lock. Tests in
+   `mapping_store.rs`: commits, conflicts, published bytes on every
+   machine; four writers, a merger and a reader in processes of their own.
+3. **128-bit fingerprints** for keys made of content's: a 64-bit FNV-1a
+   collision is a wrong compilation (rustc's are 128-bit). The table's
+   hash stays as it is. Deferred until a customer keys a cache by a
+   fingerprint (the user's, 2026-12-07: "a pure documentation fix sounds
+   good for now"): `fx26.md`'s store section says how to make a collision
+   a miss meanwhile (the input's length and a second check in the value).
+4. **Past 4 GiB a file, and outside the 16 GiB area**: 64-bit offsets (a
+   version 2), and a table holding its mapping outside the heap, when a
+   customer needs it.
+
+Not wanted for these customers (the user's, 2026-12-07, agreed): a log for
+crash safety (a crash loses only cache, and a store is never half-written),
+writes spilling from memory, order and ranges, secondary indexes, columns.
+Later if asked: merging some layers, Bloom filters per layer, a version key
+of the program's own (meanwhile in the path or the key, said in `fx26.md`).
+
+## 340. Sums and products in a place: `#:at`, and `placing-in` (the user's, 2026-12-08: "Let's see if you can drive this, but maybe leave out the placed data type part")
+
+To use places and arenas for data a program defines: a sum's or product's
+type had no region, so it was the heap's, always.
+
+1. **A region on `sumof` and `productof`.** **Done (2026-12-08).**
+   `(sumof … #:at R)`, `(productof … #:at R)`, `(tupleof … #:at R)`, `R`
+   frozen data's, `acyclic` (the heap's) left out. Covariant as frozen
+   data is; a place's data kept in it as `letrena`'s escape check and
+   masking keep a list's; `extract` and `tagcase` read the region; joins,
+   meets, `oneof`, `allof`, substitution, unification and reps
+   carry it. Both checkers (`fx26.md`, "Sums and products in a place").
+2. **`(rdata p e)`** (2026-12-08), a sum or product made and then copied
+   into the place: replaced by (3), at the user's word ("I want you to
+   resolve the rdata copies problem"; "How SHOULD we avoid intermediate
+   copies?").
+3. **`(placing-in p e)`: built in place, never copied.** **Done
+   (2026-12-08).** The user's name for it. Decided with the user: no change
+   to the calling convention, since a sum or product is always boxed, so
+   what was copied was not a return value but the object, which is built
+   where it is constructed: the place goes to each construction, and to a
+   procedure that builds data as an argument (`(place r)`), region
+   polymorphism as the ML Kit has it. Lexical, not dynamic: the
+   constructions written in `e`'s values, through `if`, `let`, `begin`,
+   `tagcase`, `the`, and in their fields, unless a field's type is the
+   heap's. A value it does not build refused (no `rcopy`: "Why would you
+   ever use rcopy when rdata is available?"). Both parsers, both checkers,
+   every back end: `%region-make-frozen`, `Datum::InHeap`. Tests:
+   `run/placing-in.fx` on every machine, `regions/placing-in-*.fx`, the
+   parsers' trees and refusals alike, register code's heap untouched
+   (`register_code.rs`).
+4. **`define-datatype`'s own `#:at`** (left out, at the user's word):
+   `(define-datatype (t (r place)) … #:at (acyclic r))`, its constructors
+   taking the place. Sugar for (1) and (3). Meanwhile a procedural macro
+   does it (the user's, 2026-12-08: "maybe with our own new procedural
+   macro"): `procedural/placed-datatype.fx`.
+5. ~~**Native code's `%region-make-frozen` in line**~~ — done
+   2026-12-08 (the user's: "Inline native allocation"): in the region's
+   current chunk as `rcons`'s, else the call-out, in all eight generators
+   of machine code (register code's `region-frozen`, Rust's and FX-26's,
+   x86_64 and arm64; the direct ones', `%make-frozen`'s with the region's
+   slot). Measured first: a 100-cell list in a fresh arena, 200 000 times,
+   2.4 s against 0.20 s in the heap (the call-out, `make_frozen` and
+   `set_bloblet_slot` the profile's top); after, 0.23–0.24 s on each of
+   the four x86_64 machines of register code (the rest a fresh chunk each
+   round). `programs/native/region-made.fx` under collections
+   (`tests/direct.rs`). A product of more than six fields still calls out
+   (eight operands at most, as `%region-closure`'s).
+6. ~~**A minor collection scans a region's chunk only past how far the last
+   one did**~~ — done 2026-12-08 (the user's: "Go ahead", to the design
+   of a mark per chunk). Measured first (`arena-bench`, against main with
+   a no-op `placing-in` macro): a phase's 250 000-cell list kept across
+   minor collections, an arena's copied 4.3 M words against the heap's
+   34.4 M, one major collection against five, but its minor collections
+   174 ms against 112 ms, each scanning every live arena whole. Now each
+   chunk and large object of a live region keeps how far a minor
+   collection scanned it (`Regions::scanned`, dropped whenever a chunk is
+   handed out): below it, only the dirty cards (the region areas are the
+   old space's generation, so every machine's write barrier marks them;
+   building an object needs none, being past the mark); past it, scanned
+   whole and the crossing map told. Sound as the old space is: a minor
+   collection leaves nothing referring into the nursery, and only a
+   barriered store makes one again. After: the arena's minor collections
+   62 ms, the program 0.43 s against the heap's 0.55 s. Checked: the
+   verifier (`FIXPT_VERIFY_BARRIER`) covers the scanned part; the 54
+   region programs on all twelve machines with it, a minor collection
+   every 1000 safepoints and a major every 5000, the same as plain (one,
+   `bench/lists-region.fx` on the evaluator, past 600 s); two heap tests
+   (`tests/nursery.rs`), one failing with the dirty cards unscanned.
+7. ~~**A region constant's place, `(place-of @c)`**~~ — done 2026-12-08
+   (Kayak's request, `kayak/docs/requests/fixpt-constant-places.md`,
+   drafted on 5a102d2d; the user's: "Go ahead and start"). A constant is
+   a place; `(place-of @c)` its value, `((proj %place-of @c))`, the heap's
+   at run time (`#f`, `%fx26-heap-place`); `(placing-in @c e)` short for
+   it; frozen data built there the heap's `acyclic`, mutable data at
+   `@c`. A place binder nothing solves is the heap (but a `data`
+   binder's), since `(acyclic p)` against the heap's data no longer
+   solves `p`: an argument's `(place @c)` may (`docs/fx26.md`, "A region
+   constant's place"). Answers to Kayak's questions: the name
+   `place-of`; frozen data the heap's `acyclic`; `rcons` told `acyclic`
+   makes a frozen list there; no declaration of a constant. Not done,
+   at the user's word ("heap dumping is probably more important"): a
+   reap per constant that never ends, as Fixpt's own space for one. A
+   dump makes an image with no region live (`Heap::image_parts_at`), and
+   a constant's place may be kept in data, so its handle must stay its
+   own across a dump: the reap's data moved into the old space as the
+   dump is made, its slot reserved, and the image recording which, so a
+   heap loaded reserves them again. Worth it only if measured to pay
+   (kc's database, Kayak's C758 census).
+8. ~~**`placing-in` building pairs**~~ — done 2026-12-08 (the user's:
+   "Okay let's give it a shot", to a pair placed where its type is the
+   place's). A plain `cons` in the positions a sum is placed in is built
+   in the place where its region, solved as anywhere, is the place's, or
+   nothing said (synthesised: `(acyclic p)`); else in the heap
+   (`Datum::InHeap`). Compiled as `%region-cons`, verified as `rcons`
+   (`docs/fx26.md`, "Pairs in a place"). For a constant, the heap still:
+   pretenuring a constant's data is item 7's reap.
+
+## 341. No reserved words: the kernel's forms as bindings (the user's, 2026-12-08: "this is a silly property for a modern lisp", and "Yes" to this plan)
+
+Scheme has no keywords: a program may bind any name locally, and the
+other modules that use that name are undisturbed. FX-26 reserves 135
+(`top::KEYWORDS`; `macros-kernel.fx`'s `reserved-words`), and Kayak keeps
+meeting words of Fixpt's it wanted for its own. Folds in §58 (`sum`, and
+the survey of which words could move to standard bindings) and brings
+the kernel's forms under §295's and §296's rules for macros.
+
+**Found (2026-12-08), both checkers agreeing:** a local binder of a
+kernel word is accepted and then ignored at a head:
+`(let ((if (lambda ((a int) (b int) (c int)) a))) (if 1 2 3))` is still
+the special form ("an `if` test must be a bool"), `tagcase` likewise; `(let
+((sum f)) (sum 4))` is refused as a malformed injection. A macro's name
+(`when`) and a standard procedure's (`get`, `list`) are shadowed already
+(§295), and `(define product 3) product` is a variable.
+
+**The 135, by kind:** about 40 kernel forms (`lambda`, `if`, `let`,
+`tagcase`, `sum`, `product`, `placing-in`, `letrena`, `quote`, …); about
+30 words only of descriptions (`pure`, `read`, `write`, `alloc`, `type`,
+`region`, `listof`, `acyclic`, …); about 50 operations that are forms for
+their typing (`send`, `self`, `receive`, `select`, `extract`, `icell-get`,
+`eqv?`, `data->bytes`, the `bloblet-*`, `blobref-*` and `mapping-*`
+families, …); words only inside another form (`else`, `=>`).
+
+**No special case for the builtins** (the user's: a solution for `(with
+m (if a b c))` must cover `(with m2 (form-from-m2 a b c))` as well): a
+kernel form is a binding as a macro is, and every rule for a macro's name
+holds of it. Steps, each in both front ends and the evaluator:
+1. A local binder of a kernel word shadows it, as §295 made a macro's
+   name shadowed: the hole above closed.
+2. The kernel's forms as `#%fx`'s exports, in scope by default, as
+   standard references already are (`(with #%fx symbol->keyword)`): a head
+   is `if`'s form where it refers to `#%fx`'s `if`, decided by its
+   binding, never by its spelling (each dispatch on a name's string in
+   `parse.rs`, `parser-exps.fx`, the expanders' walks). A template's `if`
+   is the kernel's wherever the macro is used, by hygiene (to be checked
+   of a program's macros, as `macros.md` says of the built-in ones). A
+   file's top level its own scope, so a `(define if …)` there reaches no
+   other file (§294 found a file's macros reaching the session's).
+3. A description's words read by name only where a description is
+   expected, so `read` or `type` may be a program's variable; the forms
+   for their typing made standard bindings one at a time where a type
+   says them, else primitive forms reached through `#%fx`, shadowable
+   either way.
+4. `with` as for a macro's name today: a head means what it means
+   outside, and the checker refuses where the module gives a value of
+   that name ("`if` is the kernel's form here, and `m` gives a value of
+   that name").
+5. Later, with the rest of §295 and §296's step 2: the expander knows
+   what a `with` binds (the names it lists, or a `moduleof` it can read),
+   so a module may give syntax, its own `if` among it, and step 4's
+   refusal stays only where it cannot know.
+
+Steps 1 to 4 are Kayak's need: a name bound locally or defined in its
+own module meets nothing of Fixpt's.
+
+Built (2026-12-08), step 1, both front ends (`docs/fx26.md`, "A kernel's
+word bound"): the program's walk reads a list a kernel's word heads by its
+scope, as §295 reads a macro's (`Scoped::words`, `scoped-words`), for the
+words a form writes twice at least (a binder and a head are two places,
+so no form that binds one and heads a list with it is missed; most forms
+have none and are not walked); a list that fits not its form's signature
+read as an application until its scope says. Each list so read is written
+`(%app word e …)` before the form is parsed (`top_syn`,
+`kernel_heads_written`; `written-top`, `kernel-heads-written`), which
+both parsers read as an application. A head is the program's where it has
+no expansion and is at a text's place (`program_wrote`, `program-wrote?`):
+a form the Rust expander made reaches the front end written in FX-26 with
+a template's parts at provenance ids, expansion 0, which read the template's
+`if` as the program's until this said so. Module items too. Measured
+before choosing the twice-written gate: aligning every form costs about a
+tenth of the Rust checker's time over the macro-free test programs.
+Choices made unasked: `CLAUDE_CHOICES.md`. Test: `run/kernel-words-bound.fx`
+(the same on all twelve machines), three same-trees cases.
+
+Built (2026-12-08), step 2's top-level part, both front ends: a word a
+top level defines (`define`, `define*`, `define-rec`, a syscall) is bound
+for the forms after it as a binder around them is: a program's or a
+session's globals (`top_syn`, `global_type`; `written-top`,
+`global-now?`), a module file's items (`items_heads_written` for every
+file; `own-headed` in `own-each`, and `words-headed` for a file of no
+macro of its own, if an item defines such a word). Kayak's case: a
+module file's `(define send …)` then `(send x x)`, before the kernel's
+`send` form. Left of step 2: the forms reached again as `#%fx`'s where a
+word is so defined; names an `import` or `include` defines (with steps 4
+and 5). Every walk of a form is told the words its top level defines
+(`Withs::top_words`, `top-words`), the expander's too: the Rust one,
+which expands a program before checking it, from the forms read before
+(`top_words_of`). Test: `modules/kernel-words-defined.fx` with
+`module-files/kernel-words.fx`, the same on all twelve machines.
+
+Step 2's questions, answered (the user's, 2026-12-09):
+- The way back is a path, `#%fx::if`, which the reader learns (today
+  `#%fx` is read only inside `with`). Built (2026-12-09), both front
+  ends: `docs/fx26.md`, "A kernel's word bound"; `run/kernel-fx-paths.fx`. An expander rewrites such a head to
+  an internal form no binder can shadow; the parsers keep dispatching on
+  names behind it. (`#%fx-if`, a core name of its own, was the other
+  option: considered and not taken, since a path is how any module's
+  syntax will be reached in step 5.)
+- A template may bind a kernel word; hygiene renames the binder. Built
+  (2026-12-09), both front ends: a template's value binder may be a
+  kernel's word, and the template may name it as a variable; where a
+  part could be either, a form's word read by name is preferred, as in a
+  program. A template that binds `w` and also writes `(w …)` (or a clause
+  read by `w`) is refused where the macro is defined, its heads being read
+  by spelling ("rename the binder"). Tests:
+  `run/kernel-template-binders.fx`, `macros/template-binds-word-head.fx`.
+- Trailmarks and macros' names bindable everywhere (the user's,
+  2026-12-10: "Weird: you're letting people rebind lambda and macro names,
+  but not trail markers? That sounds like an artificial limitation", and
+  "Yes make trailmarks and macro names bindable everywhere"). Built, both
+  front ends: a trailmark the program writes in a use, under a binder of
+  its name around the use, is a variable there, no trailmark nor form's
+  word, in the use's alignment and its clauses' matching
+  (`Withs::use_bound`, `shadowed`; `use-bound`, `shadowed?`), a
+  template's the trailmark still (hygiene); so `(twice else)` under a
+  binder of `else` too. A use's binder may be a trailmark; a template's
+  value binder a trailmark or a macro's name, under the same refusal as a
+  kernel's word; where a union's members are told apart, a trailmark is
+  only a trailmark (`fits_strictly`, `strictly-fitting`). A description's
+  binder of either still refused (step 3). Tests:
+  `run/kernel-marks-bound.fx`, `macros/template-binds-macro-head.fx`.
+- An `include`d file's definitions shadow the including file's later
+  forms, as Scheme's `include` pastes text. So it was already (an
+  include's names are globals): `modules/kernel-words-included.fx`.
+- A file's top level its own scope: checked, and tested, that a kernel
+  word one file defines leaves another file of the same call unchanged.
+  So it was already: `modules/kernel-words-files.fx`, which found the
+  FX-26 side's loads scan loading the scheduler for a shadowed `(send …)`,
+  each file after numbered one more than the Rust side numbers it: the
+  scan now reads forms as the checkers do (`kernel_heads_aside`). (`fixpt run a.fx
+  b.fx` runs both in one session, a REPL's, where `b.fx` sees `a.fx`'s
+  `if` as it sees its other definitions.)
+- At the REPL, a definition that shadows a kernel word says so in a
+  line; in a file, nothing. Built (2026-12-09): `fixpt-cli`'s
+  `shadowing_said`; `tests/repl_kernel_words.rs`.
+- `else` and `=>` become bindings `#%fx` exports, as R6RS's auxiliary
+  syntax: `(let ((else #f)) (cond (else 1)))` tests the variable. Built
+  (2026-12-09), `else`, both front ends: a list a form reads by a word
+  that a binder around binds or the top level defines (`(else e …)`) is
+  read by its scope, a clause of another shape there, `((begin else) e
+  …)`, or refused where it has none (`case`'s); `#%fx::else` the form's
+  (`Scoped::clauses`, `words_at`; `union-fit`, `literal-at!`, new
+  `macros-words.fx` and `macros-params.fx`, moved from `macros-nodes.fx`).
+  `=>` needs nothing: no `cond` here reads it, and a kind's `(=> …)` is a
+  description's (step 3). Tests: `run/kernel-else-bound.fx`,
+  `macros/else-bound-case.fx`, `macros/else-bound-cond.fx`.
+- A definition only counts where the program wrote its name; one a
+  template wrote is renamed by hygiene and shadows nothing.
+- Step 3 (the user's, 2026-12-10: "You can do all of them. I see no
+  reason to go half-hearted here", and "Why wouldn't you convert them to
+  standard procedures if you can?"): survey of the ~55 operations that are
+  forms for their typing, `CLAUDE_CHOICES.md` 40. Built:
+  `blobref-owner`, `blobref-offset` standard procedures
+  (`bloblet/blobref-procedures.fx`); `send`, `receive`, `self`,
+  `icell-get`, `icell-put!` the scheduler's members, and `mapping-update!`,
+  `session-commit!` those of a new file built in, `fx26:prelude.fx`
+  (`run/standard-procedures.fx`): a standard name whose value a file built
+  in gives (`check::MODULE_BINDINGS`; `module-bound?`, `module-file`), a
+  free reference to it written `(with #%fx n)` by the last rewrite (the
+  walk finds it free), which both parsers read as that file's load, once,
+  and its member, typed as its `%processes:` or `%prelude:` standard
+  binding (`library_type`, `k-library-type`). The loads' scans read forms
+  so too, a session's handed ones with its globals (`loads_scanned`).
+- A macro named as a kernel's word (`(define-syntax if …)`), refused
+  before: it shadows the form for the forms after it, as a definition
+  does, a template written after it its use too, `#%fx::if` the form;
+  refused where a macro defined before writes the word in its template,
+  there the kernel's, which the macro would change (`Macros::define_in`,
+  `macro-name-said`). A macro's use that fits not its signature is an
+  application until its scope says, as a kernel's word's (`macro_misfits`,
+  `misfit?`), and one named as a kernel's word read as an application is
+  written `(%app …)`. Tests: `macros/kernel-word-macro.fx`,
+  `macros/kernel-word-macro-template.fx`.
+- Step 4, built (2026-12-10), both front ends: a list a kernel's word
+  heads, the program's, in a `with`'s body is the form, as outside it,
+  and refused where the module gives a value of that name: "`if` is the
+  kernel's form here, as outside this `with`, and `lib` gives a value of
+  that name, which this `with` would seem to call: `(lib::if …)` calls
+  it". The expander notes such heads as it notes a macro's (`expand_at`,
+  `expand-at`; its walk now runs on a form of such a `with`,
+  `with_kernel_heads`, `with-kernel-heads?`), and the check of a `with`
+  refuses them as it does a macro (`Checker::synth_with`, `k-macro-clash`).
+  Tests: `modules/with-kernel-word.fx`, `modules/kernel-word-path.fx`.
+- The kernel's words as real entries of the standard environment (one
+  table with the macros' names, a word a form reads resolved by entry,
+  `(define-syntax my-else #%fx::else)`): asked for, then put off to step 5
+  (the user's, 2026-12-09, "Yes" to: almost all a standard-library
+  reading promises works already, the bound word a variable, a template's
+  the form's, `#%fx::w` its qualified name; entries are what step 5's
+  modules that give syntax need).
+
+Step 5, in three parts (the user's, 2026-12-09: "I don't think we need to
+keep deferring, unless there's a design blocker"; and "Yes" to shapes as
+the specification expansion follows, a definition's shape settled before
+the forms after it are read): A, a `with` of known shape binds as a `let`
+does; B, the kernel's words as entries; C, modules that give syntax.
+
+Built (2026-12-09), A, both front ends: a walk reads what each module
+opened around a list gives (`Aligner::modules_given`, the shapes' walk's
+`Shaper` on the walk's own nodes; FX-26's `modules-given!`, by the place
+of the module's expression, `given-places`, read by `bound-in?`), and a
+name it gives binds a list's head as a binder there would: a kernel's
+word, a macro's name, a trailmark, `else`. On where a program's top-level
+form is read (`Withs::given`, the shapes of the globals it writes as the
+checker has them, `Checker::given_globals`; `given-for!`), and for a
+module file's items (`items_given_begun`, `file-given-begun!`, of the
+items before, none of the program's but the files it loaded,
+`shared-only`). A program is expanded before it is checked, so its forms
+before the one expanded are shaped ahead (`Macros::shaped_ahead`,
+`Known::ahead`), lazily, where a macro's name heads a list in a body
+(`opens_macro_heads`); FX-26 reads a form at a time and needs none. A
+macro's name read so is written `(%app name …)` (`Part::App`, `pt-app`).
+Step 4's refusal stays where the shape is not known. Fixed on the way: a
+module file's items, the shapes of what they open written in already
+(`#:relied`), were not walked at all by the kernel's words' rewrite, so a
+local binder of `if` in a module file's `with` body was not read either
+(`relied_of`/`relied_put`, `relied-of`/`relied-put`); the check that a
+file's macro is not used before its definition read a `#:relied` record's
+names as uses, and a list read as an application as one
+(`without_own_macros`, `parser.fx`'s `unrelied`); FX-26's module files
+were read before the shaper was given the loads' files (`parse-program`).
+`alpha_renamed` writes a template's kernel's word in a `with`'s body
+`#%fx::w`, as text must. Cost: Kayak's stage 0 (`bce2244`, today's
+Fixpt refusing it at its form 29691 before and after) 11.7 s to 12.1 s;
+FX-26's extra walk only where a module whose name is not provably free,
+or whose shape gives a head, is opened (`given-needed?`).
+
+Built (2026-12-09), B, both front ends: an alias, `(define-syntax new
+old)`, binds `new` to the entry `old` is bound to where it is defined, one
+entry, not a copy: a macro's (a procedural one's procedure too, FX-26's
+`alias-defined!`), a trailmark's or a syntax type's, or a kernel's form's
+(`#%fx::if`, or `if` nothing the top level defines binds), an entry of its
+own of the form's signature whose use is `(#%fx::if …)` (`Macro::kernel`,
+`define_alias`, `expand_use`; FX-26's `define-alias`, `alias-use`, the
+entry's one binder `#%fx::if`, `alias-word`). A word a kernel's form reads,
+`else`, is matched by its spelling or by its binding to the standard
+trailmark (`literal_named`, `lit-named?`): an alias of `else` is `else` in
+`cond` and `case`, in a macro's `#:trailmarks (else)` (matched before a
+kernel's word by spelling now, `matches`, `matched`), read by its scope as
+`else` is (`words_of`, `std-alias?`), written `else` for the parsers, or
+`#%fx::else` in the Rust expander's output (`Part::Word`), which FX-26
+parses on `fixpt run`; FX-26's walk instance handed the expander's
+trailmarks (`marks-given!`). Refused: an alias of a value or of nothing,
+of a kernel's word no signature describes, in a `define-syntax-rec`.
+Not yet: `tagcase`'s `else` by an alias (a tag in the program's walk, as a
+`product`'s field's name is). Tests: `macros/alias-kernel-form.fx`,
+`macros/alias-else.fx`, `macros/alias-macro.fx`, `macros/alias-unbound.fx`,
+`macros/alias-no-form.fx`, `macros/alias-rec.fx`,
+`fixpt-cli`'s `import-with-syntax/main-alias.fx`.
+
+Built (2026-12-09), C's first piece, both front ends: a module file's
+macros are members of its module's shape (`Shape::Module`'s `macros`,
+`sh-module`'s third field), each its name and the name the expander has
+it by, `%syntax:key:name`, read from the `define-syntax`es the file shows
+(`Checker::file_macros_shaped`, `Macros::file_macros_given`;
+`file-macro-members`), and defined by those names once a form opens its
+module (the Rust driver as the file is shaped; FX-26's
+`given-macros-defined!`). A walk reads a list whose head a module opened
+around it gives as a macro, nothing nearer binding the name, as that
+macro's use (`heads_bound`, `Scoped::given_uses`, `Part::Use`'s third;
+`given-at`, `given-macro`, `scoped-given`), and the macros so given
+reach what a use expands to (`Withs::given_around`; `given-around`). A
+file's macro's template-written kernel heads are the kernel's forms
+(`kernel_heads_fixed`, `kernel-heads-fixed`). A top-level `(include lib)`
+of such a load brings the macros by name, as `import-with-syntax` does.
+A Rust program is expanded before it is checked, so a file is shaped as
+the form that loads it is expanded. Fixed on the way: the Rust shaper read
+`(if …)` by spelling where the walk had read it as a macro's use, and
+panicked (`exp_found`'s parts). FX-26: the expander's pure helpers moved
+to `macros-words.fx` to keep files in their limits. Not yet: `define-syntax`
+in `module` forms; a parameter's or an instance's macros; a message for a
+macro of a module known only at run time (now "unbound variable");
+re-exported and use-made macros as members. The Rust driver hands the
+FX-26 front end a loaded file's forms where a text that opens a module
+loads a file of macros (`supply_loaded_in`), as for `import-with-syntax`.
+Choices 63 to 72. Tests:
+`modules/with-gives-macros.fx`, `top-include/include-gives-macros.fx`,
+`modules/with-macros-file.fx`, with `module-files/gives-macros.fx` and
+`module-files/with-macros-items.fx`.
+
+Built (2026-12-10), C's second piece, both front ends: a program's
+top-level `(define m (module item …))` may define macros among its items
+(`Macros::module_syntax_defined`; `module-syntax-defined!`). Each is
+defined twice, under names no program writes: `%syntax:mK.in:x` for the
+module's items, its template's names as written there
+(`DefEnv::ModuleInside`, kind 5, the module's item no captor where
+nothing nearer binds it), and `%syntax:mK:x` for where the module is
+opened, its module's values `(with m x)`, a binder at the use of `m`
+renamed (`DefEnv::Module`, kind 4), a hidden value or a description of
+the module's refused; a template's use of another of the module's
+macros that one by the same place's name (`Withs::module_internal`;
+`module-internal`). The items are expanded with the inside names around
+them (`given_around`), the `define-syntax`es first made `(%module-syntax
+x made)`, which bind no name; after, each made the outside name, which
+the shapes read into `m`'s members (`Shaper::module`; `module-shape`) and
+the parsers pass over, none for a hidden one. A top-level `(include m)`
+brings them by their names (`Macros::module_macros_included`;
+`include-macros`, `macros-included!`). The hygiene's walk looks past a
+module opened whose shape is known and gives no value of the name
+(`modules_given_at`; `captor-from`, `known-at?`), as a `with` of `m` is
+around every use outside it. A module's item that includes a module
+opens it for the items after it, for the shapes read ahead
+(`opens_macro_heads`). FX-26: what a use of a module's macro expands to
+is read with the macros around the form too (`uses-of`), as Rust's is;
+a top-level module's macro's template writing a kernel's word refuses a
+later macro of that name, as Rust does (`writer-of`, by the clauses'
+kind); the hygiene moved to `macros-hygiene.fx`. Error traces name a
+module's or file's macro by its own name (`macro_shown`). Not yet: a
+`module`'s `define-syntax` elsewhere; procedural macros, aliases,
+trailmarks, syntax types and typed parts among a module's macros; a
+captor inside the module (refused as for any macro there); a module
+that includes `m` re-giving `m`'s macros. Choices 73 to 80. Tests:
+`modules/module-gives-macros.fx` (22 22 60 40 5 22 26 20 11 21),
+`top-include/module-macro-include.fx` (22 46),
+`macros/module-macro-hidden.fx`, `macros/module-macro-nested.fx`,
+`macros/module-macro-value.fx`, `macros/module-macro-captor.fx`,
+`macros/module-macro-writes-if.fx`.
+
+Found on the way, not this piece's (2026-12-10): a lambda whose whole
+body is a macro's use is named in its compiled word by its body's place,
+which the two front ends write apart (Rust the template's place,
+`lambda@42`; FX-26 its expansion's, `lambda@1126899:906843238`), so
+`rust_compiler`'s comparisons differ on it; no program those compare had
+one. `(define-syntax twice (syntax-rules ((_ e) (* 2 e)))) (define f
+(lambda ((x int)) (twice x)))` shows it.
+
+Decided (the user's, 2026-12-10, "Okay. Sounds good."), C's rest: a
+module's macro is Bawden's, a static expander and a run-time frame, the
+module value. A use is expanded once for each place the module is opened,
+its template's names compiled as slots reached through the path the use
+came by, `(with P k)`, a binder at the use of `P`'s base renamed; the
+instance is whichever module `P` holds when it runs (a module made by a
+`lambda`, a parameter's, an instance's). What a template names that `P`
+gives no program, a local bound around the module, a hidden value, a
+sealing conversion, the module carries as slots only templates name, the
+names its templates refer to (closure conversion of the macros' free
+names, the hidden ones' types the existential's, `P..t` outside); `hide`
+hides from programs, not from the module's own macros. Not yet designed:
+the slots in the module's run-time product and layout, and whether the
+top-level case moves to paths too. Also not yet: aliases, trailmarks,
+syntax types and typed parts among a module's macros (the same two
+definitions); a module that includes `m` re-giving `m`'s macros (choice
+77 says no; a policy call); a captor inside the module (renamed, as one of
+`m` outside is). Procedural macros: their transformers see phase 1 alone
+already, so what is open is what `rename` may name, not known before a
+use. Decided (the user's, 2026-12-10, "Yes I think I'm okay with this"):
+first, a module's procedural macro renames to the module's exported
+items, globals and the kernel's words, a rename of a hidden item or of a
+local around the module refused where the use is expanded; later, if
+wanted, the hidden names it reaches declared (`#:reaches (helper z)`,
+Bawden's: what expansion depends on is declared), slots for those alone.
+Every hidden name and every local in scope carried was not taken (a cost
+grown silently). The user foresees a complaint that the first stage
+keeps a module's procedural macros from expanding to its hidden helpers,
+so from enforcing its abstractions: the declared names answer it.
+
+Built (2026-12-10), C's rest, step 1, both front ends: a top-level
+module's trailmarks, syntax types and aliases, each one binding inside
+and out (a trailmark's or a syntax type's under both names the expander
+has; an alias of the module's macro that one's outside); a template's
+trailmark of the module's by the name the place has it by (as a file's);
+an alias of the module's value, or of its macro defined after it,
+refused. A module file's trailmark, brought by `with` and a top-level
+`include`, which the first piece left out: a name the program wrote in a
+use is matched by what a module opened around the use gives
+(`Withs::use_given`, `mark_at`; `use-given`, `use-named`). Every binder
+between a use and what its template's name means renamed, not only the
+nearest: a lambda's `k` under a `let`'s let it capture (6 for 24); and a
+`with` of unknown shape beyond the nearest binder now refused, which
+would capture once that binder is renamed. A binder refused inside a
+`module` only where it is an item of one, what the module gives
+(`module_item_named`, `module-item-named?`). Not yet: typed parts, left
+refused (below); procedural macros (decided above).
+
+Built (2026-12-10), C's rest, step 2, both front ends: a `module` the
+program writes anywhere may define macros (a `let`'s, a `lambda`'s
+body, another module's item), each defined twice, `%syntax:mK.J.in:x`
+and `%syntax:mK.J:x` (`Macros::modules_syntax_nested`;
+`macros-modules.fx`'s `nested-syntax-defined!`, a new file, the module
+section moved there from `macros-imports.fx`), in force in its items by
+their scope (`Withs::module_scopes`, `Aligner::heads_bound`'s
+`bound_within`; `module-scopes`, `given-macro-at`, `bound-within?`). Where
+the module is opened, its template's values are reached through the
+path the use came by, `(with P k)` (`hygiene::Opened`, `DefEnv::Module`'s
+`opened`, filled as an expansion begins from `Withs::openings`, the
+innermost use of a macro of the same module's tag; `opened-filled`,
+`def-more`, `openings`), each binder of `P`'s first name between the use
+and the `with` renamed; a top-level module's too, the global `name` left
+for a top-level `include`'s uses. The shapes read a module's
+`(%module-syntax x inside)` as the outside name (`module_outside`;
+`outside-of`). What is bound around the module (its walk's, a probe
+item put last in its items, `(define %module-probe %module-around)`) is
+refused in a template used outside it, any name if a `with` or
+`include` is around it: the frame's slots, step 3. Not yet: a module
+opened by an expression no name holds, when its template names a value
+(refused); a `with` of `o::m`, whose shape the walk does not read; a
+module a macro makes, or a module file's. Choices 86 to 90. Tests:
+`modules/module-macros-paths.fx`, `macros/module-macro-nested.fx` (now
+26), `macros/module-macro-around.fx`, `-around-with.fx`,
+`-around-macro.fx`, `-unnamed.fx`.
+
+Decided (the user's, 2026-12-10, "I think we can go with nested"), step
+3: the frame a module file has (§300), one shown item of its own name,
+`%frame:mK.J`, a module of the values its macros' text names that it
+hides or that are bound around it, not flat members.
+
+Built (2026-12-10), C's rest, step 3, both front ends: a module's frame,
+`(define %frame:mK.J (let ((%fr:x x) …) (module (define x %fr:x) …)))`,
+put last in its items (`module_frame`, `ModuleSyntax::frame`; FX-26
+`frame-held`, `frame-item`), unless every macro is hidden; a template's
+value it holds is `(with (with P %frame:mK.J) x)` where the module is
+opened, `(with (with m %frame:mK) x)` through a top-level `include`
+(`DefEnv::Module`'s `frame`; `def-more`'s fifth and sixth,
+`framed-by`). A hidden abstract type a frame's type mentions is kept
+unnamed, `(abs %hidden:t type)`, as the decided direction says
+(`Checker::hiding`; `k-abs-kept`). Found and fixed on the way, of step 2:
+in a module's items a template's name kept the outermost binder of it,
+so a `lambda`'s parameter around the module was renamed away and an item
+of a parameter's name refused; now the binder it means where the macro
+is defined (`inside_meant`, `own_item`; `meant-from`, `own-item?`). Not
+yet: descriptions hidden or bound around the module (the files' `%ft:`
+aliases would carry them); names a `with` of known shape around the
+module gives (FX-26 has the shapes only after the macros are defined: a
+reordering); question 3 of the note, a module opened by an expression no
+name holds bound to a name of its own. Choices 91 to 95. Tests:
+`macros/module-macro-frame.fx` (116 122 22 1 8 30 30 5 4),
+`top-include/include-module-frame.fx` (9 9 19), `macros/module-macro-hidden.fx`
+(now 22 22), `macros/module-macro-around.fx` (now 3 3).
+
+Built (2026-12-10; the user's, "Known shape with reordering"), both front
+ends: a value a `with`, `extend` or `include` of known shape around the
+module gives is bound around it, so its frame holds it
+(`Aligner::modules_members_at`; FX-26's `given-places` filled before the
+module's macros are defined, from the form with its modules probed,
+`modules-probed`, `probe-given!`, handed to the expander by
+`given-taken!`, its descriptions too). Not a reordering of FX-26's
+hand-over after all: the shapes of the forms before are known there; the
+expander had only not asked. The Rust driver shapes the forms before
+ahead for a module that defines macros in what one opens
+(`opens_macro_heads`). Fixed on the way: in a module's items, the captor
+walk stopped refusing a `with` beyond the binder a name means (`every`'s
+`keep`; `captors-from`'s). Still refused: a description or a macro such a
+module gives; a module of no known shape around (an element of a list's);
+in its items, a template's name that a `with` there gives with a binder
+beyond it. Choices 96 to 98. Tests: `macros/module-macro-with-known.fx`
+(7 9 13 7 3 6 5 5), `macros/module-macro-with-desc.fx`;
+`macros/module-macro-around-with.fx` now of a list's element.
+
+Built (2026-12-11; question 3, the user's: "Okay seems like a sensible
+desugaring"), both front ends: `(with E body …)`, `E` no name or path, is
+`(let ((%opened:start.end E)) (with %opened:start.end body …))`, as a
+path's `with` is a `let` of `%with:path` (`parse_with_form`;
+`with-module`), the binding's abstract types named `opened:start.end..t`
+and kept in its scope (`name_module`; `k-binding-shown`). In its body
+`#%opened`, which no program's text writes, is the innermost such
+`with`'s module: a module's macro reaches its module by it
+(`Made::Opened`; `alias-written`), the shapes' walk reads it as that
+module (`Res::Opened`, `with_opened`; `with-opened?`). A first try named
+the reference by the place too, which the records' test caught: a form
+written out and read again has other places. `with` had taken a name or a
+path alone since M1. Found and fixed on the way: a binding of a `%` name
+kept no names for its abstract types, so without `opened:` the escape
+went unchecked (`(with (mk 3) z)` was `3 : t`). Refused: a macro's use
+where a `with` of another expression is nearer than its module's. Choices
+99 to 101. Tests: `macros/module-macro-unnamed.fx` now 8,
+`macros/module-macro-unnamed-nested.fx`, `modules/with-expression.fx` (3 3
+3 116 7), `with-expression-escape.fx`, `with-expression-instances.fx`;
+`parser.rs`'s `module_parse_errors_agree` a `|#%opened|` with none around.
+
+Built (2026-12-11; the user's, "Okay do descriptions in the frame"), both
+front ends: a template's description of the module's, where the module is
+opened, `(select P t)` if it shows it; one it hides, or one bound around
+it, through its frame, which holds it by an alias, `%ft:t`, as a file's
+frame does (§300), `(select (with P frame) %ft:t)`, its kind read from
+its definition or a `plambda`'s `(t type)` or `(e effect)`
+(`desc_alias_item`, `around_desc_def`, `Made::Select`; `desc-alias-item`,
+`desc-def-at`, `desc-member?`, `def-more`'s seventh and eighth). Both
+checkers read `#%opened` in a `select` (`selected_module`; FX-26's
+`k-opened-stack`, as its checker reads types itself). Found and fixed on
+the way: a generative type's conversions were no values of the module's
+to the expander, so a template's `down-g` was the top level's of that
+name (999 for 5); now hidden values, held by the frame; and a type form's
+kernel word by its path, `(#%fx::subr …)`, `(#%fx::select (#%fx::with m
+x) t)`, as the scopes' test's renaming writes a template's in a `with`'s
+body (any module macro's type under a `with`, since §341, 5), was no type
+to either checker, nor such a path to the expander (`type_word_plain`;
+`k-type-word`; `modules/kernel-type-words.fx`, (7 1 3)). Still refused: a
+description a module of known shape around gives (its kind unknown to the
+expander); a place or a region bound around, or a name whose innermost
+binder around is one. Found, filed: §345, a verifier's gap. Choices 102
+to 105. Tests:
+`macros/module-macro-descs.fx` (1 2 3 4 5 8 7 14 9),
+`module-macro-descs-around.fx` (4 9 6 6), `module-macro-conversions.fx`
+(5), `module-macro-desc-place.fx`, `module-macro-desc-shadowed.fx`,
+`module-macro-desc-escape.fx`.
+
+Built (2026-12-11; the user's, "Yes I think the identifiers in this case
+should carry the kinds"), both front ends: a description a module of known
+shape opened around the module gives, through its frame too, of the kind
+the shape carries: each description of a module's shape now has its kind
+where it is known (`shapes::DescKind`, `Shape::Module`'s `descs`' third;
+`members`' third in FX-26, a definition of no body, `(define-type t)`,
+`(define-effect e)`, `(define-type (f (p k) …))`), read as the frame's
+alias reads it, from the binder's definition or `plambda` parameter
+(`Shaper::binder_kind`; `macros-tree.fx`'s `binder-kind`) or a
+`moduleof`'s `(abs t k)`, `(abs (f (p k) …) k)`; not a `(desc t T)`'s, a
+`modnames`' `(abs t)`, nor what the checker gives the shape of from a type
+(FX-26's has no effect variable's kind apart from a type's), which stay
+refused. The innermost binder decides, a `with`'s over a `plambda`'s, as
+the frame's resolution does (before, a `plambda`'s kind was taken where a
+`with` nearer gave the name). Two shapes of one module's names are the
+same only of the same kinds. FX-26: the shapes' equality moved to
+`macros-tree.fx` with the kinds, for room. Choices 106 to 108. Tests:
+`macros/module-macro-with-desc.fx` now (1 2 3 4 6),
+`module-macro-with-desc-unknown.fx`.
+
+Built (2026-12-12; the user's, "You can do it next, that's fine"), both
+front ends: the kinds in a shape the checker makes from a type too, so a
+staged module macro names the stage module's descriptions
+(`%stage-type`'s shape): an abstract component's kind from its variable's
+(Rust `abs_kind`; FX-26 `k-abs-kind`), a constructor's parameters named
+`%p0`, `%p1`, … (none for a region, a place, a size or a convention, which
+no abstract component is yet: both checkers refuse one); a
+defined description's from its `Lam`, its own parameters, an effect if
+its body is one, else a type of none (`desc_kind`; `k-desc-kind`). (The
+paragraph before's "FX-26's has no effect variable's kind apart from a
+type's" was wrong: no abstract component is an effect in either checker.)
+On every staging machine, `fx-ast-eval` too since its stage is checked by
+a front end of its own (§346). Choices 117 to 119. Test:
+`programs/stage/module-macro-kinds.fx` (41 3 4 5 7 8 9).
+
+Found (2026-12-10), not fixed: `(select m (listof t))`, of any module (a
+`module`, a file's load, a `let`'s), is refused "`(select m t)`: `m` is
+not bound here", where `(select m t)` is read; a typed part of a
+module's macro would want it, its contract `(select m T)`.
+
+## 342. A program that starts with no kernel words (the user's, 2026-12-09: "Yes this all sounds fine", to recording it)
+
+R6RS's library starts from what it imports, `(import (only (rnrs) …))`;
+Racket's module from its language. Here a program could say it starts
+with none of `#%fx`'s words, or only those it names, so a client's own
+keyword set meets nothing of Fixpt's at all, not only where it binds the
+word (§341). Needs §341's step 2 (the forms as `#%fx`'s exports) first;
+then an implicit prelude a file may opt out of. Not designed: what a file
+of no prelude writes to reach `define` itself, and how module files and
+the REPL say it.
+
+## 343. The register compilers differ on a type test of a quoted list's part (found 2026-12-09, testing §341)
+
+`every_test_program_has_the_same_register_code` fails for
+`(define* f (subr spin (int) (listof int acyclic)) (lambda (n) (list (if
+(symbol? (car '(a))) 1 0))))`: the FX-26 register compiler's word has 40
+fields, the Rust one's 38; `(null? (car '(())))` 41 and 28, `(pair? (car
+'((a))))`, `(symbol? (car '(1)))` and `(equal? (car '(x)) 'x)` as
+`symbol?`'s. `(symbol? 'a)`,
+`(symbol? (car (list 'a)))` and `(car '(1))` alone agree, and so do the
+words without register code (`every_test_program_compiles_the_same`). So
+a test of a constant's part where a branch is: likely one compiler folds
+it and the other does not. Not looked into; no test program had one.
+
+**Done (2026-12-12; the user's, "address all actual bug in FX26"):** the
+Rust register compiler took a quoted datum for its value in the heap
+(`r_const`'s `quote_at`), whose `car` and `cdr` fold, so `(symbol? (car
+'(a)))` tested the constant `a`, and `(null? (car '(())))` was decided
+outright; the one written in FX-26 took a quoted datum for an opaque cell
+(`rc-data`), and folded neither. Now a quoted constant is known as its
+cell, emitted as before (interned, or its `eqv?` plan), and as what it is
+made of, constants, which `car` and `cdr` fold (`regcode-types.fx`'s
+`rc-quoted`; `regcode.fx`'s `r-quoted-shape`, `r-unquoted`). Test:
+`datum/quoted-part-test.fx` ((1 0 0 1); `rust_compiler.rs`'s
+`every_test_program_has_the_same_register_code`, 113 fields and 94
+before).
+
+## 344. Regions and places, `plambda` and `lambda`, beside how types reach values (`eqv?` and such) (the user's, 2026-12-10: "double check the design of region vs place when it comes to plambda vs lambda, and compare it to how types are reflected into the value space for things like eqv? and such (I think)")
+
+To review, not yet looked at. A region is a description, erased at run
+time; a place (`(place p)`) is its value, which code that allocates there
+is given: a `plambda` binds a region over its body and is instantiated
+by `proj`, and a `(p place)` parameter or `(rlambda …)` carries the place
+as a value (`placing-in`, `rcons`, `place-of`, §340). Types reach values
+by another road: `eqv?`, `identity-of`, `data->bytes`, the mapping stores
+and `reify-*` are forms because the checker writes a description of the
+type into the call (keys.rs, `Datum`), which erased polymorphic code
+cannot supply, so none of them is first-class (`CLAUDE_CHOICES.md` 40);
+`eqv-by?` takes the evidence, `(identity k)`, as a value instead.
+
+Questions: whether the two should be one design, a description's value
+passed as evidence where code needs it at run time (a place for a region,
+an identity or a rep for a type), so that `eqv?` and the others could be
+standard procedures taking it implicitly as a place is, or explicitly as
+`eqv-by?` does; whether `plambda` over a region and a place parameter are
+both needed, or one is the other's elaboration; what instantiating at a
+region variable does where a place is wanted; and what §341's step 3 left
+as forms that such evidence would free.
+
+## 345. The typed cells' verifier: a module a call makes, its frame keeping a hidden abstract type, in a global's item (found 2026-12-11, testing §341)
+
+`macros/module-macro-frame-global.fx`: `mk` makes a module that hides a
+generative type `g` and a value and a function over it, which its shown
+macro names, so its frame holds them and its type keeps `g` unnamed, `(abs
+%hidden:g type)` (choice 93). `(define n (module (define inner (mk 9))))`
+runs and both checkers accept it, but the verifier's `program` word fails:
+the stored module's type, as the verifier makes it, has the hidden type
+manifest, `(desc %hidden:g g)`, which it does not find within the
+checker's `(abs %hidden:g type)`. With `g` shown (`(abs g type)`), or `n`
+bound by a `let`, or `(define n (mk 9))`, every word verifies; so does the
+same frame written by hand. Since the frames (fb69f33c); found by §341's
+descriptions' test, which reaches the module through a `let` instead.
+Listed in `typed_cells.rs`'s `KNOWN_GAPS` until fixed.
+
+**Done (2026-12-13; the user's, "address all actual bug in FX26"):** the
+verifier packed a module's value at an abstract type only at the module
+itself (`packed_at_witnesses`), and took a type the value's module type has
+of that name, manifest, as needing no witness, which plain subtyping then
+refused. Now each of a module type's values that is a module is packed
+too, at what the value of that name has, and a manifest type of the name
+is the witness itself (`typed_cells.rs`); the subtyping after checks the
+rest, so a witness found wrongly can only refuse. `KNOWN_GAPS` is empty;
+`macros/module-macro-frame-global.fx` verified.
+
+## 346. Sessions on the evaluator: checked by one front end, run as another parses them (found 2026-12-12; the user's, "should we consider a rewrite or refactor of the fx-ast-eval machine?")
+
+On `fx-ast-eval` a session's step is checked by the checker written in
+Rust (`sessions.rs`, "evaluated"), which hands back its forms as text; the
+evaluator parses them again with the program's front end's parser and no
+checker behind it, and runs that parse with no facts of it
+(`eval-core.fx`'s `ev-session-tops`). One text expanded twice, by two
+front ends, the one checked and the other run: what expansion takes from
+the checker (a module macro's shapes) and what running takes from it (a
+module reshaped by `extend` or `include`, a blobref's layout, an
+`identity-of`'s description) may differ or be missing. `stage` had the
+same seam and was moved onto a front end of its own (2026-12-12:
+`conductor.fx`'s `stage-runs`, choice 109). The compilers' machines check
+a session's steps with an FX-26 front end of the session's own
+(`sessions26.rs`, `session-step-of`); the evaluator's should run what that
+checks, its facts with it, as staged code now does. Then `fx-ast-eval`
+runs on FX-26 alone, as `rs-scheme-vm` does on Rust.
+**Done (2026-12-12; the user's, "And after this, do §346"):** the
+session's own front end (the one the compilers' machines check with)
+checks each step on `fx-ast-eval` too, and keeps what each step it keeps
+and does not compile runs (`checked-tops`) with what its checker found
+(`eval-sessions.fx`'s `eval-keep!`); the evaluator takes them and runs
+them in the session's globals as `run-checked-more` runs a form's
+(`eval-core.fx`'s `ev-session-ran`, `ev-runs-in`), a commit's when the
+program calls `go`. `%session-eval-check` and `%session-eval-ready` give
+back only the session's number (`(sum run n)`); the program's front end
+holds each session's front end by number (`eval-session!`, given it by
+`sessions26.rs` when it makes it) and tells it, before each step, how far
+it has numbered trees (`eval-session-sync!`), so that no fact of one is
+taken for the other's, as `stage`'s front end does. Gone: the texts the
+evaluator read and parsed again (the seeds, the commit's re-run texts by
+name, a session's syntax read before each), the evaluator's loads for
+them (`%fx26-session-eval-loads`, the session's fields for it), and the
+Rust checker's evaluated mode (`sessions.rs`): `fx-ast-eval` keeps
+sessions on FX-26 alone, and refuses them where its front end is not
+compiled. Test: `stage/session-checked-facts.fx` (a module macro, `extend`
+in an expression and in a definition committed, used after: on the
+evaluator "unbound variable `a`" before; 41 321 defined 321 41 on every
+staging machine). docs/fx26.md; CLAUDE_CHOICES.md 135 to 138.
+
+## 347. A runtime declares its own write barrier: the convention's `barrier` clause says only "cards" (high priority; Kayak's request, `docs/requests/fixpt-runtime-chosen-barrier.md` on their `main`, C815, 2026-12-12; the user's, 2026-12-12: "add this as a new high priority todo")
+
+**High priority** (the user's). The native convention's `barrier` clause
+(`docs/research/declared-conventions.md`, "barrier") states one
+mechanism, Fixpt's own: after a store of a value into a heap object, mark
+the byte for its card, `(barrier (cards state cards) (card-shift 9) (mark
+1))`. Which barrier a heap needs is its collector's choice, though. kayak's
+collector is generational, with a precise remembered set of slots, and
+marks its old generation incrementally, snapshot-at-the-beginning. So its
+barrier runs *before* the store, while the slot still holds the old value,
+and is told the slot's address and the new value: `kc_remember(slot, new,
+state)`, which keeps every register and never collects. Its fast path is
+in line: a fixnum over a fixnum, or a non-pointer stored while no marking
+cycle runs (a per-thread word in the state), does nothing. A card marked
+after the store cannot meet this: by then the old value is gone. So made
+code that stores into an object it is given (`made-code-x86_64/
+allocated.fx` first, whose card mark `convention.fx` reads from the
+clause) cannot run correctly on kayak's heap. kayak lends made code no card
+table meanwhile, so a card mark fails loudly, and will not emulate cards.
+
+What they ask (the shape is ours to choose):
+- a declaration that can say "before the store, call this routine with the
+  slot's address and the new value", and state the routine's register
+  contract (theirs keeps all and never collects: no stack map at it);
+- `fx26:convention.fx` reading that form, and `made-code-*/allocated.fx`,
+  and every program that makes code that stores, emitting whichever the
+  declaration says, so one program runs on either runtime;
+- the supported-set comparison ("Accepted, or refused") treating the form
+  as part of the convention: a program written for cards is refused by a
+  runtime that declares a routine, and the reverse.
+
+Their suggestion, close to the clause's own principle ("routines, not
+inline sequences, are the contract wherever … too intricate to
+standardise"): make the obligation the convention's own operation, *a store
+of a value into a field*, with the barrier part of its lowering, so that a
+generator emits one operation (a `convention.fx` helper in place of
+`x86-store` plus a hand-written card mark), leaving room for a declared
+fast path (the tag tests the `values` clause already states, a read of a
+marking word through the state, then the routine). A plain call before
+every pointer store would be correct for them, only slower.
+
+Where to start: the clause's reading and writing in `convention.fx`
+(`cx-get cs "barrier"`, the `cards`/`card-shift` product, `cv-par
+"barrier"`); the generated declarations (`native-arm64.conv`,
+`native-x86_64.conv`, from `fixpt-native`'s tables; `fixpt-native/tests/
+convention.rs`); the card marks the made-code programs emit
+(`made-code-x86_64/allocated.fx`, `made-code-arm64/allocated.fx`); and
+Fixpt's own emitters of the card mark (`fixpt-native`'s `direct/x64.rs`,
+`direct.rs`, `x86_64.rs`, `arm64.rs`, `cellular/x64.rs`, `state.rs`;
+`arm64.fx`), which stay Fixpt's choice for its own heap. As with every
+Kayak report, fix the general rule here rather than their instance
+(`kc/x64.kfx`'s `x64-barrier` is their side). Design to discuss before
+building.
+
+Discussed (2026-12-12), the user: "For the most part, I trust your
+judgement. We don't need to ask kayak for permission to put scratch
+registers in the protocol. However, you should build in the inline support
+at the outset; in practice all real world barriers have an inline and an
+out of line component".
+
+Built (2026-12-12). The clause has a second form, `(barrier (before-store
+(entry state F) (in (slot R) (value R)) (keeps all|general)) (skip …)
+…)`: a routine before the store, given the field's address and the value
+in registers the declaration names, never collecting, unless one of the
+`skip`s, tests in line tried in order, holds. A test compares terms (`eq`,
+`ne`, `le` unsigned): the new value, the old, the field's address, an
+integer, a tag by name, a state word, a term's low bits, a byte of a
+biased table at a term shifted (`docs/research/declared-conventions.md`,
+"A runtime's barrier"). It states fixpt's own barrier's test exactly, and
+kayak's (a marking word, the old value's tag). fixpt supports both
+declarations, generated from its tables (`native-*-before.conv`;
+`declare.rs`'s `barrier_before`, the state clause naming `gens` and
+`remember`): its `remember` routine (`common_remember` on each machine)
+marks what `Heap::set_slot`'s barrier marks (`Heap::remember_at_address`,
+`barrier_remember`), keeping every general register. Both checkers accept
+either (`NATIVE_CONVENTIONS`; a refusal names the difference from the one
+whose barrier is of the declaration's form); `native-conventions` gives a
+program every one (the evaluator too). `fx26:convention.fx` reads and
+prints the form back, and any state field a declaration names (kayak's
+marking word). A store is the convention's own operation:
+`fx26:convention-x86_64.fx`'s `cvx-store`, `fx26:convention-arm64.fx`'s
+`cva-store`, a constant compared by immediate and each skip's last test
+branching to the store. `made-code-*/allocated.fx` stores through it.
+Tests: `made-code-x86_64/barrier.fx` (one generator makes `put!` for both
+declarations; new strings and fixnums stored into old bloblets, a minor
+collection after nearly every store in a nursery of 4096 words; 3000 of
+3000 on every machine, and without its barrier the routine's form
+crashes on a stale field), `modules/barrier-read.fx` (both read, a
+kayak-like one read, a test of no known comparison refused), the
+declarations' generation test. Not run: the arm64 twins, type-checked
+here only with x86_64's declarations put in their place (this machine runs
+no arm64 code). CLAUDE_CHOICES.md 120 to 128.
+
+The checking mode (2026-12-12; the user's "Sure okay", to: "every inline
+skip decision checked by the runtime instead of trusted"). The routine's
+form may declare a `check` routine, `(check (entry state check) (in (slot
+R) (value R) (skip R)) (keeps …))`; code made in the checking mode
+(`cvx-store-checked`, `cva-store-checked`) evaluates the skips, puts the
+number of the one that held (from 1; 0, none) in `skip`'s register, and
+calls it at every store. fixpt's (`common_check` on each machine,
+`barrier_check`) runs the heap's own test (`Heap::needs_barrier_at`): a
+skip that passed a store the heap needs remembered traps, naming the skip
+and the store; none holding, `remember`'s work. A generator asking for the
+checking mode of a convention with no `check` is refused. Test:
+`made-code-x86_64/barrier.fx`, the checked run 3000 of 3000, and a fast
+path read as data that always skips trapping at its first store ("the
+barrier's skip 1 passed a store that needs the barrier"), on every
+machine. The arm64 twin type-checked here only. CLAUDE_CHOICES.md 129 to
+131.
+
+**Done (2026-12-14; the user's, "Is §347 done?"):** built (8d6c8a65) and
+its checking mode (90657b00), both on main; kayak moved its pin to
+526e4d0e (C818) and declares kc's barrier with it (C819, made code storing
+with kc's own). Still not run here: the arm64 twins, type-checked only.
+
+## 348. A native procedure passed where a plain one is expected cannot be called on `rs-scheme-vm` (found 2026-12-12)
+
+Found writing §347's test. A procedure `native-procedure` made, of type
+`(subr (conv native) pure (int int) int)`, passed to a parameter of type
+`(subr pure (int int) int)`, which the checker accepts (`native ≤ fx`),
+and called there: on `rs-scheme-vm` "attempt to call a non-procedure, with
+2 argument(s)"; on the cellular and register machines it runs (42). The
+VM seems not to make the conversion the checker inserts, or not to call a
+native closure through it. A program that keeps the native convention's
+type throughout (as `allocated.fx`'s `many` and `barrier.fx`'s `stores`
+do) runs on it. Reproduction, a leaf from `made-code-x86_64/leaves.fx`:
+
+```
+(define apply2 (subr pure ((subr pure (int int) int)) int) (lambda (f) (f 20 22)))
+(if (native-code?) (apply2 (adder)) 42)
+```
+
+**Done (2026-12-12):** the lowering converted the native closure to the
+program's convention by `%fx26-convert`, which made it a cellular adapter:
+a cellular closure, the one procedure the engine cannot call (it calls a
+native closure as it is, `vm.rs`'s `apply`). The lowering now converts
+only to the native convention (`lower.rs`); to the program's own, nothing.
+Test: `made-code-*/leaves.fx`'s last form, the adder passed to `apply2`
+(40 on every machine; `made_code.rs`'s `leaves_made_and_run`).
+Suspected then, and looked at (2026-12-12; the user's, "it would be good
+to know early on if we have a bug there"): the other way, a Scheme
+procedure of the lowered program converted to the native convention is
+given back as it is, and made code calls what it is given with no test
+(`(code-always-runs)`). No bug, by construction: every closure of the
+bytecode VM has the `foreign` stub as its code (`Heap::make_closure`'s
+`CLOSURE_STUB`), so the jump enters `foreign`, which refuses it ("native
+code cannot call back a procedure of the bytecode VM"), as it refuses
+the VM's continuations. Test: `made-code-*/callback.fx` (`stubs.fx`'s
+made code given a closure of the program's typed native; 43 elsewhere;
+`made_code.rs`'s `a_closure_passed_as_native_code_runs_or_is_refused`).
+The arm64 twin checked here with x86_64's declaration put in its place.
+
+## 349. `fx-regs-fxjit-nativecc` crashes where every other machine reports a refusal (found 2026-12-12)
+
+Found writing §347's checking mode. `made-code-x86_64/barrier.fx` as
+committed with that mode, but with the cut in `wrong`'s definition looking
+for `" (skip"` (6 characters) rather than `" (skip ("` (8), so that it
+cuts inside the `check` clause and the text read is malformed: on every
+other machine the program stops at `wrong`'s definition with
+`fx26:convention.fx`'s refusal ("the `barrier` clause is not one a
+convention holds: …"); on `fx-regs-fxjit-nativecc` it segfaults, nothing
+printed, every time (with and without `FIXPT_NURSERY=4096`). Not the
+refusal alone: the file cut after `wrong`'s definition reports it; so does
+the file through the next-to-last form; adding back the last form, the
+only later one that uses `wrong` (`(code wrong #t)`), crashes it, before
+anything is printed. Small programs whose top-level definition fails and
+whose later forms use it do not crash. Not yet narrowed further.
+**Done (2026-12-12):** not the barrier, nor `fxjit-nativecc` alone.
+`fixpt run` stops showing at the first failure, but runs every form
+(only a refused one ends the run), and a top-level definition that
+failed left its name bound in both checkers, its global holding no value
+of its type: a later form read it (`rsjit-nativecc` crashed on the same
+file with the failing form placed differently; at the REPL, on both
+native machines, the second use panicked; the cellular machines gave
+`#<cellular-word undefined>` as an `int`). Now the session breaks a
+failed definition's names in both checkers (`break_failed`: the Rust
+checker's `break_global`, the FX-26 checker's `k-break-all` by the new
+entry `check-break!`), so a later use is refused: "`x` is broken, as its
+definition failed when it ran: define it again to use it". Definitions
+that would have run again after it, using it, are not run, and are
+broken too, as are the form's own names when a load it hoists fails.
+Each checker's break shown to refuse alone (the Rust one's taken out for
+a build: the FX-26 checker refused the use on every machine tried).
+Tests: `redefine.rs`'s `a_definition_that_failed_breaks_its_name`
+(lowered and compiled), `fixpt-cli`'s `failed_definitions.rs` (every
+machine, run whole and at the REPL); the file of the report runs to the
+refusal on every machine. `docs/fx26.md`, "Redefinition"; CLAUDE_CHOICES.md
+132 and 133.
+
+## 350. A runtime keeps its heap pointer in registers, and states its allocation's fast path (high priority; Kayak's request, `docs/requests/fixpt-heap-pointer-register.md` on their `main`, C825, revised C826, 2026-12-13; the user's, 2026-12-14: "This sounds good", to the design below)
+
+The native convention pins the state, fuel, stack limit and code distance
+(`convention.fx`'s `cv-registers-of`); made code allocates only by calling
+`cons` and `bloblet`. kc keeps the heap's next free word in `r12` and its
+end in `r13` for the whole of a run and bumps in line; its collector's
+routine gives both back moved. For kcrt to declare the convention kc's
+code really uses (so that made code calls kc's closures directly, not
+through a stub into `foreign`, and kc's emitter reads its allocation from
+the declaration), a declaration must say where the heap's next word and
+limit are, and the fast path in line.
+
+The design (2026-12-14):
+- An `allocate` clause: where `next` and `limit` are and in what unit,
+  `(next (register r12) bytes) (limit (register r13))` for kayak's,
+  `(next (through (state top)) words (base (state words))) (limit (state
+  alloc-limit))` for fixpt's own (`direct/x64.rs`'s `bump`), so that one
+  generator emits either and the fast path is tested here.
+- Registers so named are *threaded*, not pinned (their draft's "as it
+  found them when it returns" is wrong: a callee that allocates moves
+  `next`): at every call, return and routine they hold the current values;
+  a call in made code may change them, and every routine that may collect
+  (`cons`, `bloblet`, `poll`, `foreign`, `overflow`) gives them back.
+- The convention's own operation, `cvx-alloc` / `cva-alloc`: the bump and
+  its test in line, the header from the `values` clause, the routine
+  otherwise; a size past a declared cap always the routine. An object made
+  in line is whole (header and every field) before the next call that may
+  collect.
+- fixpt's runtime supports both: a declaration with the pair in registers
+  (`native-*-regheap.conv`), its routines' entries moving them to and from
+  the `top` cell, so a `made-code-x86_64` program allocating between calls
+  runs under both, with a small nursery so collections move the heap.
+- A checking mode, as §347's: each routine that may collect checks that
+  `next` and `limit` lie in the nursery, trapping and naming the call.
+- The checkers take the clause as part of the convention: a program for
+  one form is refused by a runtime that declares the other.
+- Region allocation stays fixpt's own; the arm64 twins type-checked only.
+
+Superseded in part by §351 (2026-12-14), which this is now phase A of:
+`docs/research/convention-states.md`, Q9's "A" (the declaration's states,
+homes and translation, routines in every state, the return points' table,
+the generators' loads, saves and allocation in line, both checkers
+accepting and refusing where states differ; kayak's heap pointer is a
+runtime value of one state there, no home). What follows was the first
+design.
+
+It waited on §351 (the user's, 2026-12-14: "Let's settle the model first"):
+on fixpt's runtime a procedure of the registers' form cannot be called as
+a native closure, nor call one, since fixpt's code keeps the heap pointer
+in a cell and uses `r12`/`r13` as scratch; "fixpt's runtime supports both"
+above is wrong as written until the model says how the two meet.
+
+
+**Done, phase A (2026-12-14; the user's "Go ahead with A"):** the
+declaration's `heap` clause (`(next place … (home place …))`, `(limit …)`;
+a place a register, `(state f)` or `(through (state f))`, `(index 8
+(state words))` an index's translation), which may be left out, meaning the
+first convention's; fixpt's own declarations state theirs, in the home.
+fixpt supports a third declaration on x86_64, `native-x86_64-held.conv`:
+the next word and limit in `r12` and `r13`, required and ensured by every
+call and routine, its routines fixpt's but giving the next word back first
+and taking both again before every way back (`x64::held_save`,
+`held_load`; `held-cons` … `held-trap`). Both checkers accept it, and refuse
+its name in any type until §352 (`DScope::ConvHeld`, `ds-conv-held`).
+`fx26:convention.fx` reads and prints the clause; `convention-x86_64.fx`'s
+`cvx-bump`, `cvx-heap-load`, `cvx-heap-save` (arm64's `cva-…`, type-checked
+only). Tests: `made-code-x86_64/heap.fx` (both states, every machine,
+100000 deep with a 1024-word stack cache and a 4096-word nursery; the
+entry's save left out, or the held code calling fixpt's own `cons`, makes
+it fail), `made-code-arm64/heap.fx` (its twin, fixpt's state only,
+type-checked here with x86_64's declaration in place), `checker.rs`'s
+`declared_conventions_alike`, `made_code.rs`'s read-back of the held
+declaration, the generated declarations. Run by the test: `held-cons`,
+`held-poll`, `held-overflow` and the underflow into held frames; not run
+by any test: `held-bloblet`, `held-foreign` and `held-trap`, built as the
+others are (no held code in A calls them: no value of the held state can
+be given to it, and `build` makes no bloblet and fails nowhere). No table
+of return points' states (CLAUDE_CHOICES.md 143). CLAUDE_CHOICES.md 140
+to 147.
+## 351. Convention states: what a call assumes on entry, what it establishes on exit (the user's, 2026-12-14: "we need a way to specify that some of the properties can only be assumed to hold on entry, and the called routine may then trash their state. And other routines will make *different* assumptions, and do the work to establish the desired invariant on exit. And with this in place, we may need to associate distinct convention states with different *continuations*")
+
+A design to settle point by point with the user, then checked for
+coherence as a whole: `docs/research/convention-states.md`, its questions
+Q1 to Q9 (what a property is, the modes, continuations, types, mixed
+stacks, establishing a property, routines, `cellular` and `native`, where
+it lands). Found by §350.
+
+**Settled (2026-12-14):** each question decided with the user, then the
+pass over the whole ("Coherence"), which amended three answers (scratch
+registers a third kind, references in them never across what may collect,
+`register-roots` a request a runtime may refuse; the state register of no
+home; a home only of a value a runtime has two states of). Built in two
+phases: §350 (A) and §352 (B), the second straight after the first.
+
+## 352. Conversions between convention states (phase B of §351; the user's, 2026-12-14: "Why wait on phase B?", and "Yea" to doing it straight after §350)
+
+`docs/research/convention-states.md`, Q4, Q8, Q9: where a procedure of one
+state is given where another is expected, the checker inserts an adapter
+(loads from the homes, the call, saves to them; a shuffle of a call's own
+values), in both checkers and the evaluator written in FX-26, as it does
+between conventions now; `fx` takes a native procedure of another state
+through one, at the default states. Built of §350's parts. Kayak's
+feedback on §350, if it has come, folded in first.
+
+**Done (2026-12-14; the user's "Yeah do phase B"):** the held state a
+fourth convention in types (`Conv::Held`, `cv-held`), named by the
+`define-convention` that binds the held declaration, printed `native-held`.
+Where it meets the program's own, both checkers convert, as between
+conventions: an argument, a binding, a result, `(convention C e)`; a call of
+a held procedure converts its operator (`note_call_conv`, `k-note-call`); as
+`fx`, out of it (`native ≤ fx` free only of the default state). A
+convention binder ranges over the program's own state: solved to `native`
+by a held procedure (then converted), `proj` at it and a held procedure
+converted to a bound binder refused. `%fx26-convert`'s operand the arity
+times 8 plus what it is made (`fixpt_runtime::runtime::convert`: 3 into
+the held state, 5 and 6 out of it), `Runtime::adapt` an `AdaptTo`; the
+adapters `x64::held_adapter` (stub frames; out: registers loaded, the
+call, the next word saved; in: the reverse), kept by globals. No table of
+return points' states (CLAUDE_CHOICES.md 151). Found by the test: a body
+the REPL in the native convention kept to inline into later forms lost
+its conversions there (their facts are per form); a body with a
+conversion, a reshaped module or a `stage`'s code is now never copied, in
+both compilers (`room`, `c-room`; §354 for other facts). Tests:
+`made-code-x86_64/states.fx` (`made_code.rs`'s
+`procedures_of_another_state_called_and_given`: `walk`, held made code
+calling the program's procedure, which allocates, between pairs it makes
+in line, 20000 deep in a 4096-word nursery and a 1024-word stack cache,
+called directly, as `fx`, as `native`, through a polymorphic procedure and
+from a small procedure's body, every machine; the bytecode VM refusing the
+call back as always), `checker.rs`'s `declared_conventions_alike` (both
+checkers alike: types naming it, conversions, the two refusals).
+CLAUDE_CHOICES.md 148 to 156. x86_64's only: arm64's runtime has one state.
+
+## 353. A cache image is not made of its sources alone: it records how many collections moved objects (found 2026-12-14, by §350's debug suite)
+
+`fixpt_heap::image`'s meta section holds the heap's `move_count` (8 bytes
+at offset 400 of an image), which is how many collections moved objects
+while the image's heap was built: so it depends on how the run that built
+it collected, not only on the sources. The front end's image made by the
+first `fixpt` run after a build is the shared cache's for that build
+(named by `FIXPT_BUILD_HASH`, which leaves out the profile, §265); made by
+a run with `FIXPT_NURSERY=4096` (a made-code test run before the suite's
+prewarm), its `move_count` differed from a prewarm's, as did the bootstrap
+image made from it, and `shared_caches.rs`'s
+`a_debug_and_a_release_prewarm_make_the_same_caches` failed: the two bytes
+and the checksum, nothing else. Either the image leaves the count out, or
+says why a reader needs it and makes it the same however it was built.
+Look first at what reads `move_count` back from an image.
+
+## 354. What a body kept to inline into later forms reads of its own form's facts (found 2026-12-14, by §352)
+
+The REPL in the native convention (`compile-note-inline!`, and the
+specializing and unrolling beside it) keeps a small procedure's body and
+compiles it into later forms, whose code facts are theirs: the FX-26
+compiler's tables are set per form (`c-set-facts!`). `c-record-inline`
+resolves a kept body's `extract`s first (`c-resolve-extracts`), and since
+§352 a body with a conversion, a reshaped module or a `stage`'s code is
+never kept (`c-room`). Not yet looked at: each other fact a body's code may
+read (`datum` of bloblet operations, `n-keys` and `n-eqv-plan`, `n-equal`,
+`n-plain-fx`, `n-frozen-define`, `n-apply-shares`, `n-call`, summaries):
+for each, whether its absence makes the code wrong or only slower; resolve
+the first kind into the body as extracts are, or keep the body whole.
+
+
+## 355. The FX-26 expander's writer wrote a `utf8` and a bytevector as `#u` (Kayak's report, 2026-12-15) — Done
+
+`macros-written.fx`'s `datum-text`, which writes an atom as text the
+reader reads back (`syn-text`), knew null, symbols, keywords, strings,
+characters, integers, `f64`s and booleans; anything else, a `utf8` and a
+bytevector among them, it wrote `#u`. `syn-text` writes a procedural
+macro's transformer as text for phase 1 (`define-procedural`), so a
+transformer holding `#u8(…)` or `#utf8"…"` was refused by the FX-26 front
+end (`fixpt check`: "argument 1 is a unit, where a (bytevectorof r) is
+expected"), the Rust one accepting it; and it writes a use as text where
+the runtime calls no transformer itself (`Runtime::procedural` None, the
+`apart` branch), where such a use reached the transformer as `#u`. Done:
+both written by `%written`, as `write_syntax` does (`#utf8"…"`, `#u8(…)`);
+an atom of any other kind an error, not text of something else. Tests:
+`procedural/byte-constants.fx` and `byte-uses.fx` (both expanders alike,
+`macros_both.rs`), and `phase1.rs`'s
+`the_expander_written_in_fx26_writes_a_use_as_it_reads`, with no
+`Runtime::procedural`; each failed with the old writer.

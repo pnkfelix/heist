@@ -32,6 +32,7 @@ below; look here before writing a probe of your own.
 | question | tool |
 | --- | --- |
 | time by phase (front end, compile, run, collection) | `FIXPT_PHASE_TIMES=dir`, `scripts/phase-times.py` |
+| a procedure's machine code | `fixpt disassemble FILE NAME` (native convention; `--cells` for cellular words, each with its machine code; `--machine` as `fixpt run`); at the REPL, `,native NAME` and `,disassemble-asm NAME`. Offsets are decimal from the code's start, as `perf`'s samples are from a `FIXPT_PERF_MAP` entry's |
 | time by function, native code named, with callers | Linux: `FIXPT_PERF_MAP=1 perf record --call-graph fp`; macOS: `FIXPT_SYMBOLS`, `sample`, `fixpt-symbolize` |
 | calls by site in compiled register code | `FIXPT_PROFILE_CALLS` (`fixpt_native::profile`) |
 | cells run and **words allocated by FX-26 word**, exact | the cell profile: `probe_phases_as_register_code` (`tests/bootstrap.rs`), `FIXPT_PROFILE_PHASE=read\|parse\|check\|compile`, `FIXPT_PROBE_FILE=prog.fx` for any program (read, parse and check), `FIXPT_PROFILE_ALL`, `FIXPT_PROFILE_CALLERS`; for the checker alone, `probe_profile_check` with `PROBE_CHECK_FILE` |
@@ -2888,6 +2889,42 @@ keeps its `f64` accumulator boxed in the frame. Now a flat `tagcase` on a
 variable uses its place, an arm's ref reuses the blobref's and the tag's,
 and a loop argument that is its own parameter stays put; the sum
 allocates nothing.
+
+**A flat array's integer element, by its layout** (2026-12-03, Heist's
+`fx26-surprises.md`, entry 51; `TODO.md` §335). Each read or write of a
+flat array found the element's layout at run time: the layout read, three
+compares to size the bounds check, up to five more to pick the load or
+store. Where the element type is known (an integer), register code now
+gives the layout as a constant: `prim3imm` for the read, and for the
+write a new operation, `prim4imm p x j k`, `RESULT := p(RESULT, x, REGj,
+REGk)`. Heist's loop of 50,000,000 writes and reads over 4 KB, best of
+three, start included, native convention (`fx-regs-rsjit-nativecc`;
+`fxjit` within a few per cent):
+
+| loop                         | `(arrayof int)` | `flatarrayof i32` before | after |
+| ---------------------------- | --------------: | -----------------------: | ----: |
+| reads only                   |         0.252 s |                  0.263 s | 0.230 s |
+| writes only                  |         0.301 s |                  0.368 s | 0.289 s |
+| writes and reads             |         0.349 s |                  0.48 s  | 0.336 s |
+| the same, `i64`              |                 |                  0.53 s  | 0.420 s |
+
+`i64` stayed behind the array: its conversions, not the access. The
+machine code (`fixpt disassemble`, sampled by `perf`) showed 26 more
+instructions an iteration than `i32`'s, nearly all one number converted
+back and forth: `int->i64` unboxed `x`, the write boxed it again (testing
+that it fits a fixnum) to unbox it once more and store it; the read boxed
+the element (the same test), `i64->int` unboxed it and boxed it again.
+Now an `i64` or `u64` element read by its layout is raw, as `int->i64`'s
+value is, and one written so is taken raw where it is raw already
+(`reps.rs`'s `flat_ref_raw` and `flat_set_raw`, `native-reps.fx`'s
+`nr-flat-ref-raw` and `nr-flat-set-raw?`): `(i64->int (flatarray-ref a
+i))` boxes once, `(flatarray-set! a i (int->i64 x))` not at all, and
+neither can find its element past a fixnum. The same loop, `i64`: 0.420 s
+to 0.34 s, beside `i32`'s 0.33 s (`fxjit`, the same code: 0.37 s, its
+compile at run time). (A `go` that took the cellular convention, said while
+this was being built, was the half-built compiler's: Heist's `go` leaves
+its global reads out of its written effect, as a program's top-level
+procedure may, the checker adding them, and runs natively.)
 
 The same shapes with symbol labels (the default key, the tag a byte
 indexing the owner's fields): 36.0 ms while `blobref-variant!` searched

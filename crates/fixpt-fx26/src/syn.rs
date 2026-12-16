@@ -1164,8 +1164,17 @@ fn load_modules_at(f: &Syn, interner: &Interner, out: &mut Vec<Load>) {
         out.push((f.span(), p.to_string(), input, Some(file.to_string())));
     }
     let head = items.first().and_then(|h| h.sym()).map(|h| interner.name(h));
-    if matches!(head, Some("spawn" | "spawn-monitored" | "send" | "receive" | "self" | "par" | "race" | "attempt" | "attempt-within" | "pselect" | "icell-get" | "icell-put!")) {
+    if matches!(head, Some("spawn" | "spawn-monitored" | "par" | "race" | "attempt" | "attempt-within" | "pselect")) {
         out.push((f.span(), crate::check::PROCESSES.to_string(), false, None));
+    }
+    // `(with #%fx send)`, a standard name a file built in gives, as the
+    // checkers read a free one (`check::MODULE_BINDINGS`): that file.
+    if let [_, m, n] = &items[..]
+        && head == Some("with")
+        && m.sym().is_some_and(|m| interner.name(m) == "#%fx")
+        && let Some((file, _)) = n.sym().and_then(|n| crate::check::module_binding(interner.name(n)))
+    {
+        out.push((f.span(), file.to_string(), false, None));
     }
     let rest = items.get(1..).unwrap_or_default();
     let from = |k: usize| items.get(k..).unwrap_or_default();
@@ -1263,8 +1272,8 @@ fn supply_loaded_from(scheme: &mut Front, file: FileId, from: Loads<'_>) -> R<Ve
     }
     crate::entries::call(&mut *scheme, "includes-given!", &[list]).map_err(|e| fail(e.to_string()))?;
     let mut names = scheme.make(|_| Value::NULL);
-    for n in STANDARD_NAMES.with(|n| std::mem::take(&mut *n.borrow_mut())).into_iter().rev() {
-        let sym = scheme.make(|m| m.heap().intern(&n));
+    for n in standard_names().iter().rev() {
+        let sym = scheme.make(|m| m.heap().intern(n));
         names = cons(scheme, sym, names).map_err(|e| fail(e.to_string()))?;
     }
     crate::entries::call(&mut *scheme, "standard-names!", &[names]).map_err(|e| fail(e.to_string()))?;
@@ -1276,8 +1285,6 @@ thread_local! {
     /// top-level `include`s: each's start (a byte), and the names of its
     /// module's values, types and effects (`Checker::include_names`).
     static INCLUDES: std::cell::RefCell<Vec<IncludeGiven>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The standard bindings' names, for the next text ([`set_standard_names`]).
-    static STANDARD_NAMES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Where the FX-26 expander's keys begin: a part a template made is at a
@@ -1405,11 +1412,16 @@ pub fn set_includes(given: Vec<IncludeGiven>) {
     INCLUDES.with(|i| *i.borrow_mut() = given);
 }
 
-/// For the next text parsed by the front end written in FX-26: the
-/// standard bindings' names, which a file's macro may name, as the Rust
-/// checker has them (`Checker::standard_names`).
-pub fn set_standard_names(names: Vec<String>) {
-    STANDARD_NAMES.with(|n| *n.borrow_mut() = names);
+/// The standard bindings' names, which a file's macro may name, as the
+/// Rust checker has them (`Checker::standard_names`), told the front end
+/// written in FX-26 before each text it parses. Every checker's standard
+/// environment is the same, so they are made once. They were set for the
+/// next text and taken by it, so a text parsed with none set, a phase-1
+/// form's, was told of none (Heist's `fx26-surprises.md`, entry 30;
+/// `TODO.md` §335).
+pub fn standard_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| crate::check::Checker::new().standard_names())
 }
 
 /// What `text`'s `load-module`s read, as [`supply_loaded`] hands it to the
@@ -1469,11 +1481,22 @@ fn supply_loaded_in(
     // Or a file below one that does, whose forms an `import-with-syntax`
     // of a path, `env::m`, reads through (`Checker::path_file`).
     let imports_syntax = wanted || matches!(from, Loads::Text(text, _) if text.contains("import-with-syntax"));
+    // Or one that opens a module, which a file of macros may give them to
+    // (`TODO.md` §341, 5, C): that file's forms, if it defines one.
+    let opens = matches!(from, Loads::Text(text, _) if ["(with ", "(include ", "(extend "].iter().any(|w| text.contains(w)));
     // Each load's place: in a text read here, its byte's; in forms handed
     // over, its span's, in whichever file the form is.
     let place: Box<dyn Fn(Span) -> i64> = match from {
         Loads::Text(text, base) => {
-            let read = crate::heap_syn::aside(|names| crate::heap_syn::read_syn_passing(text, names, |forms, interner| load_modules_in(forms, interner, &mut loads)));
+            // Each form as the checkers read it: a list a kernel's word heads
+            // where it is bound an application, which loads nothing
+            // (`TODO.md` §341; a shadowed `(send x v)` loaded the scheduler).
+            let read = crate::heap_syn::aside(|names| {
+                crate::heap_syn::read_syn_passing_mut(text, names, |forms, interner| {
+                    let forms = crate::macros::kernel_heads_aside(forms, interner);
+                    load_modules_in(&forms, interner, &mut loads)
+                })
+            });
             if read.is_err() {
                 return Ok(());
             }
@@ -1536,7 +1559,8 @@ fn supply_loaded_in(
             // at each file that loads it, a chain of files each a module
             // parameter of the next read each below it twice as often as
             // the one above).
-            if imports_syntax && crate::built_in_module(&path).is_none() && seen.forms_read.insert(shared.clone()) {
+            let macros_given = || opens && file_text(&at).is_ok_and(|t| t.contains("define-syntax"));
+            if (imports_syntax || macros_given()) && crate::built_in_module(&path).is_none() && seen.forms_read.insert(shared.clone()) {
                 let Ok(ftext) = file_text(&at) else { continue };
                 let Ok(syns) = read_to_syns_at(scheme, FileId(1001 + *read), &ftext, LOAD_BASE_STEP * (*read as i64 + 1)) else { continue };
                 *read += 1;
@@ -1595,10 +1619,12 @@ struct Read {
 mod tests {
     use super::*;
 
-    /// Where the loads' scan finds the scheduler loaded (`load_modules_in`).
+    /// Where the loads' scan finds the scheduler loaded (`load_modules_in`),
+    /// of the forms as the checkers read them (`kernel_heads_aside`).
     fn scheduler_loads(text: &str) -> Vec<u32> {
         let mut out = Vec::new();
-        crate::heap_syn::aside(|names| crate::heap_syn::read_syn_passing(text, names, |forms, interner| load_modules_in(forms, interner, &mut out))).expect("reads");
+        let scan = |forms: &[Syn], interner: &mut Interner| load_modules_in(&crate::macros::kernel_heads_aside(forms, interner), interner, &mut out);
+        crate::heap_syn::aside(|names| crate::heap_syn::read_syn_passing_mut(text, names, scan)).expect("reads");
         out.into_iter().filter(|(_, p, _, _)| p == crate::check::PROCESSES).map(|(at, ..)| at.start).collect()
     }
 
@@ -1614,18 +1640,25 @@ mod tests {
             "(define-type m (sumof (send int) (receive int)))",
             "(define f (subr (maxeff (send @w)) (int) int) (lambda ((x int)) x))",
             "(tagcase v (send x x) (receive y y))",
-            "(cond (self 1) (else 2))",
             "(the (sumof (self int)) (sum self 1))",
+            // A form's name bound is a call where it heads a list
+            // (`TODO.md` §341): a parameter's, a top level's.
+            "(lambda ((self int)) (self box))",
+            "(define send 3) (send p 1)",
         ];
         for text in names {
             assert_eq!(scheduler_loads(text), Vec::<u32>::new(), "{text}");
         }
+        // A free `send`, `receive`, `self`, `icell-get`: the scheduler's
+        // procedure, its load at the name (`TODO.md` §341, 3); a
+        // `pselect`'s wait its form's.
         let forms = [
-            ("(send p 1)", vec![0]),
-            ("(let ((x (receive b))) x)", vec![9]),
-            ("(define x (icell-get c))", vec![10]),
-            ("(pselect ((receive b) x x))", vec![0, 10]),
-            ("(lambda ((self int)) (self box))", vec![21]),
+            ("(send p 1)", vec![1]),
+            ("(let ((x (receive b))) x)", vec![10]),
+            ("(define x (icell-get c))", vec![11]),
+            ("(pselect ((receive b) x x))", vec![0]),
+            ("(lambda ((box int)) (self box))", vec![21]),
+            ("(cond (self 1) (else 2))", vec![7]),
         ];
         for (text, at) in forms {
             assert_eq!(scheduler_loads(text), at, "{text}");

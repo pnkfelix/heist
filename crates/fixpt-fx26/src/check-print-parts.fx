@@ -100,7 +100,7 @@
                     (dz (z) (tagcase z (sz-finite () "finite") (sz-lin (k ts) (int->string k))))
                     (dc (c) (tagcase c
                               (cv-cellular () "cellular") (cv-native () "native") (cv-fx () "fx")
-                              (cv-var (v) (k-dvar-string v))))
+                              (cv-held () "native-held") (cv-var (v) (k-dvar-string v))))
                     (else y "?"))
                   (k-eargs-show (cdr ds))))))
   ;; An effect inside one given an effect function: `pure`, an atom, or
@@ -202,6 +202,9 @@
       (cv-cellular () "cellular")
       (cv-native () "native")
       (cv-fx () "fx")
+      ;; No name of its own: a program writes the one its `define-convention`
+      ;; binds (Rust's `show_conv`).
+      (cv-held () "native-held")
       (cv-var (v) (k-dvar-string v)))))
 ;; The program's convention: what a subroutine type that names none has,
 ;; and what a convention nothing solves defaults to. Cellular, unless a
@@ -240,9 +243,10 @@
 ;; kind as it is written.
 (define k-kind-word (->* (int) string)
   (lambda (k) (if (k-arrow-kind? k) (k-kind-text k) (k-kind-debug k))))
-;; Whether a region is a place: a variable bound as one.
+;; Whether a region is a place: a variable bound as one, the heap, or a
+;; constant, whose place is the heap's (`(place-of @c)`), as `is_place`.
 (define k-place? (->* (k-region) bool)
-  (lambda (r) (tagcase r (r-var (v) (k-place-var? v)) (r-heap () #t) (else x #f))))
+  (lambda (r) (tagcase r (r-var (v) (k-place-var? v)) (r-heap () #t) (r-const (n) #t) (else x #f))))
 
 ;; Whether one of the first `i` bindings of `ds` is a `define-type` of `n`.
 (define k-rec-named-within? (->* (k-scope int symbol) bool)
@@ -309,9 +313,14 @@
                       (and (k-region=? r q) (bool=? nl nm) (k-same-shape? x y s)
                            (k-same-shape? xt yt s)))
                     (else z #f)))
-                (ty-product (ps)
-                  (tagcase (k-get b) (ty-product (qs) (k-same-parts? ps qs s)) (else z #f)))
-                (ty-sum (ps) (tagcase (k-get b) (ty-sum (qs) (k-same-parts? ps qs s)) (else z #f)))
+                (ty-product (ps pr)
+                  (tagcase (k-get b)
+                    (ty-product (qs qr) (and (k-region=? pr qr) (k-same-parts? ps qs s)))
+                    (else z #f)))
+                (ty-sum (ps pr)
+                  (tagcase (k-get b)
+                    (ty-sum (qs qr) (and (k-region=? pr qr) (k-same-parts? ps qs s)))
+                    (else z #f)))
                 (ty-array (x m r)
                   (tagcase (k-get b)
                     (ty-array (y n q) (and (k-size=? m n) (k-region=? r q) (k-same-shape? x y s)))
@@ -412,8 +421,8 @@
         (ty-array (a nz r) 1024)
         (ty-bloblet (fs z r) 1024)
         (ty-ref (a r) 2048)
-        (ty-sum (ps) 4096)
-        (ty-product (ps) 8192)
+        (ty-sum (ps prg) 4096)
+        (ty-product (ps prg) 8192)
         (ty-union (ms)
           (if (k-has-id? seen t) -1 (k-run-shapes ms (the k-ids (cons t seen)))))
         (ty-allof (ms)
@@ -454,8 +463,8 @@
               (ty-poly (bs x) (mix 8 (h x)))
               (ty-ref (x r) (mix 9 (h x)))
               (ty-pair (x y r nl) (mix (mix 10 (h x)) (h y)))
-              (ty-product (ps) (mix 11 (k-length ps)))
-              (ty-sum (ps) (mix 12 (k-length ps)))
+              (ty-product (ps prg) (mix 11 (k-length ps)))
+              (ty-sum (ps prg) (mix 12 (k-length ps)))
               (ty-array (x m r) (mix 13 (h x)))
               (ty-nlist (x m r) (mix 14 (h x)))
               (ty-named (g xs) (mix 15 g))

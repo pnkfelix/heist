@@ -22,6 +22,8 @@ pub struct Runtime {
     pub out: Sink,
     /// The world an FX-26 program's I/O primitives touch (`TODO.md` §84).
     pub world: crate::world::World,
+    /// Data descriptions compiled (`data::PlanCache`).
+    pub data_plans: crate::data::PlanCache,
     /// Where `%open-input-file` resolves a relative path.
     pub file_base: std::path::PathBuf,
 
@@ -70,9 +72,9 @@ pub struct Runtime {
     /// (`stage` lowered: `fixpt-fx26` installs it): a datum, or the
     /// refusal. None: it says it cannot.
     pub stage_lower: Option<StageLower>,
-    /// How `%fx26-stage-check` checks code a program gives, for the
-    /// evaluator written in FX-26 to run (`fixpt-fx26` installs it).
-    pub stage_check: Option<StageCheck>,
+    /// How `%fx26-stage-wrap` wraps code a program gives, for the
+    /// evaluator written in FX-26 to check and run (`fixpt-fx26` installs it).
+    pub stage_wrap: Option<StageWrap>,
     /// How sessions' primitives (`%fx26-session-…`) do what needs a
     /// checker (`fixpt-fx26` installs it): by the operation's name.
     pub sessions: Option<Sessions>,
@@ -125,10 +127,48 @@ pub type PlaceCode = fn(&mut Heap, Value, &[u8], &[i64]) -> Result<(), String>;
 /// Every value the caller holds must be rooted, since the call may collect.
 pub type CallNative = fn(&mut Runtime, Value, &[Value]) -> Result<Value, NativeExit>;
 
-/// An adapter of procedure `f`, of `arity` arguments, to the native
-/// convention if `native`, else to the cellular one: a procedure of that
-/// convention that calls `f`; or why none could be made.
-pub type Adapt = fn(&mut Runtime, Value, usize, bool) -> Result<Value, String>;
+/// An adapter of procedure `f`, of `arity` arguments, as `AdaptTo` says:
+/// a procedure of that convention that calls `f`; or why none could be
+/// made.
+pub type Adapt = fn(&mut Runtime, Value, usize, AdaptTo) -> Result<Value, String>;
+
+/// What an adapter (`Adapt`) makes of a procedure (`TODO.md` §352,
+/// `docs/research/convention-states.md`).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum AdaptTo {
+    /// A cellular closure, of a native one.
+    Cellular,
+    /// A native closure, of a cellular one.
+    Native,
+    /// A native closure of the other state, its heap's next word and limit
+    /// in registers, of a native closure of the program's own state: it
+    /// gives the next word back to its home, calls, and takes both again.
+    IntoHeld,
+    /// A native closure of the program's own state, of one of the other:
+    /// it takes the next word and limit from their homes, calls, and gives
+    /// the next word back.
+    OutOfHeld,
+}
+
+/// What `%fx26-convert` is given (its second operand) for a conversion:
+/// the procedure's arity times `CONVERT_ARITY`, plus what it is converted
+/// to (`docs/research/native-conventions.md`, "Conventions in types";
+/// `TODO.md` §352). The checkers say it (`NodeFacts::conversion_code`,
+/// `k-convert-at`), the compilers pass it on.
+pub mod convert {
+    /// The procedure's arity, times this.
+    pub const ARITY: i64 = 8;
+    /// To the cellular convention, from the program's own state.
+    pub const CELLULAR: i64 = 1;
+    /// To the native convention, from the program's own state.
+    pub const NATIVE: i64 = 2;
+    /// To the other state's native convention, from the program's own.
+    pub const HELD: i64 = 3;
+    /// To the cellular convention, from the other state's.
+    pub const HELD_TO_CELLULAR: i64 = 5;
+    /// To the native convention (or `fx`), from the other state's.
+    pub const HELD_TO_NATIVE: i64 = 6;
+}
 /// How FX-26's `type-at` asks the checker (Heist's, `FIXPT-CHANGES.md` F3):
 /// of program text, the innermost expression at a character, and its type,
 /// as `%fx26-type-at` says it.
@@ -144,7 +184,7 @@ pub type StageLower = fn(&mut Runtime, Value, Value) -> Result<Value, String>;
 /// How `stage` on the evaluator written in FX-26 checks code: of the
 /// module's type, the effect, the result type and the code, as text, the
 /// sum `(checked text)`, the code as checked, or `(failed why)`.
-pub type StageCheck = fn(&mut Runtime, &str, &crate::evidence::Given, Option<fixpt_reps::Rep>) -> Value;
+pub type StageWrap = fn(&mut Runtime, &str, &crate::evidence::Given, Option<fixpt_reps::Rep>) -> Value;
 /// A session's operation, by name, on its arguments: what the primitive
 /// gives, or why it could not try, which the program sees as a refusal.
 pub type Sessions = fn(&mut Runtime, &str, &[Value]) -> Result<Value, String>;
@@ -219,6 +259,7 @@ impl Runtime {
             sources: SourceMap::new(),
             out: Sink::Stdout,
             world: crate::world::World::default(),
+            data_plans: crate::data::PlanCache::default(),
             file_base: std::path::PathBuf::from("."),
             error_rtd_root,
             run_word: None,
@@ -232,7 +273,7 @@ impl Runtime {
             type_at: None,
             stage: None,
             stage_lower: None,
-            stage_check: None,
+            stage_wrap: None,
             sessions: None,
             procedural: None,
             dump_heap: None,
@@ -317,6 +358,7 @@ impl Runtime {
             sources: SourceMap::new(),
             out: Sink::Stdout,
             world: crate::world::World::default(),
+            data_plans: crate::data::PlanCache::default(),
             file_base: std::path::PathBuf::from("."),
             error_rtd_root: ERROR_RTD_ROOT,
             run_word: None,
@@ -330,7 +372,7 @@ impl Runtime {
             type_at: None,
             stage: None,
             stage_lower: None,
-            stage_check: None,
+            stage_wrap: None,
             sessions: None,
             procedural: None,
             dump_heap: None,

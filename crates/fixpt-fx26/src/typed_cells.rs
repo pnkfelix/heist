@@ -347,6 +347,12 @@ pub struct Outcome {
     /// The terms of values of finite lists, never written, each with its
     /// sort (`note_finite`).
     pub finite: Vec<(Term, crate::smt_theory::Sort)>,
+    /// The word's effect as its cells do it, masked as the checkers mask,
+    /// which the latent effect claimed must hold (if one is claimed).
+    pub effect: Option<Effect>,
+    /// The program's globals the word's cells name (`globals_named`), read
+    /// off the cells alone, whatever the verifier made of them.
+    pub named: Vec<Sym>,
 }
 
 impl Outcome {
@@ -790,29 +796,44 @@ impl Verifier<'_> {
     /// is at any witness. None if none is found. As the checker's
     /// `left_members_types` lets a type wanted say a member left out's
     /// type abstractly (`dependent-moduleof.md`, §4.5).
+    /// And so each of its values' module types, packed at what `s`'s value
+    /// of that name has (`TODO.md` §345: a module made of a module a call
+    /// made, whose hidden type that value's type has manifest).
     fn packed_at_witnesses(&mut self, s: TyId, t: TyId) -> Option<TyId> {
         let Ty::Module { abs, descs, vals } = self.c.arena.get(self.c.arena.resolve(t)).clone() else { return None };
-        let Ty::Module { abs: sa, descs: sd, .. } = self.c.arena.get(self.c.arena.resolve(s)).clone() else { return None };
+        let Ty::Module { abs: sa, descs: sd, vals: sv } = self.c.arena.get(self.c.arena.resolve(s)).clone() else { return None };
         let mut own = Vec::new();
-        for n in sa.iter().map(|(n, _)| *n).chain(sd.iter().map(|(n, _)| *n)) {
+        for n in sa.iter().map(|(n, _)| *n) {
             own.push(self.c.bare_name(n));
         }
         let mut vars = Vec::new();
+        let mut found = HashMap::default();
         for (n, w) in &abs {
-            if !own.contains(&self.c.bare_name(*n)) {
+            // A type `s` has of that name, manifest: the witness itself.
+            if let Some((_, d)) = sd.iter().find(|(m, _)| self.c.bare_name(*m) == self.c.bare_name(*n)) {
+                found.insert(*w, *d);
+            } else if !own.contains(&self.c.bare_name(*n)) {
                 vars.push(*w);
             }
         }
-        let mut found = HashMap::default();
-        self.c.witnesses_matched(s, t, &vars, &mut found);
-        if found.is_empty() {
-            return None;
+        if !vars.is_empty() {
+            self.c.witnesses_matched(s, t, &vars, &mut found);
         }
         let map = self.witness_map(&found);
+        let mut nested = false;
+        let mut packed_vals = Vec::new();
+        for (n, x) in vals {
+            let x = if map.is_empty() { x } else { self.c.subst(x, &map) };
+            let inner = sv.iter().find(|(m, _)| *m == n).and_then(|(_, y)| self.packed_at_witnesses(*y, x));
+            nested |= inner.is_some();
+            packed_vals.push((n, inner.unwrap_or(x)));
+        }
+        if found.is_empty() && !nested {
+            return None;
+        }
         let abs = abs.into_iter().filter(|(_, w)| !found.contains_key(w)).collect();
         let descs = descs.into_iter().map(|(n, x)| (n, self.c.subst(x, &map))).collect();
-        let vals = vals.into_iter().map(|(n, x)| (n, self.c.subst(x, &map))).collect();
-        Some(self.c.arena.ty(Ty::Module { abs, descs, vals }))
+        Some(self.c.arena.ty(Ty::Module { abs, descs, vals: packed_vals }))
     }
 
     /// Each variable `found` gives a witness of, to it, a description of
@@ -1164,7 +1185,7 @@ impl Verifier<'_> {
             }
             // A value of a sum with no arm left (every tag tested, and none
             // was it): no way reaches here, so nothing here runs.
-            if s.stack.iter().any(|v| v.ty.is_some_and(|t| matches!(self.c.arena.get(self.c.arena.resolve(t)), Ty::Sum(arms) if arms.is_empty()))) {
+            if s.stack.iter().any(|v| v.ty.is_some_and(|t| matches!(self.c.arena.get(self.c.arena.resolve(t)), Ty::Sum(arms, _) if arms.is_empty()))) {
                 continue;
             }
             let Some(name) = ins.name else {
@@ -1237,6 +1258,7 @@ impl Verifier<'_> {
                 let msg = format!("effect {} is not within the latent {}", self.c.show_effect(&effect), self.c.show_effect(latent));
                 self.out.open.push(msg);
             }
+            self.out.effect = Some(effect);
         }
     }
 
@@ -1253,6 +1275,12 @@ impl Verifier<'_> {
         for g in named {
             if let Some(t) = self.certs.globals.get(&g) {
                 seen.push(*t);
+            }
+            let n = self.heap.bloblet_slot(Value::from_raw(g), GLOBAL_NAME);
+            if self.heap.is_a(n, ObjType::Symbol)
+                && let Some(g) = self.c.interner.get(&self.heap.symbol_name(n))
+            {
+                self.out.named.push(g);
             }
         }
         let mut visible = fixpt_hash::HashSet::default();
@@ -1635,7 +1663,10 @@ impl Verifier<'_> {
                 self.out.failed.push(msg);
                 return Err(());
             }
-            let map: HashMap<crate::ast::DVar, crate::ast::D> = kinds.iter().map(|(v, _)| *v).zip(ds.iter().cloned()).collect();
+            // Each as its binder's kind takes it, as the checkers do
+            // (`Checker::d_as_kind`: a module's effect name, given an
+            // effect's binder).
+            let map: HashMap<crate::ast::DVar, crate::ast::D> = kinds.iter().zip(ds.iter().cloned()).map(|((v, k), d)| (*v, self.c.d_as_kind(d, *k))).collect();
             // At a cyclic type, what calls through it says `spin`, as the
             // checkers instantiate (`Checker::spin_for_cyclic`).
             let inst = self.c.subst(inner, &map);
@@ -1828,7 +1859,7 @@ impl Verifier<'_> {
             };
             let k = k.as_fixnum();
             let g = match self.c.arena.get(self.c.arena.resolve(f)).clone() {
-                Ty::Product(ps) => ps.iter().find_map(|(l, _)| self.c.flat_field(f, *l).filter(|(o, _)| *o as i64 == k).map(|(_, g)| g)),
+                Ty::Product(ps, _) => ps.iter().find_map(|(l, _)| self.c.flat_field(f, *l).filter(|(o, _)| *o as i64 == k).map(|(_, g)| g)),
                 _ => match (self.c.flat_sum_layout(f), s.variants.iter().find(|(t, _)| *t == vals[0].term)) {
                     (Some((code, _, _, variants)), Some((_, l))) if code >> 8 == k => variants.iter().find(|(m, _)| m == l).map(|(_, g)| *g),
                     _ => None,
@@ -2327,7 +2358,7 @@ impl Verifier<'_> {
                     && self.heap.is_a(named, ObjType::Symbol)
                     && let Some(g) = self.c.interner.get(&self.heap.symbol_name(named))
                     && self.c.global_type(g).is_some()
-                    && self.c.shared_loads.get(crate::check::PROCESSES) != Some(&g)
+                    && !crate::check::MODULE_BINDINGS.iter().any(|(_, f, _)| self.c.shared_loads.get(*f) == Some(&g))
                 {
                     self.effect = self.effect.union(&Effect::atom(crate::ast::Atom::Read(crate::ast::Region::Global(g))));
                 }
@@ -2516,13 +2547,13 @@ impl Verifier<'_> {
                     (_, ty) => ty,
                 };
                 let ty = ty.map(|t| self.unpack(&o, t));
-                let fixed = matches!(o.ty.map(|t| self.c.arena.get(self.c.arena.resolve(t)).clone()), Some(Ty::Module { .. } | Ty::Product(_) | Ty::Bloblet { frozen: true, .. }));
+                let fixed = matches!(o.ty.map(|t| self.c.arena.get(self.c.arena.resolve(t)).clone()), Some(Ty::Module { .. } | Ty::Product(..) | Ty::Bloblet { frozen: true, .. }));
                 if fixed && self.is_stable(&o.term) && !self.stable.contains(&term) {
                     self.stable.push(term.clone());
                 }
                 // A product's field, a path: nothing writes it.
                 let ty = match self.ty_of(&o) {
-                    Some(Ty::Product(_)) => self.read_path(s, &o, &term, ty, None),
+                    Some(Ty::Product(..)) => self.read_path(s, &o, &term, ty, None),
                     _ => ty,
                 };
                 self.push_made(s, ty, Some(term));
@@ -2601,7 +2632,7 @@ impl Verifier<'_> {
                             self.out.failed.push(format!("{at}: a callee of {} binders, instantiated at {}", kinds.len(), inst.len()));
                             return Err(());
                         }
-                        let map: HashMap<crate::ast::DVar, crate::ast::D> = kinds.iter().map(|(v, _)| *v).zip(inst.iter().cloned()).collect();
+                        let map: HashMap<crate::ast::DVar, crate::ast::D> = kinds.iter().zip(inst.iter().cloned()).map(|((v, k), d)| (*v, self.c.d_as_kind(d, *k))).collect();
                         let t = self.c.subst(inner, &map);
                         let t = self.c.spin_for_cyclic(inner, t, &map);
                         Some(self.c.arena.get(self.c.arena.resolve(t)).clone())
@@ -2919,7 +2950,7 @@ impl Verifier<'_> {
                 };
                 let pname = fixpt_runtime::PRIMITIVES.get(ops[0].as_fixnum() as usize).map_or("?", |d| d.name);
                 let n = ops[1].as_fixnum() as usize;
-                if !matches!(pname, "%make-frozen" | "%make-bloblet" | "%region-make-bloblet") || n == 0 {
+                if !matches!(pname, "%make-frozen" | "%make-bloblet" | "%region-make-bloblet" | "%region-make-frozen") || n == 0 {
                     self.out.failed.push(format!("{at}: data said made by {pname}"));
                     return Err(());
                 }
@@ -2928,6 +2959,28 @@ impl Verifier<'_> {
                     vals.push(self.pop(s, at)?);
                 }
                 vals.reverse();
+                // Made in a place (`placing-in`'s, `( place kind v … -- d )`):
+                // at that place's frozen data, as `Checker::synth_placed`
+                // types it, the place allocated in; then made as in the heap.
+                if pname == "%region-make-frozen" {
+                    let place = vals.remove(0);
+                    let Some(Ty::Place(g)) = self.ty_of(&place) else {
+                        self.out.failed.push(format!("{at}: data placed in no place"));
+                        return Err(());
+                    };
+                    let to = match g {
+                        crate::ast::Region::Var(p) => crate::ast::Region::Frozen(Some(p), true),
+                        _ => crate::ast::Region::DATA,
+                    };
+                    match self.c.arena.get(self.c.arena.resolve(t)) {
+                        Ty::Sum(_, r) | Ty::Product(_, r) if *r == to => {}
+                        _ => {
+                            self.out.failed.push(format!("{at}: data placed as a {}", self.show(t)));
+                            return Err(());
+                        }
+                    }
+                    self.effect = self.effect.union(&Effect::atom(crate::ast::Atom::Alloc(g)));
+                }
                 if matches!(self.c.arena.get(self.c.arena.resolve(own)), Ty::Bloblet { .. }) {
                     return self.bloblet_made(&vals, own, at).map(|()| {
                         self.push_made(s, Some(own), None);
@@ -2940,22 +2993,22 @@ impl Verifier<'_> {
                 let own = match self.c.arena.get(self.c.arena.resolve(own)).clone() {
                     Ty::Union(ms) => {
                         let shaped = |me: &Self, m: &TyId| match (&kind.term, me.c.arena.get(me.c.arena.resolve(*m))) {
-                            (Term::Lit(k), Ty::Product(_)) => *k == Value::fixnum(37),
-                            (Term::Lit(k), Ty::Sum(_)) => *k == Value::fixnum(36),
+                            (Term::Lit(k), Ty::Product(..)) => *k == Value::fixnum(37),
+                            (Term::Lit(k), Ty::Sum(..)) => *k == Value::fixnum(36),
                             _ => false,
                         };
                         let found: Vec<TyId> = ms.iter().copied().filter(|m| shaped(self, m)).collect();
                         // Of several sums, their one sum (`Checker::sum_head`).
                         match found[..] {
                             [m] => m,
-                            [_, _, ..] if matches!(self.c.arena.get(self.c.arena.resolve(found[0])), Ty::Sum(_)) => self.c.sums_joined_raw(&found).unwrap_or(own),
+                            [_, _, ..] if matches!(self.c.arena.get(self.c.arena.resolve(found[0])), Ty::Sum(..)) => self.c.sums_joined_raw(&found).unwrap_or(own),
                             _ => own,
                         }
                     }
                     _ => own,
                 };
                 let fields: Option<Vec<TyId>> = match (&kind.term, self.c.arena.get(self.c.arena.resolve(own)).clone()) {
-                    (Term::Lit(k), Ty::Product(labels)) if *k == Value::fixnum(37) => Some(labels.iter().map(|(_, t)| *t).collect()),
+                    (Term::Lit(k), Ty::Product(labels, _)) if *k == Value::fixnum(37) => Some(labels.iter().map(|(_, t)| *t).collect()),
                     // A module's values, as the type made lists them: its
                     // items' product (an `include`'s value the module
                     // included), or its own, picked from that by the paths
@@ -2963,7 +3016,7 @@ impl Verifier<'_> {
                     (Term::Lit(k), Ty::Module { vals: vs, .. }) if *k == Value::fixnum(37) => Some(vs.iter().map(|(_, t)| *t).collect()),
                     // A sum: its tag, a literal symbol, names an arm, whose
                     // type the value must be.
-                    (Term::Lit(k), Ty::Sum(arms)) if *k == Value::fixnum(36) && vals.len() == 2 => match vals[0].term {
+                    (Term::Lit(k), Ty::Sum(arms, _)) if *k == Value::fixnum(36) && vals.len() == 2 => match vals[0].term {
                         Term::Lit(tag) if self.heap.is_a(tag, ObjType::Symbol) => {
                             let name = self.heap.symbol_name(tag);
                             arms.iter().find(|(l, _)| self.c.interner.name(*l) == name).map(|(_, a)| vec![self.c.symbol, *a])
@@ -3152,7 +3205,7 @@ impl Verifier<'_> {
                 // `cons` onto a `nlist` (instantiated so by the checkers' rule
                 // for it): a `nlist` one longer.
                 let result = match self.c.arena.get(self.c.arena.resolve(result)).clone() {
-                    Ty::Pair(a, b, r, _) if op == "cons" => match self.c.arena.get(self.c.arena.resolve(b)).clone() {
+                    Ty::Pair(a, b, r, _) if op == "cons" || op == "rcons" => match self.c.arena.get(self.c.arena.resolve(b)).clone() {
                         Ty::NList { elem, size, region } if region == r && elem == a => self.c.arena.ty(Ty::NList { elem, size: size.plus(1), region }),
                         _ => result,
                     },
@@ -3193,14 +3246,18 @@ impl Verifier<'_> {
                         }
                     },
                     // A procedure converted to a convention (`( p k -- p' )`,
-                    // `k` its arity times 4, and 1 for `cellular`, 2 for
-                    // `native`): the same procedure in that convention, as
-                    // `Checker::conversion` types it.
+                    // `k` its arity times `convert::ARITY`, and what it is
+                    // made, `fixpt_runtime::runtime::convert`): the same
+                    // procedure in that convention, as `Checker::conversion`
+                    // types it.
                     "%fx26-convert" => {
+                        use fixpt_runtime::runtime::convert;
                         let (k, f) = (self.pop(s, at)?, self.pop(s, at)?);
-                        let to = match constant(&k.term).map(|k| (k / 4, k % 4)) {
-                            Some((n, 1)) => (n, crate::ast::Conv::Cellular),
-                            Some((n, 2)) => (n, crate::ast::Conv::Native),
+                        let a = convert::ARITY as i128;
+                        let to = match constant(&k.term).map(|k| (k / a, (k % a) as i64)) {
+                            Some((n, convert::CELLULAR | convert::HELD_TO_CELLULAR)) => (n, crate::ast::Conv::Cellular),
+                            Some((n, convert::NATIVE | convert::HELD_TO_NATIVE)) => (n, crate::ast::Conv::Native),
+                            Some((n, convert::HELD)) => (n, crate::ast::Conv::Held),
                             _ => {
                                 self.out.failed.push(format!("{at}: a conversion to no convention"));
                                 return Err(());
@@ -3569,8 +3626,85 @@ impl Verifier<'_> {
         let Some(Ty::Module { abs, .. }) = o.ty.map(|x| self.c.arena.get(self.c.arena.resolve(x)).clone()) else { return t };
         let term = self.canonical(&o.term);
         let mut map: HashMap<crate::ast::DVar, crate::ast::D> = HashMap::default();
+        // A module binding's, or a path's from one (`paths_from`): each
+        // abstract type as the checkers name it, the path's (`c..t`), as a
+        // member read from it has it (`open_path`; `TODO.md` §220: a
+        // dependent procedure given a global's module).
+        // Or a module made here of fields of one such, as a module is
+        // reshaped to a type of fewer members (`Checker::reshape`), whose
+        // abstract types, by name, are that module's.
+        let source = |v: &Term| match v {
+            Term::App("field", parts) => parts.get(1).cloned(),
+            _ => None,
+        };
+        let picked = self.made_of.iter().find(|(m, _)| *m == o.term).and_then(|(_, vs)| {
+            let first = source(vs.first()?)?;
+            vs.iter().all(|v| source(v).as_ref() == Some(&first)).then_some(first)
+        });
+        let path = [Some(o.term.clone()), picked.clone()]
+            .into_iter()
+            .flatten()
+            .find_map(|x| self.paths_from.iter().find(|(p, ..)| *p == x).map(|(_, a, s)| (*a, s.clone())));
+        // Of a module picked so from a global's, each of its members the
+        // global's of the same name (a reshape's picks: the checkers matched
+        // their types by name), each abstract type the global's type's of
+        // that name: as a member read from the global has it.
+        let made_names: Vec<Sym> = match o.ty.map(|x| self.c.arena.get(self.c.arena.resolve(x)).clone()) {
+            Some(Ty::Module { vals, .. }) => vals.iter().map(|(n, _)| *n).collect(),
+            _ => Vec::new(),
+        };
+        let picks: Vec<usize> = self
+            .made_of
+            .iter()
+            .find(|(m, _)| *m == o.term)
+            .map(|(_, vs)| {
+                vs.iter()
+                    .filter_map(|v| match v {
+                        Term::App("field", parts) => match parts.first() {
+                            Some(Term::Lit(k)) if k.is_fixnum() => usize::try_from(k.as_fixnum() - 2).ok(),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let from_global: Vec<(Sym, crate::ast::D)> = match &picked {
+            Some(Term::App("global", g)) => match &g[..] {
+                [Term::Lit(cell)] => match self.certs.globals.get(&cell.raw()).map(|t| self.c.arena.get(self.c.arena.resolve(*t)).clone()) {
+                    Some(Ty::Module { abs, descs, vals })
+                        if picks.len() == made_names.len() && picks.iter().zip(&made_names).all(|(k, n)| vals.get(*k).is_some_and(|(m, _)| m == n)) =>
+                    {
+                        abs
+                        .iter()
+                        .map(|(a, v)| {
+                            let var = self.c.arena.ty(Ty::Var(*v));
+                            (*a, if self.c.arena.dvar_kind(*v) == crate::ast::Kind::Type { crate::ast::D::Type(var) } else { crate::ast::D::Fun(var) })
+                        })
+                            .chain(descs.iter().map(|(a, d)| (*a, crate::ast::D::Type(*d))))
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
         for (a, w) in abs {
-            if !self.c.mentions_var(t, w) || self.owns(&term, w) {
+            if !self.c.mentions_var(t, w) {
+                continue;
+            }
+            if let Some((_, d)) = from_global.iter().find(|(x, _)| *x == a) {
+                map.insert(w, d.clone());
+                continue;
+            }
+            if let Some(v) = path.as_ref().and_then(|(anchor, steps)| self.certs.path_vars.get(&(*anchor, steps.clone(), a)).copied()) {
+                let var = self.c.arena.ty(Ty::Var(v));
+                let d = if self.c.arena.dvar_kind(w) == crate::ast::Kind::Type { crate::ast::D::Type(var) } else { crate::ast::D::Fun(var) };
+                map.insert(w, d);
+                continue;
+            }
+            if self.owns(&term, w) {
                 continue;
             }
             if self.witnesses.iter().any(|(x, v)| *x == term && *v == w) {
@@ -3868,7 +4002,7 @@ impl Verifier<'_> {
         let inner = match kinds.len() {
             _ if own => inner,
             k if k == inst.len() => {
-                let map: HashMap<crate::ast::DVar, crate::ast::D> = kinds.iter().map(|(v, _)| *v).zip(inst.iter().cloned()).collect();
+                let map: HashMap<crate::ast::DVar, crate::ast::D> = kinds.iter().zip(inst.iter().cloned()).map(|((v, k), d)| (*v, self.c.d_as_kind(d, *k))).collect();
                 let t = self.c.subst(inner, &map);
                 self.c.spin_for_cyclic(inner, t, &map)
             }
@@ -3936,16 +4070,16 @@ impl Verifier<'_> {
             None => t,
         };
         match t {
-            Ty::Sum(arms) if k == 2 => {
+            Ty::Sum(arms, _) if k == 2 => {
                 let _ = arms;
                 Ok(Some(self.c.symbol))
             }
-            Ty::Sum(arms) if k == 3 && arms.len() == 1 => Ok(Some(arms[0].1)),
-            Ty::Sum(_) if k == 3 => {
+            Ty::Sum(arms, _) if k == 3 && arms.len() == 1 => Ok(Some(arms[0].1)),
+            Ty::Sum(..) if k == 3 => {
                 self.out.failed.push(format!("{at}: a sum's value, with its tag not known"));
                 Err(())
             }
-            Ty::Product(labels) if k >= 2 && k - 2 < labels.len() => Ok(Some(labels[k - 2].1)),
+            Ty::Product(labels, _) if k >= 2 && k - 2 < labels.len() => Ok(Some(labels[k - 2].1)),
             Ty::Ref(t, r) if k == 2 => {
                 self.reads(r);
                 Ok(Some(t))
@@ -4205,9 +4339,9 @@ impl Verifier<'_> {
                 for v in s.stack.iter_mut().filter(|v| v.term == *scrutinee) {
                     let Some(ty) = v.ty else { continue };
                     let ty = self.c.sum_head(ty).unwrap_or(ty);
-                    if let Ty::Sum(arms) = self.c.arena.get(self.c.arena.resolve(ty)).clone() {
+                    if let Ty::Sum(arms, r) = self.c.arena.get(self.c.arena.resolve(ty)).clone() {
                         let arm: Vec<_> = arms.into_iter().filter(|(l, _)| (self.c.interner.name(*l) == name) == yes).collect();
-                        v.ty = Some(self.c.arena.ty(Ty::Sum(arm)));
+                        v.ty = Some(self.c.arena.ty(Ty::Sum(arm, r)));
                     }
                 }
             }
