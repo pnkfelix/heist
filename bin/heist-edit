@@ -1,6 +1,12 @@
 #!/bin/sh
 # The editor: cahoots on FX-26, run on Heist's own build of Fixpt.
 #   bin/heist-edit [--report-idle] [FILE]   (--report-idle: main.fx)
+#   bin/heist-edit --record TRACE [--record-bytes] [FILE]
+#   bin/heist-edit --replay TRACE [--check] [--timed]
+#     (docs/editor-trace.md: a session written down as it happens, every
+#     key typed in it; and one run again from its trace. --record-bytes:
+#     the terminal's bytes too. --check: nothing shown, exit 1 where the
+#     replay first differs from the trace. --timed: at the speed recorded.)
 #   bin/heist-edit --web [--port N] [--listen ADDR] [--open] [FILE]
 heist=$(cd "$(dirname "$0")/.." && pwd)
 fixpt="$heist/fixpt/target/release/fixpt"
@@ -45,6 +51,11 @@ cd "$heist/editor" || exit 2
 # Where the editor's own files are, for it to know a buffer of one
 # (editor/buffer.fx, `own-file?`).
 export HEIST_DIR="$heist"
+# What a trace says recorded it (editor/main.fx): Heist's commit, `+` if its files have changes.
+case " $* " in *" --record "*)
+  HEIST_VERSION=$(git -C "$heist" rev-parse --short HEAD 2>/dev/null)$(git -C "$heist" diff --quiet HEAD -- . ':!fixpt' 2>/dev/null || echo +)
+  export HEIST_VERSION;;
+esac
 # The terminal's device, for tools/heist-image to ask a cell's size in
 # pixels of (it is run with no terminal of its own).
 if [ -t 0 ]; then HEIST_TTY=$(tty 2>/dev/null) && export HEIST_TTY; fi
@@ -56,6 +67,26 @@ run() {
   fi
   exec "$fixpt" run editor.fx -- "$@"
 }
+# --record TRACE: if the editor does not end as asked (the trace's last line
+# is then no `end`), how it died is the trace's last line: Fixpt's exit
+# status and what it wrote to standard error, which is shown once it has
+# ended (the screen is the editor's until then).
+trace=
+for a in "$@"; do [ "$prev" = --record ] && trace=$a; prev=$a; done
+if [ -n "$trace" ] && [ -z "$web" ]; then
+  err=$(mktemp /tmp/heist-edit-err.XXXXXX)
+  (run "$@") 2>"$err"; status=$?
+  cat "$err" >&2
+  if [ -f "$trace" ] && ! tail -n 1 "$trace" | grep -q '^{"t":"end"'; then
+    # Left by a failure: the terminal put back as it was.
+    printf '\033[?1049l' ; stty sane 2>/dev/null
+    said=$(grep -v '^heist-edit: recording to ' "$err" | tr -d '\000-\010\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk '{printf "%s\\n", $0}')
+    printf '{"t":"end","how":"died","exit":%s,"stderr":"%s"}\n' "$status" "$said" >> "$trace"
+    echo "heist-edit: the editor died (exit $status); $trace says so in its last line" >&2
+  fi
+  rm -f "$err"
+  exit $status
+fi
 if [ -n "$web" ] && [ -n "$open" ]; then
   # The address is its first line: opened, and every line passed on.
   run "$@" </dev/null |

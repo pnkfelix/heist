@@ -152,7 +152,9 @@ is of another type (which), or for another reason (why)."
 "Definition `d` committed: what the echo area says, and `report` told it."
 (hide (define* commit! (subr cmd-eff ((actor frame) (pending user-eff @ed) eval-report) unit)
   (lambda (fr d report)
-    (tagcase (session-commit! eval-session d (sum #:rerun #u))
+    ;; `(with #%fx session-commit!)`: the plain name is unbound in a file with a module for a
+    ;; parameter, at Fixpt 8c7cc5cc (docs/requests/fixpt-standard-name-module-parameter.md).
+    (tagcase ((with #%fx session-commit!) eval-session d (sum #:rerun #u))
       (#:defined n (begin (tell! fr (echo n)) (run-cmds! (report n #f))))
       (#:failed why (let-fields why ((message #:message)) (begin (tell! fr (echo message)) (run-cmds! (report message #t)))))))))
 

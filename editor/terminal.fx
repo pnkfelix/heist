@@ -25,7 +25,7 @@
                     (m-mid (load-moduleof "mid.fx" m-lower) #:qualified)))
 (hide (import m-lower m-base))
 (hide (import m-mid m-frame))
-(hide (import m-base read-key screen-update images=? no-screen (type key screen image-places) (effect cmd-eff)))
+(hide (import m-base trace-byte! read-key screen-update images=? no-screen (type key screen image-places) (effect cmd-eff)))
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only loop)))
 (hide (import m-frame running (type input front-end) (effect front-end-eff)))
@@ -39,12 +39,12 @@ for a byte ended for a process's news; and the size last seen."
 
 "The next byte typed, or #f if none comes within `timeout` ms (0: only
 one already there), or a process has news first (`news-came`)."
-(hide (define* next-byte (subr (maxeff (io stdin) (io clock) (io process) (read @ed) (write @ed) nondet spin) (int) (oneof false int))
+(hide (define* next-byte (subr (maxeff (io stdin) (io clock) (io process) (read @ed) (write @ed) (alloc @ed) nondet spin) (int) (oneof false int))
   (lambda (timeout)
     (let ((of (lambda ((r (sumof (#:byte u8) (#:eof unit) (#:failed io-error))))
                 (the (oneof false int)
                      (tagcase r
-                       (#:byte u (begin (set bytes-read (+ 1 (get bytes-read))) (u8->int u)))
+                       (#:byte u (begin (set bytes-read (+ 1 (get bytes-read))) (trace-byte! (u8->int u)) (u8->int u)))
                        ;; The input ended (or failed): the editor ends.
                        (else y (begin (set running #f) #f)))))))
       (if (<= timeout 0)

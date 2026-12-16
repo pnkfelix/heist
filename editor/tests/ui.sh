@@ -11,6 +11,10 @@
 # (the clock, the umask), are shown as `YYYY-MM-DD hh:mm` and `.........`.
 #   ui.sh [NAME …]             those scenarios; all if none named
 #   ui.sh --update [NAME …]    their screens written instead (or UPDATE=1)
+#   ui.sh --traces [NAME …]    each recorded as it runs (`heist-edit --record`), then its
+#                              files made as they were and its trace replayed twice
+#                              (`--replay --check`): `ok   trace/NAME`, or where the
+#                              replay parted from the trace (docs/editor-trace.md)
 here=$(cd "$(dirname "$0")" && pwd)
 heist=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d /tmp/heist-ui.XXXXXX)
@@ -18,6 +22,8 @@ trap 'rm -rf "$tmp"' EXIT
 status=0
 update=${UPDATE:-}
 [ "$1" = "--update" ] && { update=1; shift; }
+traces=
+[ "$1" = "--traces" ] && { traces=1; shift; }
 [ $# -gt 0 ] || set -- "$here"/ui/*.keys
 for k in "$@"; do
   k="$here/ui/$(basename "$k" .keys).keys"
@@ -25,6 +31,7 @@ for k in "$@"; do
   # A scenario named *.fx is of an FX-26 file, its faces shown too; *.scm,
   # of a Scheme file, its faces too (s7st's analysis, scheme.fx).
   case "$name" in *.fx) file=a.fx; faces=--faces;; *.scm) file=a.scm; faces=--faces;; *) file=a.txt; faces=;; esac
+ prepare() {
   mkdir -p "$tmp/$name"
   head -1 "$k" | sed 's/\\n/\n/g' > "$tmp/$name/$file"
   printf 'second file\nhere\n' > "$tmp/$name/b.txt"
@@ -43,6 +50,13 @@ for k in "$@"; do
       *) break;;
     esac
   done
+ }
+  prepare
+  if [ -n "$traces" ]; then
+    printf '#!/bin/sh\nexec "%s/bin/heist-edit" --record "%s" "$@"\n' "$heist" "$tmp/$name.trace" > "$tmp/record.sh"
+    chmod +x "$tmp/record.sh"
+    HEIST_EDIT="$tmp/record.sh"; export HEIST_EDIT
+  fi
   keys() { set --
     while IFS= read -r line; do set -- "$@" "$line"; done <<KEYS
 $(tail -n +$skip "$k" | sed "s|@HEIST@|$heist|g")
@@ -52,6 +66,17 @@ KEYS
   got=$(cd "$tmp/$name" && keys | sed -e "s|$tmp/$name|TMP|g" -e "s|$tmp|TMP|g" \
          -e 's/[0-9]\{4\}-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]/YYYY-MM-DD hh:mm/g' \
          -e 's/^\(. [-dl?]\)[-r][-w][-xsS][-r][-w][-xsS][-r][-w][-xtT] /\1......... /')
+  if [ -n "$traces" ]; then
+    said=
+    for again in 1 2; do
+      rm -rf "$tmp/$name"; prepare
+      said=$(cd "$tmp/$name" && "$heist/bin/heist-edit" --replay "$tmp/$name.trace" --check </dev/null 2>&1) || break
+      said=
+    done
+    if [ -z "$said" ]; then echo "ok   trace/$name"
+    else echo "FAIL trace/$name"; printf '%s\n' "$said" | sed -e "s|$tmp|TMP|g" -e 's/^/  /' | cut -c1-400; status=1; fi
+    continue
+  fi
   if [ -n "$update" ]; then
     printf '%s\n' "$got" > "$here/ui/$name.screen"; echo "wrote $name.screen"
   elif [ "$got" = "$(cat "$here/ui/$name.screen")" ]; then

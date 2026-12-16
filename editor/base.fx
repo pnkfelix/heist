@@ -42,6 +42,12 @@
         json-str json-int json-bool json-null json-array json-object json-field
         (type json json-member json-members jsons))
 
+
+;; A session recorded, or one replayed (trace.fx, docs/editor-trace.md).
+(hide (define trace-m ((load-module "trace.fx"))))
+(import trace-m trace-recording? trace-replaying? trace-diverged trace-entries-met trace-write! trace-record!
+        trace-byte! trace-bytes-written! trace-load! trace-part! trace-take! trace-note!)
+
 (define-type strings (listof string acyclic))
 (define-type ints (listof int acyclic))
 

@@ -11,6 +11,7 @@
 (module-parameters ((m-lower (load-moduleof "lower.fx") #:qualified)))
 (hide (import m-lower m-base m-buffer m-keymap))
 (hide (import m-keymap paredit-on prefixes binding-name define-key!))
+(hide (import m-base trace-recording? trace-replaying? trace-note!))
 (hide (import m-base spawn-actor tell tell-latest tell! actor-state same
  reply-with empty-rope string->rope rope->string rope-length rope-insert
  rope-delete rope-ref rope-substring rope-line-start rope-line-end rope-line-of
@@ -311,7 +312,13 @@ or minibuffer; and the command that has the painter show it."
 
 "Message for the frame: `m` in the echo area."
 (define* echo (subr pure (string) (msg frame))
-  (lambda (m) (lambda ((f frame)) (draw (with-echo f m)))))
+  (lambda (m)
+    (lambda ((f frame))
+      (let ((r (draw (with-echo f m))))
+        ;; A trace's note of it (trace.fx), if it says anything.
+        (if (and (not (string=? m "")) (or (trace-recording?) (trace-replaying?)))
+            (reply-with (extract r #:state) (cons (lambda () (trace-note! "echo" m)) (extract r #:cmds)))
+            r)))))
 
 "A command for the buffer: run, its subscribers sent a snapshot, and its
 message sent to the frame's echo area. In an image's buffer, a command
@@ -1208,7 +1215,14 @@ After C-h k, the keys are described (`key-describer`), not run."
                            (describe (if (string=? n "") "self-insert-command" n))))
               (#:undefined u (describe ""))))
         (tagcase (binding ks bname bkind)
-          (#:command a (let ((r (run-action fr cleared a)))
+          (#:command a (let* ((r0 (run-action fr cleared a))
+                              ;; A trace's note of it (trace.fx): the keys, the command, the buffer.
+                              (r (if (or (trace-recording?) (trace-replaying?))
+                                     (let ((n (binding-name ks bname bkind)) (typed (keys->string ks)))
+                                       (reply-with (extract r0 #:state)
+                                                   (cons (lambda () (trace-note! "command" (string-append typed " " (if (string=? n "") "self-insert-command" n) " " bname)))
+                                                         (extract r0 #:cmds))))
+                                     r0)))
                        ;; The echo area cleared, and shown so, if it said something.
                        (let-fields r ((state #:state) (cmds #:cmds)) (if (string=? echo "")
                            r

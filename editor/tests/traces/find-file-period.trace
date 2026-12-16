@@ -1,0 +1,21 @@
+{"t":"trace","v":1,"file":"","front":"terminal","heist":"c82c2b78a2+","warning":"this trace holds every key typed (a password too), the name of every command run, and a hash of every screen; read it before you send it"}
+{"t":"size","rows":24,"columns":80}
+{"t":"next","timeout":0,"ms":0,"got":"none"}
+{"t":"note","kind":"screen","text":"113434022791503434"}
+{"t":"next","timeout":500,"ms":500,"got":"none"}
+{"t":"next","timeout":500,"ms":93,"got":"key","key":"C-x"}
+{"t":"next","timeout":0,"ms":0,"got":"none"}
+{"t":"note","kind":"screen","text":"-2230564214706257699"}
+{"t":"next","timeout":100,"ms":100,"got":"none"}
+{"t":"next","timeout":500,"ms":27,"got":"key","key":"C-f"}
+{"t":"next","timeout":0,"ms":0,"got":"none"}
+{"t":"note","kind":"command","text":"C-x C-f find-file *scratch*"}
+{"t":"note","kind":"screen","text":"-4440684136920388616"}
+{"t":"next","timeout":100,"ms":100,"got":"none"}
+{"t":"next","timeout":500,"ms":211,"got":"key","key":"."}
+{"t":"next","timeout":0,"ms":0,"got":"none"}
+{"t":"note","kind":"screen","text":"2019801525969634959"}
+{"t":"next","timeout":100,"ms":100,"got":"none"}
+{"t":"next","timeout":500,"ms":115,"got":"key","key":"RET"}
+{"t":"next","timeout":0,"ms":0,"got":"none"}
+{"t":"end","how":"died","exit":1,"stderr":"fixpt resume: substring range out of bounds\n"}
