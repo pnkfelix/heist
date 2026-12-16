@@ -137,11 +137,15 @@
            (k-macro-clash ps (cdr us) a b m))
           ((and (= (extract (car us) 1) a) (= (extract (car us) 2) b)
                 (k-part-named? ps (extract (car us) 3)))
-           (k-fail (string-append "`" (symbol->string (extract (car us) 3))
-                                  "` is a macro here, and `" (symbol->string m)
-                                  "` gives a value of that name, which this `with` would seem to "
-                                  "call")
-                   (extract (car us) 4) (extract (car us) 5)))
+           (let ((n (symbol->string (extract (car us) 3))) (shown (symbol->string m)))
+             (k-fail (if (k-keyword? (extract (car us) 3))
+                         (string-append "`" n "` is the kernel's form here, as outside this "
+                                        "`with`, and `" shown "` gives a value of that name, "
+                                        "which this `with` would seem to call: `(" shown "::" n
+                                        " …)` calls it")
+                         (string-append "`" n "` is a macro here, and `" shown "` gives a value of "
+                                        "that name, which this `with` would seem to call"))
+                     (extract (car us) 4) (extract (car us) 5))))
           (else (k-macro-clash ps (cdr us) a b m)))))
 ;; The name a projection `u` takes: a path's last (after its last `::`).
 (define k-said-name (->* ((tupleof int int symbol int int int)) string)
@@ -201,7 +205,9 @@
     (tagcase (k-get (k-resolve param))
       (ty-var (v)
         (let ((lo (k-lower-only solved v)))
-          (if (and (>= lo 0) (tagcase (k-get (k-resolve lo)) (ty-sum (ps) #t) (else y #f))) lo -1)))
+          (if (and (>= lo 0) (tagcase (k-get (k-resolve lo)) (ty-sum (ps prg) #t) (else y #f)))
+              lo
+              -1)))
       (else y -1))))
 ;; Whether `x` is a variable of a type not polymorphic.
 (define k-mono-var? (->* (kx) bool)
@@ -509,15 +515,117 @@
                     (else (k-te k-int e)))))
             (k-masked x te)))
         (else y (k-fail-ty-at "a bloblet is expected here, and this is a " bt bx))))))
-;; The `blobref` forms (`k-blobref-arg`, `k-blobref-result`).
+;; Sum or product `d` made in place `p` (`placed`, `placing-in`'s), at `(acyclic p)` (the
+;; heap's frozen data, for the heap), allocating in `p`. Checked against a sum or product, `d`
+;; is checked against it, and is made of its parts. A field so made (`field`, `placed-field`)
+;; checked against a sum or product of the heap's, `acyclic`, is made in the heap instead, as
+;; its type says (`datum-in-heap`). As Rust's `synth_placed`.
+(define k-placed (->* (kx kx kx int bool k-synther k-checker) k-te)
+  (lambda (x p d expected field synth check)
+    (let ((rp (synth p)))
+      (tagcase d
+        (x-app (f args a b abk abkr) (k-placed-pair x p rp d f expected synth check))
+        (else y (k-placed-made x p rp d expected field synth check))))))
+(define k-placed-made (->* (kx kx k-te kx int bool k-synther k-checker) k-te)
+  (lambda (x p rp d expected field synth check)
+    (let* ((pt (extract rp 1))
+           (want (if (and (>= expected 0)
+                          (tagcase (k-get (k-resolve expected))
+                            (ty-sum (ps prg) #t) (ty-product (ps prg) #t) (else y #f)))
+                     (k-resolve expected)
+                     -1))
+           (in-heap (and field (>= want 0)
+                         (tagcase (k-get want)
+                           (ty-sum (ps prg) (k-region=? prg k-data-region))
+                           (ty-product (ps prg) (k-region=? prg k-data-region))
+                           (else y #f)))))
+      (if in-heap
+          (begin (k-note-extract (k-at-of x) (datum-in-heap))
+                 (k-te-masked x want (k-union (extract rp 2) (check d want))))
+          (tagcase (k-get pt)
+            (ty-place (g)
+              (let* ((at (tagcase g (r-var (v) (r-frozen v #t)) (else y k-data-region)))
+                     (rd (if (>= want 0)
+                             (k-te want (check d want))
+                             (let ((r (synth d)))
+                               (k-te (k-sum-head (k-resolve (extract r 1))) (extract r 2)))))
+                     (dt (extract rd 1))
+                     (e (k-insert (a-alloc g) (k-union (extract rp 2) (extract rd 2)))))
+                (tagcase (k-get dt)
+                  (ty-sum (ps prg) (k-te-masked x (k-ty-new (ty-sum ps at)) e))
+                  (ty-product (ps prg) (k-te-masked x (k-ty-new (ty-product ps at)) e))
+                  (else y (k-fail-ty-at "a sum or a product is expected here, and this is a "
+                                        dt d)))))
+            (else y (k-fail-ty-at "a place is expected here, and this is a " pt p)))))))
+;; A pair `d`, `(cons h t)` (`f` its operator), that `placing-in` would make in place `p`
+;; (`placed`, `placed-field`), `rp` the place's: typed as `cons` is, and made in `p` where its
+;; region is `p`'s, `p` or `(acyclic p)`; or, where nothing said (synthesised, at the heap's
+;; `acyclic`), at `(acyclic p)`, as a sum is. Else in the heap, as its type says
+;; (`datum-in-heap`), as is a call of anything but the standard `cons`: the heap outlives
+;; every place, so either is sound. As Rust's `synth_placed_pair`.
+(define k-placed-pair (->* (kx kx k-te kx kx int k-synther k-checker) k-te)
+  (lambda (x p rp d f expected synth check)
+    (let* ((pt (extract rp 1))
+           (g (tagcase (k-get pt)
+                (ty-place (g) (tagcase g (r-var (v) v) (else y -1)))
+                (else y (k-fail-ty-at "a place is expected here, and this is a " pt p))))
+           (cons? (string=? (k-std-op f) "cons"))
+           (rd (if (>= expected 0)
+                   (begin
+                     (set k-checked-call k-no-call)
+                     (let* ((e (check d expected)) (c (get k-checked-call)))
+                       (k-te (if (k-at-is? (extract c 1) (k-start d) (k-end d) (k-kth d)
+                                           (k-reading d))
+                                 (extract c 2)
+                                 -1)
+                             e)))
+                   (synth d)))
+           (t (extract rd 1))
+           (e (k-union (extract rp 2) (extract rd 2)))
+           (made (if (or (not cons?) (< g 0) (< t 0))
+                     -1
+                     (tagcase (k-get (k-resolve t))
+                       (ty-pair (h tl r nl)
+                         (cond ((k-in-place? r g) t)
+                               ((< expected 0)
+                                (tagcase r
+                                  (r-frozen (q fin)
+                                    (if (< q 0) (k-ty-new (ty-pair h tl (r-frozen g fin) nl)) -1))
+                                  (else y -1)))
+                               (else -1)))
+                       (ty-nlist (el z r) (if (k-in-place? r g) t -1))
+                       (else y -1)))))
+      (if (< made 0)
+          (begin (k-note-extract (k-at-of x) (datum-in-heap))
+                 (k-te-masked x (if (< t 0) expected t) e))
+          (k-te-masked x made (k-insert (a-alloc (r-var g)) e))))))
+;; Whether region `r` is place `g`'s own, `g` or `(acyclic g)`.
+(define k-in-place? (->* (k-region int) bool)
+  (lambda (r g)
+    (tagcase r (r-var (v) (= v g)) (r-frozen (q fin) (and (>= q 0) (= q g))) (else y #f))))
+;; Effect `e`, with a read of region `r` a product or sum is at, unless the
+;; heap's frozen data's, whose reads `k-frozen` would drop.
+(define k-read-data-at (->* (k-region k-eff) k-eff)
+  (lambda (r e)
+    (tagcase r
+      (r-frozen (p a) (if (< p 0) e (k-insert (a-read r) e)))
+      (else y (k-insert (a-read r) e)))))
+;; Whether bloblet form `name` is a construction `placing-in` placed (`k-placed`).
+(define k-placed-op? (->* (string) bool)
+  (lambda (name) (or (string=? name "placed") (string=? name "placed-field"))))
+;; The `blobref` forms (`k-blobref-arg`, `k-blobref-result`), and the
+;; constructions `placing-in` placed (`k-placed`): the bloblet forms the
+;; type they are checked against says of.
 (define k-blobref-op (->* (kx string kxs int k-synther k-checker) k-te)
   (lambda (x name args expected synth check)
-    (let* ((rx (synth (car args))) (xt (extract rx 1))
-           (want (k-blobref-arg x name (car args) xt))
-           (e (if (< want 0)
-                  (extract rx 2)
-                  (k-union (extract rx 2) (check (car (cdr args)) want)))))
-      (k-masked x (k-blobref-result x name xt e expected args)))))
+    (if (k-placed-op? name)
+        (k-placed x (car args) (car (cdr args)) expected (string=? name "placed-field") synth check)
+        (let* ((rx (synth (car args))) (xt (extract rx 1))
+               (want (k-blobref-arg x name (car args) xt))
+               (e (if (< want 0)
+                      (extract rx 2)
+                      (k-union (extract rx 2) (check (car (cdr args)) want)))))
+          (k-masked x (k-blobref-result x name xt e expected args))))))
 ;; An `rlambda`'s type: its `lambda`'s, told `expected`'s parameter and
 ;; result types if it is a subroutine's, and its specification `sp`, with
 ;; `(read R)` in its latent effect, since calling it reads the closure;

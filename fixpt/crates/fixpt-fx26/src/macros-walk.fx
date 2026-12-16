@@ -14,17 +14,22 @@
 (define reader-types (with parser-module reader-types))
 (import reader-types atom lst dotted vec (type syn))
 (import parser-module parse-tag p-ok p-err syn-symbol? syn-symbol syn-name mk-symbol mk-list len
+        syn-start syn-end syn-expansion
         nth syn-string? syn-datums (type syns-a names presult loaded-file loaded-files)
         (effect parses tree-builds))
-(import types-module kind-of proper-items s-item s-expr syn-keyword? split
+(import types-module kind-of proper-items s-item s-expr syn-keyword? split reserved-sym?
         (type fails addr atm atms))
 (import align-module align node-export node-imports node-syn node-core node-kids node-path nnodes
-        nodes-reset!
+        nodes-reset! macro? addr-in?
         program-walk unplaced lv-rib lv-earlier lv-shape lv-cage k-binder k-ref k-form k-pair
         k-desc k-seq atm-lit
         env-empty env-lookup binder-name
         (type level levels found rooted env))
-(import scopes-module walk evaluate program-scoped)
+(import scopes-module walk evaluate program-scoped scoped-words-of rebuilt words-in names-among
+        reserved-only syn-defined-names names-macro? standards-in bound-in?)
+(define nodes-module (with align-module nodes-module))
+(import nodes-module top-words scoped-kernel scoped-words-at scoped-clauses scoped-refused node-head
+        clause-word module-bound? env-any-shape? name-in? given-on)
 
 ;;; ------------------------------------------------------------ a program's walk
 
@@ -41,10 +46,19 @@
 ;; `Macros::alpha_renamed`, for `tests/scopes.rs`, which holds the two walks
 ;; to one another): `walk: ` and why, where one does not walk.
 (define walked-forms (->* (syns-a) (listof string acyclic))
+  (lambda (forms) (begin (set walk-defined nil) (walked-each forms))))
+;; Each form walked with the kernel's words those before it define bound
+;; (`top-words`), as `Checker::alpha_renamed` walks them.
+(define walk-defined (ref names rs) (new nil))
+(define walked-each (->* (syns-a) (listof string acyclic))
   (lambda (forms)
     (if (null? forms)
         nil
-        (cons (walked-one (car forms)) (walked-forms (cdr forms))))))
+        (let ((x (car forms)))
+          (begin
+            (set top-words (names-among (words-in x) (get walk-defined)))
+            (set walk-defined (append (reserved-only (syn-defined-names x)) (get walk-defined)))
+            (let ((one (walked-one x))) (cons one (walked-each (cdr forms)))))))))
 (define walked-out (ref string rs) (new ""))
 (define walked-one (->* (syn) string)
   (lambda (form)
@@ -59,6 +73,262 @@
           (else y (get walked-out)))))))
 (define pfail-walk (->* (string int int) void)
   (lambda (message a b) (abort-current-continuation parse-tag (p-err message a b))))
+
+;; `s` without what was written into it of the modules it opens (`#:relied
+;; …`), as it was expanded: what a walk reads, whatever a program wrote
+;; (`macros/shapes.rs`'s `unshaped`). Itself if nothing was.
+(define unshaped (->* (syn) syn)
+  (lambda (s) (if (relied-in? s) (unshaped-in s) s)))
+(define relied-in? (->* (syn) bool)
+  (lambda (s)
+    (tagcase s
+      (lst (items d a b x) (or (relied-at-2? items) (any-relied? items)))
+      (dotted (items t d a b x) (or (relied-at-2? items) (any-relied? items) (relied-in? t)))
+      (else y #f))))
+(define any-relied? (->* (syns-a) bool)
+  (lambda (xs) (and (not (null? xs)) (or (relied-in? (car xs)) (any-relied? (cdr xs))))))
+(define relied-at-2? (->* (syns-a) bool)
+  (lambda (xs)
+    (and (> (len xs) 2)
+         (tagcase (nth xs 2)
+           (atom (d a b x) (and (keyword? d) (symbol=? (keyword->symbol d) 'relied)))
+           (else y #f)))))
+(define unshaped-in (->* (syn) syn)
+  (lambda (s)
+    (tagcase s
+      (lst (items d a b x)
+        (let ((xs (unshaped-items (if (relied-at-2? items) (cut-record items) items))))
+          (lst xs (syn-datums xs) a b x)))
+      (dotted (items t d a b x)
+        (let ((xs (unshaped-items (if (relied-at-2? items) (cut-record items) items))))
+          (dotted xs (unshaped t) (syn-datums xs) a b x)))
+      (else y s))))
+(define unshaped-items (->* (syns-a) syns-a)
+  (lambda (xs) (if (null? xs) nil (cons (unshaped (car xs)) (unshaped-items (cdr xs))))))
+;; `xs` without its third and fourth, a record's keyword and what follows.
+(define cut-record (->* (syns-a) syns-a)
+  (lambda (xs)
+    (cons (car xs) (cons (nth xs 1) (if (> (len xs) 3) (cdr (cdr (cdr (cdr xs)))) nil)))))
+;; What is written of the modules `s`'s forms open (`#:relied …`), each
+;; form's place with its keyword and value, onto `out` (`shapes.rs`'s
+;; `relied_of`).
+(define-type relieds (listof (tupleof int int syn syn) acyclic))
+(define relied-of (->* (syn relieds) relieds)
+  (lambda (s out)
+    (tagcase s
+      (lst (items d a b x) (relied-each items (relied-here s items out)))
+      (dotted (items t d a b x) (relied-of t (relied-each items (relied-here s items out))))
+      (else y out))))
+(define relied-here (->* (syn syns-a relieds) relieds)
+  (lambda (s items out)
+    (if (relied-at-2? items)
+        (cons (tuple (syn-start s) (syn-end s) (nth items 2) (nth items 3)) out)
+        out)))
+(define relied-each (->* (syns-a relieds) relieds)
+  (lambda (xs out) (if (null? xs) out (relied-each (cdr xs) (relied-of (car xs) out)))))
+;; `s`, `unshaped` made of one, what `relied-of` found of it, `rs`, written
+;; back, each at the form of its place (`shapes.rs`'s `relied_put`).
+(define relied-put (->* (syn relieds) syn)
+  (lambda (s rs)
+    (tagcase s
+      (lst (items d a b x) (rebuilt s (relied-at s (relied-items items rs) rs) nil))
+      (dotted (items t d a b x)
+        (rebuilt s (relied-at s (relied-items items rs) rs) (list (relied-put t rs))))
+      (else y s))))
+(define relied-items (->* (syns-a relieds) syns-a)
+  (lambda (xs rs) (if (null? xs) nil (cons (relied-put (car xs) rs) (relied-items (cdr xs) rs)))))
+(define relied-at (->* (syn syns-a relieds) syns-a)
+  (lambda (s xs rs)
+    (cond ((null? rs) xs)
+          ((and (= (syn-start s) (extract (car rs) 1)) (= (syn-end s) (extract (car rs) 2))
+                (> (len xs) 1))
+           (cons (car xs) (cons (nth xs 1) (cons (extract (car rs) 3)
+                                                 (cons (extract (car rs) 4) (cdr (cdr xs)))))))
+          (else (relied-at s xs (cdr rs))))))
+;; Top-level form `s`, after expansion, each list a kernel's word heads that
+;; a binder around it binds, or its top level defines (`top-words`), written
+;; `(%app word e …)`: an application of the word's value, as the walk reads
+;; it by its scope, which the parsers then read so
+;; (`Macros::kernel_heads_written`, `TODO.md` §341, 1 and 2). A form that
+;; writes no kernel's word twice, and none its top level defines, binds none
+;; it also heads a list with: itself. A form the walk refuses is itself too,
+;; for the parser to refuse.
+(define kernel-heads-written (->* (fails syn) syn)
+  (lambda (fail s)
+    ;; A module file's item, the shapes of what it opens written in already:
+    ;; read without them, which no walk aligns, and they put back after.
+    (if (relied-in? s)
+        (relied-put (kernel-heads-bare fail (unshaped s)) (relied-of s nil))
+        (kernel-heads-bare fail s))))
+(define kernel-heads-bare (->* (fails syn) syn)
+  (lambda (fail s)
+    (begin
+     (set app-heads-out nil)
+     (if (and (null? (scoped-words-of s (get top-words))) (not (names-macro? s))
+             (null? (standards-in s nil)))
+        s
+        (let ((r (prompt parse-tag
+                         (let ((w (program-scoped pfail-walk (s-item) s #f nil)))
+                          (begin (set apps-out (app-paths (extract w 3)))
+                                (set app-heads-out
+                                     (if (get given-on) (app-heads (extract w 3)) nil))
+                                (set std-out (free-standards (extract w 2) nil))
+                                (set kernel-out (get scoped-kernel))
+                                (set words-at-out (get scoped-words-at))
+                                (set clauses-out (clauses-of (get apps-out) (get scoped-clauses)))
+                                (set refused-out (get scoped-refused))
+                                (p-ok nil)))
+                         (lambda ((r presult)) r))))
+          (begin
+            (set program-walk #f)
+            (tagcase r
+              (p-err (why a b) (kernel-paths-plain s))
+              (else y (cond ((not (null? (get refused-out)))
+                             (let ((e (car (get refused-out))))
+                               (begin (fail (extract e 1) (extract e 2) (extract e 3)) s)))
+                            ((and (null? (get apps-out)) (null? (get kernel-out))
+                                  (null? (get words-at-out)) (null? (get std-out)))
+                             s)
+                            (else (apps-written s (get apps-out) nil)))))))))))
+(define apps-out (ref (listof addr acyclic) rs) (new nil))
+;; The places of the heads of those read so as a module opened around gives
+;; the word (`given-on`): no form's, so no form's refusal there, which
+;; `macros-exports.fx`'s `uses-unnoted!` drops (`TODO.md` §341, 5).
+(define app-heads-out (ref (listof (tupleof int int) acyclic) rs) (new nil))
+(define app-heads (->* ((listof (tupleof int bool env) acyclic)) (listof (tupleof int int) acyclic))
+  (lambda (rs)
+    (cond ((null? rs) nil)
+          ((and (extract (car rs) 2)
+                (let ((h (syn-symbol (node-head (extract (car rs) 1)))))
+                  (or (not (macro? h)) (reserved-sym? h))))
+           (let ((hd (node-head (extract (car rs) 1))))
+             (cons (tuple (syn-start hd) (syn-end hd)) (app-heads (cdr rs)))))
+          (else (app-heads (cdr rs))))))
+;; The paths of the free references to standard names files built in give,
+;; each written `(with #%fx n)`, the file's member (`check.rs`'s
+;; `MODULE_BINDINGS`, `TODO.md` §341, 3): of `fs`, the walk's, each a
+;; reference no binder around binds, none its top level defines, and past
+;; no module's names.
+(define std-out (ref (listof addr acyclic) rs) (new nil))
+(define free-standards (->* (found (listof addr acyclic)) (listof addr acyclic))
+  (lambda (fs out)
+    (if (null? fs)
+        out
+        (free-standards
+         (cdr fs)
+         (let ((at (extract (car fs) 1)) (env (extract (car fs) 2)))
+           (tagcase (node-kids at)
+             (k-ref (n d k)
+               (if (and (module-bound? n) (not d) (not (name-in? n (get top-words)))
+                        (not (bound-in? n env 0)) (not (env-any-shape? env)))
+                   (cons (node-path at) out)
+                   out))
+             (else y out)))))))
+;; The paths of the lists `(#%fx::w …)` read, each written `(w …)`, the form
+;; (`TODO.md` §341, 2); of the names `#%fx::else` where a form reads `else`,
+;; each written `else`; of the lists read by a clause's word bound there,
+;; `(else e …)` or `((else e …) …)`, the word written `(begin else)`; and a
+;; refusal, of such a clause of no other shape.
+(define kernel-out (ref (listof addr acyclic) rs) (new nil))
+(define words-at-out (ref (listof (tupleof addr symbol) acyclic) rs) (new nil))
+;; The word noted at path `p` of `ws`, `#%fx::else` or an alias of `else`
+;; (`TODO.md` §341, 5, B), in a list of one.
+(define word-at (->* (addr (listof (tupleof addr symbol) acyclic)) names)
+  (lambda (p ws)
+    (cond ((null? ws) nil)
+          ((addr=? p (extract (car ws) 1)) (list (extract (car ws) 2)))
+          (else (word-at p (cdr ws))))))
+(define clauses-out (ref (listof addr acyclic) rs) (new nil))
+(define refused-out (ref (listof (tupleof string int int) acyclic) rs) (new nil))
+;; Of the paths `ps`, those of clauses, `cs`'s.
+(define clauses-of (->* ((listof addr acyclic) (listof (tupleof addr syn) acyclic))
+                        (listof addr acyclic))
+  (lambda (ps cs)
+    (cond ((null? ps) nil)
+          ((clause-at? (car ps) cs) (cons (car ps) (clauses-of (cdr ps) cs)))
+          (else (clauses-of (cdr ps) cs)))))
+(define clause-at? (->* (addr (listof (tupleof addr syn) acyclic)) bool)
+  (lambda (p cs)
+    (and (not (null? cs)) (or (addr=? p (extract (car cs) 1)) (clause-at? p (cdr cs))))))
+;; Name `w` written `(begin w)`; a clause `(w e …)`, `((begin w) e …)`.
+(define word-begun (->* (syn) syn)
+  (lambda (s)
+    (tagcase s
+      (lst (items d a b x) (rebuilt s (cons (word-begun (car items)) (cdr items)) nil))
+      (dotted (items t d a b x) (rebuilt s (cons (word-begun (car items)) (cdr items)) (list t)))
+      (else y (mk-list (list (mk-symbol "begin" (syn-start s) (syn-end s)) s)
+                       (syn-start s) (syn-end s))))))
+;; `w` of head `h`, `#%fx::w`, `w` a kernel's word, at `h`'s place; else `h`.
+(define kernel-plain (->* (syn) syn)
+  (lambda (h)
+    (let* ((n (if (syn-symbol? h) (syn-name h) "")) (k (string-length n))
+           (w (if (> k 6) (substring n 6 k) "")))
+      (if (and (> k 6) (string=? (substring n 0 6) "#%fx::") (reserved-sym? (string->symbol w)))
+          (atom (string->symbol w) (syn-start h) (syn-end h) (syn-expansion h))
+          h))))
+;; `s`, which the walk refuses, each list `(#%fx::w …)` outside a quoted
+;; datum written `(w …)`, for the parser to refuse as it does `(w …)`.
+(define kernel-paths-plain (->* (syn) syn)
+  (lambda (s)
+    (tagcase s
+      (lst (items d a b x) (if (quoting? items) s (rebuilt s (plain-each items #t) nil)))
+      (dotted (items t d a b x)
+        (if (quoting? items) s (rebuilt s (plain-each items #t) (list (kernel-paths-plain t)))))
+      (else y s))))
+(define quoting? (->* (syns-a) bool)
+  (lambda (items)
+    (and (syn-symbol? (car items))
+         (or (string=? (syn-name (car items)) "quote")
+             (string=? (syn-name (car items)) "quasiquote")))))
+(define plain-each (->* (syns-a bool) syns-a)
+  (lambda (xs first)
+    (if (null? xs)
+        nil
+        (cons (kernel-paths-plain (if first (kernel-plain (car xs)) (car xs)))
+              (plain-each (cdr xs) #f)))))
+;; The paths of the lists of `rs` a kernel's word heads, read as
+;; applications.
+(define app-paths (->* ((listof (tupleof int bool env) acyclic)) (listof addr acyclic))
+  (lambda (rs)
+    (cond ((null? rs) nil)
+          ((and (extract (car rs) 2)
+                (let ((h (syn-symbol (node-head (extract (car rs) 1)))))
+                  (or (not (macro? h)) (reserved-sym? h))))
+           (cons (node-path (extract (car rs) 1)) (app-paths (cdr rs))))
+          (else (app-paths (cdr rs))))))
+;; `s`, at path `p` (a program walk's, innermost step first), with each list
+;; at `ps` written `(%app . list)`.
+(define apps-written (->* (syn (listof addr acyclic) addr) syn)
+  (lambda (s ps p)
+    (tagcase s
+      (lst (items d a b x) (rebuilt s (app-headed items ps p) nil))
+      (dotted (items t d a b x)
+        (rebuilt s (app-headed items ps p) (list (apps-written t ps (steps-past items p)))))
+      (else y (cond ((not (null? (word-at p (get words-at-out))))
+                     (atom (car (word-at p (get words-at-out))) (syn-start s) (syn-end s)
+                           (syn-expansion s)))
+                    ((addr-in? p (get std-out))
+                     (mk-list (list (mk-symbol "with" (syn-start s) (syn-end s))
+                                    (mk-symbol "#%fx" (syn-start s) (syn-end s)) s)
+                              (syn-start s) (syn-end s)))
+                    (else s))))))
+(define app-headed (->* (syns-a (listof addr acyclic) addr) syns-a)
+  (lambda (items ps p)
+    (let* ((ys (apps-each items ps p))
+           (xs (if (addr-in? p (get kernel-out)) (cons (kernel-plain (car ys)) (cdr ys)) ys)))
+      (if (and (addr-in? p ps) (not (addr-in? p (get clauses-out))))
+          (cons (mk-symbol "%app" (syn-start (car items)) (syn-end (car items))) xs)
+          xs))))
+(define apps-each (->* (syns-a (listof addr acyclic) addr) syns-a)
+  (lambda (xs ps p)
+    (if (null? xs)
+        nil
+        (let ((x (apps-written (car xs) ps (cons #t p))))
+          (cons (if (addr-in? p (get clauses-out)) (word-begun x) x)
+                (apps-each (cdr xs) ps (cons #f p)))))))
+;; Path `p` past items `xs`: their list's tail's.
+(define steps-past (->* (syns-a addr) addr)
+  (lambda (xs p) (if (null? xs) p (steps-past (cdr xs) (cons #f p)))))
 
 ;; Program `form` with each local value binder renamed, `name%k`, `k` its
 ;; place among them in the order they are written, and each reference to

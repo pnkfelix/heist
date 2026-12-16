@@ -31,7 +31,7 @@
 ;; The types it uses of the files before it.
 (import check-types-types a-alloc a-await a-comefrom a-goto a-read a-spin a-io a-init a-send
         a-receive a-nondet a-stage a-gensym a-flush a-var a-write de ds-eff ds-region ds-var r-const
-        r-frozen r-global r-globals r-heap r-var ty-lam
+        r-frozen r-global r-globals r-heap r-var ty-lam ty-sum ty-product
         (type k-atom k-binders k-eff k-names k-ids k-region k-regions k-items k-withins)
         (effect checks kbuilds kreads kstate))
 ;; What it uses of the modules it is given: all of each, hidden.
@@ -224,6 +224,41 @@
       (let ((r (k-parse-region s)))
         (if (k-place? r) r (k-sfail (k-not-place r) s))))))
 
+;; A sum's, a product's or a tuple's items (its head first) ending `#:at R`:
+;; whether they do; their region, `R` or the heap's `acyclic`; and them less
+;; it. As Rust's `parse_at`: `#:at` anywhere else is refused.
+(define k-at-keyword? (->* (syn) bool)
+  (lambda (s)
+    (tagcase s (atom (d a b x) (and (keyword? d) (symbol=? (keyword->symbol d) 'at))) (else y #f))))
+(define k-ends-at? (->* (k-syns) bool)
+  (lambda (items)
+    (let ((n (k-length items))) (and (>= n 3) (k-at-keyword? (k-nth items (- n 2)))))))
+(define k-first-at (->* (k-syns) k-syns)
+  (lambda (items)
+    (cond ((null? items) nil) ((k-at-keyword? (car items)) items) (else (k-first-at (cdr items))))))
+(define k-at-region (->* (k-syns) k-region)
+  (lambda (items)
+    (if (k-ends-at? items)
+        (k-parse-region (k-nth items (- (k-length items) 1)))
+        (let ((at (k-first-at items)))
+          (if (null? at) k-data-region (k-sfail "`#:at region` last, after the parts" (car at)))))))
+(define k-syns-first (->* (k-syns int) k-syns)
+  (lambda (xs n)
+    (if (or (= n 0) (null? xs)) nil (the k-syns (cons (car xs) (k-syns-first (cdr xs) (- n 1)))))))
+(define k-less-at (->* (k-syns) k-syns)
+  (lambda (items) (if (k-ends-at? items) (k-syns-first items (- (k-length items) 2)) items)))
+;; A sum (`sum?`) or product of items `items`, its parts those `parse` reads
+;; of them after the head and before `#:at`, at its region (`k-at-region`).
+(define k-at-made
+  (->* (k-syns
+        (subr (maxeff (alloc @t) (goto @z) (read @globals) (read @s) (read @t) (write @t) spin)
+              (k-syns)
+              k-parts)
+        bool)
+       k-ty)
+  (lambda (items parse sum?)
+    (let* ((r (k-at-region items)) (ps (parse (cdr (k-less-at items)))))
+      (if sum? (ty-sum ps r) (ty-product ps r)))))
 ;; What a binder may be.
 (define k-binder-shapes string
   (string-append "a binder is `(name kind)`, `(name region place)` "
@@ -258,6 +293,16 @@
 (define k-note-bound (->* (int k-regions) unit)
   (lambda (v bound)
     (if (null? bound) #u (set k-bounds (cons (cons v (car bound)) (get k-bounds))))))
+;; Binder `n`, written `s`, one that may be bound: no `#%` name (as `parse.rs`'s
+;; `bindable`; `TODO.md` §218).
+(define k-bindable (->* (symbol syn) unit)
+  (lambda (n s)
+    (let ((t (symbol->string n)))
+      (if (and (>= (string-length t) 2) (string=? (substring t 0 2) "#%"))
+          (k-sfail (string-append "`" t "` may not be bound or defined: "
+                                  "a `#%` name is the language's")
+                   s)
+          #u))))
 (define k-binders-each (->* (k-syns) k-binders)
   (lambda (bs)
     (if (null? bs)
@@ -269,6 +314,7 @@
                (pair (if distinct (k-drop-last whole) whole)))
           (if (or (= (k-length pair) 2) (= (k-length pair) 3))
               (let* ((name (k-name-of (car pair) "a binder's name"))
+                     (named (k-bindable name (car pair)))
                      (kind (k-parse-kind (k-nth pair 1)))
                      (bound (k-parse-bound (cdr (cdr pair)) kind))
                      (within (k-within-of (cdr (cdr pair)) kind))

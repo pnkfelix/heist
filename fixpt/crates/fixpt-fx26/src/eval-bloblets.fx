@@ -11,14 +11,17 @@
 (let* ((eval-types (load-module "fx26:eval-types.fx"))
        (parser-types ((proj (load-module "fx26:parser-types.fx") @s @e @m @c @p))))
   ;; What it is given: the evaluator's values.
-  (lambda ((values (select eval-types eval-values-sig)))
+  (lambda ((values (select eval-types eval-values-sig)) (data (select eval-types eval-data-sig)))
     (module
 (hide (include eval-types))
 ;; A flat array's operand taken apart (`k-array-operand`).
 (import parser-types k-array-length k-array-size)
 ;; What it uses of the module it is given.
 (import values as-f32 as-f64 as-int as-other efail efail-expected ev-arg ev-eq? the-unit
-        as-bytesv as-strv)
+        as-bytesv as-strv as-bytes as-sym as-str as-utf8 as-bool)
+;; Data as bytes (`eval-data.fx`).
+(import data ev-data! ed-mapping->bytes ed-mapping-of ed-store-open ed-store-add ed-store-merge
+        ed-store-commit ed-store-publish ev-io-sum ev-io-error)
 
 ;; How many `xs` there are.
 (define ev-vals-count (->* (vals) int)
@@ -197,6 +200,9 @@
   (lambda (op i xs)
     (case op
       ((rmake-bloblet) (ev-make-bloblet (cdr xs)))
+      ;; A sum or product in a place (`placing-in`'s): the evaluator has one
+      ;; heap, so the one made as its operand.
+      ((placed placed-field) (ev-arg xs 1))
       ((make-bloblet) (ev-make-bloblet xs))
       ((blobref-at blobref+ blobref-owner blobref-offset blobref-get blobref-set! blobref-index
         blobref-length blobref-variant!)
@@ -213,6 +219,193 @@
               (begin (array-set! bs (as-int (ev-arg xs 1)) (as-int (ev-arg xs 2))) the-unit))
              (else (array-length bs))))
          (else y (efail-expected "a bloblet")))))))
+
+;;; ---------------------------------------------------- byte integers
+;; Multi-byte integers in bytes (`TODO.md` §337, 1), as the runtime has
+;; them (`prim.rs`, `byte_int_ref`, `byte_int_set`). Endianness `e`: the
+;; symbol `little` or `big`.
+(define ev-big? (->* (val) bool)
+  (lambda (e)
+    (let ((n (symbol->string (as-sym e))))
+      (cond ((string=? n "big") #t)
+            ((string=? n "little") #f)
+            (else (efail "an endianness is `little` or `big`"))))))
+;; Index `k` of `w` bytes, all within `len` of them, in `what`; or fails.
+(define ev-int-at (->* (string int int int) int)
+  (lambda (what k w len)
+    (if (or (< k 0) (> (+ k w) len))
+        (efail (string-append what (string-append " index out of range for "
+                                                  (string-append (int->string w) " bytes"))))
+        k)))
+;; The `w` bytes of `b` from `k` as an unsigned integer, the first the most
+;; significant if `big`; bytes `i` on, `acc` those before.
+(define ev-bytes-uint (->* ((bytesof @v) int int bool int int) int)
+  (lambda (b k w big i acc)
+    (if (= i w)
+        acc
+        (ev-bytes-uint b k w big (+ i 1)
+                       (+ (* acc 256)
+                          (u8->int (bytes-u8-ref b (+ k (if big i (- (- w 1) i))))))))))
+;; A read of `w` bytes, signed if `signed`, from buffer `bv` at `kv`, as
+;; endianness `e` says; of a bytevector or a view, `what`.
+(define ev-byte-int-ref (->* (val val val int bool string) int)
+  (lambda (bv kv e w signed what)
+    (let* ((b (as-bytesv bv)) (big (ev-big? e))
+           (u (ev-bytes-uint b (ev-int-at what (as-int kv) w (bytes-length b)) w big 0 0)))
+      (if (and signed (>= u (arithmetic-shift 1 (- (* 8 w) 1))))
+          (- u (arithmetic-shift 1 (* 8 w)))
+          u))))
+;; Bits `x` written to `w` bytes of `b` from `k`, its low byte first, or
+;; last if `big`; bytes `i` on.
+(define ev-bytes-put! (->* ((bytevectorof @v) int int bool int int) unit)
+  (lambda (b k w big i x)
+    (if (= i w)
+        #u
+        (begin (bytevector-u8-set! b (+ k (if big (- (- w 1) i) i))
+                                   (int->u8 (bitwise-and x 255)))
+               (ev-bytes-put! b k w big (+ i 1) (arithmetic-shift x -8))))))
+;; A write of integer `xv`, of `w` bytes and signed if `signed`, to
+;; bytevector `bv` at `kv`, as endianness `e` says.
+(define ev-bytes-set! (->* (val val val val int bool) val)
+  (lambda (bv kv xv e w signed)
+    (let* ((b (as-bytes bv)) (big (ev-big? e)) (x (as-int xv)) (bits (* 8 w))
+           (lo (if signed (- 0 (arithmetic-shift 1 (- bits 1))) 0))
+           (hi (arithmetic-shift 1 (if signed (- bits 1) bits)))
+           (k (ev-int-at "bytevector" (as-int kv) w (bytevector-length b))))
+      (if (or (< x lo) (>= x hi))
+          (efail (string-append "not an integer of "
+                                (string-append (if signed "s" "u")
+                                               (string-append (int->string bits) "'s range"))))
+          (begin (ev-bytes-put! b k w big 0 (if (< x 0) (+ x (arithmetic-shift 1 bits)) x))
+                 the-unit)))))
+;; Each width's three, given `prim!`.
+(define ev-byte-ints! (->* ((subr (maxeff stores spin) (symbol vproc) unit)) unit)
+  (lambda (prim!)
+    (let ((one (lambda ((w string) (n int) (signed bool))
+                 (let ((name (lambda ((pre string) (post string))
+                               (string->symbol (string-append pre (string-append w post))))))
+                   (begin
+                     (prim! (name "bytevector-" "-ref")
+                            (lambda (xs) (ev-byte-int-ref (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2)
+                                                       n signed "bytevector")))
+                     (prim! (name "bytes-" "-ref")
+                            (lambda (xs) (ev-byte-int-ref (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2)
+                                                       n signed "bytes")))
+                     (prim! (name "bytevector-" "-set!")
+                            (lambda (xs) (ev-bytes-set! (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2)
+                                                        (ev-arg xs 3) n signed))))))))
+      (begin (one "u16" 2 #f) (one "s16" 2 #t) (one "u32" 4 #f) (one "s32" 4 #t)
+             (one "u64" 8 #f) (one "s64" 8 #t)))))
+
+;;; ------------------------------------------------------------ files
+;; Files appended to, renamed, deleted, and directories made (`TODO.md`
+;; §337, 6), as the runtime has them: each one's sum as the evaluator's
+;; value, a failure's `io-error` a product of its kind and detail, as
+;; `eval-prims.fx`'s `ev-io-failed` makes it.
+(define ev-files! (->* ((subr (maxeff stores spin) (symbol vproc) unit)) unit)
+  (lambda (prim!)
+    (let ((s (lambda ((xs vals) (i int)) (as-str (ev-arg xs i)))))
+      (begin
+        (prim! 'append-file
+               (lambda (xs)
+                 (tagcase (append-file (s xs 0) (as-bytesv (ev-arg xs 1)))
+                   (done u (ev-io-sum 'done)) (failed e (ev-io-error e)))))
+        (prim! 'rename-file
+               (lambda (xs)
+                 (tagcase (rename-file (s xs 0) (s xs 1))
+                   (done u (ev-io-sum 'done)) (failed e (ev-io-error e)))))
+        (prim! 'delete-file
+               (lambda (xs)
+                 (tagcase (delete-file (s xs 0))
+                   (done u (ev-io-sum 'done)) (gone u (ev-io-sum 'gone))
+                   (failed e (ev-io-error e)))))
+        (prim! 'make-directory
+               (lambda (xs)
+                 (tagcase (make-directory (s xs 0))
+                   (done u (ev-io-sum 'done)) (exists u (ev-io-sum 'exists))
+                   (failed e (ev-io-error e)))))
+        ;; Sockets (`TODO.md` §337, 7): the machines', their handles held.
+        (ev-sockets! prim!)
+        ;; A mapping's file (`TODO.md` §337, 5; `eval-data.fx`): read whole.
+        (prim! '%mapping->file
+               (lambda (xs)
+                 (let ((r (ed-mapping->bytes (ev-arg xs 0) (ev-arg xs 1))))
+                   (tagcase (as-other r "data")
+                     (o-bytes (b) (tagcase (write-file (s xs 2) b)
+                                    (done u (ev-io-sum 'done)) (failed e (ev-io-error e))))
+                     (else y r)))))
+        (prim! '%mmap-mapping-file
+               (lambda (xs)
+                 (tagcase (the (sumof (data (bytevectorof @v)) (failed io-error))
+                               (read-file (s xs 1)))
+                   (data b (ed-mapping-of (ev-arg xs 0) b))
+                   (failed e (ev-io-error e)))))
+        ;; A mapping's store (the user's, 2026-12-07; `eval-data.fx`).
+        (prim! '%mmap-mapping-store (lambda (xs) (ed-store-open (ev-arg xs 0) (s xs 1))))
+        (prim! '%mapping-store-add!
+               (lambda (xs) (ed-store-add (ev-arg xs 0) (s xs 1) (ev-arg xs 2) (ev-arg xs 3))))
+        (prim! '%mapping-store-merge! (lambda (xs) (ed-store-merge (ev-arg xs 0) (s xs 1))))
+        (prim! '%mapping-store-commit!
+               (lambda (xs)
+                 (ed-store-commit (ev-arg xs 0) (ev-arg xs 1) (ev-arg xs 2) (ev-arg xs 3))))
+        (prim! '%mapping-store-publish!
+               (lambda (xs)
+                 (ed-store-publish (s xs 0) (as-bytesv (ev-arg xs 1)) (as-int (ev-arg xs 2))
+                                   (as-bool (ev-arg xs 3)))))))))
+
+;; Fingerprints, FNV-1a 64 (`TODO.md` §337, 4), as the runtime has them.
+(define ev-fingerprints! (->* ((subr (maxeff stores spin) (symbol vproc) unit)) unit)
+  (lambda (prim!)
+    (begin
+      (prim! 'bytes-fingerprint (lambda (xs) (bytes-fingerprint (as-bytesv (ev-arg xs 0)))))
+      (prim! 'utf8-fingerprint (lambda (xs) (utf8-fingerprint (as-utf8 (ev-arg xs 0)))))
+      (prim! 'string-fingerprint (lambda (xs) (string-fingerprint (as-strv (ev-arg xs 0))))))))
+
+;; Sockets (`TODO.md` §337, 7), as the machines have them: a handle held in
+;; an `o-socket` or `o-listener`, what is read copied to `@v`.
+(define ev-socket (->* (vals int) socket)
+  (lambda (xs i)
+    (tagcase (as-other (ev-arg xs i) "a socket") (o-socket (s) s) (else y (efail "a socket")))))
+(define ev-listener (->* (vals int) listener)
+  (lambda (xs i)
+    (tagcase (as-other (ev-arg xs i) "a listener") (o-listener (l) l)
+      (else y (efail "a listener")))))
+(define ev-socket-sum (->* (symbol socket) val)
+  (lambda (tag s) (the val (o-sum tag (the val (o-socket s))))))
+(define ev-read-result (->* ((sumof (data bytes) (eof unit) (failed io-error))) val)
+  (lambda (r)
+    (tagcase r
+      (data b (the val (o-sum 'data (the val (o-bytes (bytes->bytevector b))))))
+      (eof u (ev-io-sum 'eof))
+      (failed e (ev-io-error e)))))
+(define ev-sockets! (->* ((subr (maxeff stores spin) (symbol vproc) unit)) unit)
+  (lambda (prim!)
+    (let ((s (lambda ((xs vals) (i int)) (as-str (ev-arg xs i)))))
+      (begin
+        (prim! 'listen-local
+               (lambda (xs)
+                 (tagcase (listen-local (s xs 0))
+                   (listening l (the val (o-sum 'listening (the val (o-listener l)))))
+                   (failed e (ev-io-error e)))))
+        (prim! 'connect-local
+               (lambda (xs)
+                 (tagcase (connect-local (s xs 0))
+                   (connected c (ev-socket-sum 'connected c)) (failed e (ev-io-error e)))))
+        (prim! 'accept
+               (lambda (xs)
+                 (tagcase (accept (ev-listener xs 0))
+                   (connected c (ev-socket-sum 'connected c)) (failed e (ev-io-error e)))))
+        (prim! 'socket-read (lambda (xs) (ev-read-result (socket-read (ev-socket xs 0)))))
+        (prim! 'socket-read-exactly
+               (lambda (xs)
+                 (ev-read-result (socket-read-exactly (ev-socket xs 0) (as-int (ev-arg xs 1))))))
+        (prim! 'socket-write
+               (lambda (xs)
+                 (tagcase (socket-write (ev-socket xs 0) (as-bytesv (ev-arg xs 1)))
+                   (done u (ev-io-sum 'done)) (failed e (ev-io-error e)))))
+        (prim! 'socket-close (lambda (xs) (begin (socket-close (ev-socket xs 0)) the-unit)))
+        (prim! 'listener-close (lambda (xs) (begin (listener-close (ev-listener xs 0)) the-unit)))
+        (prim! 'sockets-reclaim! (lambda (xs) (sockets-reclaim!)))))))
 
 ;;; ------------------------------------------------------------ views
 ;; The primitives of views into bytes and into a string (`TODO.md` §310),
@@ -242,4 +435,9 @@
                (lambda (xs)
                  (tagcase (bytes->utf8 (b xs 0))
                    (text u (the val (o-sum 'text u)))
-                   (bad k (the val (o-sum 'bad k)))))))))))))
+                   (bad k (the val (o-sum 'bad k))))))
+        ;; And the multi-byte integers of bytes and views, and files.
+        (ev-byte-ints! prim!)
+        (ev-files! prim!)
+        (ev-fingerprints! prim!)
+        (ev-data! prim!))))))))

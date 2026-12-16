@@ -164,9 +164,12 @@ impl Checker {
     /// Module type `t` without what `(hide item …)` hid (`TODO.md` §69):
     /// each name a `%hidden:name` type marks (the parser's, or `included`'s
     /// for a hidden `include`), the markers too. A hidden abstract type an
-    /// exported type mentions is refused, for now (the user's, 2026-10-09);
-    /// a hidden abbreviation is in what it abbreviates already. Made of
-    /// the values left by position (a reshape, on any it has).
+    /// exported type mentions is refused, for now (the user's, 2026-10-09),
+    /// but one its frame's does (`%frame:…`, `TODO.md` §341, C's rest, step
+    /// 3), kept unnamed, `%hidden:t`, as `restrict` keeps one: abstract,
+    /// the existential's (the user's, 2026-12-10); a hidden abbreviation is
+    /// in what it abbreviates already. Made of the values left by position
+    /// (a reshape, on any it has).
     fn hiding(&mut self, e: ExpId, span: Span, t: TyId) -> R<TyId> {
         let Ty::Module { abs, descs, vals } = self.arena.get(t).clone() else {
             return Ok(t);
@@ -186,7 +189,7 @@ impl Checker {
         let shown = |_: &Self, n: Sym| !hidden.contains(&n);
         let shown_val = |_: &Self, n: Sym| !hidden_vals.contains(&n);
         let marker = |c: &Self, n: Sym| c.interner.name(n).starts_with("%hidden:") || c.interner.name(n).starts_with("%hiddenv:");
-        let (kept_abs, gone): (Vec<(Sym, DVar)>, Vec<(Sym, DVar)>) = abs.into_iter().partition(|(n, _)| shown(self, *n));
+        let gone: Vec<(Sym, DVar)> = abs.iter().filter(|(n, _)| !shown(self, *n)).copied().collect();
         let descs: Vec<(Sym, TyId)> = descs.into_iter().filter(|(n, _)| !marker(self, *n) && shown(self, *n)).collect();
         let at: Vec<Pick> = self.facts.reshaped.get(&e).cloned().unwrap_or_else(|| (0..vals.len()).map(Pick::Value).collect());
         let (mut out, mut path) = (Vec::new(), Vec::new());
@@ -196,10 +199,24 @@ impl Checker {
                 path.push(p);
             }
         }
+        let framed = |c: &Self, n: Sym| c.interner.name(n).starts_with("%frame:");
         for (n, t) in out.iter().chain(&descs) {
+            if framed(self, *n) {
+                continue;
+            }
             if let Some((h, _)) = gone.iter().find(|(_, v)| self.mentions_var(*t, *v)) {
                 let (n, h) = (self.interner.name(*n), self.interner.name(*h));
                 return Err(FxError::at(span, format!("`{n}`'s type mentions `{h}`, which is hidden in this module: show `{h}`, or hide `{n}` as well")));
+            }
+        }
+        let frames: Vec<TyId> = out.iter().filter(|(n, _)| framed(self, *n)).map(|(_, t)| *t).collect();
+        let mut kept_abs = Vec::new();
+        for (n, v) in abs {
+            if shown(self, n) {
+                kept_abs.push((n, v));
+            } else if frames.iter().any(|t| self.mentions_var(*t, v)) {
+                let hidden = format!("%hidden:{}", self.interner.name(n));
+                kept_abs.push((self.interner.intern(&hidden), v));
             }
         }
         if path.iter().enumerate().any(|(i, p)| *p != Pick::Value(i)) || path.len() != vals.len() {
@@ -972,17 +989,20 @@ impl Checker {
         // A macro used in the body by a name the module gives a value of:
         // the program would seem to call the value, and the expander, which
         // cannot know the module's names, made the macro's use of it.
-        if let Some(uses) = self.macros.withs.with_uses.get(&span)
+        if let Some(uses) = self.arena.withs.macro_uses.get(&e)
             && let Some((n, at)) = uses.iter().find(|(n, _)| vals.iter().any(|(v, _)| v == n))
         {
             let (n, shown) = (self.interner.name(*n), self.interner.name(m));
+            if crate::macros::reserved(n) {
+                return Err(FxError::at(*at, format!("`{n}` is the kernel's form here, as outside this `with`, and `{shown}` gives a value of that name, which this `with` would seem to call: `({shown}::{n} …)` calls it")));
+            }
             return Err(FxError::at(*at, format!("`{n}` is a macro here, and `{shown}` gives a value of that name, which this `with` would seem to call")));
         }
         // A template's `(with m name)`: a value `m` gives, never what `name`
         // is where the macro is used.
         // A path's, `a::b::c` (`TODO.md` §296), the same: of the module
         // before it alone.
-        if let Some(&(n, at, path)) = self.macros.withs.projections.get(&span) {
+        if let Some(&(n, at, path)) = self.arena.withs.projected.get(&e) {
             let whole = self.interner.name(n).to_string();
             let (module, x) = match whole.rsplit_once("::") {
                 Some((module, x)) if path => (module.to_string(), self.interner.intern(x)),
@@ -1068,11 +1088,11 @@ impl Checker {
     /// may do anything. Reading the hidden global is no effect: it never
     /// changes.
     pub(crate) fn library_type(&self, m: Sym, body: ExpId) -> Option<TyId> {
-        if self.shared_loads.get(crate::check::PROCESSES) != Some(&m) {
-            return None;
-        }
+        // So of any file built in whose members are standard bindings
+        // (`check::MODULE_BINDINGS`).
+        let (_, _, prefix) = crate::check::MODULE_BINDINGS.iter().find(|(_, f, _)| self.shared_loads.get(*f) == Some(&m))?;
         let crate::ast::Exp::Var(n) = *self.arena.exp_at(body) else { return None };
-        let name = format!("%processes:{}", self.interner.name(n));
+        let name = format!("{prefix}{}", self.interner.name(n));
         let s = self.interner.get(&name)?;
         self.standard_type(s)
     }
@@ -1117,12 +1137,14 @@ impl Checker {
         // A hidden item's (`%extend-0`, …), the module's own making, keeps
         // the names its module has (`TODO.md` §69); a load's hidden global
         // names them for its file, `x.fx..t`, which every binding of a load
-        // of it shares (`strengthened`); a path's, by the path.
+        // of it shares (`strengthened`); a path's, by the path; an
+        // expression's a `with` opens, `%opened:place`, as `opened:place`,
+        // a binding as a `let`'s, its types named and kept in its scope.
         let n = self.interner.name(name);
         let n = match (n.strip_prefix("%shared:"), n.strip_prefix("%with:")) {
             (Some(key), _) => key.rsplit('/').next().unwrap_or(key).trim_start_matches("input:").to_string(),
             (_, Some(path)) => path.to_string(),
-            _ => n.to_string(),
+            _ => n.strip_prefix("%opened:").map_or_else(|| n.to_string(), |p| format!("opened:{p}")),
         };
         let holds = self.holds_abstract(&vals);
         // A dependent module type's members naming earlier ones' types
@@ -1819,7 +1841,7 @@ impl Checker {
             Ty::Pair(a, b, _, _) => [*a, *b].into_iter().for_each(f),
             Ty::PromptTag { answer, payload, .. } => [*answer, *payload].into_iter().for_each(f),
             Ty::Composable { arg, answer, .. } => [*arg, *answer].into_iter().for_each(f),
-            Ty::Product(ps) | Ty::Sum(ps) => ps.iter().map(|(_, x)| *x).for_each(f),
+            Ty::Product(ps, _) | Ty::Sum(ps, _) => ps.iter().map(|(_, x)| *x).for_each(f),
             Ty::Named { args, .. } => args.iter().filter_map(arg).for_each(f),
             Ty::App { fun, args } => [*fun].into_iter().chain(args.iter().filter_map(arg)).for_each(f),
             Ty::Lam { body: D::Type(x) | D::Fun(x), .. } => f(*x),

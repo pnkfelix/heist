@@ -9,7 +9,7 @@
 (define parser-exps-module ((proj (load-module "fx26:parser-exps.fx") rs re rm rc rp)))
 (define parser-module (with parser-exps-module parser-module))
 (define forms-module (with parser-exps-module forms-module))
-(import forms-module generative-conversions via-rep-wrapped)
+(import forms-module generative-conversions via-rep-wrapped tops-bindable!)
 (define parser-ids-module (with parser-module parser-ids-module))
 (import parser-ids-module walk-of number-form walk-state walk-count walk-given walk-wrong
         walk-done! (type seen))
@@ -32,12 +32,34 @@
         (type syns-a exp top param-list top-list presult names)
         (effect parses))
 (import parser-exps-module parse-exp parse-rec-bindings type-loaded)
-;; The expander (`macros.fx`), which each form goes through first.
-;; A program's binding structure, walked, and the shapes of the modules its
-;; forms open written in (`macros-shapes.fx`).
+;; The expander (`macros.fx`), which each form goes through first. A program's binding structure,
+;; walked, and the shapes of the modules its forms open written in (`macros-shapes.fx`).
 (define shapes-module ((proj (load-module "fx26:macros-shapes.fx") rs re rm rc rp)))
 (import shapes-module top-shaped forms-written-in shapes-at! shapes-after! files-shaped
-        shared-shaped! shape-definition? shape-defined! sealed-written aliases-resolved)
+        shared-shaped! shape-definition? shape-defined! sealed-written aliases-resolved
+        modules-given! given-places given-on top-vals top-descs nm-leaf shared-only global-vals
+        names-find gives? include-macros probe-given!
+        (type name-tree shapes))
+(define walk-module (with shapes-module walk-module))
+(import walk-module kernel-heads-written app-heads-out)
+;; The expander's trailmarks, given the walk's instance, which reads an alias of `else` by them
+;; (`TODO.md` §341, 5, B).
+(define marks-given! (->* () unit)
+  (lambda () (set (with (with walk-module types-module) marks)
+                  (get (with (with macros-module types-module) marks)))))
+(define scopes-module (with walk-module scopes-module))
+(import scopes-module words-in reserved-sym? reserved-only names-among syn-defined-names top-words
+        standards-in)
+(define any-reserved? (->* (names) bool)
+  (lambda (ns) (and (not (null? ns)) (or (not (null? (reserved-only (list (car ns)))))
+                                         (any-reserved? (cdr ns))))))
+;; Of the kernel's words `ns`, those the program defines, globals so far
+;; (`Checker::global_type`; `TODO.md` §341, 2).
+(define words-defined (->* (names) names)
+  (lambda (ns)
+    (cond ((null? ns) nil)
+          ((global-now? (car ns)) (cons (car ns) (words-defined (cdr ns))))
+          (else (words-defined (cdr ns))))))
 (define imports-module ((proj (load-module "fx26:macros-imports.fx") rs re rm rc rp)))
 (define templates-module (with imports-module templates-module))
 (define macros-module (with templates-module macros-module))
@@ -46,29 +68,31 @@
 (import fresh-module form-begin! fresh-scope-begin! fresh-scope-end! captor-tag file-prefix)
 (define nodes-module ((proj (load-module "fx26:macros-nodes.fx") rs re rm rc rp)))
 (define facts-module ((proj (load-module "fx26:macros-facts.fx") rs re rm rc rp)))
-(import nodes-module program-walk heads-on)
+(import nodes-module program-walk heads-on with-kernel-heads? opener? opener-in? opener-sym?
+        heads-in symbols-in written-count module-count given-macros)
+(define shaper-module (with shapes-module shaper-module))
+(import shaper-module files-give-macros?)
 (import facts-module open)
 (import macros-module checking)
-;; Top-level form `s` begun: its key (`form-begin!`); and what the expander
-;; keeps within one form as at any form's start, whatever a failure before
-;; left (`Macros::form_begin`): the macros an expansion defined, none yet,
-;; and its flags of one walk, one template's check, one fact's shape.
+;; Top-level form `s` begun: its key (`form-begin!`); and what the expander keeps within one form as
+;; at any form's start, whatever a failure before left (`Macros::form_begin`): the macros an
+;; expansion defined, none yet, and its flags of one walk, one template's check, one fact's shape.
 (define form-begun! (->* (syn) unit)
   (lambda (s)
     (begin (form-begin! s) (made-syntax-taken!) (set program-walk #f) (set heads-on #f)
            (set open nil) (set checking #f))))
 (import imports-module import-file-macros note-load-def! import-in-file file-load-noted raw-files!
-        raw-loaded imported-names params-loaded
+        given-macros-defined! include-file-macros module-syntax-defined! module-expanded
+        raw-loaded imported-names params-loaded module-macros? modules-probed
         (type file-loads))
 (import macros-module expand expand-top define-macro defines-syntax? macros-at! macros-after!
         made-syntax-taken! global-now?
         syntax-names imports-syntax? globals! global-before? macro? later-macro-site def-envs-given
         file-scope-begin! file-scope-end! source-of for-syntax? for-syntax! key-dir macro-relevant
-        relevant-after loads by-state state-at)
-;; State `s` given the macros, loads and globals state `from` has, if it has
-;; none of its own: a session's step, read in its session's state with the
-;; types it is checked against folded in (`with-reps`), sees what the steps
-;; before it defined.
+        relevant-after loads by-state state-at uses-unnoted! given-taken!)
+;; State `s` given the macros, loads and globals state `from` has, if it has none of its own: a
+;; session's step, read in its session's state with the types it is checked against folded in
+;; (`with-reps`), sees what the steps before it defined.
 (define macros-inherit! (->* (int int) unit)
   (lambda (s from)
     (let ((at (state-at from (get by-state))))
@@ -132,10 +156,9 @@
 (define append-tops (->* (top-list top-list) top-list)
   (lambda (xs ys) (if (null? xs) ys (cons (car xs) (append-tops (cdr xs) ys)))))
 
-;; `(define-generative head rep …)`: the form, and its two conversions,
-;; each the identity, named as the form names them
-;; (`generative-conversions`): `(define seal (poly (param …) (subr pure
-;; (rep) (name p …))) (lambda (x) x))`, and `unseal` the other way.
+;; `(define-generative head rep …)`: the form, and its two conversions, each the identity, named as
+;; the form names them (`generative-conversions`): `(define seal (poly (param …) (subr pure (rep)
+;; (name p …))) (lambda (x) x))`, and `unseal` the other way.
 (define generative? (->* (syn) bool)
   (lambda (s) (form-of? s 'define-generative)))
 ;; A parameter as a binder, its variance left out.
@@ -190,15 +213,15 @@
 ;; Each of `xs`, parsed as a top-level form.
 (define parse-each-top (->* (syns-a) top-list)
   (lambda (xs) (if (null? xs) nil (cons (parse-top (car xs)) (parse-each-top (cdr xs))))))
-;; What top-level form `x` makes: a generative type's or a datatype's
-;; several forms, or one.
+;; What top-level form `x` makes: a generative type's or a datatype's several forms, or one.
 (define parse-made (->* (syn) top-list)
   (lambda (x)
-    (cond ((generative? x) (parse-generative x))
-          ((datatype? x) (parse-each-top (written-each (expand-datatype x))))
-          ((import? x) (parse-each-top (written-each (expand-import x))))
-          ((form-of? x 'include) (cons (included-mark x) (include-made x)))
-          (else (the top-list (cons (parse-top x) nil))))))
+    (tops-bindable! pfail-at x
+     (cond ((generative? x) (parse-generative x))
+           ((datatype? x) (parse-each-top (written-each (expand-datatype x))))
+           ((import? x) (parse-each-top (written-each (expand-import x))))
+           ((form-of? x 'include) (cons (included-mark x) (include-made x)))
+           (else (the top-list (cons (parse-top x) nil)))))))
 ;; Where a top-level `include` is, `x`: the end of what is declared ahead,
 ;; a type or effect defined after it read in order (`k-included?`), as the
 ;; Rust checker makes the `include` there (`declare_each`).
@@ -206,10 +229,9 @@
   (lambda (x)
     (let ((a (syn-start x)) (b (syn-end x)))
       (t-define-effect (mk-symbol "%included" a b) (mk-symbol "pure" a b) a b))))
-;; What a top-level `include`, `x`, makes: the forms of the `import` the
-;; driver says it is (`include-import`); or, refused, a form refused where
-;; it is checked, so that what is before it is checked first, as the Rust
-;; checker checks it.
+;; What a top-level `include`, `x`, makes: the forms of the `import` the driver says it is
+;; (`include-import`); or, refused, a form refused where it is checked, so that what is before it is
+;; checked first, as the Rust checker checks it.
 (define include-made (->* (syn) top-list)
   (lambda (x)
     (let* ((given (include-given-at (get includes-given) (syn-start x)))
@@ -249,18 +271,15 @@
         nil
         (the syns-a (cons (mk-list (cons (mk-symbol word a b) (names-at ns a b)) a b) nil)))))
 
-;; Forms `xs`, each read in the state the one before left (`t`), under the
-;; switches `settings`: to trees, each expression numbered (`parser-ids.fx`)
-;; of the form's reading (`form-reading`). Each form is expanded first
-;; (`macros.fx`): a `define-syntax` defines a macro and makes nothing, and
-;; is in the state after it, as every form is; any other is its expansion.
-;; The reading is of the form as written, the macros it was expanded with
-;; in the state it was read in.
+;; Forms `xs`, each read in the state the one before left (`t`), under the switches `settings`: to
+;; trees, each expression numbered (`parser-ids.fx`) of the form's reading (`form-reading`). Each
+;; form is expanded first (`macros.fx`): a `define-syntax` defines a macro and makes nothing, and is
+;; in the state after it, as every form is; any other is its expansion. The reading is of the form
+;; as written, the macros it was expanded with in the state it was read in.
 (define parse-tops (->* (seen string syns-a) top-list)
   (lambda (t settings xs) (parse-tops-in t settings xs (macro-relevant xs (get loads)) 0)))
-;; `parse-tops` of forms `xs`, the `i`th of the program on, `rel` the
-;; program's forms where a later one may make a name a macro
-;; (`macro-relevant`), which each form's definitions are held to.
+;; `parse-tops` of forms `xs`, the `i`th of the program on, `rel` the program's forms where a later
+;; one may make a name a macro (`macro-relevant`), which each form's definitions are held to.
 (define parse-tops-in
   (->* (seen string syns-a (listof (tupleof int syn) acyclic) int) top-list)
   (lambda (t settings xs rel i)
@@ -277,14 +296,16 @@
                (rest (begin (macros-after! r) (shapes-after! r)
                             (parse-tops-in t settings (cdr xs) rel (+ i 1)))))
           (append-tops form rest)))))
-;; What top-level form `written` makes, parsed. A `define-syntax`: the
-;; checks of its templates, once, there. A `hide`: its forms', as if
-;; written there, a program exporting nothing to hide them from; one form
-;; still, of one reading.
+;; What top-level form `written` makes, parsed. A `define-syntax`: the checks of its templates,
+;; once, there. A `hide`: its forms', as if written there, a program exporting nothing to hide them
+;; from; one form still, of one reading.
 (define top-made (->* (syn) top-list)
   (lambda (written)
     (begin
      (form-begun! written)
+     ;; The kernel's words it writes that the program defines, bound for
+     ;; every walk of it (`top-words`, `TODO.md` §341, 2).
+     (set top-words (words-defined (words-in written)))
      (cond ((shape-definition? written)
             (begin (global-macro written) (shape-defined! written) nil))
            ((defines-syntax? written)
@@ -301,11 +322,25 @@
                    (taken (globals-taken-now (imported-names) written)))
               (if (null? inc) (the top-list nil) (parse-made (car inc)))))
            ((form-of? written 'hide) (tops-made (cdr (syn-items written ""))))
+           ;; An `include` of a load of a file that gives macros: they too,
+           ;; as `import-with-syntax` brings them (`TODO.md` §341, 5, C); the
+           ;; `include` itself as any is, as the Rust driver keeps it.
+           ((and (form-of? written 'include)
+                 (let ((inc (include-file-macros pfail-at written (get loaded)
+                                                 (include-macros written))))
+                   (begin (set included-macros inc) (not (null? inc)))))
+            (let ((taken (globals-taken-now (imported-names) written))) (parse-made written)))
            ;; A macro its expansion defined: held to the globals, as a written
            ;; one is, its templates checked after its definitions.
-           (else (let* ((xs (expand-top pfail-at written)) (ms (made-syntax-taken!))
+           ;; A top-level module's macros defined, its items expanded with them.
+           (else (let* ((p (given-taken! (probe-given! (modules-probed written)) #f))
+                        (ms (module-syntax-defined! pfail-at written))
+                        (w (if (null? ms) written (extract (car ms) 1)))
+                        (xs (begin (given-for! w) (module-expanded pfail-at w ms)))
+                        (ms (made-syntax-taken!))
                         (taken (globals-taken-now ms written)) (tops (expanded-tops xs)))
                    (append-tops tops (macro-checks ms))))))))
+(define included-macros (ref syns-a rs) (new nil))
 (define tops-made (->* (syns-a) top-list)
   (lambda (xs)
     (if (null? xs) nil (let ((made (top-made (car xs)))) (append-tops made (tops-made (cdr xs)))))))
@@ -319,19 +354,111 @@
                (made (begin (note-load-def! x)
                             (unalias-tops (parse-made (type-loaded (written-top x)))))))
           (append-tops made (expanded-tops (cdr xs)))))))
-;; Top-level form `x`, after expansion, with what each module it opens was
-;; relied on for written in (`macros-shapes.fx`), the files it loads shaped
-;; first, and their forms so written given the parser (`forms-written-in`).
-;; Not a top-level `include`, an `import` or a datatype's definition, whose
-;; forms are shaped as each is made (`include-made`, `written-each`), as the
-;; Rust checker shapes them.
+;; Top-level form `x`, after expansion, with what each module it opens was relied on for written in
+;; (`macros-shapes.fx`), the files it loads shaped first, and their forms so written given the
+;; parser (`forms-written-in`). Not a top-level `include`, an `import` or a datatype's definition,
+;; whose forms are shaped as each is made (`include-made`, `written-each`), as the Rust checker
+;; shapes them.
 (define written-top (->* (syn) syn)
   (lambda (x)
     (if (or (form-of? x 'include) (import? x) (datatype? x))
         x
-        (let ((shaped (top-shaped (aliases-resolved pfail-at (sealed-written pfail-at x)
-                                                    (def-envs-given) captor-tag))))
-          (begin (files-written!) shaped)))))
+        ;; Each list a kernel's word heads that a binder around it binds, an
+        ;; application (`TODO.md` §341, 1), as the Rust checker's `top_syn`
+        ;; makes it, after aliases and before shapes.
+        ;; A list a module opened around it gives the head of, one too
+        ;; (`given-for!`), and no form's refusal there.
+        (let* ((y (aliases-resolved pfail-at (sealed-written pfail-at x) (def-envs-given)
+                                    captor-tag))
+               (k (begin (given-for! y) (marks-given!) (kernel-heads-written pfail-at y)))
+               (shaped (begin (uses-unnoted! (get app-heads-out)) (top-shaped k))))
+          (begin (files-written!) (set given-on #f) (given-taken! nil #f) shaped)))))
+;; What the modules form `x` opens give read where a list's head is (`modules-given!`, `TODO.md`
+;; §341, 5), if a macro's name or a kernel's word heads one in what one opens; else not.
+(define given-for! (->* (syn) unit)
+  (lambda (x)
+    (if (and (or (with-kernel-heads? x #f) (opens-macro? x #f) (files-give-macros?)
+                 (module-macros?))
+             (given-needed? x x))
+        ;; And the macros they give defined, a file's (`TODO.md` §341, 5, C).
+        (begin (modules-given! x)
+               (given-macros-defined! pfail-at x (given-macros (get given-places)) (get loaded))
+               (given-taken! (get given-places) #t))
+        (begin (set given-on #f) (given-taken! nil #f)))))
+;; Whether what a module form `x` opens gives may bind a kernel's word or a macro's name heading a
+;; list in what it opens, at `s` in `x`: no, only where each such module is a name, written in `x`
+;; only where a module is, so of no binder in `x`, whose shape is known and gives none of them (a
+;; walk, `modules-given!`, saved).
+(define given-needed? (->* (syn syn) bool)
+  (lambda (x s)
+    (tagcase s
+      (lst (items d a b y) (needed-items? x items))
+      (dotted (items t d a b y) (or (needed-items? x items) (given-needed? x t)))
+      (else y #f))))
+(define needed-items? (->* (syn syns-a) bool)
+  (lambda (x items)
+    (and (not (null? items))
+         (let ((h (car items)))
+           (or (and (opener-sym? h) (module-macros?))
+               (and (opener-sym? h) (> (len items) 2)
+                    (or (files-give-macros?)
+                        (let ((hs (names-read (cdr (cdr items)))))
+                          (and (not (null? hs)) (module-may-give? x (nth items 1) hs)))))
+               (needed-each? x items))))))
+(define needed-each? (->* (syn syns-a) bool)
+  (lambda (x xs) (and (not (null? xs)) (or (given-needed? x (car xs)) (needed-each? x (cdr xs))))))
+(define module-may-give? (->* (syn syn names) bool)
+  (lambda (x m hs)
+    (or (not (syn-symbol? m))
+        (not (= (written-count (syn-symbol m) x) (module-count (syn-symbol m) x)))
+        (let* ((top (names-find (syn-symbol m) (get top-vals)))
+               (sh (if (null? top)
+                       (let ((g (names-find (syn-symbol m) (get global-vals))))
+                         (if (null? g) nil (extract (car g) 2)))
+                       (extract (car top) 2))))
+          (or (null? sh) (gives-any? sh hs))))))
+(define gives-any? (->* (shapes names) bool)
+  (lambda (sh hs) (and (not (null? hs)) (or (gives? sh (car hs) #f) (gives-any? sh (cdr hs))))))
+;; The names a body `xs` may read by name: the kernel's words and macros'
+;; names heading its lists; and, if a macro's use is in it, every name
+;; written in it, any of which the use may read as a trailmark.
+(define names-read (->* (syns-a) names)
+  (lambda (xs)
+    (let ((hs (kernel-or-macro (heads-in xs nil))))
+      (if (any-macro? hs) (symbols-in xs nil) hs))))
+(define any-macro? (->* (names) bool)
+  (lambda (ns) (and (not (null? ns)) (or (macro? (car ns)) (any-macro? (cdr ns))))))
+;; Of `ns`, the kernel's words and macros' names.
+(define kernel-or-macro (->* (names) names)
+  (lambda (ns)
+    (cond ((null? ns) nil)
+          ((or (reserved-sym? (car ns)) (macro? (car ns)))
+           (cons (car ns) (kernel-or-macro (cdr ns))))
+          (else (kernel-or-macro (cdr ns))))))
+;; Whether a macro's name heads a list in what a `with`, an `extend` or an `include` in `s` opens
+;; (`inside`: in one), outside a quoted datum (`macros.rs`'s `opens_macro_heads`).
+(define opens-macro? (->* (syn bool) bool)
+  (lambda (s inside)
+    (tagcase s
+      (lst (items d a b x) (opens-macro-in? items inside))
+      (dotted (items t d a b x) (or (opens-macro-in? items inside) (opens-macro? t inside)))
+      (else y #f))))
+(define opens-macro-in? (->* (syns-a bool) bool)
+  (lambda (items inside)
+    (and (not (null? items))
+     (let ((h (car items)))
+      (and (not (and (syn-symbol? h) (string=? (syn-name h) "quote")))
+           (or (and inside (syn-symbol? h) (macro? (syn-symbol h)))
+               (opens-each? items inside
+                            (and (syn-symbol? h)
+                                 (or (string=? (syn-name h) "with") (string=? (syn-name h) "extend")
+                                     (string=? (syn-name h) "include")))
+                            0)))))))
+(define opens-each? (->* (syns-a bool bool int) bool)
+  (lambda (xs inside opens k)
+    (and (not (null? xs))
+         (or (opens-macro? (car xs) (or inside (and opens (>= k 2))))
+             (opens-each? (cdr xs) inside opens (+ k 1))))))
 ;; The hidden globals of the files loaded, `ts`, each noted with its file's
 ;; shape (`shared-shaped!`), for the forms after: its definition is made,
 ;; not read, so is not shaped as forms are.
@@ -347,8 +474,7 @@
 ;; Each of `xs`, `written-top`.
 (define written-each (->* (syns-a) syns-a)
   (lambda (xs) (if (null? xs) nil (cons (written-top (car xs)) (written-each (cdr xs))))))
-;; The loads' files, their forms as their shapes wrote them, once more are
-;; shaped.
+;; The loads' files, their forms as their shapes wrote them, once more are shaped.
 (define files-shaped-count (ref int rs) (new 0))
 (define files-written! (->* () unit)
   (lambda ()
@@ -372,10 +498,9 @@
         (append-tops (parse-made (aliases-resolved pfail-at (expand pfail-at (car cs))
                                                    (def-envs-given) captor-tag))
                      (parse-checks (cdr cs))))))
-;; A `define-syntax` (or `define-syntax-rec`) of a name a form before this
-;; parse defined as a global: refused, where it is
-;; (`Checker::macro_expanded`, which knows the globals checked; a program's
-;; own are refused where each is checked, `guard-defs`).
+;; A `define-syntax` (or `define-syntax-rec`) of a name a form before this parse defined as a
+;; global: refused, where it is (`Checker::macro_expanded`, which knows the globals checked; a
+;; program's own are refused where each is checked, `guard-defs`).
 (define global-macro (->* (syn) unit)
   (lambda (s) (globals-taken (syntax-names s) s)))
 (define globals-taken (->* (names syn) unit)
@@ -396,11 +521,10 @@
                                  "` is defined already: a macro may not take its name")
                   s))
           (else (globals-taken-now (cdr ns) s)))))
-;; Tops `ts`, each definition's names noted as globals, until one of them
-;; is a macro's: as the Rust checker refuses it where it is checked
-;; (`top_defining_kept`), a form refused there, said where the macro is if
-;; a form after this one (of `later`) makes it; else said at the
-;; definition, which an `import` or `include` made after expansion.
+;; Tops `ts`, each definition's names noted as globals, until one of them is a macro's: as the Rust
+;; checker refuses it where it is checked (`top_defining_kept`), a form refused there, said where
+;; the macro is if a form after this one (of `later`) makes it; else said at the definition, which
+;; an `import` or `include` made after expansion.
 (define guard-defs (->* (top-list syns-a) top-list)
   (lambda (ts later)
     (if (null? ts)
@@ -480,12 +604,11 @@
 
 ;;; ------------------------------------------------------------ aliases
 
-;; A procedural macro's aliases (`macros-procedural.fx`; `TODO.md` §228),
-;; decided where both the checker and the compiler read them: `%~K.N:x`, which
-;; an expansion bound, is a name of its own; one it left free is the top
-;; level's `x`, `(with #%toplevel x)` (`aliases.rs`). The aliases the top
-;; level defined so far, in the session: each read alone, as a REPL's entry
-;; or `fixpt eval`'s form; an alias is spelled once in a session.
+;; A procedural macro's aliases (`macros-procedural.fx`; `TODO.md` §228), decided where both the
+;; checker and the compiler read them: `%~K.N:x`, which an expansion bound, is a name of its own;
+;; one it left free is the top level's `x`, `(with #%toplevel x)` (`aliases.rs`). The aliases the
+;; top level defined so far, in the session: each read alone, as a REPL's entry or `fixpt eval`'s
+;; form; an alias is spelled once in a session.
 (define alias-defs (ref names rs) (new nil))
 (define alias? (->* (symbol) bool)
   (lambda (n) (not (string=? (label-name (symbol->string n)) (symbol->string n)))))
@@ -611,20 +734,16 @@
 
 ;;; ------------------------------------------------------------ a file's own macros
 
-;; Each file loaded, its own macros' uses expanded (`binding-shapes.md`,
-;; step 3; Heist's (a); the Rust checker's `file_own_expanded`): each
-;; `define-syntax`, hidden or not, defined in order where the file's items
-;; are (`file-scope-begin!`), and the items after it expanded by them, each
-;; name a template leaves free the file's item or standard binding of that
-;; name, a binder at the use that would capture it renamed. Each
-;; `import-with-syntax`, hidden or not, of a name the file defines before
-;; it by `load-module`, defines the macros of that file it takes there,
-;; each as that file means it, and is the `include` of the rest
-;; (`binding-shapes.md`, step 4; Heist's (b)); a file that writes a path,
-;; `a::b`, too (`paths-in?`). Its `define-syntax`es kept; a
-;; shape's no macro. Once for each file, both lists of them alike; a file
-;; whose expansion fails keeps why, which its load says. The forms each
-;; file changed was read as kept, for an importer (`raw-files!`).
+;; Each file loaded, its own macros' uses expanded (`binding-shapes.md`, step 3; Heist's (a); the
+;; Rust checker's `file_own_expanded`): each `define-syntax`, hidden or not, defined in order where
+;; the file's items are (`file-scope-begin!`), and the items after it expanded by them, each name a
+;; template leaves free the file's item or standard binding of that name, a binder at the use that
+;; would capture it renamed. Each `import-with-syntax`, hidden or not, of a name the file defines
+;; before it by `load-module`, defines the macros of that file it takes there, each as that file
+;; means it, and is the `include` of the rest (`binding-shapes.md`, step 4; Heist's (b)); a file
+;; that writes a path, `a::b`, too (`paths-in?`). Its `define-syntax`es kept; a shape's no macro.
+;; Once for each file, both lists of them alike; a file whose expansion fails keeps why, which its
+;; load says. The forms each file changed was read as kept, for an importer (`raw-files!`).
 (define loaded-own-expanded! (->* () unit)
   (lambda ()
     ;; None of a parse before's, whose bases are this one's too.
@@ -645,16 +764,23 @@
   (lambda (f)
     (if (or (<= (extract f 2) 0) (extract f 8)
             (not (or (own-macros? (extract f 5)) (imports-syntax-in? (extract f 5))
-                     (paths-in? (extract f 5)))))
-        f
+                     (paths-in? (extract f 5))
+                     ;; Or it opens a module, and a file gives macros (`TODO.md`
+                     ;; §341, 5, C; `Checker::opens_given_macros`).
+                     (and (opener-in? (extract f 5)) (loaded-macros? (get loaded))))))
+        (words-headed f)
         (let* ((saved (file-scope-begin!))
                (named (fresh-scope-begin! (file-prefix (extract f 7) #f)))
+               (outer-words (get own-words))
+               (fgiven (file-given-begun! (extract f 5)))
                (loads (begin (set own-loads nil) (set own-params nil) (set own-hidden #f)
+                             (set own-words nil)
                              (set raw-kept (cons (tuple (extract f 2) (extract f 5))
                                                  (get raw-kept)))))
                (r (prompt parse-tag (begin (set own-out (own-each (extract f 5))) (p-ok nil))
                           (lambda ((r presult)) r)))
-               (ended (begin (fresh-scope-end! named) (file-scope-end! saved))))
+               (ended (begin (fresh-scope-end! named) (file-scope-end! saved)
+                             (set own-words outer-words) (file-given-ended! fgiven))))
           (tagcase r
             ;; Its forms as read, which its shape is found from; the
             ;; error said where it is loaded (`parse-load-file`).
@@ -670,6 +796,54 @@
               (product (1 (extract f 1)) (2 (extract f 2)) (3 (extract f 3)) (4 (extract f 4))
                        (5 (get own-out)) (6 (extract f 6)) (7 (extract f 7)) (8 #f))))))))
 (define own-out (ref syns-a rs) (new nil))
+(define loaded-macros? (->* (loaded-files) bool)
+  (lambda (fs) (and (not (null? fs)) (or (own-macros? (extract (car fs) 5))
+                                         (loaded-macros? (cdr fs))))))
+;; File `f`, of no macro of its own, each item's lists a kernel's word heads
+;; that a binder around it binds or an item before it defines, applications
+;; (`own-headed`), as every module file's items are in the Rust checker
+;; (`items_heads_written`): if an item defines such a word or names a
+;; standard procedure a file built in gives, else itself.
+(define words-headed (->* (loaded-file) loaded-file)
+  (lambda (f)
+    (if (or (<= (extract f 2) 0) (extract f 8)
+            (not (or (any-defines-word? (extract f 5)) (any-standards? (extract f 5))
+                     (any-with-heads? (extract f 5)))))
+        f
+        (let* ((outer (get own-words)) (fgiven (file-given-begun! (extract f 5)))
+               (xs (begin (set own-words nil) (headed-each (extract f 5)))))
+          (begin (set own-words outer) (file-given-ended! fgiven)
+                 (product (1 (extract f 1)) (2 (extract f 2)) (3 (extract f 3)) (4 (extract f 4))
+                          (5 xs) (6 (extract f 6)) (7 (extract f 7)) (8 (extract f 8))))))))
+(define headed-each (->* (syns-a) syns-a)
+  (lambda (xs)
+    (if (null? xs)
+        nil
+        (let ((x (if (form-of? (car xs) 'hide)
+                     (let ((items (syn-items (car xs) "")))
+                       (mk-list (cons (car items) (headed-each (cdr items)))
+                                (syn-start (car xs)) (syn-end (car xs))))
+                     (own-headed (car xs)))))
+          (cons x (headed-each (cdr xs)))))))
+;; Whether an item of `xs` names a standard procedure a file built in gives
+;; (`TODO.md` §341, 3): its free references are that file's members.
+(define any-standards? (->* (syns-a) bool)
+  (lambda (xs)
+    (and (not (null? xs))
+         (or (not (null? (standards-in (car xs) nil))) (any-standards? (cdr xs))))))
+;; Whether a kernel's word heads a list in what a `with` in an item of `xs`
+;; opens (`TODO.md` §341, 5).
+(define any-with-heads? (->* (syns-a) bool)
+  (lambda (xs)
+    (and (not (null? xs)) (or (with-kernel-heads? (car xs) #f) (any-with-heads? (cdr xs))))))
+;; Whether an item of `xs`, or of a `hide` of them, defines a kernel's word.
+(define any-defines-word? (->* (syns-a) bool)
+  (lambda (xs)
+    (and (not (null? xs))
+         (or (if (form-of? (car xs) 'hide)
+                 (any-defines-word? (cdr (syn-items (car xs) "")))
+                 (any-reserved? (syn-defined-names (car xs))))
+             (any-defines-word? (cdr xs))))))
 ;; The file's `(define name (load-module "path"))`s so far (`file-loads`).
 (define own-loads (ref file-loads rs) (new nil))
 ;; The file's module parameters an instance of a file is given as
@@ -744,29 +918,74 @@
                                (begin (set own-hidden #f)
                                       (list (mk-list (cons (car items) inner)
                                                      (syn-start x) (syn-end x))))))
-                            (else (own-expanded (expand-top pfail-at x)))))))
+                            (else (begin (set top-words (names-among (words-in x) (get own-words)))
+                                         (if (get file-opens) (given-for! x) #u)
+                                         (own-expanded (expand-top pfail-at x))))))))
           (append made (own-each (cdr xs)))))))
 (define own-expanded (->* (syns-a) syns-a)
   (lambda (xs)
     (if (null? xs)
         nil
-        (cons (aliases-resolved pfail-at (sealed-written pfail-at (car xs)) (def-envs-given)
-                                captor-tag)
-              (own-expanded (cdr xs))))))
+        (let ((x (own-headed (aliases-resolved pfail-at (sealed-written pfail-at (car xs))
+                                               (def-envs-given) captor-tag))))
+          (cons x (own-expanded (cdr xs)))))))
+;; A module file's item `x`, each list a kernel's word heads that a binder
+;; around it binds, or an item before it defines (`own-words`), an
+;; application (`Checker::items_heads_written`, `TODO.md` §341, 2); what
+;; it defines of them noted.
+(define own-words (ref names rs) (new nil))
+(define own-headed (->* (syn) syn)
+  (lambda (x)
+    (let ((y (begin (set top-words (names-among (words-in x) (get own-words)))
+                    (if (get file-opens) (given-for! x) #u)
+                    (marks-given!) (kernel-heads-written pfail-at x))))
+      (begin (set own-words (append (reserved-only (syn-defined-names y))
+                                    (get own-words)))
+             (if (get file-opens) (item-shaped! y) #u)
+             y))))
+;; A module file's items read in order (`Macros::items_given_begun`,
+;; `TODO.md` §341, 5): if one opens a module (`file-opens`), what each module
+;; opened gives read from the shapes of the items before it, none of the
+;; program's, each item shaped once read (`item-shaped!`); the program's
+;; put back after (`file-given-ended!`).
+(define file-opens (ref bool rs) (new #f))
+(define file-given-begun! (->* (syns-a) (tupleof name-tree name-tree bool))
+  (lambda (xs)
+    (let ((was (tuple (get top-vals) (get top-descs) (get file-opens))))
+      (begin (set file-opens (opener-in? xs))
+             (if (get file-opens)
+                 (begin (set top-vals (shared-only (get top-vals) (nm-leaf)))
+                        (set top-descs (nm-leaf)))
+                 #u)
+             was))))
+(define file-given-ended! (->* ((tupleof name-tree name-tree bool)) unit)
+  (lambda (was)
+    (begin (set top-vals (extract was 1)) (set top-descs (extract was 2))
+           (set file-opens (extract was 3)))))
+;; Item `y`, read, shaped for the items after; no form's refusal at a head
+;; read as what a module gives.
+(define item-shaped! (->* (syn) unit)
+  (lambda (y)
+    (begin (uses-unnoted! (get app-heads-out))
+           (let ((shaped (top-shaped y))) #u)
+           (set given-on #f)
+           (given-taken! nil #f))))
 
-;; The entry point: a program's forms, as read, read with `keys` (the mode,
-;; the session's state, the checker's switches: `parser-types.fx`), to
-;; trees, each expression numbered (`parser-ids.fx`), or an error; and the
-;; session's state after them, the parser's count before them, and the keys
-;; given, in order (`walk-given`). The prompt
-;; catches every failure, but its tag is a global whose type names `rp`, so
-;; the control effect stays in the type, as the reader's on `re` do; `rp`
-;; is one of the regions this module is given, so that is still licensed.
+;; The entry point: a program's forms, as read, read with `keys` (the mode, the session's state, the
+;; checker's switches: `parser-types.fx`), to trees, each expression numbered (`parser-ids.fx`), or
+;; an error; and the session's state after them, the parser's count before them, and the keys given,
+;; in order (`walk-given`). The prompt catches every failure, but its tag is a global whose type
+;; names `rp`, so the control effect stays in the type, as the reader's on `re` do; `rp` is one of
+;; the regions this module is given, so that is still licensed.
 (define parse-program (->* (keys syns-a) keyed)
   (lambda (keys forms)
     (let* ((t (walk-of keys)) (base (walk-count t)))
       (begin (shared-reset!)
              (macros-at! (walk-state t))
+             ;; The loads' files given the shaper first: what a module an
+             ;; item opens gives is read as the files' items are read
+             ;; (`file-given-begun!`, `TODO.md` §341, 5).
+             (shapes-at! (walk-state t) (get loaded))
              (loaded-own-expanded!)
              (shapes-at! (walk-state t) (get loaded))
              (set files-shaped-count -1)

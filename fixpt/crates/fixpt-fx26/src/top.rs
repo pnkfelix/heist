@@ -175,7 +175,7 @@ fn every_field_placed(c: &Checker) {
         certified_nats: _, certified_lengths: _, narrowed: _, path_narrowed: _, closure_depth: _, pending_unions: _,
         checked_call: _, skolems: _, to_end_sizes: _, module_vars: _, module_anchors: _, module_paths: _, anchored_vars: _, path_steps: _, path_members: _, abstract_funs: _, effect_selects: _,
         with_effect_fallback: _, subst_keep: _, select_map: _, param_map: _, member_map: _, size_facts: _, operator_at: _,
-        hidden: _, form_began: _, shared_loads: _, shared_files: _, reading_deps: _, loading: _, include_scope: _, run_items: _, with_depth: _, shared_globals: _, staged: _, hoisted: _,
+        hidden: _, form_began: _, opened: _, shared_loads: _, shared_files: _, reading_deps: _, loading: _, include_scope: _, run_items: _, with_depth: _, shared_globals: _, staged: _, hoisted: _,
         loaded: _, in_built_in: _, load_sites: _, files_read: _, load_defs: _, macro_files: _, ahead: _, ahead_filled: _, relied: _, hazard_modules: _,
         hazard_items: _, broken: _, defs: _, outdated: _, poly_chain: _, inst_for: _,
         // The macros defined, as the forms are read, before any is checked
@@ -554,7 +554,7 @@ impl Checker {
             Ty::Ref(a, _) | Ty::Array(a, _, _) | Ty::ICell(a, _) | Ty::MarkKey(a, _) | Ty::NList { elem: a, .. } => each(vec![a], seen),
             Ty::Pair(a, b, _, _) => each(vec![a, b], seen),
             Ty::Bloblet { fields, .. } => each(fields, seen),
-            Ty::Product(ps) | Ty::Sum(ps) => each(ps.iter().map(|(_, x)| *x).collect(), seen),
+            Ty::Product(ps, _) | Ty::Sum(ps, _) => each(ps.iter().map(|(_, x)| *x).collect(), seen),
             Ty::Union(ms) | Ty::AllOf(ms) => each(ms, seen),
             Ty::Module { vals, .. } => each(vals.iter().map(|(_, x)| *x).collect(), seen),
             Ty::Named { which, args } => {
@@ -608,12 +608,36 @@ impl Checker {
         olds.iter().all(|(n, t)| !self.binds_abstract(*t) && news.iter().any(|(m, u)| m == n && self.subtype(*u, *t)))
     }
 
+    /// Each name top-level `form` defines, a value's (`defined_names_syn`)
+    /// or a description's (`define-type`, `define-generative`,
+    /// `define-effect`, `define-convention`, `define-datatype`), one that may
+    /// be bound: no `#%` name (`Checker::bindable`; `TODO.md` §218).
+    fn top_names_bindable(&self, form: &Syn) -> R<()> {
+        for n in self.defined_names_syn(form) {
+            self.bindable(n, form.span())?;
+        }
+        let listed = form.list();
+        let Some(items) = listed.as_deref() else { return Ok(()) };
+        let head = items.first().and_then(|h| h.sym()).map(|h| self.interner.name(h));
+        if let Some("define-type" | "define-generative" | "define-effect" | "define-convention" | "define-datatype") = head.map(|n| crate::macros::kernel_path(n).unwrap_or(n))
+            && let Some(named) = items.get(1)
+        {
+            let name = named.sym().or_else(|| named.list().as_deref()?.first()?.sym());
+            if let Some(n) = name {
+                self.bindable(n, named.span())?;
+            }
+        }
+        Ok(())
+    }
+
     /// The names a form defines: `(define name …)`'s, and each of
     /// `(define-rec (name type lambda) …)`'s.
     pub(crate) fn defined_names_syn(&self, form: &Syn) -> Vec<Sym> {
         let listed = form.list();
         let Some(items) = listed.as_deref() else { return Vec::new() };
-        match items.first().and_then(|h| h.sym()).map(|h| self.interner.name(h)) {
+        // `#%fx::define`'s too, the kernel's form (`TODO.md` §341, 2).
+        let head = items.first().and_then(|h| h.sym()).map(|h| self.interner.name(h));
+        match head.map(|n| crate::macros::kernel_path(n).unwrap_or(n)) {
             Some("define" | "define*" | "define-syscall" | "define-optional-syscall") => {
                 items.get(1).and_then(|n| n.sym()).into_iter().collect()
             }
@@ -704,7 +728,11 @@ impl Checker {
         let forms = self.read_in_syn(FileId(0), text)?;
         let mut out = Vec::new();
         let mut made = 0;
+        // Each form walked with the words those before it define bound.
+        let mut before: Vec<Syn> = Vec::new();
         for f in forms {
+            self.macros.withs.top_words = self.top_words_of(&f, &before);
+            before.push(f);
             if made > 0 {
                 made -= 1;
                 continue;
@@ -1072,7 +1100,8 @@ impl Checker {
         }
         // Each use after its macro's definition is expanded: what is left
         // comes before it.
-        if let Some(at) = kept.iter().find_map(|f| uses_one_of(f, &macros)) {
+        // What the shapes wrote of a module (`#:relied`) no use.
+        if let Some(at) = kept.iter().find_map(|f| uses_one_of(&crate::macros::shapes::unshaped(f, &self.interner), &macros)) {
             let shown = self.interner.name(at.1);
             return Err(FxError::at(at.0, format!("`{shown}` is a macro of this file used before the file defines it")));
         }
@@ -1117,7 +1146,12 @@ impl Checker {
         let mut loads = Vec::new();
         crate::macros::shapes::loads_in(&form, &self.interner, &mut loads);
         self.file_shapes_of(loads, dir.clone());
+        // Each list's head read as expansion read it, a name a module
+        // opened gives bound (`Withs::given`, `TODO.md` §341, 5).
+        let given = top.then(|| self.given_globals(&form));
+        self.kind_words();
         let mut macros = std::mem::take(&mut self.macros);
+        let was = std::mem::replace(&mut macros.withs.given, given);
         let prepared = macros.shapes_prepared(&mut self.interner);
         let c = &*self;
         let r = prepared.and_then(|()| {
@@ -1128,6 +1162,7 @@ impl Checker {
             };
             macros.shaped(&form, top, dir, Some(&global), &c.interner)
         });
+        macros.withs.given = was;
         self.macros = macros;
         r.unwrap_or(form)
     }
@@ -1144,7 +1179,16 @@ impl Checker {
         match self.arena.get(self.arena.resolve(t)) {
             crate::ast::Ty::Module { abs, descs, vals } => Some(std::rc::Rc::new(Shape::Module {
                 vals: vals.iter().map(|(n, t)| (*n, self.type_shape(*t, depth + 1))).collect(),
-                descs: abs.iter().map(|(n, _)| (*n, None)).chain(descs.iter().map(|(n, _)| (*n, None))).collect(),
+                // Each description's kind (`shapes::DescKind`): an abstract
+                // one's variable's, a `type` or a constructor `(=> (k …)
+                // type)`; a defined one's, its type's, a function's
+                // parameters its `Lam`'s.
+                descs: abs
+                    .iter()
+                    .map(|(n, v)| (*n, None, self.abs_kind(*v)))
+                    .chain(descs.iter().map(|(n, t)| (*n, None, self.desc_kind(*t))))
+                    .collect(),
+                macros: Vec::new(),
             })),
             crate::ast::Ty::Subr { params, result, .. } => {
                 let params: Vec<_> = params.iter().map(|p| self.type_shape(*p, depth + 1)).collect();
@@ -1155,11 +1199,69 @@ impl Checker {
             // A cell of a known shape; a product's fields of known shapes
             // (`Shape::Cell`, `Shape::Product`).
             crate::ast::Ty::Ref(x, _) => self.type_shape(*x, depth + 1).map(|x| std::rc::Rc::new(Shape::Cell(x))),
-            crate::ast::Ty::Product(fs) => {
+            crate::ast::Ty::Product(fs, _) => {
                 let known: Vec<_> = fs.iter().filter_map(|(f, t)| Some((*f, self.type_shape(*t, depth + 1)?))).collect();
                 (!known.is_empty()).then(|| std::rc::Rc::new(Shape::Product(known)))
             }
             _ => None,
+        }
+    }
+
+    /// The names a description's kind is written with (`kind_form`), and
+    /// those a constructor's parameters are given (`abs_kind`), interned for
+    /// the shapes, which see the checker unchanging, to find.
+    fn kind_words(&mut self) {
+        for w in ["region", "place", "effect", "type", "data", "sendable", "flat", "size", "conv", "=>"] {
+            self.interner.intern(w);
+        }
+        for k in 0..self.arena.arrow_arity() {
+            self.interner.intern(&format!("%p{k}"));
+        }
+    }
+
+    /// Kind `k` as written, `type` or `(=> (type) type)`: of names
+    /// `kind_words` interned.
+    fn kind_form(&self, k: crate::ast::Kind) -> Option<crate::macros::shapes::KindForm> {
+        use crate::macros::shapes::KindForm;
+        if let Some((params, result)) = self.arena.arrow_parts(k) {
+            let ps = params.iter().map(|p| self.kind_form(*p)).collect::<Option<_>>()?;
+            let arrow = KindForm::Word(self.interner.get("=>")?);
+            return Some(KindForm::List(vec![arrow, KindForm::List(ps), self.kind_form(result)?].into()));
+        }
+        Some(KindForm::Word(self.interner.get(&self.show_kind(k))?))
+    }
+
+    /// The kind of an abstract description, of variable `v`: a type's, an
+    /// effect's, or a constructor's, its parameters named `%p0`, … (an
+    /// alias's own); none of a region's, a place's, a size's.
+    fn abs_kind(&self, v: crate::ast::DVar) -> Option<crate::macros::shapes::DescKind> {
+        use crate::ast::Kind;
+        let k = self.arena.dvar_kind_known(v)?;
+        let (params, result) = match self.arena.arrow_parts(k) {
+            Some((ps, r)) => (ps.to_vec(), r),
+            None => (Vec::new(), k),
+        };
+        let effect = match result {
+            Kind::Effect => true,
+            Kind::Type | Kind::Data | Kind::Sendable | Kind::Flat => false,
+            _ => return None,
+        };
+        let named = params.iter().enumerate().map(|(i, p)| Some((self.interner.get(&format!("%p{i}"))?, self.kind_form(*p)?)));
+        Some(crate::macros::shapes::DescKind { effect, params: named.collect::<Option<_>>()? })
+    }
+
+    /// The kind of a defined description, of type `t`: an effect's (a `Lam`
+    /// of none to an effect), a function's (a `Lam`'s, its parameters by
+    /// its own names), else a type's.
+    fn desc_kind(&self, t: TyId) -> Option<crate::macros::shapes::DescKind> {
+        use crate::ast::{Ty, D};
+        match self.arena.get(self.arena.resolve(t)) {
+            Ty::Lam { params, body } => {
+                let named = params.iter().map(|(v, k)| Some((self.arena.dvar_name(*v), self.kind_form(*k)?)));
+                let effect = matches!(body, D::Effect(_));
+                Some(crate::macros::shapes::DescKind { effect, params: named.collect::<Option<_>>()? })
+            }
+            _ => Some(crate::macros::shapes::DescKind { effect: false, params: std::rc::Rc::from([]) }),
         }
     }
 
@@ -1170,6 +1272,72 @@ impl Checker {
             crate::ast::Ty::Subr { params, .. } => self.type_shape(*params.get(k)?, 0),
             _ => None,
         }
+    }
+
+    /// Forms `before`, a program's expanded before the one read now, shaped
+    /// ahead of their check, those not yet (`Macros::shaped_ahead`).
+    fn shapes_ahead(&mut self, before: &[Syn]) {
+        let from = self.macros.ahead_from(before);
+        for f in &before[from..] {
+            let mut loads = Vec::new();
+            crate::macros::shapes::loads_in(f, &self.interner, &mut loads);
+            self.file_shapes_of(loads, self.base_dir.clone());
+            let globals = self.globals_shaped(f, false);
+            self.syn(|c| {
+                let mut macros = std::mem::take(&mut c.macros);
+                let mut interner = std::mem::take(&mut c.interner);
+                let global = |n: Sym, ns: crate::macros::Ns, k: Option<usize>| match k {
+                    None => globals.get(&(n, ns)).cloned(),
+                    Some(k) => globals.get(&(n, ns)).and_then(|s| s.param(k)),
+                };
+                let was = macros.shapes_dir_set(c.base_dir.clone());
+                macros.shaped_ahead(f, Some(&global), &mut interner);
+                macros.shapes_dir_set(was);
+                c.macros = macros;
+                c.interner = interner;
+            });
+        }
+    }
+
+    /// The shapes of the globals form `s` writes, values and descriptions,
+    /// as their checked types say (`type_shape`): what a walk of it reads
+    /// of the modules it opens (`Withs::given`, `TODO.md` §341, 5).
+    fn given_globals(&mut self, s: &Syn) -> std::rc::Rc<fixpt_hash::HashMap<(Sym, crate::macros::Ns), std::rc::Rc<crate::macros::shapes::Shape>>> {
+        self.globals_shaped(s, true)
+    }
+
+    /// `given_globals`, of any form if not `opening`, else only of one that
+    /// opens a module.
+    fn globals_shaped(&mut self, s: &Syn, opening: bool) -> std::rc::Rc<fixpt_hash::HashMap<(Sym, crate::macros::Ns), std::rc::Rc<crate::macros::shapes::Shape>>> {
+        self.kind_words();
+        fn names(s: &Syn, out: &mut fixpt_hash::HashSet<Sym>) {
+            match s.view() {
+                crate::heap_syn::V::Symbol(n) => _ = out.insert(n),
+                crate::heap_syn::V::List { items, tail } => {
+                    items.iter().for_each(|i| names(i, out));
+                    if let Some(t) = tail {
+                        names(&t, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut written = fixpt_hash::HashSet::default();
+        names(s, &mut written);
+        let mut out = fixpt_hash::HashMap::default();
+        // A form that opens no module asks none.
+        if opening && !written.iter().any(|n| matches!(self.interner.name(*n), "with" | "extend" | "include")) {
+            return std::rc::Rc::new(out);
+        }
+        for n in written {
+            if let Some(sh) = self.lookup(n).and_then(|t| self.type_shape(t, 0)) {
+                out.insert((n, crate::macros::Ns::Value), sh);
+            }
+            if let Some(sh) = self.type_named(n).and_then(|t| self.type_shape(t, 0)) {
+                out.insert((n, crate::macros::Ns::Desc), sh);
+            }
+        }
+        std::rc::Rc::new(out)
     }
 
     /// The shapes of the files `forms` load, read from directory `dir`, and
@@ -1232,11 +1400,56 @@ impl Checker {
                 c.macros.keep_desc_aliases(key.clone(), aliases);
                 let mut macros = std::mem::take(&mut c.macros);
                 let mut interner = std::mem::take(&mut c.interner);
-                let _ = macros.file_shaped(key, &forms, input, sub, &mut interner);
-                macros.keep_forms_read(at.display().to_string(), text, forms);
+                let _ = macros.file_shaped(key.clone(), &forms, input, sub, &mut interner);
+                macros.keep_forms_read(at.display().to_string(), text.clone(), forms);
                 c.macros = macros;
                 c.interner = interner;
             });
+            // Its macros, members of its module's shape, each by the name
+            // the expander has it by, defined so (`TODO.md` §341, 5, C):
+            // what `with` and `include` of a load of it bring. Of a file of
+            // no module parameters, for now: an instance's macros name its
+            // values through the instance a use reaches them by.
+            if !input && (text.contains("define-syntax") || text.contains("import-with-syntax")) && !crate::parse::takes_parameters_at(&at, &path) {
+                self.file_macros_shaped(&key, &path, dir.clone());
+            }
+        }
+    }
+
+    /// The macros the file at `path`, from `dir`, of key `key`, gives,
+    /// defined by the names the expander has them by, none by their own,
+    /// and its shape's macro members (`Macros::file_macros_given`). A file
+    /// whose macros are refused gives none here; `import-with-syntax` of it
+    /// says why.
+    fn file_macros_shaped(&mut self, key: &str, path: &str, dir: Option<std::path::PathBuf>) {
+        let site = Span::new(fixpt_read::FileId(0), 0, 0);
+        let given = self.syn(|c| {
+            let file = c.file_macros_at(site, path, dir, false)?;
+            // Its members: each shown `define-syntax`'s name, not a shape's,
+            // as the expander written in FX-26 reads them from its forms
+            // (`macros-shapes.fx`'s `file-macro-members`).
+            let shown: fixpt_hash::HashSet<Sym> = file
+                .entries
+                .iter()
+                .filter_map(|e| match e {
+                    crate::macros::FileEntry::Syntax(f, false) => Some(f),
+                    _ => None,
+                })
+                .filter(|f| !matches!(f.list().as_deref(), Some([_, _, m]) if m.head_sym().is_some_and(|h| c.interner.name(h) == "modnames")))
+                .flat_map(|f| syntax_names(f, &c.interner).unwrap_or_default().into_iter().map(|(n, _)| n))
+                .collect();
+            let mut macros = std::mem::take(&mut c.macros);
+            let mut interner = std::mem::take(&mut c.interner);
+            let r = {
+                let is_standard = |s: Sym| c.standard_type(s).is_some();
+                macros.define_file(&file, None, &is_standard, &|_| false, crate::heap_syn::at_of(site), &mut interner)
+            };
+            c.macros = macros;
+            c.interner = interner;
+            r.map(|g| g.into_iter().filter(|(n, _)| shown.contains(n)).collect::<Vec<_>>())
+        });
+        if let Ok(given) = given {
+            self.macros.file_macros_given(key, given);
         }
     }
 
@@ -1257,6 +1470,19 @@ impl Checker {
         self.file_own_expanded_syn(forms, text, at)
     }
 
+    /// Whether a list in what a module one of module file `forms`, at
+    /// `at`, opens gives may be a macro's use, a name a module may give as
+    /// a macro heading it: the files it loads shaped first (`TODO.md`
+    /// §341, 5, C).
+    fn opens_given_macros(&mut self, forms: &[Syn], at: Option<&std::path::Path>) -> bool {
+        if !forms.iter().any(|f| crate::macros::names_opener(f, &self.interner)) {
+            return false;
+        }
+        let dir = at.and_then(|a| a.parent()).map(|d| d.to_path_buf()).or_else(|| self.base_dir.clone());
+        self.file_shapes_for(forms, dir);
+        forms.iter().any(|f| crate::macros::opens_macro_heads(&self.macros, f, &self.interner, false))
+    }
+
     /// A module file's forms, `forms`, of `text`, the file's at `at` if
     /// known, with its own macros' uses expanded (`binding-shapes.md`, step
     /// 3; Heist's (a)): each `define-syntax`, hidden or not, defined in order
@@ -1274,6 +1500,7 @@ impl Checker {
     pub(crate) fn file_own_expanded_syn(&mut self, forms: Vec<Syn>, text: &str, at: Option<&std::path::Path>) -> R<Vec<Syn>> {
         // Where its phase-1 forms' loads are from: its own directory.
         let own_dir = at.map(|a| crate::phase1::dir_of_key(&a.display().to_string())).unwrap_or_default();
+        let given = self.opens_given_macros(&forms, at);
         let interner = &self.interner;
         let head = |s: &Syn| s.list().and_then(|l| l.first().copied()).and_then(|h| h.sym()).map(|h| interner.name(h).to_string());
         let shape = |s: &Syn| matches!(s.list().as_deref(), Some([_, _, m]) if head(m).as_deref() == Some("modnames"));
@@ -1283,7 +1510,7 @@ impl Checker {
         // Nor a path, `a::b` (`TODO.md` §296), which the expander writes
         // as the `with`s it is.
         let paths = |s: &Syn| crate::macros::names_path(s, interner);
-        if !forms.iter().any(|f| macro_of(f) || imports(f) || hidden(f) || paths(f)) {
+        if !forms.iter().any(|f| macro_of(f) || imports(f) || hidden(f) || paths(f)) && !given {
             return Ok(forms);
         }
         let kinds: Vec<u8> = forms
@@ -1368,15 +1595,25 @@ impl Checker {
                 }
             }
         }
+        // The files it loads shaped first, where an item opens a module:
+        // what one gives is read as its items are expanded (`TODO.md` §341, 5).
+        if forms.iter().any(|f| crate::macros::names_opener(f, &self.interner)) {
+            self.file_shapes_for(&forms, dir.clone());
+        }
         let prefix = crate::macros::file_prefix(&at.map(|a| a.display().to_string()).unwrap_or_default(), false);
         let mut macros = std::mem::take(&mut self.macros);
         let mut interner = std::mem::take(&mut self.interner);
         let is_standard = |s: Sym| self.standard_type(s).is_some();
         let r = macros.in_file_scope(text, prefix, |m| {
+            // Each item expanded with what a module it opens gives read from
+            // the items before it, then shaped for those after (`TODO.md`
+            // §341, 5; `Macros::items_given_begun`).
             let expanded = |m: &mut crate::macros::Macros, f: &Syn, out: &mut Vec<Syn>, interner: &mut fixpt_read::Interner| -> R<()> {
-                for f in m.expand_top(f, interner)? {
+                for f in m.items_expanded(f, interner)? {
                     let f = m.sealed_written(&f, interner)?;
-                    out.push(m.aliases_resolved(&f, interner)?);
+                    let f = m.aliases_resolved(&f, interner)?;
+                    m.item_shaped(&f, interner);
+                    out.push(f);
                 }
                 Ok(())
             };
@@ -1399,6 +1636,9 @@ impl Checker {
                 Ok(())
             };
             let mut out = Vec::new();
+            let opens = forms.iter().any(|f| crate::macros::names_opener(f, &interner));
+            let was = m.items_given_begun(opens, dir.clone());
+            let r = (|| -> R<()> {
             for (n, ((f, kind), marks)) in forms.into_iter().zip(kinds).zip(marks).enumerate() {
                 // As the program's forms (`expand_forms_syn`), a `hide`'s
                 // and each of its forms'.
@@ -1433,7 +1673,10 @@ impl Checker {
                     _ => expanded(m, &f, &mut out, &mut interner)?,
                 }
             }
-            Ok(out)
+            Ok(())
+            })();
+            m.items_given_ended(was);
+            r.map(|()| out)
         });
         self.macros = macros;
         self.interner = interner;
@@ -1474,6 +1717,27 @@ impl Checker {
                 })?;
                 continue;
             }
+            // `(include lib)` of a load of a file that gives macros: they
+            // too, by their names, as `import-with-syntax` brings them
+            // (`TODO.md` §341, 5, C); the rest as `include` gives it.
+            if let Some([h, lib]) = f.list().as_deref()
+                && h.sym().is_some_and(|h| self.interner.name(h) == "include")
+                && let Some(lib) = lib.sym()
+                && let Some((path, false)) = self.load_defs.get(&lib).cloned()
+                && self.macros.file_gives_macros(&crate::macros::shapes::load_key(self.base_dir.as_deref(), &path, false).1)
+            {
+                self.import_file_macros(&f, lib, None)?;
+            } else if let Some([h, lib]) = f.list().as_deref()
+                && h.sym().is_some_and(|h| self.interner.name(h) == "include")
+                && let Some(lib) = lib.sym()
+                && !self.load_defs.contains_key(&lib)
+                && !self.macros.withs.shapes.macro_names.is_empty()
+            {
+                // Of a module of the program's that gives macros, by the
+                // shapes of the forms before.
+                self.shapes_ahead(&out);
+                self.macros.module_macros_included(lib);
+            }
             // `(import-with-syntax lib)`: the file's macros defined, and the
             // rest of what it gives as `(include lib)` gives it.
             // `only` and `except` name macros and the rest alike: the
@@ -1488,6 +1752,12 @@ impl Checker {
             // (`crate::macros`): before anything else sees the form.
             for f in self.macro_expanded(f, &out)? {
                 self.note_load_def(&f);
+                // A file it loads shaped now, its macros known to the forms
+                // after it, which are expanded before any is checked
+                // (`TODO.md` §341, 5, C).
+                if let Some((_, Some((path, false)))) = self.load_def_of(&f) {
+                    self.file_shapes_of(vec![(path, false)], self.base_dir.clone());
+                }
                 if self.expand_generative(&f, &mut out)? {
                     continue;
                 }
@@ -1791,6 +2061,35 @@ impl Checker {
         FxError::at(at, format!("`{}` is defined already: a macro may not take its name", interner.name(n)))
     }
 
+    /// The kernel's words `form` writes that its top level defines before
+    /// it: the program's globals (not the standard environment's), or a
+    /// form of `before`, those read before it and not checked yet
+    /// (`Withs::top_words`, `TODO.md` §341, 2).
+    /// The files forms `syns` load, each form as the checker reads it, its
+    /// kernel's words and the standard names files built in give written as
+    /// `top_syn` writes them (`Macros::kernel_heads_written`), the forms
+    /// before it and the session's globals defining: a free `send` loads
+    /// the scheduler, a bound one nothing (`TODO.md` §341, 3).
+    pub(crate) fn loads_scanned(&mut self, syns: &[Syn], out: &mut Vec<crate::syn::Load>) {
+        for (k, s) in syns.iter().enumerate() {
+            let words = self.top_words_of(s, &syns[..k]);
+            let was = std::mem::replace(&mut self.macros.withs.top_words, words);
+            let read = self.macros.kernel_heads_written(s, &mut self.interner).unwrap_or(*s);
+            self.macros.withs.top_words = was;
+            crate::syn::load_modules_in(&[read], &self.interner, out);
+        }
+    }
+
+    pub(crate) fn top_words_of(&self, form: &Syn, before: &[Syn]) -> fixpt_hash::HashSet<Sym> {
+        let mut seen = crate::macros::words_written(form, &self.interner).0;
+        seen.extend(crate::macros::bound_standards_written(form, &self.interner));
+        if seen.is_empty() {
+            return seen;
+        }
+        let earlier = |w: Sym| before.iter().any(|f| self.defined_names_syn(f).contains(&w));
+        seen.into_iter().filter(|w| self.global_type(*w).is_some() || earlier(*w)).collect()
+    }
+
     /// `form`, a `(define-syntax …)`, defined, and the checks of its
     /// templates, once, there, expanded (`Macros::template_checks`); or
     /// `form` with the uses of the macros defined in it expanded
@@ -1803,8 +2102,22 @@ impl Checker {
                 return Err(Self::macro_over_global(&self.interner, n, form.span()));
             }
         }
+        self.macros.withs.top_words = self.top_words_of(&form, before);
+        let given = self.given_globals(&form);
+        // A use in what a module opens gives: the forms before it shaped,
+        // as their check will shape them (`TODO.md` §341, 5).
+        let ahead = crate::macros::opens_macro_heads(&self.macros, &form, &self.interner, false);
+        if ahead {
+            self.shapes_ahead(before);
+        }
         self.syn(|c| {
         let mut macros = std::mem::take(&mut c.macros);
+        // What the modules it opens give, read where a use's head is.
+        let was = macros.withs.given.replace(given);
+        let dir = macros.shapes_dir_set(c.base_dir.clone());
+        if ahead {
+            macros.ahead_swapped();
+        }
         let mut interner = std::mem::take(&mut c.interner);
         let r = if defines && macros.shape_defined(&form, &interner).is_some() {
             Ok(Vec::new())
@@ -1834,6 +2147,11 @@ impl Checker {
         // the expander written in FX-26 refuses it, which expands a form
         // only once those before it are read.
         let made = std::mem::take(&mut macros.withs.made_syntax);
+        macros.withs.given = was;
+        macros.shapes_dir_set(dir);
+        if ahead {
+            macros.ahead_swapped();
+        }
         c.macros = macros;
         c.interner = interner;
         let earlier = |c: &Self, n: Sym| before.iter().any(|f| c.defined_names_syn(f).contains(&n));
@@ -2071,14 +2389,25 @@ impl Checker {
     pub(crate) fn top_syn(&mut self, form: &Syn) -> R<Top> {
         // Its phase (`TODO.md` §252).
         let _phase = fixpt_memmgmt::phases::enter("rust-front");
+        self.top_names_bindable(form)?;
         // Where the top level ends as it begins: past it, what the form
         // binds (`toplevel_hidden`).
         let outer = self.form_began.replace((self.env.len(), self.dscope.len()));
         // Its shapes written in, on the syntax the expander reads, made of
         // `form` once and back once (`docs/research/heap-syntax.md`).
+        self.macros.withs.top_words = self.top_words_of(form, &[]);
+        let given = self.given_globals(form);
         let made = (|| -> R<(Syn, Option<Syn>)> {
             let mut interner = std::mem::take(&mut self.interner);
-            let sealed = self.macros.sealed_written(form, &mut interner);
+            // Each list a kernel's word heads that a binder around it binds,
+            // the program defines, or a module opened around it gives, an
+            // application (`TODO.md` §341, 1, 2, 5).
+            let was = self.macros.withs.given.replace(given);
+            let dir = self.macros.shapes_dir_set(self.base_dir.clone());
+            let form = self.macros.kernel_heads_written(form, &mut interner);
+            self.macros.shapes_dir_set(dir);
+            self.macros.withs.given = was;
+            let sealed = form.and_then(|form| self.macros.sealed_written(&form, &mut interner));
             self.interner = interner;
             let sealed = sealed?;
             let shaped = self.shapes_written_syn(sealed, true);
@@ -2206,8 +2535,9 @@ impl Checker {
                     return Err(FxError::at(form.span(), "`(define-convention name clause …)`"));
                 };
                 let name = self.binder_name(name)?;
-                crate::convention::check(form.span(), clauses, &|s| self.interner.name(s).to_string())?;
-                self.dscope.push((name, crate::parse::DScope::ConvVal(crate::ast::Conv::Native)));
+                let held = crate::convention::check(form.span(), clauses, &|s| self.interner.name(s).to_string())?;
+                let d = crate::parse::DScope::ConvVal(if held { crate::ast::Conv::Held } else { crate::ast::Conv::Native });
+                self.dscope.push((name, d));
                 Ok(Top::DefineConvention { name })
             }
             Some("define-generative") => {
@@ -2635,6 +2965,9 @@ impl Checker {
     /// form, whether it is finished with (the abbreviations are). The second
     /// pass is `top` on the rest, in order.
     pub(crate) fn declare_ahead_syn(&mut self, forms: &[Syn]) -> R<Vec<bool>> {
+        for f in forms {
+            self.top_names_bindable(f)?;
+        }
         // Each type abbreviation defined once, by name, is in scope before
         // any is read, so that types may name each other in any order.
         let twice: Vec<Sym> = self.types_defined_again_syn(forms).into_iter().map(|(n, _)| n).collect();
@@ -3124,12 +3457,12 @@ impl Checker {
                 None => "an expression".to_string(),
             },
             Exp::Var(s) if s == h.arm => match self.lookup(h.arm_var).map(|t| self.arena.get(t).clone()) {
-                Some(Ty::Sum(rest)) if rest.is_empty() => "nothing: every tag has an arm".to_string(),
-                Some(Ty::Sum(rest)) => format!("an arm `(tag name body …)` for {}, or `(else name body …)`", tags(self, &rest)),
+                Some(Ty::Sum(rest, _)) if rest.is_empty() => "nothing: every tag has an arm".to_string(),
+                Some(Ty::Sum(rest, _)) => format!("an arm `(tag name body …)` for {}, or `(else name body …)`", tags(self, &rest)),
                 _ => "an arm `(tag name body …)`, or `(else name body …)`".to_string(),
             },
             Exp::Sum(tag, _) if tag == h.tag => match expected.map(|t| self.arena.get(t).clone()) {
-                Some(Ty::Sum(vs)) => format!("a tag, then its value: {}", tags(self, &vs)),
+                Some(Ty::Sum(vs, _)) => format!("a tag, then its value: {}", tags(self, &vs)),
                 _ => "a tag, then an expression".to_string(),
             },
             _ => return Ok(()),
@@ -3148,12 +3481,12 @@ pub const KEYWORDS: &[&str] = &[
     "bloblet", "fields", "frozen", "arrayof", "icell", "await", "define-rec", "letrena", "letreap", "rlambda", "quote", "productof", "sumof", "product", "tupleof", "tuple", "extract", "sum", "tagcase", "module", "moduleof", "with", "select", "load-module", "import",
     "define-datatype", "make-bloblet", "bloblet-ref", "bloblet-set!", "bloblet-freeze", "bloblet-byte",
     "bloblet-set-byte!", "bloblet-bytes", "rmake-bloblet", "dlambda", "=>",
-    "blobref-at", "blobref+", "blobref-owner", "blobref-offset", "blobref-get", "blobref-set!", "blobref-index", "blobref-length", "blobref-variant!",
-    "vlambda", "stage", "session-check", "session-commit!", "typecase", "reify-type", "reify-effect", "reify-region",
+    "blobref-at", "blobref+", "blobref-get", "blobref-set!", "blobref-index", "blobref-length", "blobref-variant!", "placing-in", "place-of",
+    "vlambda", "stage", "session-check", "typecase", "reify-type", "reify-effect", "reify-region",
     "confirm-length", "confirm-nat", "convention", "extend", "load-input", "quasiquote", "letregion", "letfreeze",
-    "spawn", "spawn-monitored", "send", "receive", "self", "par", "race", "attempt", "attempt-within", "pselect",
-    "icell-get", "icell-put!", "acyclic",
-    "identity-of", "eqv?", "mapping-update!",
+    "spawn", "spawn-monitored", "par", "race", "attempt", "attempt-within", "pselect", "acyclic",
+    "identity-of", "eqv?", "data->bytes", "bytes->data", "mapping->file", "mmap-mapping-file",
+    "mmap-mapping-store", "mapping-store-add!", "mapping-store-merge!", "mapping-store-commit!",
 ];
 
 /// What `fixpt` says of type abbreviation `name`, which a whole program

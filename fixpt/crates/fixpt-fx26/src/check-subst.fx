@@ -62,7 +62,11 @@
               r
               (tagcase (cdr (car f))
                 (dr (x)
-                  (tagcase x (r-var (q) (r-frozen q fin)) (r-heap () (r-frozen -1 fin)) (else z r)))
+                  (tagcase x
+                    (r-var (q) (r-frozen q fin))
+                    ;; A constant's place is the heap's (`(place-of @c)`).
+                    (r-heap () (r-frozen -1 fin)) (r-const (n) (r-frozen -1 fin))
+                    (else z r)))
                 (else y r)))))
       (else y r))))
 ;; Atom `a`, not a variable, substituted into: none if it reads, allocates
@@ -160,8 +164,8 @@
               (ty-base (n) #t) (ty-void () #t) (ty-nil () #t) (ty-false () #t)
               (ty-union (ms) (k-all-closed? ms s))
               (ty-allof (ms) (k-all-closed? ms s))
-              (ty-sum (ps) (k-parts-closed? ps s))
-              (ty-product (ps) (k-parts-closed? ps s))
+              (ty-sum (ps prg) (and (k-closed-region? prg) (k-parts-closed? ps s)))
+              (ty-product (ps prg) (and (k-closed-region? prg) (k-parts-closed? ps s)))
               (ty-pair (a d r nl) (and (k-closed-region? r) (k-closed-in? a s) (k-closed-in? d s)))
               (ty-ref (a r) (and (k-closed-region? r) (k-closed-in? a s)))
               (ty-array (a nz r) (and (k-closed-region? r) (k-closed-in? a s)))
@@ -339,8 +343,8 @@
           (ty-tag (a h e r) (k-fv-join (ty a) (k-fv-join (ty h) (k-fv-join (eff e) (reg r)))))
           (ty-comp (b a e r once) (k-fv-join (ty b) (k-fv-join (ty a) (k-fv-join (eff e) (reg r)))))
           (ty-markkey (a r) (k-fv-join (ty a) (reg r)))
-          (ty-product (ps) (k-fv-parts ps (+ d 1)))
-          (ty-sum (ps) (k-fv-parts ps (+ d 1)))
+          (ty-product (ps prg) (k-fv-join (k-fv-parts ps (+ d 1)) (reg prg)))
+          (ty-sum (ps prg) (k-fv-join (k-fv-parts ps (+ d 1)) (reg prg)))
           (ty-bloblet (fs z r) (k-fv-join (tys fs) (reg r)))
           (ty-union (ms) (tys ms))
           (ty-allof (ms) (tys ms))
@@ -411,8 +415,8 @@
       (ty-pair (a d r nl) (k-type-ids-then (the k-ids (cons a nil)) d))
       (ty-tag (a h e r) (k-type-ids-then (the k-ids (cons a nil)) h))
       (ty-comp (x a e r once) (k-type-ids-then (the k-ids (cons x nil)) a))
-      (ty-product (ps) (k-type-parts-onto ps nil))
-      (ty-sum (ps) (k-type-parts-onto ps nil))
+      (ty-product (ps prg) (k-type-parts-onto ps nil))
+      (ty-sum (ps prg) (k-type-parts-onto ps nil))
       (ty-bloblet (fs z r) fs)
       (ty-union (ms) ms)
       (ty-allof (ms) ms)
@@ -705,8 +709,8 @@
         (ty-comp (b a e r once)
           (let* ((b2 (sub b)) (a2 (sub a))) (ty-comp b2 a2 (k-subst-effect e m) (reg r) once)))
         (ty-markkey (a r) (ty-markkey (sub a) (reg r)))
-        (ty-product (ps) (ty-product (k-subst-parts ps m memo)))
-        (ty-sum (ps) (ty-sum (k-subst-parts ps m memo)))
+        (ty-product (ps prg) (ty-product (k-subst-parts ps m memo) (reg prg)))
+        (ty-sum (ps prg) (ty-sum (k-subst-parts ps m memo) (reg prg)))
         (ty-bloblet (fs z r) (ty-bloblet (subs fs) z (reg r)))
         (ty-union (ms) (ty-union (subs ms)))
         (ty-allof (ms) (ty-allof (subs ms)))
@@ -781,6 +785,28 @@
         nil
         (cons (tagcase (car ds) (dt (t) (dt (k-resolve t))) (df (f) (df (k-resolve f))) (else d d))
               (k-descs-resolved (cdr ds))))))
+;; Description `d`, read where its kind was not known, as one of kind `k`:
+;; where an effect is wanted (1), a description function of no parameters
+;; to an effect, a module's effect name resolved, is that effect. An effect
+;; a module given as a parameter names, given a type's parameter, was left
+;; a type, the parameter unbound (Heist's `fx26-surprises.md`, entry 50;
+;; the Rust checker's `d_as_kind`; `check-expect.fx`'s `k-proj-effect`, for
+;; a `proj`).
+(define k-desc-as-kind (->* (k-desc int) k-desc)
+  (lambda (d k)
+    (let ((t (if (= k 1) (tagcase d (dt (t) t) (df (f) f) (else y -1)) -1)))
+      (if (< t 0)
+          d
+          (tagcase (k-get t)
+            (ty-lam (bs body) (if (null? bs) (tagcase body (de (e) body) (else z d)) d))
+            (else z d))))))
+;; `ds`, each as the kind of its binder in `bs` takes (`k-desc-as-kind`).
+(define k-descs-as-kinds (->* (k-descs k-binders) k-descs)
+  (lambda (ds bs)
+    (if (or (null? ds) (null? bs))
+        ds
+        (the k-descs (cons (k-desc-as-kind (car ds) (extract (car bs) 2))
+                           (k-descs-as-kinds (cdr ds) (cdr bs)))))))
 ;; The description of kind `k` that names binder `v`.
 (define k-binder-desc (->* (int int) k-desc)
   (lambda (k v)
@@ -800,17 +826,18 @@
     ;; application that cannot be reduced. `ds` fit `f`'s kind, which the
     ;; caller has made sure of.
     (k-apply-fun (->* (int k-descs) k-desc)
-      (lambda (f ds)
+      (lambda (f ds0)
         (tagcase (k-get f)
           (ty-lam (bs body)
-            (if (= (k-length bs) (k-length ds))
-                (let ((key (ty-app (k-resolve f) (k-descs-resolved ds))))
+            (if (= (k-length bs) (k-length ds0))
+                (let* ((ds (k-descs-as-kinds ds0 bs))
+                       (key (ty-app (k-resolve f) (k-descs-resolved ds))))
                   (if (k-applied-has? key)
                       (k-applied-get key)
                       (let ((d (k-subst-desc body (k-gen-map bs ds))))
                         (begin (k-applied-put! key d) d))))
-                (k-apply-stuck f ds)))
-          (else y (k-apply-stuck f ds))))))
+                (k-apply-stuck f ds0)))
+          (else y (k-apply-stuck f ds0))))))
 ;; `f` applied to `ds`, which cannot be reduced: an effect, an atom of its
 ;; own; a function; or a type.
 (define k-apply-stuck (->* (int k-descs) k-desc)

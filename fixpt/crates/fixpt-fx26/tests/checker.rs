@@ -67,6 +67,21 @@ fn both(program: &str) -> Result<Vec<String>, (String, u32, u32)> {
     ours
 }
 
+/// No `#%` name may be bound or defined (`docs/fx26.md`, "`#%fx`";
+/// `TODO.md` §218): each of these refused by both front ends, saying so;
+/// `#%fx`'s `+` still the standard one.
+#[test]
+fn nothing_binds_a_hash_percent_name() {
+    let said = "may not be bound or defined: a `#%` name is the language's";
+    for p in ["((lambda ((#%toplevel int)) 1) 2)", "(define #%fx int 3)", "(define-type #%fx int)", "(let ((#%toplevel:x 1)) 2)", "(plambda ((#%fx type)) 1)", "(let ((#%fx 1)) (with #%fx =))"] {
+        assert!(rust_check(p).is_err_and(|(m, _, _)| m.contains(said)), "Rust, {p}");
+        let fx = common::with_own(|s| s.check_with_own_checker(p).map(|r| r.map(|_| ())));
+        let fx = match fx { Err(e) => String::from(e.message), Ok(Err(e)) => String::from(e.message), Ok(Ok(())) => String::new() };
+        assert!(fx.contains(said), "FX-26, {p}: {fx}");
+    }
+    assert!(both("((with #%fx +) 1 2)").is_ok());
+}
+
 #[test]
 fn small_programs() {
     // Two naturals add to a natural of their sum.
@@ -165,9 +180,12 @@ fn every_test_program() {
     assert!(report.is_empty(), "disagreements:\n{}", report.join("\n"));
     // A front end that does not load parses nothing, and so disagrees with
     // nothing: that is a failure too. (Those refused as they are read, as a
-    // binder written as a path, `define*` of no type, or a form of too few
-    // parts, `datum/mapping-update-arity.fx`, are not parsed either.)
-    assert!(unparsed.len() <= 9 && agreed >= 150, "only {agreed} compared; not parsed: {unparsed:?}");
+    // binder written as a path, `define*` of no type, a form of too few
+    // parts, `datum/mapping-update-arity.fx`, or a `placing-in` of what it
+    // does not build, `regions/placing-in-*.fx`, or a `place-of` of no
+    // constant, `regions/place-of-variable.fx`, are not parsed either; the
+    // parsers' refusals are compared in `tests/parser.rs`.)
+    assert!(unparsed.len() <= 14 && agreed >= 150, "only {agreed} compared; not parsed: {unparsed:?}");
 }
 
 /// What is wrong with a message's shape, if anything (`docs/fx26.md`,
@@ -316,7 +334,6 @@ fn the_standard_module_is_used_only_so() {
         ("(with #%fx cwcc)", "is named only to call it"),
         ("(with #%fx (+ 1 2))", "names one standard binding"),
         ("(with #%fx nope)", "names one standard binding"),
-        ("(let ((#%fx 1)) (with #%fx =))", "which nothing else may be"),
     ] {
         let err = both(program).expect_err(program);
         assert!(err.0.contains(why), "{program}: {err:?}");
@@ -686,6 +703,28 @@ fn declared_conventions_alike() {
     // differs, `code`'s (where the code distance is).
     let other = if cfg!(target_arch = "x86_64") { fixpt_runtime::NATIVE_CONVENTION_ARM64 } else { fixpt_runtime::NATIVE_CONVENTION_X86_64 };
     refused(other.lines().map(String::from).collect(), "the `code` clause is not this implementation's");
+    // Its `heap` clause left out: the first convention's (`TODO.md` §350).
+    assert!(both(&program(&with(&|cs| cs.retain(|c| !c.starts_with("(heap"))))).is_ok());
+    // The one whose heap pointer is in registers: a convention of another
+    // state, which types name; converted where it meets the program's own
+    // (§352): called, made `fx` and `native`, a procedure of the program's
+    // made one of it. A convention binder is of the program's own state:
+    // instantiated at it, or a procedure of it converted to one, refused.
+    if let Some(held) = fixpt_runtime::NATIVE_CONVENTIONS.get(2) {
+        let cs: Vec<String> = held.lines().map(String::from).collect();
+        let accepted = both(&program(&cs));
+        assert!(accepted.as_ref().is_ok_and(|ls| ls.last().is_some_and(|l| l.contains("(conv native-held)"))), "{accepted:?}");
+        let with_h = |rest: &str| both(&format!("(define-convention h\n  {})\n{rest}", cs.join("\n  ")));
+        let h = "(define f (subr (conv h) pure (int) int) (native-procedure (seal-code (make-bloblet 8))))";
+        let met = with_h(&format!("{h}\n(define g (subr (conv fx) pure (int) int) f)\n(define k (subr (conv h) pure (int) int) (lambda ((x int)) x))\n(+ (f 1) ((convention native k) 2))"));
+        assert!(met.as_ref().is_ok_and(|ls| ls.last().is_some_and(|l| l.starts_with("int"))), "{met:?}");
+        let r = with_h("(proj (plambda ((c conv)) 42) h)");
+        assert!(r.as_ref().is_err_and(|(m, _, _)| m.contains("`c` is a convention binder, of the program's own state")), "{r:?}");
+        let r = with_h(&format!("{h}\n(plambda ((c conv)) (convention c f))"));
+        assert!(r.as_ref().is_err_and(|(m, _, _)| m.contains("a convention binder is of the program's own state")), "{r:?}");
+        let bare = cs.into_iter().filter(|c| !c.starts_with("(heap")).collect();
+        refused(bare, "the `registers` clause is not this implementation's");
+    }
 }
 
 /// Both checkers on a runtime's own program (`--syscalls`), which may

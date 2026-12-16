@@ -127,6 +127,11 @@ pub struct Fx26Session {
     /// Whether the form running is one the pieces written in FX-26 made
     /// already (`run_forms`).
     own_made: bool,
+    /// The conversions of a `define-generative` the session ran form by
+    /// form, which the pieces written in FX-26 made of the form itself, not
+    /// yet run as the reader's definitions of them: each such definition is
+    /// one they made (`own_made`), once (`TODO.md` §271).
+    generative_made: Vec<Sym>,
     /// Under `Strategy::Cellular` with the native convention: how an
     /// expression form is run, in place of the cellular machine.
     pub native_runner: Option<NativeRunner>,
@@ -1208,6 +1213,12 @@ pub struct NativeKeeping {
 /// of the same code over the same values, or why not.
 pub type NativeCompiler = fn(&mut fixpt_heap::Heap, fixpt_heap::Value) -> Result<fixpt_heap::Value, String>;
 
+/// Why a global whose definition failed as it ran is broken
+/// (`Fx26Session::break_failed`).
+const FAILED: &str = "as its definition failed when it ran";
+/// Why one is that was not run, as a definition before it failed.
+const SKIPPED: &str = "as it was not run: a definition it needs failed when it ran";
+
 /// Whether a redefinition goes ahead that would break definitions (those
 /// that use the name and would no longer check). To keep a value as it was
 /// instead, a program binds it: `(define d (let ((g g)) …))`.
@@ -1318,7 +1329,7 @@ impl Fx26Session {
         scheme.set_step_limit(Some(DEFAULT_STEP_LIMIT));
         scheme.runtime_unrooted().type_at = Some(crate::typeat::type_at);
         scheme.runtime_unrooted().stage_lower = Some(crate::stage::lower_staged);
-        scheme.runtime_unrooted().stage_check = Some(crate::stage::check_staged);
+        scheme.runtime_unrooted().stage_wrap = Some(crate::stage::wrap_staged);
         scheme.runtime_unrooted().sessions = Some(crate::sessions::op);
         scheme.runtime_unrooted().procedural = Some(crate::phase1::call_procedural);
         // The front end run as register code (`front_end_compiled`), read
@@ -1362,6 +1373,7 @@ impl Fx26Session {
             entries_running: 0,
             breaks_held: false,
             own_made: false,
+            generative_made: Vec::new(),
             own_begun: false,
             own_state: 0,
             built_in_depth: 0,
@@ -1728,7 +1740,39 @@ impl Fx26Session {
             last.printed = printed;
             return Ok(last);
         }
+        // The reader's definition of a conversion of a `define-generative`
+        // run here, which the pieces written in FX-26 made of it: theirs.
+        let conversion = (self.strategy != Strategy::Lower)
+            .then(|| checking(&mut self.checker, &mut self.scheme, |c| c.defined_names(form)))
+            .and_then(|ns| match ns[..] {
+                [n] => self.generative_made.iter().position(|m| *m == n),
+                _ => None,
+            });
+        // They follow it at once (the reader's expansion): any other form
+        // ends them, so that no later definition of the name is taken for one.
+        let own = self.own_made;
+        match conversion {
+            Some(i) => {
+                self.generative_made.remove(i);
+                self.own_made = true;
+            }
+            None => self.generative_made.clear(),
+        }
         let out = self.run_defining(form);
+        self.own_made = own;
+        // A `define-generative` run here: its conversions, which follow.
+        if self.strategy != Strategy::Lower && matches!(&out, Ok(o) if o.value.is_ok()) {
+            let parts = checking(&mut self.checker, &mut self.scheme, |c| {
+                let generative = c.head_of(form).is_some_and(|h| c.interner.name(h) == "define-generative");
+                generative.then(|| c.syn(|c| {
+                    let items = form.get().list().unwrap_or_default();
+                    c.generative_parts(&items, form.span()).map(|(_, _, s, u)| (s.sym(), u.sym()))
+                }))
+            });
+            if let Some(Ok((Some(s), Some(u)))) = parts {
+                self.generative_made.extend([s, u]);
+            }
+        }
         // A run that failed leaves no process to resume: a failure in any
         // ends the run (`docs/fx26.md`, "Processes").
         let failed = !matches!(&out, Ok(o) if o.value.is_ok());
@@ -1769,7 +1813,7 @@ impl Fx26Session {
         let syns = self.scheme.make(|m| {
             let parts: Vec<fixpt_heap::Value> = checker.with_heap(m.heap(), |c| {
                 let syns: Vec<crate::heap_syn::Syn> = forms.iter().map(Form::get).collect();
-                crate::syn::load_modules_in(&syns, &c.interner, &mut loads);
+                c.loads_scanned(&syns, &mut loads);
                 syns.iter().map(|s| s.handed().0).collect()
             });
             let h = m.heap();
@@ -1856,21 +1900,41 @@ impl Fx26Session {
                 if syscall {
                     o.top = done.run[0].0.clone();
                 }
+                // Neither its global nor the form's, nor any run again, made.
+                let failed = checking(&mut self.checker, &mut self.scheme, |c| c.defined_names(&f));
+                self.break_failed(&failed, FAILED)?;
+                let mut skipped = Vec::new();
+                for (_, g) in &done.run {
+                    skipped.extend(checking(&mut self.checker, &mut self.scheme, |c| c.defined_names(g)));
+                }
+                self.break_failed(&skipped, SKIPPED)?;
                 return Ok(o);
             }
             self.shared_made.extend(shared);
             first.push_str(&o.printed);
         }
         let mut out = None;
+        let (mut failed, mut skipped) = (Vec::new(), Vec::new());
         for (i, (top, f)) in done.run.into_iter().enumerate() {
+            // What uses a definition that failed is not run again: broken too.
+            if out.as_ref().is_some_and(|o: &Outcome| o.value.is_err()) {
+                skipped.extend(checking(&mut self.checker, &mut self.scheme, |c| c.defined_names(&f)));
+                continue;
+            }
             let o = self.run_checked(top, &f, i > 0)?;
             if i == 0 {
+                if o.value.is_err() {
+                    failed.extend(names.iter().copied());
+                }
                 out = Some(o);
             } else if let Err(e) = &o.value {
                 let names = checking(&mut self.checker, &mut self.scheme, |c| c.defined_names(&f));
                 notes.push_str(&format!("; {} failed as it ran again: {e}\n", shown(&self.checker, &names)));
+                failed.extend(names);
             }
         }
+        self.break_failed(&failed, FAILED)?;
+        self.break_failed(&skipped, SKIPPED)?;
         let mut out = out.expect("the form itself runs first");
         out.printed.insert_str(0, &first);
         match &out.top {
@@ -1879,19 +1943,55 @@ impl Fx26Session {
             }
             _ if redefined => {
                 out.printed.push_str(&format!("; {} redefined", shown(&self.checker, &names)));
-                if !reran.is_empty() {
+                if !reran.is_empty() && skipped.is_empty() {
                     out.printed.push_str(&format!("; run again, as they use it: {}", shown(&self.checker, &reran)));
                 }
                 out.printed.push('\n');
             }
             _ => {}
         }
-        if !done.broken.is_empty() {
-            let list: Vec<String> = done.broken.iter().map(|(ns, why)| format!("{} ({why})", shown(&self.checker, ns))).collect();
+        let mut broken = done.broken;
+        if !skipped.is_empty() {
+            broken.push((skipped, "not run: it failed".to_string()));
+        }
+        if !broken.is_empty() {
+            let list: Vec<String> = broken.iter().map(|(ns, why)| format!("{} ({why})", shown(&self.checker, ns))).collect();
             out.printed.push_str(&format!("; broken until defined again: {}\n", list.join("; ")));
         }
         out.printed.push_str(&notes);
         Ok(out)
+    }
+
+    /// Each of `names`, globals whose definitions failed as they ran (`why`,
+    /// [`FAILED`]; or were not run, as one before failed, [`SKIPPED`]),
+    /// broken in both checkers, so that no
+    /// form after uses it until it is defined again (`TODO.md` §349): its
+    /// global was given no value of its type, and code reading it would read
+    /// what the global held before, of another type or none (a native
+    /// procedure's read of it crashed).
+    fn break_failed(&mut self, names: &[Sym], why: &str) -> R<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        for n in names {
+            self.checker.break_global(*n, why.to_string());
+        }
+        // The FX-26 checker's, if it has begun.
+        if !crate::entries::bound(&self.scheme, "check-break!") {
+            return Ok(());
+        }
+        let texts: Vec<String> = names.iter().map(|n| self.checker.interner.name(*n).to_string()).collect();
+        let mark = self.scheme.root_mark();
+        let list = self.scheme.make(|m| {
+            let h = m.heap();
+            let syms: Vec<fixpt_heap::Value> = texts.iter().map(|t| h.intern(t)).collect();
+            syms.iter().rev().fold(fixpt_heap::Value::NULL, |l, &s| h.cons(s, l))
+        });
+        let text = self.scheme.make(|m| m.heap().make_string(why));
+        let r = crate::entries::call(&mut self.scheme, "check-break!", &[list, text]);
+        self.scheme.release_to(mark);
+        r.map_err(|e| FxError::at(Span::new(FileId(0), 0, 0), e.to_string()))?;
+        Ok(())
     }
 
     /// The next definition of `name` the compiler written in FX-26 makes a
@@ -3734,11 +3834,11 @@ impl Fx26Session {
 
     /// The front end's entry points the Rust side calls by name
     /// (`READER_PREFIX`), each rebound by [`Self::front_end_as_register_code`].
-    pub const FRONT_ENTRIES: [&'static str; 71] = [
+    pub const FRONT_ENTRIES: [&'static str; 75] = [
         "read-text-at", "stale-fasl-answer", "stale-fasl-policy!", "check-program", "check-more", "checked-tops", "checked-extracts", "checked-effects", "check-conv-native!", "checked-withs!", "checked-reshapes!",
-        "check-globals-effects!", "check-defer-reruns!", "check-hold-breaks!", "check-lines!", "parse-program", "loaded-files!", "includes-given!", "standard-names!", "check-macro-uses!", "keys-mirrored!", "expansions-made", "macro-source", "run-checked", "run-checked-more", "compile-program", "compile-checked", "compile-registers!", "compile-conv-native!",
-        "compile-global-cell", "compile-new-global", "compile-adopt-globals!", "compile-adopt-broken?", "compile-name-word!", "compile-defining!", "compile-keep-global!", "compile-note-inline!", "compile-note-loaded!", "compile-forget-globals!", "native-assemble",
-        "check-built-in!", "check-syscalls!", "checked-settings", "make-stage-check", "make-session-compiler",
+        "check-globals-effects!", "check-defer-reruns!", "check-hold-breaks!", "check-break!", "check-lines!", "parse-program", "loaded-files!", "includes-given!", "standard-names!", "check-macro-uses!", "keys-mirrored!", "expansions-made", "macro-source", "run-checked", "run-checked-more", "compile-program", "compile-checked", "compile-registers!", "compile-conv-native!",
+        "compile-global-cell", "compile-new-global", "compile-adopt-globals!", "compile-adopt-broken?", "compile-name-word!", "compile-defining!", "compile-keep-global!", "compile-note-inline!", "compile-note-loaded!", "compile-forget-globals!", "native-assemble", "eval-session!", "eval-session-sync!",
+        "check-built-in!", "check-syscalls!", "checked-settings", "make-stage-check", "make-eval-stage!", "make-session-compiler",
         "native-assemble-x64", "native-assemble-x64-regs", "native-adapter-x64", "native-compile-x64-proc",
         "checked-reps", "checked-reps-again", "check-more-typed", "import-types", "check-text-typed",
         "native-assemble-arm64-regs", "native-adapter-arm64",
@@ -4057,9 +4157,6 @@ impl Fx26Session {
         // A `load-module`'s path is from where the Rust checker's is.
         crate::syn::set_load_base(self.checker.base_dir.clone());
         crate::syn::set_shared_made(self.shared_made.clone());
-        // The standard bindings' names, which a file's macro may name, as
-        // a module file's `import-with-syntax` reads them.
-        crate::syn::set_standard_names(self.checker.standard_names());
         let fasls = self.checker.shared_files.values().filter_map(|f| Some((f.key.clone(), f.fasl.as_ref()?.1.clone()))).collect();
         crate::syn::set_fasl_used(fasls);
         // The reader lowered is the eager reader's alone, loaded when it is

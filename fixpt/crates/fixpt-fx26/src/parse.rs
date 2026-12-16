@@ -70,6 +70,10 @@ pub enum FamilyArg {
 }
 
 /// What `(abs (f (name kind) …) type)` is, when it is not.
+/// What `placing-in` says of a value it gives that it does not build
+/// (`parse_placing_in_form`): it never copies.
+pub(crate) const PLACING_NONE: &str = "`placing-in` makes in its place the sums, products and pairs it builds, and this \
+     value is not built here: build it here, or pass the place to what builds it";
 const ABS_CTOR_USAGE: &str = "an abstract type constructor is `(abs (f (name kind) …) type)`";
 
 /// Where `->*` is not a definition's signature.
@@ -102,10 +106,10 @@ impl Checker {
     /// where not, so that only procedures differ (`logical-types.md` §8.5:
     /// the intersection distributes over products).
     pub(crate) fn allof_of(&mut self, members: &[TyId], span: fixpt_read::Span) -> R<TyId> {
-        let products: Vec<Vec<(Sym, TyId)>> = members
+        let products: Vec<(Vec<(Sym, TyId)>, Region)> = members
             .iter()
             .filter_map(|m| match self.arena.get(self.arena.resolve(*m)) {
-                Ty::Product(fs) => Some(fs.clone()),
+                Ty::Product(fs, r) => Some((fs.clone(), *r)),
                 _ => None,
             })
             .collect();
@@ -122,18 +126,19 @@ impl Checker {
             }
             return Ok(self.arena.ty(Ty::AllOf(members.to_vec())));
         }
-        let first = products[0].clone();
-        // The first member that is not a product of the first's labels.
+        let (first, region) = products[0].clone();
+        // The first member that is not a product of the first's labels, at
+        // its region.
         let unlike = members.iter().copied().find(|m| match self.arena.get(self.arena.resolve(*m)) {
-            Ty::Product(fs) => fs.len() != first.len() || fs.iter().zip(&first).any(|((l, _), (k, _))| l != k),
+            Ty::Product(fs, r) => *r != region || fs.len() != first.len() || fs.iter().zip(&first).any(|((l, _), (k, _))| l != k),
             _ => true,
         });
         if let Some(other) = unlike {
-            let p0 = members.iter().copied().find(|m| matches!(self.arena.get(self.arena.resolve(*m)), Ty::Product(_))).expect("a product");
+            let p0 = members.iter().copied().find(|m| matches!(self.arena.get(self.arena.resolve(*m)), Ty::Product(..))).expect("a product");
             return Err(FxError::at(
                 span,
                 format!(
-                    "an `allof` of products: its members are products of the same labels, in order, and a {} and a {} are not",
+                    "an `allof` of products: its members are products of the same labels, in order, at one region, and a {} and a {} are not",
                     self.show_ty(p0),
                     self.show_ty(other)
                 ),
@@ -141,7 +146,7 @@ impl Checker {
         }
         let mut fields = Vec::new();
         for (i, (l, t0)) in first.iter().enumerate() {
-            let at: Vec<TyId> = products.iter().map(|fs| fs[i].1).collect();
+            let at: Vec<TyId> = products.iter().map(|(fs, _)| fs[i].1).collect();
             if at.iter().all(|t| self.same_ty(*t0, *t, &mut Vec::new())) {
                 fields.push((*l, *t0));
                 continue;
@@ -151,7 +156,7 @@ impl Checker {
                 let t = self.arena.resolve(*t);
                 match self.arena.get(t).clone() {
                     Ty::AllOf(ms) => flat.extend(ms),
-                    Ty::Subr { .. } | Ty::Product(_) => flat.push(t),
+                    Ty::Subr { .. } | Ty::Product(..) => flat.push(t),
                     _ => {
                         let other = at.iter().copied().find(|u| !self.same_ty(*t0, *u, &mut Vec::new())).unwrap_or(t);
                         return Err(FxError::at(
@@ -168,7 +173,7 @@ impl Checker {
             }
             fields.push((*l, self.allof_of(&flat, span)?));
         }
-        Ok(self.arena.ty(Ty::Product(fields)))
+        Ok(self.arena.ty(Ty::Product(fields, region)))
     }
 }
 
@@ -344,6 +349,20 @@ impl Checker {
         }
     }
 
+    /// `s`, `(#%fx::w …)`, `w` a type form's word and a kernel's, written `(w …)`: a
+    /// kernel word's path is the word, in a type as in an expression, as a
+    /// renamed template writes a word at a list's head in a `with`'s body
+    /// (`template_words_qualified`). None if `s` is not one.
+    pub(crate) fn type_word_plain(&mut self, s: &Syn) -> Option<Syn> {
+        let items = s.list()?;
+        let h = items.first()?.sym()?;
+        let w = crate::macros::kernel_path(self.name(h)).filter(|w| TYPE_FORMS.contains(w))?.to_string();
+        let mut plain = items.to_vec();
+        let w = self.interner.intern(&w);
+        plain[0] = Syn::symbol(items[0].span(), w, &self.interner);
+        Some(Syn::lst(s.span(), plain))
+    }
+
     pub(crate) fn head(&self, items: &[Syn]) -> Option<&str> {
         items.first().and_then(|h| h.sym()).map(|h| self.name(h))
     }
@@ -427,7 +446,9 @@ impl Checker {
                 [name, kind, bound] => (name, kind, Some(bound)),
                 _ => return Err(FxError::at(b.span(), "a binder is `(name kind)`, `(name region place)` or `(name data place)`, a region's perhaps `distinct` last")),
             };
-            let name = name.sym().ok_or_else(|| FxError::at(name.span(), "a binder's name"))?;
+            let at = name.span();
+            let name = name.sym().ok_or_else(|| FxError::at(at, "a binder's name"))?;
+            self.bindable(name, at)?;
             let kind = self.parse_kind(kind)?;
             // `(r region p)`: a region that won't outlive `p`, a place
             // bound before it. `(t data p)`: data at `p` or the heap
@@ -670,6 +691,9 @@ impl Checker {
     }
 
     fn parse_effect_list(&mut self, s: &Syn) -> R<Effect> {
+        if let Some(plain) = self.type_word_plain(s) {
+            return self.parse_effect_list(&plain);
+        }
         let items = self.items(s, "an effect")?.to_vec();
         // `(select m e)`: module `m`'s effect `e`, found where the type it
         // is in is checked, as a type's `select` is (`resolve_selects`).
@@ -924,6 +948,9 @@ impl Checker {
     }
 
     fn parse_type_list(&mut self, s: &Syn) -> R<TyId> {
+        if let Some(plain) = self.type_word_plain(s) {
+            return self.parse_type_list(&plain);
+        }
         let items = self.items(s, "a type")?.to_vec();
         // `(#%toplevel:f d …)`: `f` the top level's, a function it binds or
         // else the type form of that name; `d …` read where they are.
@@ -1021,8 +1048,9 @@ impl Checker {
             "sumof" if items.get(1).is_some_and(|k| k.sym().is_some()) => self.parse_flat(s),
             // `(tupleof T1 T2 …)`, `(productof (1 T1) (2 T2) …)`.
             "tupleof" => {
+                let (items, region) = self.parse_at(&items)?;
                 let parts = items[1..].iter().enumerate().map(|(i, t)| Ok((self.interner.intern(&(i + 1).to_string()), self.parse_type_syn(t)?))).collect::<R<Vec<_>>>()?;
-                Ok(self.arena.ty(Ty::Product(parts)))
+                Ok(self.arena.ty(Ty::Product(parts, region)))
             }
             "productof" | "sumof" => self.parse_type_productof(&items),
             // `(moduleof (abs t type) … (desc d T) … (val x T) …)`: each
@@ -1218,7 +1246,7 @@ impl Checker {
             let t = self.arena.resolve(t);
             match self.arena.get(t).clone() {
                 Ty::AllOf(ms) => members.extend(ms),
-                Ty::Subr { .. } | Ty::Product(_) => members.push(t),
+                Ty::Subr { .. } | Ty::Product(..) => members.push(t),
                 _ => {
                     return Err(FxError::at(
                         m.span(),
@@ -1307,8 +1335,22 @@ impl Checker {
         Ok(self.arena.ty(Ty::Bloblet { fields, frozen, region }))
     }
 
+    /// A sum's, a product's or a tuple's items, less a last `#:at R`, and
+    /// its region: `R`, or the heap's frozen data's, `acyclic`, without it
+    /// (`docs/fx26.md`, "Sums and products in a place").
+    pub(crate) fn parse_at<'s>(&self, items: &'s [Syn]) -> R<(&'s [Syn], Region)> {
+        match items {
+            [rest @ .., k, r] if rest.len() >= 1 && matches!(k.view(), V::Keyword(w) if self.name(w) == "at") => Ok((rest, self.parse_region(r)?)),
+            _ => match items.iter().find(|k| matches!(k.view(), V::Keyword(w) if self.name(w) == "at")) {
+                Some(k) => Err(FxError::at(k.span(), "`#:at region` last, after the parts")),
+                None => Ok((items, Region::DATA)),
+            },
+        }
+    }
+
     /// `(productof …)` / `(sumof …)`, of `parse_type_list_found`.
     fn parse_type_productof(&mut self, items: &[Syn]) -> R<TyId> {
+        let (items, region) = self.parse_at(items)?;
         let mut parts = Vec::new();
         for p in &items[1..] {
             let pair = self.items(p, "`(label type)`")?.to_vec();
@@ -1322,7 +1364,7 @@ impl Checker {
             parts.push((label, self.parse_type_syn(t)?));
         }
         let product = self.head(&items) == Some("productof");
-        Ok(self.arena.ty(if product { Ty::Product(parts) } else { Ty::Sum(parts) }))
+        Ok(self.arena.ty(if product { Ty::Product(parts, region) } else { Ty::Sum(parts, region) }))
     }
 
     /// `(select #%toplevel t)` or `(select #%fx t)`, of `parse_type_list_found`.
@@ -1364,7 +1406,7 @@ impl Checker {
     /// (`module_named`).
     pub(crate) fn selected_module(&mut self, m: &Syn) -> R<Option<Sym>> {
         match m.sym() {
-            Some(m) => Ok(Some(m)),
+            Some(n) => self.opened_named(n, m.span()).map(Some),
             None => self.module_named(m),
         }
     }
@@ -2046,7 +2088,46 @@ impl Checker {
         op(self, "+", vec![scaled, lo])
     }
 
+    /// Whether `n` may be bound or defined: no `#%` name may, `#%fx` and
+    /// `#%toplevel`, and the qualified names of either, being the
+    /// language's, which `with` reads by their spelling (`docs/fx26.md`,
+    /// "`#%fx`"; `TODO.md` §218).
+    pub(crate) fn bindable(&self, n: Sym, span: fixpt_read::Span) -> R<()> {
+        let name = self.name(n);
+        if name.starts_with("#%") {
+            return Err(FxError::at(span, format!("`{name}` may not be bound or defined: a `#%` name is the language's")));
+        }
+        Ok(())
+    }
+
+    /// `s` parsed: an expression, each name it binds one that may be bound
+    /// (`bindable`): a `lambda`'s parameters, a `let`'s or `letrec`'s, a
+    /// `tagcase`'s, and a module's items.
     pub(crate) fn parse_exp_syn(&mut self, s: &Syn) -> R<ExpId> {
+        let e = self.parse_exp_syn_made(s)?;
+        let span = s.span();
+        let names: Vec<Sym> = match self.arena.exp_at(e) {
+            Exp::Lambda { params, .. } => params.iter().map(|(n, _)| *n).collect(),
+            Exp::Let { bindings, .. } => bindings.iter().map(|(n, _)| *n).collect(),
+            Exp::Letrec { bindings, .. } => bindings.iter().map(|(n, _, _)| *n).collect(),
+            Exp::TagCase { arms, els, .. } => arms.iter().flat_map(|a| a.names()).chain(els.iter().map(|(n, _)| *n)).collect(),
+            Exp::Module(items) => items
+                .iter()
+                .flat_map(|i| match i {
+                    ModItem::Abs { name, up, down, .. } => vec![*name, *up, *down],
+                    ModItem::Desc { name, .. } | ModItem::Val { name, .. } => vec![*name],
+                    ModItem::Rec(group) => group.iter().map(|(n, _, _)| *n).collect(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for n in names {
+            self.bindable(n, span)?;
+        }
+        Ok(e)
+    }
+
+    fn parse_exp_syn_made(&mut self, s: &Syn) -> R<ExpId> {
         let span = s.span();
         crate::debug_stack::enter("parse", span);
         match &s.view() {
@@ -2153,6 +2234,36 @@ impl Checker {
                 let zero = Syn::datum(span, crate::heap_syn::V::Number(fixpt_read::Num::Int(0)));
                 self.parse_exp_syn(&Syn::lst(span, vec![proj, zero]))
             }
+            // `(data->bytes T x)` and `(bytes->data T b)`, data of type `T`
+            // as bytes and back (`TODO.md` §337, 3): `((proj %data->bytes T)
+            // 0 x)`, its first operand made `T`'s data description where it
+            // is checked (`keys.rs`).
+            // A mapping's file (§337, 5): `(mapping->file K V m path)` and
+            // `(mmap-mapping-file K V path)`, of two types, so; a mapping's
+            // store's three too.
+            head @ ("data->bytes" | "bytes->data" | "mapping->file" | "mmap-mapping-file" | "mmap-mapping-store" | "mapping-store-add!" | "mapping-store-merge!" | "mapping-store-commit!") => {
+                let (types, arity, usage) = match head {
+                    "data->bytes" => (1, 3, "`(data->bytes type value)`"),
+                    "bytes->data" => (1, 3, "`(bytes->data type bytes)`"),
+                    "mmap-mapping-file" => (2, 4, "`(mmap-mapping-file key-type value-type path)`"),
+                    "mmap-mapping-store" => (2, 4, crate::keys::STORE_USAGE[0]),
+                    "mapping-store-add!" => (2, 6, crate::keys::STORE_USAGE[1]),
+                    "mapping-store-merge!" => (2, 4, crate::keys::STORE_USAGE[2]),
+                    "mapping-store-commit!" => (2, 6, crate::keys::STORE_USAGE[3]),
+                    _ => (2, 5, "`(mapping->file key-type value-type mapping path)`"),
+                };
+                if items.len() != arity {
+                    return Err(FxError::at(span, usage));
+                }
+                let op = format!("%{head}");
+                let sym = |p: &mut Self, s: &str| Syn::named(span, s, &mut p.interner);
+                let mut proj = vec![sym(self, "proj"), sym(self, &op)];
+                proj.extend(items[1..=types].iter().cloned());
+                let zero = Syn::datum(span, crate::heap_syn::V::Number(fixpt_read::Num::Int(0)));
+                let mut call = vec![Syn::lst(span, proj), zero];
+                call.extend(items[types + 1..].iter().cloned());
+                self.parse_exp_syn(&Syn::lst(span, call))
+            }
             // `(eqv? a b)`, two values compared as a table of their type
             // compares its keys (`TODO.md` §322): `(%eqv? 0 a b)`, its first
             // operand made their type's description where it is checked.
@@ -2168,15 +2279,14 @@ impl Checker {
                 let head = head.to_string();
                 self.parse_reify_form(span, items, &head)
             }
-            // `(session-commit! s d decision)`: the initializer, which the
-            // program runs, then what it made recorded, or why not (`(let
-            // ((%session s) (%pending d) (%decision decision)) (tagcase
-            // (%session-ready %session %pending %decision) (go %run (begin
-            // (%run) (%session-committed! %session %pending))) (failed %why
-            // (sum failed %why))))`).
-            "session-commit!" => self.parse_session_commit_form(span, items),
-            "mapping-update!" => self.parse_mapping_update_form(span, items),
             "rlambda" => self.parse_rlambda_form(span, items),
+            "placing-in" => self.parse_placing_in_form(span, items),
+            "place-of" => {
+                let [_, r] = items else {
+                    return Err(FxError::at(span, "`(place-of @name)`"));
+                };
+                self.parse_place_of(span, r)
+            }
             "plambda" => self.parse_plambda_form(span, items),
             "proj" => self.parse_proj_form(span, items),
             "if" => self.parse_if_form(span, items),
@@ -2190,7 +2300,7 @@ impl Checker {
                 self.parse_exp_syn(&asked)
             }
             // Processes and `par` (`processes.rs`).
-            head @ ("spawn" | "spawn-monitored" | "send" | "receive" | "self" | "par" | "race" | "attempt" | "attempt-within" | "pselect" | "icell-get" | "icell-put!") => {
+            head @ ("spawn" | "spawn-monitored" | "par" | "race" | "attempt" | "attempt-within" | "pselect") => {
                 let head = head.to_string();
                 self.parse_process_form(span, &head, &items)
             }
@@ -2234,7 +2344,7 @@ impl Checker {
             // `(%loaded "key" "path")`: the module of the file `key` names,
             // `path` as a load wrote it (`parse_loaded`).
             "%loaded" => self.parse_loaded_form(span, items),
-            "with" => self.parse_with_form(span, items),
+            "with" => self.parse_with_form(span, s.at(), items),
             "product" => self.parse_product_form(span, items),
             // `(tuple e1 e2 …)`, `(product (1 e1) (2 e2) …)`.
             "tuple" => {
@@ -2252,6 +2362,9 @@ impl Checker {
                 self.parse_letregion_form(span, items, &form)
             }
             "prompt" => self.parse_prompt_form(span, items),
+            // `(%app f e …)`: an application, where a binder around it binds
+            // the kernel's word `f` (`Macros::kernel_heads_written`).
+            "%app" if items.len() >= 2 => self.parse_application_form(span, &items[1..]),
             _ => self.parse_application_form(span, items),
         }
     }
@@ -2339,45 +2452,99 @@ impl Checker {
         self.parse_exp_syn(&call)
     }
 
-    /// `(session-commit! …)`, of `parse_exp`.
-    fn parse_session_commit_form(&mut self, span: fixpt_read::Span, items: &[Syn]) -> R<ExpId> {
-        let [_, sess, pending, decision] = &items[..] else {
-            return Err(FxError::at(span, "`(session-commit! session pending decision)`"));
+    /// `(placing-in p e)` (`docs/fx26.md`, "Sums and products in a place"):
+    /// `(let ((%placing-in p)) e')`, `e'` being `e` with each sum, product
+    /// or `cons` it builds made in the place (`BlobletOp::Placed`; a pair
+    /// only where its type is the place's, `Checker::synth_placed_pair`): each that is its
+    /// value, through `if`, `let`, `letrec`, `begin`, `tagcase` and `the`; and
+    /// each that is a field of one so made, unless the field's type is the
+    /// heap's (`BlobletOp::PlacedField`). A value it does not build is
+    /// refused, there: no copy is ever made.
+    fn parse_placing_in_form(&mut self, span: fixpt_read::Span, items: &[Syn]) -> R<ExpId> {
+        let [_, place, body] = &items[..] else {
+            return Err(FxError::at(span, "`(placing-in place expression)`"));
         };
-        let sym = |p: &mut Self, s: &str| Syn::named(span, s, &mut p.interner);
-        let list = |xs: Vec<Syn>| Syn::lst(span, xs);
-        let bind = |p: &mut Self, n: &str, x: &Syn| list(vec![sym(p, n), x.clone()]);
-        let bs = list(vec![bind(self, "%session", sess), bind(self, "%pending", pending), bind(self, "%decision", decision)]);
-        let ready = list(vec![sym(self, "%session-ready"), sym(self, "%session"), sym(self, "%pending"), sym(self, "%decision")]);
-        let committed = list(vec![sym(self, "%session-committed!"), sym(self, "%session"), sym(self, "%pending")]);
-        let go = list(vec![sym(self, "go"), sym(self, "%run"), list(vec![sym(self, "begin"), list(vec![sym(self, "%run")]), committed])]);
-        let failed = list(vec![sym(self, "failed"), sym(self, "%why"), list(vec![sym(self, "sum"), sym(self, "failed"), sym(self, "%why")])]);
-        let form = list(vec![sym(self, "let"), bs, list(vec![sym(self, "tagcase"), ready, go, failed])]);
-        self.parse_exp_syn(&form)
+        // `(placing-in @c e)` is short for `(placing-in (place-of @c) e)`.
+        let place = match place.sym().is_some_and(|s| self.name(s).starts_with('@')) {
+            true => self.parse_place_of(place.span(), place)?,
+            false => self.parse_exp_syn(place)?,
+        };
+        let body = self.parse_exp_syn(body)?;
+        let name = self.interner.intern("%placing-in");
+        let body = self.placed(name, body, true)?;
+        Ok(self.arena.exp(span, Exp::Let { bindings: vec![(name, place)], body }))
     }
 
-    /// `(mapping-update! m k f d)` (`TODO.md` §324): `k`'s value in `m`, or
-    /// `d`, given to `f`, and what it gives written as `k`'s, the key hashed
-    /// once: `(let ((%mapping m) (%key k) (%update f) (%default d)) (let
-    /// ((%entry (%mapping-entry %mapping %key))) (%mapping-entry-set!
-    /// %mapping %entry %key (%update (%mapping-entry-value %entry
-    /// %default)))))`, each operation the standard one, `(with #%fx …)`.
-    fn parse_mapping_update_form(&mut self, span: fixpt_read::Span, items: &[Syn]) -> R<ExpId> {
-        let [_, m, k, f, d] = &items[..] else {
-            return Err(FxError::at(span, "`(mapping-update! mapping key procedure default)`"));
-        };
+    /// `(place-of @c)`, region constant `@c`'s place as a value (Kayak's,
+    /// 2026-12-08; `docs/fx26.md`, "A region constant's place"):
+    /// `((proj %place-of @c))`. A constant never ends, so its place may go
+    /// anywhere; what is allocated at it is the heap's. Only a constant: a
+    /// place variable is its place's value already.
+    fn parse_place_of(&mut self, span: fixpt_read::Span, r: &Syn) -> R<ExpId> {
+        if !r.sym().is_some_and(|s| self.name(s).starts_with('@')) {
+            let why = "`place-of` takes a region constant, `@name`; a place variable is its place's value already";
+            return Err(FxError::at(r.span(), why));
+        }
         let sym = |p: &mut Self, s: &str| Syn::named(span, s, &mut p.interner);
-        let list = |xs: Vec<Syn>| Syn::lst(span, xs);
-        let bind = |p: &mut Self, n: &str, x: &Syn| list(vec![sym(p, n), x.clone()]);
-        let std = |p: &mut Self, n: &str| list(vec![sym(p, "with"), sym(p, "#%fx"), sym(p, n)]);
-        let bs = list(vec![bind(self, "%mapping", m), bind(self, "%key", k), bind(self, "%update", f), bind(self, "%default", d)]);
-        let entry = list(vec![std(self, "%mapping-entry"), sym(self, "%mapping"), sym(self, "%key")]);
-        let value = list(vec![std(self, "%mapping-entry-value"), sym(self, "%entry"), sym(self, "%default")]);
-        let new = list(vec![sym(self, "%update"), value]);
-        let write = list(vec![std(self, "%mapping-entry-set!"), sym(self, "%mapping"), sym(self, "%entry"), sym(self, "%key"), new]);
-        let inner = list(vec![sym(self, "let"), list(vec![list(vec![sym(self, "%entry"), entry])]), write]);
-        let form = list(vec![sym(self, "let"), bs, inner]);
-        self.parse_exp_syn(&form)
+        let proj = Syn::lst(span, vec![sym(self, "proj"), sym(self, "%place-of"), r.clone()]);
+        self.parse_exp_syn(&Syn::lst(span, vec![proj]))
+    }
+
+    /// `x` with each sum, product or pair it builds made in the place `p` names,
+    /// as `parse_placing_in_form` says; `tail`, if `x` is a value
+    /// `placing-in` gives, which must then be built.
+    fn placed(&mut self, p: Sym, x: ExpId, tail: bool) -> R<ExpId> {
+        let span = self.arena.span_of(x);
+        let made = match self.arena.exp_at(x).clone() {
+            Exp::Sum(t, v) => Exp::Sum(t, self.placed(p, v, false)?),
+            Exp::Product(fields) => {
+                let fields = fields.into_iter().map(|(l, f)| Ok((l, self.placed(p, f, false)?))).collect::<R<_>>()?;
+                Exp::Product(fields)
+            }
+            // A pair, its head and tail fields of it (`Checker::synth_placed_pair`).
+            Exp::App { fun, args } if args.len() == 2 && matches!(self.arena.exp_at(fun), Exp::Var(s) if self.name(*s) == "cons") => {
+                let args = args.into_iter().map(|a| self.placed(p, a, false)).collect::<R<_>>()?;
+                Exp::App { fun, args }
+            }
+            Exp::If { test, then, els } => {
+                let (then, els) = (self.placed(p, then, tail)?, self.placed(p, els, tail)?);
+                return Ok(self.arena.exp(span, Exp::If { test, then, els }));
+            }
+            Exp::Let { bindings, body } => {
+                let body = self.placed(p, body, tail)?;
+                return Ok(self.arena.exp(span, Exp::Let { bindings, body }));
+            }
+            Exp::Letrec { bindings, body } => {
+                let body = self.placed(p, body, tail)?;
+                return Ok(self.arena.exp(span, Exp::Letrec { bindings, body }));
+            }
+            Exp::Begin(mut items) => {
+                if let Some(last) = items.pop() {
+                    items.push(self.placed(p, last, tail)?);
+                }
+                return Ok(self.arena.exp(span, Exp::Begin(items)));
+            }
+            Exp::TagCase { scrutinee, arms, els } => {
+                let arms = arms.into_iter().map(|a| Ok(Arm { body: self.placed(p, a.body, tail)?, ..a })).collect::<R<_>>()?;
+                let els = match els {
+                    Some((y, body)) => Some((y, self.placed(p, body, tail)?)),
+                    None => None,
+                };
+                return Ok(self.arena.exp(span, Exp::TagCase { scrutinee, arms, els }));
+            }
+            Exp::The { ty, exp } => {
+                let exp = self.placed(p, exp, tail)?;
+                return Ok(self.arena.exp(span, Exp::The { ty, exp }));
+            }
+            // Made in a place already, by a `placing-in` inside.
+            Exp::Bloblet { op: BlobletOp::Placed | BlobletOp::PlacedField, .. } => return Ok(x),
+            _ if tail => return Err(FxError::at(span, PLACING_NONE)),
+            _ => return Ok(x),
+        };
+        let made = self.arena.exp(span, made);
+        let place = self.arena.exp(span, Exp::Var(p));
+        let op = if tail { BlobletOp::Placed } else { BlobletOp::PlacedField };
+        Ok(self.arena.exp(span, Exp::Bloblet { op, args: vec![place, made] }))
     }
 
     /// `(rlambda …)`, of `parse_exp`.
@@ -2726,33 +2893,73 @@ impl Checker {
     /// module, `(with m x)`: a `let` of it, its binder `%with:(with m x)`,
     /// around the `with` of that, the binding keeping the path's types
     /// (`Checker::module_path_type`).
-    fn parse_with_form(&mut self, span: fixpt_read::Span, items: &[Syn]) -> R<ExpId> {
+    fn parse_with_form(&mut self, span: fixpt_read::Span, at: crate::heap_syn::At, items: &[Syn]) -> R<ExpId> {
         let [_, m, body @ ..] = &items[..] else {
             return Err(FxError::at(span, "`(with module body …)`"));
         };
+        // `(with #%fx send)`, a standard name a file built in gives: that
+        // file loaded, once, and its member (`check::MODULE_BINDINGS`).
+        if let ([x], Some(fx)) = (body, m.sym())
+            && self.is_fx_module(fx)
+            && let Some(n) = x.sym()
+            && let Some((file, _)) = crate::check::module_binding(self.name(n))
+        {
+            let lib = self.parse_load(span, file, false)?;
+            let Exp::Var(lib) = *self.arena.exp_at(lib) else { unreachable!("a load is its hidden global") };
+            let with = Syn::named(span, "with", &mut self.interner);
+            let member = Syn::lst(span, vec![with, Syn::symbol(span, lib, &self.interner), *x]);
+            return self.parse_exp_syn(&member);
+        }
+        // A module a path names, or an expression: bound by a `let`
+        // around the `with`, to `%with:path`, or to `%opened:place`, which
+        // `#%opened` names in its body, as a macro's template reaches the
+        // module (`hygiene::Made::Opened`).
         let path = match m.sym() {
             Some(_) => None,
             None => match self.module_named(m)? {
-                Some(p) => Some(p),
-                None => return Err(FxError::at(m.span(), "`with` opens a module named by a variable, or by a path to one, `(with module name)`")),
+                Some(p) => Some(self.interner.intern(&format!("%with:{}", self.path_shown(p)))),
+                None => Some(self.interner.intern(&format!("%opened:{}.{}", m.at().start, m.at().end))),
             },
         };
-        let module = match path {
-            Some(p) => self.interner.intern(&format!("%with:{}", self.path_shown(p))),
-            None => m.sym().expect("a name"),
+        let opened = path.filter(|p| self.name(*p).starts_with("%opened:"));
+        let module = match (path, m.sym()) {
+            (Some(p), _) => p,
+            (None, Some(n)) => self.opened_named(n, m.span())?,
+            (None, None) => unreachable!("a name or a path"),
         };
         let (shape, body) = self.written_shape(body)?;
-        let (body, past) = self.with_types_of(module, shape.clone().flatten(), |p| p.parse_body(span, body))?;
+        self.opened.extend(opened);
+        let parsed = self.with_types_of(module, shape.clone().flatten(), |p| p.parse_body(span, body));
+        if opened.is_some() {
+            self.opened.pop();
+        }
+        let (body, past) = parsed?;
         let e = self.arena.exp(span, Exp::With { module, body });
         if let Some(s) = shape {
             self.arena.withs.opened.insert(e, s);
         }
         self.arena.withs.read_past.insert(e, past);
+        // What the expander noted of this `with`, by its place (`at`).
+        if let Some(uses) = self.macros.withs.with_uses.get(&at) {
+            self.arena.withs.macro_uses.insert(e, uses.clone());
+        }
+        if let Some(p) = self.macros.withs.projections.get(&at) {
+            self.arena.withs.projected.insert(e, *p);
+        }
         if path.is_none() {
             return Ok(e);
         }
         let init = self.parse_exp_syn(m)?;
         Ok(self.arena.exp(span, Exp::Let { bindings: vec![(module, init)], body: e }))
+    }
+
+    /// Module name `n`, or, if it is `#%opened`, the name the innermost
+    /// `with` of an expression around binds its module to.
+    fn opened_named(&self, n: Sym, span: fixpt_read::Span) -> R<Sym> {
+        if self.name(n) != "#%opened" {
+            return Ok(n);
+        }
+        self.opened.last().copied().ok_or_else(|| FxError::at(span, "`#%opened`, the module a `with` of an expression around opens: none is around"))
     }
 
     /// A module named by a path, `(with m x)`, `m` a variable or a path,
@@ -2763,7 +2970,8 @@ impl Checker {
     pub(crate) fn module_named(&mut self, s: &Syn) -> R<Option<Sym>> {
         let Some(items) = s.list() else { return Ok(None) };
         let [h, m, rest @ ..] = &items[..] else { return Ok(None) };
-        if !h.sym().is_some_and(|h| self.name(h) == "with") {
+        // `with`, or `#%fx::with`, as a renamed template writes it.
+        if !h.sym().is_some_and(|h| matches!(self.name(h), "with" | "#%fx::with")) {
             return Ok(None);
         }
         // The expander's record of what the path's module gives
@@ -2774,7 +2982,7 @@ impl Checker {
         let Some(x) = x.sym() else { return Ok(None) };
         let m = match m.sym() {
             Some(m) if matches!(self.name(m), "#%fx" | "#%toplevel") => return Ok(None),
-            Some(m) => m,
+            Some(m) => self.opened_named(m, s.span())?,
             None => match self.module_named(m)? {
                 Some(p) => p,
                 None => return Ok(None),
@@ -3922,6 +4130,7 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                     let mut map = fixpt_hash::HashMap::default();
                     for ((v, k), a) in binders.iter().zip(now) {
                         let d = self.parse_d(a)?;
+                        let d = self.d_as_kind(d, *k);
                         if !self.d_fits(&d, *k) {
                             let word = self.kind_word(*k);
                             return Err(FxError::at(a.span(), format!("`{}` is bound as a {word}, and the description given is not one", self.name(self.arena.dvar_name(*v)))));
@@ -4082,7 +4291,15 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                 _ => Err(FxError::at(span, "a `load-input` file is one expression")),
             }
         } else {
-            self.module_parameters(&forms).and_then(|(params, rest)| Ok((params, self.parse_module_in(rest)?)))
+            self.module_parameters(&forms).and_then(|(params, rest)| {
+                // What a module an item opens gives read from the items
+                // before it (`TODO.md` §341, 5).
+                let opens = rest.iter().any(|f| crate::macros::opens_word_heads(f, &self.interner));
+                let was = self.macros.items_given_begun(opens, self.base_dir.clone());
+                let rest = self.items_heads_written(rest, &mut fixpt_hash::HashSet::default());
+                self.macros.items_given_ended(was);
+                Ok((params, self.parse_module_in(&rest?)?))
+            })
         };
         self.base_dir = outer_dir;
         self.dscope.truncate(depth);
@@ -4254,6 +4471,38 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
     /// program's are (`declare_ahead`): each defined once, by name, in
     /// scope before any is read, so that they may name each other, and
     /// themselves, in any order; each checked grounded once all are.
+    /// A module file's items, each list a kernel's word heads that a
+    /// binder around it binds, or an item before it defines, an
+    /// application (`Macros::kernel_heads_written`, `TODO.md` §341, 2): its
+    /// items a top level of their own, as a program's (`top_syn`). A
+    /// `hide`'s items the module's, in order; `defined` the words defined.
+    fn items_heads_written(&mut self, items: &[Syn], defined: &mut fixpt_hash::HashSet<Sym>) -> R<Vec<Syn>> {
+        let mut out = Vec::new();
+        for f in items {
+            let listed = f.list();
+            if let Some([h, inner @ ..]) = listed.as_deref()
+                && h.sym().is_some_and(|h| self.name(h) == "hide")
+            {
+                let mut all = vec![h.clone()];
+                all.extend(self.items_heads_written(inner, defined)?);
+                out.push(Syn::lst(f.span(), all));
+                continue;
+            }
+            let mut interner = std::mem::take(&mut self.interner);
+            let mut seen = crate::macros::words_written(f, &interner).0;
+            seen.extend(crate::macros::bound_standards_written(f, &interner));
+            let here: fixpt_hash::HashSet<Sym> = seen.into_iter().filter(|w| defined.contains(w)).collect();
+            let outer = std::mem::replace(&mut self.macros.withs.top_words, here);
+            let r = self.macros.items_shaped(&mut interner, |m, i| m.kernel_heads_written(f, i));
+            self.macros.withs.top_words = outer;
+            self.interner = interner;
+            let f = r?;
+            defined.extend(self.defined_names_syn(&f).into_iter().filter(|n| crate::macros::spelt(self.name(*n))));
+            out.push(f);
+        }
+        Ok(out)
+    }
+
     fn parse_module_in(&mut self, forms: &[Syn]) -> R<Vec<ModItem>> {
         // What its `include`s give, as the expander found, in scope outside
         // its own types (declared ahead, below) and inside what is outside
@@ -4412,6 +4661,15 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
             // module file's forms).
             if matches!(f.view(), V::Str(_)) {
                 continue;
+            }
+            // A macro's name and the name what opens the module has it by,
+            // which its shape reads (`Macros::module_syntax_written`).
+            match self.head(&f.list().unwrap_or_default()) {
+                Some("%module-syntax") => continue,
+                Some("define-syntax" | "define-syntax-rec") => {
+                    return Err(FxError::at(f.span(), "a `module`'s `define-syntax` that a macro's expansion makes: not yet, only in a `module` the program writes"));
+                }
+                _ => {}
             }
             // An expression: run for what it does as the module is made, in
             // order, as a hidden definition of its value (Heist's,
@@ -4805,8 +5063,6 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
             ("bloblet-bytes", [_]) => (BlobletOp::Bytes, args),
             ("blobref-at", [_, _]) => (BlobletOp::RefAt, args),
             ("blobref+", [_, _]) => (BlobletOp::RefAdd, args),
-            ("blobref-owner", [_]) => (BlobletOp::RefOwner, args),
-            ("blobref-offset", [_]) => (BlobletOp::RefOffset, args),
             ("blobref-get", [_]) => (BlobletOp::RefGet, args),
             ("blobref-set!", [_, _]) => (BlobletOp::RefSet, args),
             ("blobref-index", [_, _]) => (BlobletOp::RefIndex, args),
@@ -4823,8 +5079,6 @@ const CASE_TREE_SYMBOLS_INDEXED: usize = 64;
                     "bloblet-set-byte!" => "(bloblet-set-byte! bloblet i byte)",
                     "blobref-at" => "(blobref-at bloblet offset)",
                     "blobref+" => "(blobref+ blobref bytes)",
-                    "blobref-owner" => "(blobref-owner blobref)",
-                    "blobref-offset" => "(blobref-offset blobref)",
                     "blobref-get" => "(blobref-get blobref)",
                     "blobref-set!" => "(blobref-set! blobref value)",
                     "blobref-index" => "(blobref-index blobref i)",
@@ -5321,3 +5575,4 @@ mod takes_modules_tests {
 pub(crate) fn unnamed_conversions(name: &str) -> String {
     format!("a generative type names its conversions, `#:seal` and `#:unseal`: as they were, `(define-generative {name} … #:seal up-{name} #:unseal down-{name})`")
 }
+

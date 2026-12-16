@@ -226,6 +226,10 @@ pub const KINDS: &[Kind] = &[
     // owner's elements; a trailer (`heap/views.rs`).
     Kind { name: "bytes-slice", code: 52, traced: true, settable: false },
     Kind { name: "str-slice", code: 53, traced: true, settable: false },
+    // A mapping whose table lives in a file (`fixpt_runtime::mapfile`,
+    // `TODO.md` §337, 5): frozen, values the file's bytes (a bytevector,
+    // mapped), the description of its keys and values, and its count.
+    Kind { name: "mapped-table", code: 54, traced: true, settable: false },
 ];
 
 /// A flat array's element layouts: what `(flatlayout T)` is at run time.
@@ -680,6 +684,7 @@ pub mod regcode {
         ("prim2", 2, "RESULT := such a primitive p applied to RESULT and REGk"),
         ("prim2imm", 2, "RESULT := such a primitive p applied to RESULT and x"),
         ("prim3imm", 3, "RESULT := such a primitive p applied to RESULT, x and REGk"),
+        ("prim4imm", 4, "RESULT := such a primitive p applied to RESULT, x, REGj and REGk"),
     ];
 
     /// The conventions an `invoke`'s callee has, by its type (its second

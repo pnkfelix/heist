@@ -23,7 +23,7 @@
 (define-effect io-any
   (maxeff (io stdin) (io stdout) (io stderr) (io fs-read) (io fs-write) (io clock) (io args)
           (io exit) (io terminal) (io native) (io sys)
-          (io process) (io env-read)))
+          (io process) (io env-read) (io socket)))
 
 ;; And the scheduler's state, for the processes and `par` a program makes
 ;; (`fx26:processes.fx`, which the program loads and this runs).
@@ -38,11 +38,59 @@
 (hide (define eager-reader-types ((proj (load-module "fx26:eager-reader-types.fx") @s @e @m @c))))
 (import eager-reader-types (effect reading))
 
+;; And checking it, by a front end of its own (`conductor.fx`'s
+;; `eval-stage!`): the checker's state, its escapes (which it catches, not
+;; shown so: a `prompt` masks no region a free variable names), and what
+;; making that front end's modules allocates.
+(define-effect checking
+  (maxeff (read @t) (write @t) (alloc @t) (read @s) (write @s) (alloc @s) (alloc @e) (alloc @m)
+          (alloc @p) (read @k) (write @k) (alloc @k) (alloc @z) (alloc @y) (goto @z) (goto @y)))
+
 (define-effect runs
-  (maxeff stores (read @x) (write @x) (alloc @x) io-any scheduling parses reading (read @c)
-          (alloc @c) gensym flush))
+  (maxeff stores (read @x) (write @x) (alloc @x) io-any scheduling parses reading checking
+          (read @c) (alloc @c) gensym flush))
 
 (define-effect evals (maxeff runs (goto @x) (comefrom @x) spin))
+
+;; What that front end gives the evaluator: the code checked, as what it
+;; runs and what the checker found of it (as `run-checked-more` is given
+;; them), and how many trees its parser has numbered; or why not, placed.
+(hide (define check-resolve-types (load-module "fx26:check-resolve-types.fx")))
+(define-type ev-ran
+  (productof (1 (listof (select check-resolve-types k-run) acyclic))
+             (2 (select check-env-types k-facts))
+             (3 (select check-env-types k-with-list))
+             (4 (select check-env-types k-reshape-list))
+             (5 int)))
+(define-type ev-staged-out
+  (sumof (ran ev-ran)
+         (failed (productof (kind (sumof (unread unit) (malformed unit) (refused unit)
+                                         (stale unit)))
+                            (message string) (start int) (end int)))))
+;; The files staged code loads: where each load is, its file's base, why
+;; not read, its path, its text and its key (`stage.rs`'s `staged_loads`).
+(define-type ev-loads
+  (listof (productof (1 int) (2 int) (3 string) (4 string) (5 string) (6 string)) acyclic))
+;; Its entry, given the standard environment: the code wrapped, `whole`,
+;; the code `len` characters at `k` of it, read at `at`; the type it is
+;; checked as, as a rep; the files it loads, moved to `at`; and how many
+;; trees were numbered before, which its numbers go on from.
+(define-type ev-stage-full
+  (subr evals ((listof (select parser-types syn) acyclic) string int int int (bytevectorof @t)
+               ev-loads int)
+        ev-staged-out))
+;; And as the evaluator calls it, the standard environment given.
+(define-type ev-stage-entry
+  (subr evals (string int int int (bytevectorof @t) ev-loads) ev-staged-out))
+;; A session's front end on the evaluator (`conductor.fx`'s `session-take`,
+;; `session-walk!`): what the steps it kept since last asked run, and what
+;; its checker found of them, taken; and how many trees were numbered
+;; elsewhere, which its numbers go on from.
+(define-type ev-session-take (subr evals () ev-ran))
+(define-type ev-session-walk (subr evals (int) unit))
+;; And as the evaluator asks for a session's, by its number
+;; (`ev-session-ran`): those, or why not.
+(define-type ev-session-entry (subr evals (int) ev-staged-out))
 
 ;; A value: as itself, or an `other`, the one sum among them.
 (define-type val
@@ -68,14 +116,19 @@
   (o-bref val int)
   ;; A bytevector (`TODO.md` §84), as the machines have one.
   (o-bytes (bytevectorof @v))
+  ;; A socket and a listener (`TODO.md` §337, 7), the machines' handles.
+  (o-socket socket)
+  (o-listener listener)
   ;; A vector, as a reader makes one in a datum (`datum-list->vector`): its
   ;; elements, in order.
   (o-vec (arrayof val @v))
   ;; A mapping (`make-mapping`): its entries, each a key and its value, in
   ;; the order a walk gives them; its keys' description, which says how they
   ;; are told apart (`TODO.md` §317, `fixpt_runtime::eqtable`); its count of
-  ;; changes to which entries it has where, and whether it is ordered.
-  (o-eqt (ref (listof (pairof val val @v) @v) @v) val (ref int @v) bool)
+  ;; changes to which entries it has where, and whether it is ordered; and,
+  ;; a store's snapshot, the store's directory and the version read, a pair
+  ;; (`ed-store-open`), else `#f`.
+  (o-eqt (ref (listof (pairof val val @v) @v) @v) val (ref int @v) bool val)
   ;; A walk of a mapping (`mapping-walk`): the mapping, its count of changes
   ;; when the walk began, and the walk's place, -1 before the first entry,
   ;; -2 after the last.
@@ -161,6 +214,8 @@
    (val ev-arg (subr (maxeff evals spin) (vals int) val))
    (val ev-eq? (subr pure (val val) bool))
    (val ev-make-eqt (subr (maxeff (alloc @v) spin) (val bool) val))
+   (val ev-make-stored-eqt (subr (maxeff (alloc @v) spin) (val bool val) val))
+   (val ev-eqt-store (subr (maxeff evals spin) (val) val))
    (val ev-walk (subr (maxeff evals spin) (val) val))
    (val ev-walk-next! (subr (maxeff evals spin) (val) val))
    (val ev-walk-key (subr (maxeff evals spin) (val) val))
@@ -177,6 +232,7 @@
    (val ev-eqt-entry-value (subr (maxeff evals spin) (val val) val))
    (val ev-equal? (subr (maxeff evals spin) (val val) bool))
    (val ev-eqv? (subr (maxeff evals spin) (val val val) bool))
+   (val ev-sched-socket (subr (maxeff evals spin) (int val val) val))
    (val ev-poll (subr (maxeff evals spin) () unit))
    (val ev-preempt-set! (subr (maxeff (write @v) (read @globals) spin) (val) unit))
    (val ev-intern (subr (maxeff stores spin) (val) val))
@@ -196,6 +252,26 @@
    (val ev-label-is? (subr (maxeff (read @globals) spin) (val symbol int) bool))
    (val ev-views!
         (subr (maxeff stores spin) ((subr (maxeff stores spin) (symbol vproc) unit)) unit))))
+;; Data as bytes, as `eval-bloblets.fx` uses it (`eval-data.fx`).
+(define-type eval-data-sig
+  (moduleof
+   (val ev-data!
+        (subr (maxeff stores spin) ((subr (maxeff stores spin) (symbol vproc) unit)) unit))
+   ;; A mapping's file (`TODO.md` §337, 5): its bytes, an `o-bytes`, or why
+   ;; none; a file's bytes as a mapping, or `bad`.
+   (val ed-mapping->bytes (subr (maxeff evals spin) (val val) val))
+   (val ed-mapping-of (subr (maxeff evals spin) (val (bytevectorof @v)) val))
+   ;; A mapping's store (the user's, 2026-12-07): opened, a layer added,
+   ;; merged, each's sum.
+   (val ed-store-open (subr (maxeff evals spin) (val string) val))
+   (val ed-store-add (subr (maxeff evals spin) (val string val val) val))
+   (val ed-store-merge (subr (maxeff evals spin) (val string) val))
+   ;; A layer committed against a snapshot; a file's bytes published.
+   (val ed-store-commit (subr (maxeff evals spin) (val val val val) val))
+   (val ed-store-publish (subr (maxeff evals spin) (string (bytesof @v) int bool) val))
+   ;; An I/O operation's sum as the evaluator's value, a failure's.
+   (val ev-io-sum (subr (maxeff evals spin) (symbol) val))
+   (val ev-io-error (subr (maxeff evals spin) (io-error) val))))
 ;; The primitives' module as `eval-core.fx` uses it.
 (define-type eval-prims-sig
   (moduleof

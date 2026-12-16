@@ -30,7 +30,8 @@
         rl-unknown rl-names sh-module sh-fun sh-cell sh-product t-define
         t-define-rec t-define-type t-define-effect t-define-convention t-define-syscall
         t-define-generative t-exp p-ok p-err
-        (type syns-a names relied shape shapes members exp top exp-list param-list letrec-list
+        (type syns-a names relied shape shapes members macro-members exp top exp-list param-list
+              letrec-list
               let-list arm-list top-list
               mod-item mod-items presult loaded-file loaded-files) (effect tree-builds parses))
 
@@ -274,14 +275,14 @@
 ;; is one that takes no field index, with the right number.
 (define bloblet-form? (->* (symbol) bool)
   (lambda (head)
-    (or (symbol=? head 'make-bloblet) (symbol=? head 'rmake-bloblet) (symbol=? head 'bloblet-ref)
+    (or (symbol=? head 'make-bloblet) (symbol=? head 'rmake-bloblet)
+        (symbol=? head 'bloblet-ref)
         (symbol=? head 'bloblet-set!) (symbol=? head 'bloblet-freeze) (symbol=? head 'bloblet-byte)
         (symbol=? head 'bloblet-set-byte!) (symbol=? head 'bloblet-bytes) (blobref-form? head))))
 ;; Whether `head` is a `blobref` form's (`TODO.md` §77).
 (define blobref-form? (->* (symbol) bool)
   (lambda (head)
-    (or (symbol=? head 'blobref-at) (symbol=? head 'blobref+) (symbol=? head 'blobref-owner)
-        (symbol=? head 'blobref-offset) (symbol=? head 'blobref-get)
+    (or (symbol=? head 'blobref-at) (symbol=? head 'blobref+) (symbol=? head 'blobref-get)
         (symbol=? head 'blobref-set!) (symbol=? head 'blobref-index)
         (symbol=? head 'blobref-length) (symbol=? head 'blobref-variant!))))
 (define bloblet-untagged? (->* (symbol int) bool)
@@ -289,8 +290,7 @@
     (or (and (symbol=? op 'bloblet-freeze) (= n 1)) (and (symbol=? op 'bloblet-byte) (= n 2))
         (and (symbol=? op 'bloblet-set-byte!) (= n 3)) (and (symbol=? op 'bloblet-bytes) (= n 1))
         (and (blobref-form? op)
-             (= n (if (or (symbol=? op 'blobref-owner) (symbol=? op 'blobref-offset)
-                          (symbol=? op 'blobref-get) (symbol=? op 'blobref-length))
+             (= n (if (or (symbol=? op 'blobref-get) (symbol=? op 'blobref-length))
                       1
                       2))))))
 
@@ -964,11 +964,21 @@
                                          "defines it")
                                         (car xs))
                                  #u)
-                             (used items ms)))
+                             (used (unrelied items) ms)))
                          (else y #u))
                        (used (cdr xs) ms))))))
       (let ((ms (names-of forms nil)))
         (if (null? ms) forms (let ((k (kept forms))) (begin (used k ms) k)))))))
+;; Items `xs` without what the shapes wrote of a module (`#:relied …`), no use
+;; (`macros-walk.fx`'s `unshaped`).
+(define unrelied (->* (syns-a) syns-a)
+  (lambda (xs)
+    (if (and (> (len xs) 3)
+             (tagcase (nth xs 2)
+               (atom (d a b x) (and (keyword? d) (symbol=? (keyword->symbol d) 'relied)))
+               (else y #f)))
+        (cons (car xs) (cons (nth xs 1) (cdr (cdr (cdr (cdr xs))))))
+        xs)))
 (define name-in? (->* (symbol (listof symbol acyclic)) bool)
   (lambda (n ns) (and (not (null? ns)) (or (symbol=? n (car ns)) (name-in? n (cdr ns))))))
 ;; The names a `define-syntax-rec`'s members `ms` define.

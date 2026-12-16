@@ -528,12 +528,23 @@
           (let* ((z (if (= k 0) (begin (da-mov d-x12 d-result) d-x12) (da-get k d-x12)))
                  (raw (and (nr-is-f64-set? (get dp-cells) i)
                            (= (nr-rep (dp-in (- (get dp-si) 1)) k) nr-f64)))
+                 ;; An `i64` or `u64` element read raw: the slow way's unboxed.
+                 (raw-out (not (= (nr-flat-ref-raw (get dp-cells) i) nr-value)))
                  (slow (da-label))
                  (done (da-label))
                  (inline (and (dp-ofix? i 1) (>= k 1) (<= k 3)))
                  (c (dp-o i 1)))
             (begin
-              (cond ((not inline) #u)
+              (cond ((and (dp-ofix? i 1) (string=? pname "%fx26-flatarray-ref-at"))
+                     (df-flat-ref-at c z raw-out slow))
+                    ;; A multi-byte integer of bytes (`TODO.md` §337, 1).
+                    ((and (dp-ofix? i 1) (string=? pname "%fx26-bytevector-int-ref-at"))
+                     (begin (da-ld d-x14 d-result -4) (df-byte-int-read c z d-result slow)))
+                    ((and (dp-ofix? i 1) (string=? pname "%fx26-bytes-int-ref-at"))
+                     (begin (dq-view-span d-result 0) (da-mov d-x14 d-x15)
+                            (da-e (x86-shift-imm da-sar d-x14 3))
+                            (df-byte-int-read c z d-x16 slow)))
+                    ((not inline) #u)
                     ((string=? pname "%fx26-blobref-index") (df-blobref-index c z slow))
                     ((string=? pname "%fx26-suffix-ref-set!") (df-suffix-store c z raw slow))
                     ((string=? pname "%fx26-flat-variant!") (df-flat-variant c z slow))
@@ -545,8 +556,42 @@
                            z)))
                 (begin
                   (dq-constant i 1)
-                  (dq-pure-call pn 3 (da-args3 d-result d-x17 z))))
+                  (dq-pure-call pn 3 (da-args3 d-result d-x17 z))
+                  (if raw-out (dr-unbox-reg d-result) #u)))
               (da-bind done)))))))
+;; Of four, `RESULT`, a constant, `REGj` and `REGk`: a flat array's element
+;; written in line, by its layout, the constant; else the primitive
+;; (`x64.rs`'s `prim4imm`).
+(define dq-prim4 (subr da-assembles (int) unit)
+  (lambda (i)
+    (let* ((pn (dp-o i 0)) (pname (d-prim-name pn)))
+      (if (not (d-never-collects? pn))
+          (dp-decline (dq-cat4 "`prim4imm` of `" pname "`, " "which may collect"))
+          (let* ((y (dq-reg-or (dp-o i 2) d-x12)) (z (dq-reg-or (dp-o i 3) d-x11))
+                 (in (dp-in (- (get dp-si) 1)))
+                 (raw (nr-flat-set-raw? (get dp-cells) i in))
+                 (slow (da-label)) (done (da-label)))
+            (begin
+              (cond ((not (dp-ofix? i 1)) #u)
+                    ((string=? pname "%fx26-flatarray-set-at!")
+                     (begin (df-flat-set-at (dp-o i 1) y z raw slow) (da-jmp done)))
+                    ((string=? pname "%fx26-bytevector-int-set-at!")
+                     (begin (df-byte-int-set (dp-o i 1) y z slow) (da-jmp done)))
+                    (else #u))
+              (da-bind slow)
+              ;; A raw value boxed in a copy, `REGk` staying raw; the index
+              ;; fetched again, as the boxing may call out.
+              (let* ((signed (= (nr-rep in (dp-o i 3)) nr-raw-signed))
+                     (z (if raw (begin (da-mov d-x15 z) (dr-box-reg d-x15 signed) d-x15) z))
+                     (y (if raw (dq-reg-or (dp-o i 2) d-x12) y)))
+                (begin
+                  (dq-constant i 1)
+                  ;; cons-chain: in `@k`, the assembler's region
+                  (dq-pure-call pn 4 (cons d-result (cons d-x17 (cons y (cons z nil)))))))
+              (da-bind done)))))))
+;; Where `REGk` is, or `tmp` loaded with it; `RESULT` copied to `tmp`.
+(define dq-reg-or (subr da-assembles (int int) int)
+  (lambda (k tmp) (if (= k 0) (begin (da-mov tmp d-result) tmp) (da-get k tmp))))
 ;;; ------------------------------------------------------------ control
 
 ;; A call of the closure in `CLO`, `n` arguments in registers, back at
@@ -726,13 +771,14 @@
 ;; Room for `n` words from the heap's free space (`df-bump`), short of the
 ;; collection's threshold: at X11, the free space bumped; else `slow`.
 (define dq-bump df-bump)
-;; Fields REG2…REGn of the bloblet of `total` fields at X11 (uses X17).
-(define dq-fields-from (subr da-assembles (int int int) unit)
-  (lambda (j n total)
+;; Fields REGj…REGn of the bloblet of `total` fields at X11, REGj as field
+;; `k`, the next as `k + 1` (uses X17).
+(define dq-fields-from (subr da-assembles (int int int int) unit)
+  (lambda (j k n total)
     (if (> j n)
         #u
-        (begin (da-store-reg d-x11 (* 8 (- (+ 1 total) j)) j d-x17)
-               (dq-fields-from (+ j 1) n total)))))
+        (begin (da-store-reg d-x11 (* 8 (- (+ 1 total) k)) j d-x17)
+               (dq-fields-from (+ j 1) (+ k 1) n total)))))
 ;; Its trailer, and `RESULT` the bloblet.
 (define dq-bloblet-done (subr da-assembles (int int) unit)
   (lambda (total t)
@@ -822,13 +868,17 @@
               (dq-bump (+ 1 arity) slow)
               (da-imm d-x15 (da-header d-kind-bloblet arity 0))
               (da-sto d-x11 0 d-x15)
-              (dq-fields-from 2 arity arity)
+              (dq-fields-from 2 2 arity arity)
               (dq-bloblet-done arity d-x15)
               (da-jmp done))
             #u)
-        ;; A sum or product (`%make-frozen`).
+        ;; A sum or product (`%make-frozen`), or one in a region's chunk
+        ;; (`%region-make-frozen`).
         (if (and (string=? pname "%make-frozen") (>= arity 2) (<= arity d-regs))
-            (dq-frozen arity slow done)
+            (dq-frozen arity #f slow done)
+            #u)
+        (if (and (string=? pname "%region-make-frozen") (>= arity 3) (<= arity d-regs))
+            (dq-frozen arity #t slow done)
             #u)
         (if (= kind d-co-cons)
             (begin
@@ -857,47 +907,36 @@
 
 ;; Given on, all `native-direct-x64-strings.fx` defines.
 (import native-direct-x64-strings dq-string-eq dq-string-lt dq-char-point dq-char-whitespace
-        dq-char-in)
+        dq-char-in dq-bitwise)
 
-
-;; `int`'s bit operations of fixnums.
-(define dq-bitwise (subr da-assembles (string int int int) unit)
-  (lambda (name n slow done)
-    (begin
-      (if (= n 2)
-          (begin (da-mov d-x13 dq-r1)
-                 (da-e (x86-alu da-or d-x13 dq-r2))
-                 (da-e (x86-test-imm d-x13 7)))
-          (da-e (x86-test-imm dq-r1 7)))
-      (da-jcc da-c-ne slow)
-      (da-mov d-result dq-r1)
-      (cond ((string=? name "%fx26-bitwise-and") (da-e (x86-alu da-and d-result dq-r2)))
-            ((string=? name "%fx26-bitwise-ior") (da-e (x86-alu da-or d-result dq-r2)))
-            ((string=? name "%fx26-bitwise-xor") (da-e (x86-alu da-xor d-result dq-r2)))
-            (else (begin (da-e (x86-neg d-result)) (da-e (x86-alu-imm da-sub d-result 8)))))
-      (da-jmp done))))
-
-;; A sum or product (`%make-frozen`) of `total` fields, frozen.
+;; A sum or product (`%make-frozen`, REG1 its kind) of `n` fields, frozen;
+;; or, `region?`, `%region-make-frozen`'s, in the region in REG1 as `rcons`'s,
+;; REG2 its kind, its fields from REG3.
 (define dq-frozen-header (subr pure (int int) int)
   (lambda (kind total)
     (+ (da-header kind total 0)
        (+ (arithmetic-shift 1 d-h-fields-frozen-lo) (arithmetic-shift 1 d-h-suffix-frozen-lo)))))
-(define dq-frozen (subr da-assembles (int int int) unit)
-  (lambda (total slow done)
-    (let ((sum (da-label)) (kinded (da-label)))
+(define dq-frozen (subr da-assembles (int bool int int) unit)
+  (lambda (n region? slow done)
+    (let* ((sum (da-label)) (kinded (da-label))
+           (kr (if region? dq-r2 dq-r1)) (first (if region? 3 2)) (total (- (+ n 2) first)))
       (begin
-        (da-cmp-k dq-r1 (* 8 d-kind-sum))
+        (da-cmp-k kr (* 8 d-kind-sum))
         (da-jcc da-c-e sum)
-        (da-cmp-k dq-r1 (* 8 d-kind-product))
+        (da-cmp-k kr (* 8 d-kind-product))
         (da-jcc da-c-ne slow)
         (da-imm d-x17 (dq-frozen-header d-kind-product total))
         (da-jmp kinded)
         (da-bind sum)
         (da-imm d-x17 (dq-frozen-header d-kind-sum total))
         (da-bind kinded)
-        (dq-bump (+ 1 total) slow)
+        (if region?
+            (begin (df-region-slot slow)
+                   (da-e (x86-lea d-x16 d-x14 (+ 1 total)))
+                   (df-region-room slow))
+            (dq-bump (+ 1 total) slow))
         (da-sto d-x11 0 d-x17)
-        (dq-fields-from 2 total total)
+        (dq-fields-from first 2 n total)
         (dq-bloblet-done total d-x15)
         (da-jmp done)))))
 

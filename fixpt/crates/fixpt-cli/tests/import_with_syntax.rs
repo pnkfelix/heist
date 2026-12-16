@@ -39,6 +39,16 @@ fn a_files_macro_makes_definitions() {
     }
 }
 
+/// A file's aliases (`TODO.md` §341, 5, B), its macros: `my-if` of `if`'s
+/// form and `my-else` of `else`, each the entry it was in its file.
+#[test]
+fn a_files_aliases_are_its_macros() {
+    for m in MACHINES {
+        let (out, err) = eval(m, "main-alias.fx");
+        assert!(out.lines().last().is_some_and(|l| l.starts_with("(1 3 0 1 2) : ")), "{m}: {out}{err}");
+    }
+}
+
 /// A file's macro that defines a macro: the defined macro's free names the
 /// file's, where the macro that defines it is defined.
 #[test]
@@ -180,8 +190,8 @@ fn what_cannot_be_imported_is_refused() {
         ("main-makes-global-before.fx", "`clamp` is defined already: a macro may not take its name"),
         ("main-instance-plain.fx", "`counter.fx` takes module parameters: import the macros of an instance of it"),
         ("main-instance-with.fx", "`a`, the instance an imported macro names, where a `with` or `include` around its use may give it: not yet"),
-        ("main-instance-module.fx", "`a`, which an expansion here names as its macro has it, is bound inside a `module` around the use"),
-        ("main-own-module.fx", "`limit`, which an expansion here names as its macro has it, is bound inside a `module` around the use"),
+        ("main-instance-module.fx", "`a`, which an expansion here names as its macro has it, is an item of a `module` around the use"),
+        ("main-own-module.fx", "`limit`, which an expansion here names as its macro has it, is an item of a `module` around the use"),
         ("main-instance-in-file.fx", "`a` is an instance of a file with module parameters: a module file cannot import its macros, not yet"),
     ];
     for (name, why) in cases {

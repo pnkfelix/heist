@@ -135,9 +135,10 @@
          '%processes:clock-event '%processes:stdin-event '%processes:race2 '%processes:attempt1
          '%processes:attempt-within1
          '%processes:process-output-event '%processes:process-exit-event
-         '%processes:process-news-event
+         '%processes:process-news-event '%processes:socket-read-event '%processes:accept-event
          '%processes:self
          '%processes:spawn-monitored '%processes:make-local-icell
+         '%prelude:mapping-update! '%prelude:session-commit!
          ;; What a syscall's declaration expands into
          ;; (`docs/research/syscalls.md`).
          '%syscall-require '%syscall0 '%syscall1 '%syscall2 '%syscall3 '%syscall4 '%syscall5
@@ -293,7 +294,11 @@
     (let ((n (symbol->string s)))
       (or (string=? n "cwcc") (string=? n "certify-length") (string=? n "certify-acyclic")
           (string=? n "certify-nat") (string=? n "native-procedure") (string=? n "%stage")
-          (string=? n "%identity-of") (string=? n "%eqv?")))))
+          (string=? n "%identity-of") (string=? n "%eqv?") (string=? n "%data->bytes")
+          (string=? n "%bytes->data") (string=? n "%mapping->file")
+          (string=? n "%mmap-mapping-file") (string=? n "%mmap-mapping-store")
+          (string=? n "%mapping-store-add!") (string=? n "%mapping-store-merge!")
+          (string=? n "%mapping-store-commit!")))))
 (define k-operator? (->* (symbol int int int int) bool)
   (lambda (s a b k kr)
     (let ((o (get k-operator)))
@@ -483,6 +488,9 @@
   (lambda (n) (let ((st (table-ref (get k-fixed) n nil))) (and (not (null? st)) (car st)))))
 
 (define k-dscope (ref k-scope @t) (new nil))
+;; The names the `with`s of expressions being read bind their modules to, `%opened:start.end`,
+;; innermost first: what `#%opened` names (`parse.rs`'s `opened_named`).
+(define k-opened-stack (ref k-names @t) (new nil))
 (define k-find-desc (->* (k-scope symbol) (listof k-ds acyclic))
   (lambda (ds s)
     (cond ((null? ds) nil)

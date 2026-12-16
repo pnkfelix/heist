@@ -6,27 +6,110 @@
 ;;; parser's instances of the expander's parts are one.
 
 (module-parameters ((rs region) (re region) (rm region) (rc region) (rp region)))
-(define templates-module ((proj (load-module "fx26:macros-templates.fx") rs re rm rc rp)))
+;; A `module`'s macros (`macros-modules.fx`), which loads `macros-templates.fx`.
+(define modules-module ((proj (load-module "fx26:macros-modules.fx") rs re rm rc rp)))
+(import modules-module own-mark procedural-as! module-syntax-defined! module-expanded module-macros?
+        modules-probed (type pairs))
+(define templates-module (with modules-module templates-module))
 (define macros-module (with templates-module macros-module))
 (import macros-module atom define-macro defined fail-at file-items file-syntax
         head-name import-usage in-loaded-as internal-names internal-of len load-base load-of
         load-path loaded-path loads macro-names macro-of macro? mk-list mk-symbol name-filter
         names-shown not-macros nth proper shown-names syn-end syn-start syn-symbol syn-symbol?
-        taken? without-load marks for-syntax? for-syntax! key-dir frame-of
+        taken? without-load marks for-syntax? for-syntax! key-dir frame-of syntax-names
+        alias-form? trailmark-form syntax-type-form procedural-form module-internal
+        module-macro-names given-around macros-but
         (type fails file-macro files filter macro macro-env mades names scope syn syns-a marked))
 (define procedural-module (with macros-module procedural-module))
 (import procedural-module phase1-forms-now phase1-forms! def-env-is def-env-now! procedurals
-        (type procedural))
+        (type procedural def-env clauses pvars))
 (define fresh-module (with macros-module fresh-module))
 (import fresh-module file-prefix instance-prefix file-keys-begin! file-keys-end! use-begin! use-end!
-        form-begin! module-named module-root)
+        form-begin! module-named module-root form-key)
 (import macros-module expand-top made-syntax-taken! makes-top-defns? imports-syntax? hide-form?
         defines-syntax? name-in?)
 (define files-module (with macros-module files-module))
 (import files-module read-at def-path instance-path import-named load-form-of)
 (define parser-module (with macros-module parser-module))
-(import parser-module (type loaded-file))
+(import parser-module parse-tag p-ok pfail-at (type loaded-file presult))
 
+;; `(include lib)`, `form`, `lib` a name defined as `(load-module "path")` of
+;; a file that gives macros: as `(import-with-syntax lib)` is, its macros
+;; defined by their names, and the `include` of the rest, in a list of one;
+;; else none (`TODO.md` §341, 5, C). Of `fs`, the files the driver read.
+;; Of a top-level module's, `ms`, its macros so, by its shape.
+(define include-file-macros (->* (fails syn files pairs) syns-a)
+  (lambda (fail form fs ms)
+    (let ((f (include-file-macros-of fail form fs)))
+      (if (and (null? f) (not (null? ms))) (macros-included! form ms) f))))
+(define macros-included! (->* (syn pairs) syns-a)
+  (lambda (form ms)
+    (if (null? ms)
+        (list form)
+        (let ((m (macro-of (extract (car ms) 2) (get defined)))
+              (k (own-mark (extract (car ms) 2) (get marks))))
+          (begin (cond ((not (null? m))
+                        (set defined (cons (tuple (extract (car ms) 1) (car m)) (get defined))))
+                       ;; A trailmark or a syntax type: bound as the module's is.
+                       ((> k 0)
+                        (begin (set defined (macros-but (extract (car ms) 1) (get defined)))
+                               (set marks (cons (tuple (extract (car ms) 1) k) (get marks)))))
+                       (else #u))
+                 (macros-included! form (cdr ms)))))))
+(define include-file-macros-of (->* (fails syn files) syns-a)
+  (lambda (fail form fs)
+    (let* ((items (proper form))
+           (lib (if (and (= (len items) 2) (syn-symbol? (nth items 1)))
+                    (list (syn-symbol (nth items 1)))
+                    nil))
+           (path (if (or (null? lib) (name-in? (car lib) (get instances)))
+                     nil
+                     (load-of (car lib) (get loads))))
+           (f (if (null? path) nil (loaded-path (car path) fs))))
+      (if (and (not (null? f)) (shown-macro? (file-syntax (raw-forms (car f)))))
+          (import-file-macros fail form fs)
+          nil))))
+(define shown-macro? (->* ((listof file-macro acyclic)) bool)
+  (lambda (ms)
+    (and (not (null? ms))
+         (or (let ((x (extract (car ms) 1)))
+               (and (not (extract (car ms) 2)) (defines-syntax? x)
+                    (let ((items (proper x)))
+                      (not (and (= (len items) 3)
+                                (string=? (head-name (nth items 2)) "modnames"))))))
+             (shown-macro? (cdr ms))))))
+;; The macros of `ms`, each a name and the name the expander has it by,
+;; `%syntax:key:name`, that a module a form opens gives (`TODO.md` §341, 5, C):
+;; each file's defined by those names, none by its own, where not so defined
+;; already (`Checker::file_macros_shaped`). Of `fs`, the files the driver read.
+;; A file whose macros are refused gives none here: its load says why.
+(define given-macros-defined!
+        (->* (fails syn (listof (tupleof symbol symbol) acyclic) files) unit)
+  (lambda (fail form ms fs)
+    (if (null? ms)
+        #u
+        (let* ((n (symbol->string (extract (car ms) 1))) (i (symbol->string (extract (car ms) 2)))
+               (key (substring i 8 (- (string-length i) (+ (string-length n) 1))))
+               (f (if (or (macro? (extract (car ms) 2))
+                          (> (own-mark (extract (car ms) 2) (get marks)) 0))
+                      nil
+                      (keyed-file key fs))))
+          (begin (if (null? f)
+                     #u
+                     (let ((r (prompt parse-tag
+                                      (begin (file-macros-of pfail-at form (car f) none fs nil)
+                                             (p-ok nil))
+                                      (lambda ((r presult)) r))))
+                       #u))
+                 (given-macros-defined! fail form (cdr ms) fs))))))
+;; The file of key `key` the driver read, of `fs`, in a list of one.
+;; A filter that takes none of a file's macros by its own name.
+(define none (listof filter acyclic) (list (tuple #t (the syns-a nil))))
+(define keyed-file (->* (string files) files)
+  (lambda (key fs)
+    (cond ((null? fs) nil)
+          ((and (string=? (extract (car fs) 7) key) (> (extract (car fs) 2) 0)) (list (car fs)))
+          (else (keyed-file key (cdr fs))))))
 ;; Notes a top-level `(define name (load-module "path"))`, the file
 ;; `import-with-syntax` of `name` reads, or `(define name ((proj (load-module
 ;; "path") arg …)))`, an instance of it, which `instances` notes; any other
@@ -372,7 +455,8 @@
         ;; The file's phase-1 forms its own, for its macros alone.
         (phase1-forms! nil)
         (def-env-now! (tuple kind (extract scope 1) (extract scope 2) (extract scope 4)
-                            (extract scope 6) (extract scope 7) (extract scope 8)))
+                            (extract scope 6) (extract scope 7) (extract scope 8)
+                            (extract program-env 8)))
         (let* ((st (define-forms fail forms #f scope fs key (tuple (extract scope 4) nil nil)))
                (own (get defined)) (own-marks (get marks)))
           (begin
@@ -526,27 +610,3 @@
                     (set defined (cons (tuple n (car (macro-of n own))) (get defined)))))
             #u)
         (list (tuple n (car (internal-of n internal))))))))
-;; The trailmark `n` is in `ms`, defined there, or 0.
-(define own-mark (->* (symbol marked) int)
-  (lambda (n ms)
-    (cond ((null? ms) 0)
-          ((symbol=? n (extract (car ms) 1)) (extract (car ms) 2))
-          (else (own-mark n (cdr ms))))))
-;; Procedural macro `n`'s transformer kept by name `i` too: a file's macro,
-;; by the name its importer has it by (`macros-imports.fx`'s
-;; `by-internal-each`), so that a use by that name runs it, not taken for a
-;; `syntax-rules` macro of no clauses.
-(define procedural-as! (->* (symbol symbol) unit)
-  (lambda (n i)
-    (let ((p (procedural-entry n (get procedurals))))
-      (if (null? p)
-          #u
-          (let ((e (car p)))
-            (set procedurals (cons (tuple i (extract e 2) (extract e 3) (extract e 4) (extract e 5)
-                                          (extract e 6))
-                                   (get procedurals))))))))
-(define procedural-entry (->* (symbol (listof procedural acyclic)) (listof procedural acyclic))
-  (lambda (n ps)
-    (cond ((null? ps) nil)
-          ((symbol=? n (extract (car ps) 1)) (list (car ps)))
-          (else (procedural-entry n (cdr ps))))))

@@ -50,16 +50,6 @@ impl Checker {
         };
         let usage = |shape: &str| FxError::at(span, format!("`{shape}`"));
         let expansion = match (head, items) {
-            ("send", [_, a, v]) => call(self, "send", &[a.clone(), v.clone()]),
-            ("send", _) => return Err(usage("(send address message)")),
-            ("receive", [_, b]) => call(self, "receive", &[b.clone()]),
-            ("receive", _) => return Err(usage("(receive mailbox)")),
-            ("self", [_, b]) => call(self, "self", &[b.clone()]),
-            ("self", _) => return Err(usage("(self mailbox)")),
-            ("icell-get", [_, c]) => call(self, "icell-get", &[c.clone()]),
-            ("icell-get", _) => return Err(usage("(icell-get i-cell)")),
-            ("icell-put!", [_, c, v]) => call(self, "icell-put!", &[c.clone(), v.clone()]),
-            ("icell-put!", _) => return Err(usage("(icell-put! i-cell value)")),
             ("spawn", [_, header, body @ ..]) if !body.is_empty() => {
                 let proc = self.process_body(span, header, body)?;
                 call(self, "spawn-process", &[proc])
@@ -105,11 +95,13 @@ impl Checker {
             ("attempt-within", _) => return Err(usage("(attempt-within milliseconds expression on-failure on-timeout)")),
             ("pselect", [_, arms @ ..]) if !arms.is_empty() => self.select_expansion(span, lib, arms)?,
             ("pselect", _) => {
-                return Err(usage(
-                    "(pselect ((icell-get i-cell) name body …) ((receive mailbox) name body …) ((sleep-until time) name body …) \
-                     ((read-byte) name body …) ((process-output process) name body …) ((process-exit process) name body …) \
-                     ((process-news) name body …) …)",
-                ));
+                return Err(usage(concat!(
+                    "(pselect ((icell-get i-cell) name body …) ((receive mailbox) name body …) ",
+                    "((sleep-until time) name body …) ((read-byte) name body …) ",
+                    "((process-output process) name body …) ((process-exit process) name body …) ",
+                    "((process-news) name body …) ((socket-read socket) name body …) ",
+                    "((accept listener) name body …) …)",
+                )));
             }
             _ => unreachable!("a form of processes"),
         };
@@ -222,8 +214,9 @@ impl Checker {
         let sym = |c: &mut Self, sp: fixpt_read::Span, s: &str| Syn::named(sp, s, &mut c.interner);
         let shape = "a `pselect` arm is `((icell-get i-cell) name body …)`, `((receive mailbox) name body …)`, \
                      `((sleep-until time) name body …)`, `((read-byte) name body …)`, \
-                     `((process-output process) name body …)`, `((process-exit process) name body …)` \
-                     or `((process-news) name body …)`";
+                     `((process-output process) name body …)`, `((process-exit process) name body …)`, \
+                     `((process-news) name body …)`, `((socket-read socket) name body …)` \
+                     or `((accept listener) name body …)`";
         let mut parts = Vec::new();
         for arm in arms {
             let listed = arm.list();
@@ -240,6 +233,8 @@ impl Checker {
                 (Some("process-output"), 2) => "process-output-event",
                 (Some("process-exit"), 2) => "process-exit-event",
                 (Some("process-news"), 1) => "process-news-event",
+                (Some("socket-read"), 2) => "socket-read-event",
+                (Some("accept"), 2) => "accept-event",
                 _ => return Err(FxError::at(arm.span(), shape)),
             };
             let operand = match ws.get(1) {
@@ -271,7 +266,13 @@ impl Checker {
         for (i, (arm, w, x, body, ..)) in parts.iter().enumerate().rev() {
             let listed = w.list();
             let ws = listed.as_deref().expect("an arm's wait");
-            let mut get = vec![ws[0].clone()];
+            // `receive`, `icell-get`: the scheduler's, standard procedures
+            // now, not forms (`TODO.md` §341, 3).
+            let op = match ws[0].sym().map(|h| self.interner.name(h).to_string()) {
+                Some(h) if crate::check::module_binding(&h).is_some() => lib_op(self, w.span(), &h),
+                _ => ws[0].clone(),
+            };
+            let mut get = vec![op];
             if ws.len() == 2 {
                 get.push(names[i].clone());
             }
@@ -338,7 +339,11 @@ impl Checker {
             Ty::Var(v) if bound.contains(&v) || self.arena.dvar_kind_known(v) == Some(Kind::Sendable) => None,
             Ty::Var(v) if self.arena.is_data_var(v) && self.arena.bound(v).is_none_or(|p| p == Region::Heap) => None,
             Ty::Var(v) => Some(format!("a `{}`, which could be anything", self.interner.name(self.arena.dvar_name(v)))),
-            Ty::Product(ps) | Ty::Sum(ps) => ps.iter().find_map(|(_, x)| self.untransmissible_in(*x, seen, bound)),
+            // Placed, it ends with its place: as a frozen pair there.
+            Ty::Product(ps, r) | Ty::Sum(ps, r) => {
+                let what = if matches!(self.arena.get(t), Ty::Product(..)) { "product" } else { "sum" };
+                data_at(self, r, bound, what).or_else(|| ps.iter().find_map(|(_, x)| self.untransmissible_in(*x, seen, bound)))
+            }
             Ty::Union(ms) | Ty::AllOf(ms) => ms.iter().find_map(|x| self.untransmissible_in(*x, seen, bound)),
             Ty::Pair(a, b, r, _) => data_at(self, r, bound, "pair")
                 .or_else(|| self.untransmissible_in(a, seen, bound))
@@ -594,7 +599,7 @@ impl Checker {
         }
         let one = self.interner.intern("1");
         let two = self.interner.intern("2");
-        let t = self.arena.ty(Ty::Product(vec![(one, a), (two, b)]));
+        let t = self.arena.ty(Ty::Product(vec![(one, a), (two, b)], Region::DATA));
         self.note_library_inst(e, vec![D::Type(a), D::Type(b), D::Effect(e1.clone()), D::Effect(e2.clone())]);
         Ok((t, fe.union(&ge).union(&e1).union(&e2)))
     }

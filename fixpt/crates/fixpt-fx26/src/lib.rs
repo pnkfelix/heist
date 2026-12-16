@@ -507,6 +507,8 @@ pub const MACROS_ENV_TYPES: &str = include_str!("macros-env-types.fx");
 pub const MACROS_ENV_LIST: &str = include_str!("macros-env-list.fx");
 pub const MACROS_ENV_INDEXED: &str = include_str!("macros-env-indexed.fx");
 
+pub const MACROS_WORDS: &str = include_str!("macros-words.fx");
+pub const MACROS_PARAMS: &str = include_str!("macros-params.fx");
 pub const MACROS_NODES: &str = include_str!("macros-nodes.fx");
 
 /// The expander's aligning of syntax with syntax types (`macros.rs`'s
@@ -528,6 +530,10 @@ pub const MACROS_TREE: &str = include_str!("macros-tree.fx");
 /// the forms, and each loaded file's shape (`macros/shapes.rs`'s
 /// `Macros::shaped`).
 pub const MACROS_SHAPES: &str = include_str!("macros-shapes.fx");
+
+/// Hygiene: each alias an expansion left free made the name it stands for
+/// where its macro is defined (`macros/hygiene.rs`).
+pub const MACROS_HYGIENE: &str = include_str!("macros-hygiene.fx");
 
 /// What binds what in a template's nodes, walked by Herman's rules, and a
 /// pattern variable placed checked (`macros.rs`'s `walk`, `placed`).
@@ -575,8 +581,12 @@ pub const MACROS_TEMPLATES: &str = include_str!("macros-templates.fx");
 /// The names the expander makes fresh, numbered within each top-level form.
 pub const MACROS_FRESH: &str = include_str!("macros-fresh.fx");
 
+/// A `module`'s macros (`macros.rs`'s `module_syntax_defined`), on top of
+/// [`MACROS_TEMPLATES`].
+pub const MACROS_MODULES: &str = include_str!("macros-modules.fx");
+
 /// A file's macros, which `import-with-syntax` brings (`macros.rs`'s
-/// `define_file`), on top of [`MACROS_TEMPLATES`].
+/// `define_file`), on top of [`MACROS_MODULES`].
 pub const MACROS_IMPORTS: &str = include_str!("macros-imports.fx");
 
 /// The expander of the front end written in FX-26: `define-syntax` checked
@@ -596,15 +606,22 @@ pub const PARSER_EXPS: &str = include_str!("parser-exps.fx");
 pub const EVAL_VALUES: &str = include_str!("eval-values.fx");
 pub const EVAL_PRIMS: &str = include_str!("eval-prims.fx");
 pub const EVAL_BLOBLETS: &str = include_str!("eval-bloblets.fx");
+pub const EVAL_DATA: &str = include_str!("eval-data.fx");
 pub const EVAL_CORE: &str = include_str!("eval-core.fx");
+/// `eval-sessions.fx`: a session's steps on the evaluator, checked by its
+/// own front end, run as that checker found them (`TODO.md` §346).
+pub const EVAL_SESSIONS: &str = include_str!("eval-sessions.fx");
 
 /// The evaluator's types and the signatures of its modules: a module file of
 /// no state (`TODO.md` §68).
 pub const EVAL_TYPES: &str = include_str!("eval-types.fx");
 
 /// The conductor: the front end's modules made and linked (`TODO.md` §68).
-/// Last of [`FRONT_END_FILES`].
+/// Last but one of [`FRONT_END_FILES`].
 pub const CONDUCTOR: &str = include_str!("conductor.fx");
+/// Last of [`FRONT_END_FILES`]: what Rust calls of the front end, named at
+/// top level after [`CONDUCTOR`] and `make-front-end`.
+pub const CONDUCTOR_ENTRIES: &str = include_str!("conductor-entries.fx");
 
 /// The compiler from FX-26 to cellular words, written in FX-26.
 pub const COMPILER: &str = include_str!("compile.fx");
@@ -647,6 +664,11 @@ pub const ARM64: &str = include_str!("arm64.fx");
 /// A native convention's declaration read as data a generator reads
 /// (`TODO.md` §97): a `load-input` file, its module of no state.
 pub const CONVENTION: &str = include_str!("convention.fx");
+/// A native convention's own operations, emitted for each machine from the
+/// convention read as data (`TODO.md` §347): a store of a value into a
+/// field, with the barrier the convention declares. `load-input` files.
+pub const CONVENTION_X86_64: &str = include_str!("convention-x86_64.fx");
+pub const CONVENTION_ARM64: &str = include_str!("convention-arm64.fx");
 
 /// The types of `native-x64.fx`, and the signature of what it is given of
 /// the x86_64 machine: a module file of no state (`TODO.md` §68).
@@ -852,7 +874,7 @@ pub const READER_ALONE: &str = include_str!("reader-alone.fx");
 /// The module files built in, each loaded by the one after
 /// (`(load-module "fx26:name")`, [`built_in_module`]), the last by
 /// [`READER`]: the reader and the parser, of the reader's regions.
-pub const FRONT_END_MODULES: [(&str, &str); 231] = [
+pub const FRONT_END_MODULES: [(&str, &str); 239] = [
     ("eager-reader-types.fx", EAGER_READER_TYPES),
     ("eager-reader-states.fx", EAGER_READER_STATES),
     ("syn.fx", SYN),
@@ -916,6 +938,8 @@ pub const FRONT_END_MODULES: [(&str, &str); 231] = [
     ("macros-env-types.fx", MACROS_ENV_TYPES),
     ("macros-env-list.fx", MACROS_ENV_LIST),
     ("macros-env-indexed.fx", MACROS_ENV_INDEXED),
+    ("macros-params.fx", MACROS_PARAMS),
+    ("macros-words.fx", MACROS_WORDS),
     ("macros-nodes.fx", MACROS_NODES),
     ("macros-align.fx", MACROS_ALIGN),
     ("macros-scopes.fx", MACROS_SCOPES),
@@ -923,6 +947,7 @@ pub const FRONT_END_MODULES: [(&str, &str); 231] = [
     ("macros-tree.fx", MACROS_TREE),
     ("macros-shaper.fx", MACROS_SHAPER),
     ("macros-shapes.fx", MACROS_SHAPES),
+    ("macros-hygiene.fx", MACROS_HYGIENE),
     ("macros-match.fx", MACROS_MATCH),
     ("macros-exports.fx", MACROS_EXPORTS),
     ("macros-facts.fx", MACROS_FACTS),
@@ -936,17 +961,22 @@ pub const FRONT_END_MODULES: [(&str, &str); 231] = [
     ("macros.fx", MACROS),
     ("macros-templates.fx", MACROS_TEMPLATES),
     ("macros-fresh.fx", MACROS_FRESH),
+    ("macros-modules.fx", MACROS_MODULES),
     ("macros-imports.fx", MACROS_IMPORTS),
     ("eval-types.fx", EVAL_TYPES),
     ("eval-values.fx", EVAL_VALUES),
     ("eval-prims.fx", EVAL_PRIMS),
     ("eval-bloblets.fx", EVAL_BLOBLETS),
+    ("eval-data.fx", EVAL_DATA),
     ("eval-core.fx", EVAL_CORE),
+    ("eval-sessions.fx", EVAL_SESSIONS),
     ("native-layout.fx", NATIVE_LAYOUT),
     ("native-arm64-regs-layout.fx", NATIVE_ARM64_REGS_LAYOUT),
     ("arm64.fx", ARM64),
     ("convention.fx", CONVENTION),
     ("x86_64.fx", X86_64),
+    ("convention-x86_64.fx", CONVENTION_X86_64),
+    ("convention-arm64.fx", CONVENTION_ARM64),
     ("native-x64-layout.fx", NATIVE_X64_LAYOUT),
     ("native-x64.fx", NATIVE_X64),
     ("native-x64-regs-layout.fx", NATIVE_X64_REGS_LAYOUT),
@@ -1103,19 +1133,23 @@ pub fn built_in_module(path: &str) -> Option<&'static str> {
 /// `docs/research/conditions.md`); the scheduler; sessions in the
 /// condition-raising style (`docs/research/eval.md`, "Sessions"); walks of
 /// a mapping's entries (`TODO.md` §324).
-pub const STANDARD_MODULES: [(&str, &str); 4] = [
+pub const STANDARD_MODULES: [(&str, &str); 5] = [
     ("conditions.fx", include_str!("conditions.fx")),
     ("mappings.fx", include_str!("mappings.fx")),
     ("processes.fx", include_str!("processes.fx")),
+    // Standard procedures written in FX-26, a free reference to each its
+    // member (`check::MODULE_BINDINGS`, `TODO.md` §341, 3).
+    ("prelude.fx", include_str!("prelude.fx")),
     ("session-conditions.fx", include_str!("session-conditions.fx")),
 ];
 
 /// The front end's files, by name, in the order [`front_end`] joins them;
 /// [`bootstrap_program`] puts `bootstrap.fx` after them. The module files
 /// built in, [`FRONT_END_MODULES`], are loaded by the first.
-pub const FRONT_END_FILES: [(&str, &str); 2] = [
+pub const FRONT_END_FILES: [(&str, &str); 3] = [
     ("reader.fx", READER),
     ("conductor.fx", CONDUCTOR),
+    ("conductor-entries.fx", CONDUCTOR_ENTRIES),
 ];
 
 /// Where character `at` of [`front_end`] (or of [`bootstrap_program`]) is, as

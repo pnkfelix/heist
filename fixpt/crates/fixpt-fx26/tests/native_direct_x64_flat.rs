@@ -37,7 +37,7 @@ const RAW_STAND_IN: &str = include_str!("native-direct/flat-raw-stand-in.fx");
 const WRAPPERS: &str = include_str!("native-direct/flat-wrappers.fx");
 
 /// The pieces, `t-` and the oracle's name.
-const PIECES: [&str; 20] = [
+const PIECES: [&str; 25] = [
     "flat-count",
     "flat-element",
     "flat-ref",
@@ -57,6 +57,11 @@ const PIECES: [&str; 20] = [
     "suffix-set",
     "bytes-set",
     "flat-set",
+    "flat-element-at",
+    "flat-ref-at",
+    "flat-set-at",
+    "byte-int-read",
+    "byte-int-set",
     "shape-fast",
 ];
 
@@ -82,6 +87,10 @@ fn ints_of(s: &mut fixpt_scheme::Session, name: &str, args: &[i64]) -> Vec<i64> 
         sc.view(|v| v.get(r).list().expect("a list").iter().map(|b| b.fixnum().expect("an int")).collect())
     })
 }
+
+/// The multi-byte integers' codes (`fixpt_runtime::prim::byte_int`): 16,
+/// 32 and 64 bits, signed or not, little- or big-endian.
+const BYTE_INT_CODES: [i64; 12] = [1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15];
 
 /// The flat layouts, the scalars' codes.
 const LAYOUTS: [i64; 6] = [0, 1, 2, 3, 4, 5];
@@ -159,6 +168,35 @@ fn every_heap_piece_as_the_rust_compiler_makes_it() {
     cases.push(("bytes-set", vec![]));
     for raw in [0, 1] {
         cases.push(("flat-set", vec![raw]));
+    }
+    // A flat array's integer element by its layout (`prim3imm`,
+    // `prim4imm`; Heist's `fx26-surprises.md`, entry 51).
+    // An `i64` or `u64` element raw too (`reps::flat_ref_raw`, `flat_set_raw`).
+    for code in 0..=3 {
+        for &x in &regs {
+            for raw in [0, 1] {
+                cases.push(("flat-ref-at", vec![code, x, raw]));
+            }
+            for &y in &[1i64, 6, 7, 11] {
+                cases.push(("flat-element-at", vec![x, y, code]));
+                for raw in [0, 1] {
+                    cases.push(("flat-set-at", vec![code, x, y, raw]));
+                }
+            }
+        }
+    }
+    // A multi-byte integer of bytes (`TODO.md` §337, 1): each width,
+    // sign and endianness; the index in any register, from a bytevector's
+    // `RESULT` (rax) or a view's X16 (r9), and a value in any of a few.
+    for code in BYTE_INT_CODES {
+        for &y in &regs {
+            for base in [0i64, 9] {
+                cases.push(("byte-int-read", vec![code, y, base]));
+            }
+            for &v in &[1i64, 6, 7, 11] {
+                cases.push(("byte-int-set", vec![code, y, v]));
+            }
+        }
     }
     for k in 0..SHAPES.len() as i64 {
         cases.push(("shape-fast", vec![k]));

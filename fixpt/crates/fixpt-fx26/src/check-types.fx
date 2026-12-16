@@ -43,7 +43,7 @@
         ty-subr ty-poly ty-ref ty-pair ty-tag ty-comp ty-markkey ty-product ty-sum ty-array ty-icell
         ty-place ty-bloblet ty-link ty-named ty-nlist ty-nat ty-module ty-select ty-param ty-member
         ty-lam ty-app ty-nil ty-union ty-allof ty-false ds-gen ds-size ds-var ds-rec ds-abbrev
-        ds-region
+        ds-region cv-held
         ds-eff ds-conv ds-fun x-var x-const x-lambda x-app x-plambda x-letregion x-rlambda x-proj
         x-if x-letrec x-let x-begin x-prompt x-the x-convention x-bloblet x-product x-extract x-sum
         x-tagcase x-module x-with k-ok k-err k-done st-car st-cdr st-field
@@ -87,8 +87,7 @@
 
 ;;; ---------------------------------------------------------------- strings
 
-(define k-cat3 (subr pure (string string string) string)
-  (lambda (a b c) (string-append a b c)))
+(define k-cat3 (subr pure (string string string) string) (lambda (a b c) (string-append a b c)))
 (define k-cat4 (subr (maxeff (read @globals) spin) (string string string string) string)
   (lambda (a b c d) (string-append a (k-cat3 b c d))))
 (define k-cat5 (subr (maxeff (read @globals) spin) (string string string string string) string)
@@ -122,8 +121,7 @@
 
 (define k-str-cmp (subr (maxeff (read @globals) spin) (string string int) int)
   (lambda (a b i) (string-compare a b)))
-(define k-int-cmp (subr pure (int int) int)
-  (lambda (x y) (cond ((< x y) -1) ((> x y) 1) (else 0))))
+(define k-int-cmp (subr pure (int int) int) (lambda (x y) (cond ((< x y) -1) ((> x y) 1) (else 0))))
 
 ;;; ------------------------------------------------------------ lists
 
@@ -145,13 +143,13 @@
     (case k ((0) "stdin") ((1) "stdout") ((2) "stderr") ((3) "fs-read") ((4) "fs-write")
             ((5) "clock") ((6) "args") ((7) "exit") ((8) "terminal") ((9) "native") ((10) "sys")
             ((11) "process") ((12) "clock-read") ((13) "stdin-poll") ((14) "process-control")
-            (else "env-read"))))
+            ((15) "env-read") (else "socket"))))
 (define k-io-kind-code (subr pure (string) int)
   (lambda (n)
     (case n (("stdin") 0) (("stdout") 1) (("stderr") 2) (("fs-read") 3) (("fs-write") 4)
             (("clock") 5) (("args") 6) (("exit") 7) (("terminal") 8) (("native") 9)
             (("sys") 10) (("process") 11) (("clock-read") 12) (("stdin-poll") 13)
-            (("process-control") 14) (("env-read") 15)
+            (("process-control") 14) (("env-read") 15) (("socket") 16)
             (else -1))))
 ;; The kind an I/O kind is the part of that never waits, or -1 (`TODO.md`
 ;; §225; `IoKind::wider`): `clock-read` of `clock`, `stdin-poll` of `stdin`,
@@ -161,7 +159,7 @@
 (define k-io-kinds-shown string
   (string-append "`stdin`, `stdout`, `stderr`, `fs-read`, `fs-write`, `clock`, `args`, `exit`, "
                  "`terminal`, `native`, `sys`, `process`, `clock-read`, `stdin-poll`, "
-                 "`process-control`, `env-read`"))
+                 "`process-control`, `env-read`, `socket`"))
 ;; The part of `ps` labelled `l`: its type (or what else it holds), or -1;
 ;; and where it is, from `i`, or -1. Once here, for every file of the
 ;; checker (`TODO.md` §188: eight of the one and three of the other were
@@ -205,7 +203,9 @@
         to)))
 ;; Given on, all `check-types-arena.fx` defines.
 (import check-types-arena k-tys k-ntys k-copy-array k-mix k-ty-hash k-ty-same? k-internable?
-        k-cyc-at k-cyc-hash k-cyc-same? (type k-cyc-key))
+        k-cyc-at k-cyc-hash k-cyc-same? (type k-cyc-key) k-stringof k-heap-frozen? k-bytevectorof
+        k-bytesof k-strof k-view-of? k-views-related? k-frozen-base k-base-frozen k-string-norm
+        k-string-as-named)
 
 ;; Each cycle interned, by its canonical form from each of its nodes.
 (define k-cyclic (ref (table k-cyc-key int @t) @t) (new (make-table k-cyc-hash k-cyc-same?)))
@@ -217,8 +217,11 @@
 ;; resolve: what it reduced to, made once (`k-apply-fun`; a `.fasl`'s
 ;; families are applied where each was written out).
 (define k-applied (ref (table k-ty k-desc @t) @t) (new (make-table k-ty-hash k-ty-same?)))
-;; Entries past which the table is let go and begun again.
-(define k-intern-budget int 400000)
+;; Begun again with the arena alone (`k-reset`, where the nodes start from
+;; 0 again), never apart from it: so that one type is one id for as long as
+;; the id is, which the checker relies on (an id compared with `k-int`, a
+;; member found by its id; `TODO.md` §209). Its nodes are kept by the arena
+;; anyway, so letting the table go alone saved only the table.
 (define k-intern-reset (subr kstate () unit)
   (lambda ()
     (begin (set k-interned (make-table k-ty-hash k-ty-same?))
@@ -233,66 +236,6 @@
                              (k-ty k-desc)
                               unit)
   (lambda (key d) (table-set! (get k-applied) key d)))
-;; `stringof`'s number among the generative types (`check::STRINGOF`).
-(define k-stringof int 14)
-;; Whether `ds` is `const` or `acyclic`, the heap's frozen data, alone.
-(define k-heap-frozen? (subr pure (k-descs) bool)
-  (lambda (ds)
-    (and (not (null? ds)) (null? (cdr ds))
-         (tagcase (car ds)
-           (dr (r) (tagcase r (r-frozen (p f) (= p -1)) (else y #f)))
-           (else y #f)))))
-;; `bytevectorof`'s (`check::BYTEVECTOROF`), and the views' (§310).
-(define k-bytevectorof int 8)
-(define k-bytesof int 22)
-(define k-strof int 23)
-;; Whether `g` is a whole buffer's generative type and `h` its view's
-;; (`check::VIEWS`).
-(define k-view-of? (subr pure (int int) bool)
-  (lambda (g h)
-    (or (and (= g k-bytevectorof) (= h k-bytesof)) (and (= g k-stringof) (= h k-strof)))))
-;; Whether `g` and `h` are a whole buffer's and its view's, either way
-;; round (`views_related`).
-(define k-views-related? (subr pure (int int) bool)
-  (lambda (g h) (or (k-view-of? g h) (k-view-of? h g))))
-;; The base type a frozen generative type `g` is made as, if any ('||):
-;; `string` `(stringof const)`, `bytevector` `(bytevectorof const)`, and
-;; the views', `bytes` and `str` (`Arena::frozen_bases`).
-(define k-frozen-base (subr pure (int) symbol)
-  (lambda (g)
-    (cond ((= g k-stringof) 'string) ((= g k-bytevectorof) 'bytevector)
-          ((= g k-bytesof) 'bytes) ((= g k-strof) 'str) (else '||))))
-;; The generative type base type `s` is the frozen one of, or -1.
-(define k-base-frozen (subr pure (symbol) int)
-  (lambda (s)
-    (cond ((symbol=? s 'string) k-stringof) ((symbol=? s 'bytevector) k-bytevectorof)
-          ((symbol=? s 'bytes) k-bytesof) ((symbol=? s 'str) k-strof) (else -1))))
-;; `string` where `t` is `(stringof const)`, `bytevector` where it is
-;; `(bytevectorof const)`, and so the views': the one type (`Arena::ty`).
-(define k-string-norm (subr pure (k-ty) k-ty)
-  (lambda (t)
-    (tagcase t
-      (ty-named (g ds)
-        (if (and (not (symbol=? (k-frozen-base g) '||)) (k-heap-frozen? ds))
-            (ty-base (k-frozen-base g))
-            t))
-      (else y t))))
-;; `t`, a frozen base type, as the generative type it is, where `other` is
-;; that type or of its family, named or a frozen base type too, to match
-;; them region by region (`string_as_named`).
-(define k-string-as-named (subr pure (k-ty k-ty) k-ty)
-  (lambda (t other)
-    (tagcase t
-      (ty-base (s)
-        (let* ((g (k-base-frozen s))
-               (h (tagcase other
-                    (ty-named (w ds) w)
-                    (ty-base (o) (let ((q (k-base-frozen o))) (if (= q g) -1 q)))
-                    (else y -1))))
-          (if (and (>= g 0) (>= h 0) (or (= h g) (k-views-related? g h)))
-              (ty-named g (list (dr (r-frozen -1 #f))))
-              t)))
-      (else y t))))
 ;; Node `t0`, made: the id of one of the same parts, if interning has one;
 ;; its parts each followed through its links first.
 (define k-ty-new (subr (maxeff kstate spin) (k-ty) int)
@@ -302,11 +245,7 @@
           (let ((had (table-ref (get k-interned) t -1)))
             (if (>= had 0)
                 had
-                (let ((n (k-ty-push t)))
-                  (begin
-                    (if (> (table-count (get k-interned)) k-intern-budget) (k-intern-reset) #u)
-                    (table-set! (get k-interned) t n)
-                    n))))
+                (let ((n (k-ty-push t))) (begin (table-set! (get k-interned) t n) n))))
           (k-ty-push t)))))
 ;; Node `n`, each type part followed through its links.
 (define k-resolve-parts (subr (maxeff kstate spin) (k-ty) k-ty)
@@ -324,8 +263,8 @@
         (ty-poly (bs x) (ty-poly bs (k-resolve x)))
         (ty-ref (x r) (ty-ref (k-resolve x) r))
         (ty-pair (x y r nl) (ty-pair (k-resolve x) (k-resolve y) r nl))
-        (ty-product (ps) (ty-product (parts ps)))
-        (ty-sum (ps) (ty-sum (parts ps)))
+        (ty-product (ps prg) (ty-product (parts ps) prg))
+        (ty-sum (ps prg) (ty-sum (parts ps) prg))
         (ty-array (x m r) (ty-array (k-resolve x) m r))
         (ty-nlist (x m r) (ty-nlist (k-resolve x) m r))
         (ty-union (ms) (ty-union (ids ms)))
@@ -334,8 +273,7 @@
         (else y n)))))
 ;; Type `t`'s node again, as one of its own, which interning never gives:
 ;; for a type whose id is marked (`k-arrow-star-tys`).
-(define k-ty-fresh (subr (maxeff kstate spin) (int) int)
-  (lambda (t) (k-ty-push (k-get t))))
+(define k-ty-fresh (subr (maxeff kstate spin) (int) int) (lambda (t) (k-ty-push (k-get t))))
 ;; Node `t`, made anew.
 (define k-ty-push (subr (maxeff kstate spin) (k-ty) int)
   (lambda (t)
@@ -397,8 +335,8 @@
         (ty-poly (bs x) (list x))
         (ty-ref (x r) (list x))
         (ty-pair (x y r nl) (list x y))
-        (ty-product (ps) (parts ps nil))
-        (ty-sum (ps) (parts ps nil))
+        (ty-product (ps prg) (parts ps nil))
+        (ty-sum (ps prg) (parts ps nil))
         (ty-array (x m r) (list x))
         (ty-named (g ds) (descs ds))
         (ty-nlist (x m r) (list x))
@@ -428,8 +366,8 @@
         (ty-poly (bs x) (ty-poly bs (f x)))
         (ty-ref (x r) (ty-ref (f x) r))
         (ty-pair (x y r nl) (ty-pair (f x) (f y) r nl))
-        (ty-product (ps) (ty-product (parts ps)))
-        (ty-sum (ps) (ty-sum (parts ps)))
+        (ty-product (ps prg) (ty-product (parts ps) prg))
+        (ty-sum (ps prg) (ty-sum (parts ps) prg))
         (ty-array (x m r) (ty-array (f x) m r))
         (ty-named (g ds) (ty-named g (descs ds)))
         (ty-nlist (x m r) (ty-nlist (f x) m r))
@@ -831,8 +769,7 @@
 ;; `Checker::keyed`).
 (define k-via-gens (ref k-ids @t) (new nil))
 (define k-keyed (ref (listof (pairof int int @t) acyclic) @t) (new nil))
-(define k-keyed-of (subr kreads (int) int)
-  (lambda (v) (k-keyed-in (get k-keyed) v)))
+(define k-keyed-of (subr kreads (int) int) (lambda (v) (k-keyed-in (get k-keyed) v)))
 (define k-keyed-in (subr kreads ((listof (pairof int int @t) acyclic) int) int)
   (lambda (l v)
     (cond ((null? l) -1) ((= (car (car l)) v) (cdr (car l))) (else (k-keyed-in (cdr l) v)))))
@@ -880,8 +817,7 @@
   (lambda (gs v)
     (and (not (null? gs)) (or (k-binder-has? (extract (car gs) 2) v) (k-gens-bind? (cdr gs) v)))))
 ;; Whether `v` is a generative type's parameter, and `r` one or frozen into one.
-(define k-gen-param? (subr kreads (int) bool)
-  (lambda (v) (k-gens-bind? (get k-gens) v)))
+(define k-gen-param? (subr kreads (int) bool) (lambda (v) (k-gens-bind? (get k-gens) v)))
 ;; The types among descriptions, and the regions.
 (define k-desc-types (subr (maxeff (read @globals) spin (alloc @t)) (k-descs) k-ids)
   (lambda (ds)
@@ -964,8 +900,41 @@
 (define k-outer-in (subr kreads (k-nesting int) k-ids)
   (lambda (os v)
     (cond ((null? os) nil) ((= (car (car os)) v) (cdr (car os))) (else (k-outer-in (cdr os) v)))))
-(define k-outer-of (subr kreads (int) k-ids)
-  (lambda (v) (k-outer-in (get k-outers) v)))
+(define k-outer-of (subr kreads (int) k-ids) (lambda (v) (k-outer-in (get k-outers) v)))
+;; Sums and products in a place (`docs/fx26.md`): the region of one nothing
+;; placed, the heap's `acyclic`; whether a region is it; and the order of
+;; frozen data's regions, whether two are in it one way or the other, and the
+;; least region both fit and the greatest, of two so ordered, as Rust's
+;; `Region::DATA`, `Checker::frozen_le`, `frozen_join` and `frozen_meet`.
+(define k-data-region (r-frozen -1 #t))
+(define k-data-region? (subr pure (k-region) bool)
+  (lambda (r) (tagcase r (r-frozen (p f) (and (< p 0) f)) (else y #f))))
+(define k-same-region? (subr pure (k-region k-region) bool)
+  (lambda (r s)
+    (tagcase r
+      (r-const (n) (tagcase s (r-const (m) (symbol=? n m)) (else y #f)))
+      (r-var (v) (tagcase s (r-var (w) (= v w)) (else y #f)))
+      (r-frozen (p f) (tagcase s (r-frozen (q g) (and (= p q) (if f g (not g)))) (else y #f)))
+      (r-heap () (tagcase s (r-heap () #t) (else y #f)))
+      (r-global (g) (tagcase s (r-global (h) (symbol=? g h)) (else y #f)))
+      (r-globals () (tagcase s (r-globals () #t) (else y #f))))))
+(define k-data-le? (subr kreads (k-region k-region) bool)
+  (lambda (a b)
+    (or (k-same-region? a b)
+        (tagcase a
+          (r-frozen (p f)
+            (tagcase b
+              (r-frozen (q g)
+                (and (or f (not g))
+                     (or (= p -1) (= p q) (and (>= q 0) (k-has-id? (k-outer-of q) p)))))
+              (else y #f)))
+          (else y #f)))))
+(define k-data-ordered? (subr kreads (k-region k-region) bool)
+  (lambda (a b) (or (k-data-le? a b) (k-data-le? b a))))
+(define k-data-join (subr kreads (k-region k-region) k-region)
+  (lambda (a b) (if (k-data-le? b a) a b)))
+(define k-data-meet (subr kreads (k-region k-region) k-region)
+  (lambda (a b) (if (k-data-le? a b) a b)))
 (define k-set-outer (subr kstate (int k-ids) unit)
   (lambda (v outer) (set k-outers (cons (cons v outer) (get k-outers)))))
 (define k-dvar-name (subr (maxeff (read @globals) spin (read @t)) (int) symbol)

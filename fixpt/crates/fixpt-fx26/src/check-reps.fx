@@ -162,6 +162,7 @@
         (cv-cellular () (rp-node "cellular" nil))
         (cv-native () (rp-node "native" nil))
         (cv-fx () (rp-node "fx" nil))
+        (cv-held () (rp-node "held" nil))
         (cv-var (v) (rp-var v))))))
 
 ;; The relation of code `o`, as the Rust checker's `Rel` writes it.
@@ -334,8 +335,15 @@
           (rp-fill slot 'composable #f nil
                   (list (rp-ty x) (rp-ty a) (rp-effect e) (rp-region r) (sum flag once))))
         (ty-markkey (a r) (rp-fill slot 'mark-key #f nil (list (rp-ty a) (rp-region r))))
-        (ty-product (ps) (rp-fill slot 'productof #f nil (rp-parts ps)))
-        (ty-sum (ps) (rp-fill slot 'sumof #f nil (rp-parts ps)))
+        (ty-product (ps prg)
+          (if (k-data-region? prg)
+              (rp-fill slot 'productof #f nil (rp-parts ps))
+              (rp-fill slot (string->symbol "productof@") #f nil
+                      (cons (rp-region prg) (rp-parts ps)))))
+        (ty-sum (ps prg)
+          (if (k-data-region? prg)
+              (rp-fill slot 'sumof #f nil (rp-parts ps))
+              (rp-fill slot (string->symbol "sumof@") #f nil (cons (rp-region prg) (rp-parts ps)))))
         (ty-array (a z r)
           (rp-fill slot 'narrayof #f nil (list (rp-ty a) (rp-size z) (rp-region r))))
         (ty-icell (a r) (rp-fill slot 'icell #f nil (list (rp-ty a) (rp-region r))))
@@ -578,6 +586,7 @@
           (let ((h (ri-head (ri-child a))))
             (cond ((string=? h "cellular") (cv-cellular))
                   ((string=? h "native") (cv-native))
+                  ((string=? h "held") (cv-held))
                   (else (cv-fx))))))))
 
 (define ri-rel-code (->* (string) int)
@@ -747,8 +756,10 @@
            (ty-comp (ri-ty-in args 0) (ri-ty-in args 1)
                     (ri-effect (ri-nth args 2)) (ri-region-in args 3) (ri-flag (ri-nth args 4))))
           ((string=? h "mark-key") (ty-markkey (ri-ty-in args 0) (ri-region-in args 1)))
-          ((string=? h "productof") (ty-product (ri-parts args)))
-          ((string=? h "sumof") (ty-sum (ri-parts args)))
+          ((string=? h "productof") (ty-product (ri-parts args) (r-frozen -1 #t)))
+          ((string=? h "sumof") (ty-sum (ri-parts args) (r-frozen -1 #t)))
+          ((string=? h "productof@") (ty-product (ri-parts (ri-drop args 1)) (ri-region-in args 0)))
+          ((string=? h "sumof@") (ty-sum (ri-parts (ri-drop args 1)) (ri-region-in args 0)))
           ((string=? h "narrayof")
            (ty-array (ri-ty-in args 0) (ri-size (ri-nth args 1)) (ri-region-in args 2)))
           ((string=? h "icell") (ty-icell (ri-ty-in args 0) (ri-region-in args 1)))

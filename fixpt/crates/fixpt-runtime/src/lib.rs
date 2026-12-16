@@ -20,6 +20,31 @@ pub const NATIVE_CONVENTION: &str = NATIVE_CONVENTION_ARM64;
 /// Each machine's, whichever this is.
 pub const NATIVE_CONVENTION_ARM64: &str = include_str!("native-arm64.conv");
 pub const NATIVE_CONVENTION_X86_64: &str = include_str!("native-x86_64.conv");
+/// The same, but for its barrier (`TODO.md` §347): a routine called
+/// before a store of a value, the slot's address and the value given,
+/// which marks what fixpt's heap needs, unless a test the declaration
+/// states, in line, says nothing is needed; and the state's fields those
+/// read. As `fixpt_native::direct::native_convention_before_of` makes it.
+pub const NATIVE_CONVENTION_BEFORE_ARM64: &str = include_str!("native-arm64-before.conv");
+pub const NATIVE_CONVENTION_BEFORE_X86_64: &str = include_str!("native-x86_64-before.conv");
+/// The same as `NATIVE_CONVENTION_X86_64`, but its heap pointer in
+/// registers (`TODO.md` §350, `docs/research/convention-states.md`): the
+/// heap's next free word and its limit in `r12` and `r13`, kept so by
+/// every call and routine, its routines fixpt's but giving the heap back to
+/// its home and taking it again (`held-…`). As
+/// `fixpt_native::direct::native_convention_held_of` makes it. arm64 has
+/// none.
+pub const NATIVE_CONVENTION_HELD_X86_64: &str = include_str!("native-x86_64-held.conv");
+/// Every native convention this machine supports: `NATIVE_CONVENTION`
+/// first. Both checkers accept a declaration that is one of them, and
+/// `native-conventions` gives them to a program. A procedure of one whose
+/// `heap` clause is not the first's is of another state (§350), which a
+/// type names by the declaration's name, converted where it meets the
+/// first's (§352).
+#[cfg(target_arch = "x86_64")]
+pub const NATIVE_CONVENTIONS: &[&str] = &[NATIVE_CONVENTION_X86_64, NATIVE_CONVENTION_BEFORE_X86_64, NATIVE_CONVENTION_HELD_X86_64];
+#[cfg(not(target_arch = "x86_64"))]
+pub const NATIVE_CONVENTIONS: &[&str] = &[NATIVE_CONVENTION_ARM64, NATIVE_CONVENTION_BEFORE_ARM64];
 /// Clauses of the native convention as it was, which both checkers accept
 /// still in place of the current one of the same role, since code written
 /// to them still runs: the `closures` clause before every procedure's code
@@ -29,10 +54,13 @@ pub const NATIVE_CONVENTION_X86_64: &str = include_str!("native-x86_64.conv");
 pub const NATIVE_CONVENTION_OLDER: &[&str] = &["(closures (kind 41) (code-field 2) (first-free-field 3) (native-when-code-at-least code-lo))"];
 
 pub mod crossing;
+pub mod data;
 pub mod disasm;
 pub mod eqtable;
 pub mod equal;
 pub mod literal;
+pub mod mapfile;
+pub mod mapstore;
 pub mod error;
 pub mod evidence;
 pub mod host;
@@ -42,6 +70,7 @@ pub mod prim;
 pub mod print;
 pub mod runtime;
 pub mod sched;
+pub mod sockets;
 pub mod syscall;
 pub mod tty;
 pub mod world;
@@ -50,7 +79,7 @@ pub use error::{Outcome, Thrown};
 pub use num::N;
 pub use prim::{integer_value, low_64_bits, never_collects, EngineOp, PrimDef, PrimKind, PRIMITIVES};
 pub use print::{display_value, write_value};
-pub use runtime::{CallNative, MachineCode, NativeExit, PlaceCode, RunWord, Runtime, Sink, Sessions, Stage, StageCheck, StageLower};
+pub use runtime::{CallNative, MachineCode, NativeExit, PlaceCode, RunWord, Runtime, Sink, Sessions, Stage, StageLower, StageWrap};
 
 use fixpt_heap::Value;
 

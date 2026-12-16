@@ -234,3 +234,106 @@ fn masking_keeps_writes_to_the_results_regions() {
                 (car (f 1))";
     assert!(check(said).is_ok(), "{:?}", check(said));
 }
+
+/// A sum or product built by `placing-in` is at its place's frozen data,
+/// `(acyclic r)`: it cannot be the value of the `letrena` that binds `r`,
+/// and reading it is an effect on `r`, which a `pure` closure may not have
+/// (`docs/fx26.md`, "Sums and products in a place").
+#[test]
+fn placed_data_stays_in_its_place() {
+    assert_eq!(
+        check(include_str!("programs/regions/data-escapes.fx")),
+        Err("the value of `letrena r` would outlive its region: its type is (sumof (#:some int) #:at (acyclic r))".to_string())
+    );
+    let e = check(include_str!("programs/regions/data-read-effect.fx"));
+    assert!(e.as_ref().is_err_and(|m| m.contains("beyond what is expected, it has (read (acyclic a))")), "{e:?}");
+    assert_eq!(
+        check(include_str!("programs/regions/data-other-region.fx")),
+        Err("a (sumof (#:some int)) is expected here, and this is a (sumof (#:some int) #:at (acyclic r))".to_string())
+    );
+}
+
+/// Data in the heap is where data in a place is expected, as frozen data
+/// is: the heap outlives every place. A branch's sums, one in the heap and
+/// one in the arena, join at the arena's; so do a `oneof`'s.
+#[test]
+fn heap_data_is_placed_data() {
+    assert_eq!(check(include_str!("programs/regions/data-covariant.fx")), Ok(vec!["int ! (maxeff spin (read (globals f)))".to_string()]));
+    assert_eq!(
+        check(concat!(
+            "(letrena r (let ((s (if (= 1 2) (placing-in r (sum #:a 1)) (sum #:b 2))))",
+            " (tagcase s (#:a k k) (#:b k k))))"
+        )),
+        Ok(vec!["int ! pure".to_string()])
+    );
+    assert_eq!(
+        check("(letrena r (the (oneof (sumof (#:a int) #:at (acyclic r)) (sumof (#:b int))) (sum #:b 1)))"),
+        Err("the value of `letrena r` would outlive its region: its type is (sumof (#:a int) (#:b int) #:at (acyclic r))".to_string())
+    );
+}
+
+/// `placing-in` takes a place and an expression; `#:at` comes last.
+#[test]
+fn placing_in_and_at_are_written_so() {
+    assert_eq!(check(include_str!("programs/regions/data-not-a-place.fx")), Err("a place is expected here, and this is a int".to_string()));
+    assert_eq!(check("(the (productof #:at acyclic (#:x int)) (product (#:x 1)))"), Err("`#:at region` last, after the parts".to_string()));
+    assert_eq!(check("(placing-in)"), Err("`(placing-in place expression)`".to_string()));
+}
+
+/// `(place-of @c)`, a constant's place (Kayak's, 2026-12-08): only of a
+/// constant; data built there is the heap's, so it may leave any body and
+/// a global may keep it; a builder polymorphic in its place builds there,
+/// its place inferred from the argument though its result says only the
+/// heap's `acyclic`; and `letfreeze` into a constant freezes into the heap
+/// (its data only built, so `acyclic`).
+#[test]
+fn a_constants_place_is_the_heaps() {
+    let why = "`place-of` takes a region constant, `@name`; a place variable is its place's value already";
+    assert_eq!(check(include_str!("programs/regions/place-of-variable.fx")), Err(why.to_string()));
+    assert_eq!(check("(place-of @db)"), Ok(vec!["(place @db) ! pure".to_string()]));
+    let left = "(letrena r (placing-in @db (sum #:a 1)))";
+    assert_eq!(check(left), Ok(vec!["(sumof (#:a int)) ! pure".to_string()]));
+    let typed = "(the (listof int acyclic) (rcons (place-of @db) 1 nil))";
+    assert_eq!(check(typed), Ok(vec!["(listof int acyclic) ! pure".to_string()]));
+    let frozen = "(letfreeze (r @db) (the (listof int r) (cons 1 nil)))";
+    assert_eq!(check(frozen), Ok(vec!["(listof int acyclic) ! pure".to_string()]));
+}
+
+/// `placing-in` never copies: each value it gives is a sum, product or
+/// `cons` it builds, through `if`, `let`, `begin`, `tagcase` and `the`; one
+/// built before (a variable's), a procedure's, or a list `list` builds in
+/// the heap, is refused where it is.
+#[test]
+fn placing_in_builds_what_it_gives() {
+    let none = |_: &str| Err(PLACING_NONE.to_string());
+    let refused = |name: &str| check(&std::fs::read_to_string(format!("{}/tests/programs/regions/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap());
+    assert_eq!(refused("placing-in-made.fx"), none(""));
+    assert_eq!(refused("placing-in-call.fx"), none(""));
+    assert_eq!(refused("placing-in-branch.fx"), none(""));
+    assert_eq!(refused("data-not-data.fx"), none(""));
+}
+
+/// A field's sum or product is built where its type says: in the place if
+/// `#:at` it, in the heap if the heap's (`Datum::InHeap`).
+#[test]
+fn placed_fields_are_where_their_types_say() {
+    assert_eq!(check(include_str!("programs/regions/placing-in-fields.fx")), Ok(vec!["int ! (maxeff spin (read (globals f)))".to_string()]));
+}
+
+/// A pair `placing-in` gives is built where its type says, as `rcons`'s
+/// would be: nothing saying, at `(acyclic r)`, so it cannot leave the
+/// `letrena`; told the heap's, in the heap, so it may.
+#[test]
+fn placed_pairs_are_where_their_types_say() {
+    let left = "(letrena r (placing-in r (cons 1 nil)))";
+    let why = "the value of `letrena r` would outlive its region: its type is (pairof int (listof int acyclic) (acyclic r))";
+    assert_eq!(check(left), Err(why.to_string()));
+    let told = "(letrena r (the (listof int) (placing-in r (cons 1 (cons 2 nil)))))";
+    assert_eq!(check(told), Ok(vec!["(listof int acyclic) ! pure".to_string()]));
+}
+
+/// What `placing-in` says of a value it does not build.
+const PLACING_NONE: &str = concat!(
+    "`placing-in` makes in its place the sums, products and pairs it builds, and this value is not built here:",
+    " build it here, or pass the place to what builds it"
+);

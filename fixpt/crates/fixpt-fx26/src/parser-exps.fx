@@ -13,9 +13,11 @@
 ;; what this file uses of them.
 (define parser-module ((proj (load-module "fx26:parser.fx") rs re rm rc rp)))
 (define forms-module ((proj (load-module "fx26:parser-forms.fx") rs re rm rc rp)))
-(import forms-module process-form given-form processes input-items item-form? run-item run-count
+(import forms-module process-form given-form processes module-file module-member module-with?
+        input-items item-form? run-item run-count syntax-item
         datum-form fresh-name written-relied relied-word? generative-conversions with-module
-        mapping-update-exp session-commit-exp via-rep-wrapped)
+        via-rep-wrapped placing-in-exp type-loads? exp-bindable!
+        place-of-form placing-place opened-stack opened-binder?)
 (define reader-types (with parser-module reader-types))
 (import reader-types atom lst dotted vec (type data syn))
 (define syn->datum (with parser-module syn->datum))
@@ -41,7 +43,7 @@
         load-cycle in-loaded-as loading-keys (type case-entry case-entries))
 ;; What a `typecase` tests, and how it is refused (`parser-forms.fx`).
 (import forms-module typecase-predicate typecase-usage typecase-needs-else typecase-else
-        typecase-shapes reify-usage)
+        typecase-shapes reify-usage desc-form-types desc-form-arity desc-form-usage)
 ;;; ------------------------------------------------------------ expressions
 ;; A `case` datum's kind (`TODO.md` §46): 0 an integer, 1 a character, 2
 ;; a string, 3 a symbol, 4 a boolean, and -1 none of these.
@@ -194,7 +196,10 @@
       (cond ((null? forms) (pfail-at "an empty body" a b))
             ((null? (cdr forms)) (parse-exp (car forms)))
             (else (e-begin (parse-exps forms) a b 0 0)))))
+  ;; Each name an expression binds one that may be (`exp-bindable!`).
   (parse-exp (->* (syn) exp)
+    (lambda (s) (exp-bindable! pfail-at (parse-exp-made s) (syn-start s) (syn-end s))))
+  (parse-exp-made (->* (syn) exp)
     (lambda (s)
       (tagcase s
         (atom (d a b xpn)
@@ -253,19 +258,13 @@
                   (stage-form (if (symbol=? head 'stage) '%stage '%session-check)
                               (keep (list e (nth items 3))) items 4 a b))))
         ;; Evidence (`docs/research/eval.md`): `(reify-effect E (given g …))` is
-        ;; `((proj %reify-effect E) (product (1 g) …))`, as `parse.rs`. And
-        ;; `(identity-of T)` (`TODO.md` §317) is `((proj %identity-of T) '(0))`,
-        ;; its operand made `T`'s description where it is checked.
-        ((reify-effect reify-region reify-type identity-of)
-         (begin (if (symbol=? head 'identity-of)
-                    (arity items 2 "`(identity-of type)`" a b)
-                    (at-least items 2 reify-usage a b))
+        ;; `((proj %reify-effect E) (product (1 g) …))`, as `parse.rs`.
+        ((reify-effect reify-region reify-type)
+         (begin (at-least items 2 reify-usage a b)
                 (e-app (e-proj (e-var (string->symbol (string-append "%" (symbol->string head)))
                                       a b 0 0)
                                (keep (list (nth items 1))) a b 0 0)
-                       (list (if (symbol=? head 'identity-of)
-                                 (e-quote (mk-list (list (atom 0 a b 0)) a b) a b 0 0)
-                                 (parse-exp (given-form pfail-at items 2 a b))))
+                       (list (parse-exp (given-form pfail-at items 2 a b)))
                        a b 0 0)))
         ;; `(eqv? a b)` (`TODO.md` §322) is `(%eqv? '(0) a b)`, as `parse.rs`.
         ((eqv?)
@@ -274,17 +273,26 @@
                        (list (e-quote (mk-list (list (atom 0 a b 0)) a b) a b 0 0)
                              (parse-nth items 1) (parse-nth items 2))
                        a b 0 0)))
-        ;; `(mapping-update! m k f d)` (`TODO.md` §324), as `parse.rs`: `mapping-update-exp`.
-        ((mapping-update!)
-         (begin (arity items 5 "`(mapping-update! mapping key procedure default)`" a b)
-                (mapping-update-exp (parse-nth items 1) (parse-nth items 2) (parse-nth items 3)
-                                    (parse-nth items 4) a b)))
-        ;; `(session-commit! s d decision)`: the initializer, which the
-        ;; program runs, then what it made recorded, or why not, as `parse.rs`.
-        ((session-commit!)
-         (begin (arity items 4 "`(session-commit! session pending decision)`" a b)
-                (session-commit-exp (parse-nth items 1) (parse-nth items 2) (parse-nth items 3)
-                                    a b)))
+        ;; A type's description as an operand (`TODO.md` §317, §337), as `parse.rs`:
+        ;; `(identity-of T)` is `((proj %identity-of T) '(0))`, `(data->bytes T x)`
+        ;; `((proj %data->bytes T) '(0) x)`, `(mmap-mapping-file K V p)` of two types.
+        ((identity-of data->bytes bytes->data mapping->file mmap-mapping-file mmap-mapping-store
+          mapping-store-add! mapping-store-merge! mapping-store-commit!)
+         (let ((t (desc-form-types head)))
+           (begin (arity items (desc-form-arity head) (desc-form-usage head) a b)
+                  (e-app (e-proj (e-var (string->symbol (string-append "%" (symbol->string head)))
+                                        a b 0 0)
+                                 (keep (if (= t 1) (list (nth items 1))
+                                           (list (nth items 1) (nth items 2))))
+                                 a b 0 0)
+                         (cons (e-quote (mk-list (list (atom 0 a b 0)) a b) a b 0 0)
+                               (parse-exps (drop items (+ 1 t))))
+                         a b 0 0))))
+        ((placing-in)
+         (begin (arity items 3 "`(placing-in place expression)`" a b)
+                (placing-in-exp pfail-at (parse-exp (placing-place (nth items 1)))
+                                (parse-nth items 2) a b)))
+        ((place-of) (parse-exp (place-of-form pfail-at items a b)))
         ((rlambda)
          (begin (at-least items 3 "`(rlambda region ((name type) …) body …)`" a b)
                 (let ((r (parse-exp (nth items 1))))
@@ -322,8 +330,7 @@
                                                            (syn-name (nth items 1))))
                             a b 0 0))))
         ;; Processes and `par` (`parser-forms.fx`).
-        ((spawn spawn-monitored send receive self par race attempt attempt-within pselect icell-get
-          icell-put!)
+        ((spawn spawn-monitored par race attempt attempt-within pselect)
          (parse-exp (process-form pfail-at items (parse-loaded processes #f #f a b) a b)))
         ((cond) (parse-cond (cdr items) a b))
         ((case) (parse-case (cdr items) a b))
@@ -403,6 +410,11 @@
                       (parse-loaded (syn-string (nth items 1)) input? #f a b)
                       (pfail (string-append usage ": the file's name, as a string")
                              (nth items 1))))))
+        ;; `(%app f e …)`: an application, where a binder around it binds the
+        ;; kernel's word `f` (`macros-walk.fx`'s `kernel-heads-written`).
+        ((%app) (if (null? (cdr items))
+                    (e-app (parse-exp (car items)) nil a b 0 0)
+                    (e-app (parse-nth items 1) (parse-exps (cdr (cdr items))) a b 0 0)))
         ;; `(%loaded "key" "path")`: the module of the file `key` names, as a
         ;; hidden global's definition is (`parse_loaded`).
         ((%loaded)
@@ -413,12 +425,18 @@
         ;; (`#:relied`, `written-relied`); a path to a module, `(with m x)`,
         ;; a `let` of it around the `with` of its binder (`with-module`).
         ((with)
+         (if (module-with? items)
+             (let ((load (parse-loaded (module-file (nth items 2)) #f #f a b)))
+               (parse-exp (module-member (nth items 2) load a b)))
          (let* ((m (begin (at-least items 2 "`(with module body …)`" a b)
                           (with-module pfail-at (nth items 1))))
                 (r (written-relied pfail-at (drop items 2)))
-                (w (e-with m (parse-body (extract r 2) a b) a b 0 0 (extract r 1))))
+                (o (get opened-stack))
+                (w (begin (if (opened-binder? m) (set opened-stack (cons m o)) #u)
+                          (e-with m (parse-body (extract r 2) a b) a b 0 0 (extract r 1))))
+                (w (begin (set opened-stack o) w)))
            (if (syn-symbol? (nth items 1)) w
-               (e-let (list (product (1 m) (2 (parse-exp (nth items 1))))) w a b 0 0))))
+               (e-let (list (product (1 m) (2 (parse-exp (nth items 1))))) w a b 0 0)))))
         (else
          (cond ((region-form? head) (parse-region-form items head a b))
                ((bloblet-form? head) (parse-bloblet head (cdr items) a b))
@@ -778,6 +796,12 @@
              (parse-module-items-in (append (expand-datatype (car fs)) (cdr fs)) inc? hid?))
             ((import? (car fs))
              (parse-module-items-in (append (expand-import (car fs)) (cdr fs)) inc? hid?))
+            ;; A top-level module's macro, which its shape reads.
+            ((= (syntax-item (car fs)) 1) (parse-module-items-in (cdr fs) inc? hid?))
+            ((= (syntax-item (car fs)) 2)
+             (pfail (string-append "a `module`'s `define-syntax` that a macro's expansion makes: "
+                                   "not yet, only in a `module` the program writes")
+                    (car fs)))
             ;; An expression: run as the module is made (`run-item`).
             ((not (item-form? (car fs)))
              (parse-module-items-in (cons (run-item (car fs)) (cdr fs)) inc? hid?))
@@ -959,20 +983,6 @@
       (else y s))))
 (define type-loaded-each (->* (syns-a) syns-a)
   (lambda (xs) (if (null? xs) xs (cons (type-loaded (car xs)) (type-loaded-each (cdr xs))))))
-;; Whether any of `xs` has a load in a type, as `type-loaded` finds them.
-(define type-loads? (->* (syns-a) bool)
-  (lambda (xs)
-    (and (not (null? xs))
-         (or (tagcase (car xs)
-               (lst (items d a b xpn)
-                 (let ((h (if (and (not (null? items)) (syn-symbol? (car items)))
-                              (syn-symbol (car items))
-                              '|()|)))
-                   (cond ((or (symbol=? h 'quote) (symbol=? h 'quasiquote)) #f)
-                         ((or (symbol=? h 'load-moduleof) (symbol=? h 'load-input-moduleof)) #t)
-                         (else (type-loads? items)))))
-               (else y #f))
-             (type-loads? (cdr xs))))))
 ;; The hidden global a load is, `x` (`parse-loaded`); refused at `a`..`b` if
 ;; its file was not read.
 (define loaded-name (->* (exp int int) symbol)

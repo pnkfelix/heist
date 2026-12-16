@@ -311,20 +311,24 @@
                 #u)
             (k-order-binders (cdr bs) lives))))))
 
-;; The place a `letfreeze` names: `heap`, or a place in scope.
+;; The place a `letfreeze` names: `heap`, a constant (whose place is the
+;; heap's, `(place-of @c)`), or a place in scope.
 (define k-resolve-place (->* (symbol int int) k-region)
   (lambda (n a b)
-    (if (symbol=? n 'heap)
-        (r-heap)
-        (let ((d (k-lookup-desc n)))
-          (if (null? d)
-              (k-fail (k-cat3 "`" (symbol->string n) "` is not a region") a b)
-              (tagcase (car d)
-                (ds-var (v k)
-                  (case k ((3) (r-var v))
-                          ((0) (k-fail (k-cat3 "`" (symbol->string n) "` is not a place") a b))
-                          (else (k-fail (k-cat3 "`" (symbol->string n) "` is not a region") a b))))
-                (else x (k-fail (k-cat3 "`" (symbol->string n) "` is not a region") a b))))))))
+    (let ((s (symbol->string n)))
+      (cond
+        ((symbol=? n 'heap) (r-heap))
+        ((and (> (string-length s) 0) (char=? (string-ref s 0) #\@)) (r-const n))
+        (else
+         (let ((d (k-lookup-desc n)))
+           (if (null? d)
+               (k-fail (k-cat3 "`" s "` is not a region") a b)
+               (tagcase (car d)
+                 (ds-var (v k)
+                   (case k ((3) (r-var v))
+                           ((0) (k-fail (k-cat3 "`" s "` is not a place") a b))
+                           (else (k-fail (k-cat3 "`" s "` is not a region") a b))))
+                 (else x (k-fail (k-cat3 "`" s "` is not a region") a b))))))))))
 ;; What a `letfreeze` into `place` freezes into: `(const p)` for its
 ;; place `p`, and for the heap, -1.
 (define k-freeze-into (->* (k-region) k-region)
@@ -631,8 +635,11 @@
                     (begin (add r) (k-walk-add-eff out e) (walk a) (walk b)))
                   (ty-markkey (a r) (begin (add r) (walk a)))
                   (ty-bloblet (fs z r) (begin (add r) (walks fs)))
-                  (ty-product (ps) (k-regions-parts ps seen out))
-                  (ty-sum (ps) (k-regions-parts ps seen out))
+                  ;; Placed, its region; the heap's frozen data's, none.
+                  (ty-product (ps prg)
+                    (begin (if (k-data-region? prg) #u (add prg)) (k-regions-parts ps seen out)))
+                  (ty-sum (ps prg)
+                    (begin (if (k-data-region? prg) #u (add prg)) (k-regions-parts ps seen out)))
                   (ty-union (ms) (walks ms))
                   (ty-allof (ms) (walks ms))
                   (ty-nlist (e z r) (begin (add r) (walk e)))
@@ -918,7 +925,7 @@
     (tagcase (k-get t)
       (ty-base (s) 0) (ty-void () 1) (ty-var (v) 2) (ty-subr (e ps r cv spc) 3) (ty-poly (bs x) 4)
       (ty-ref (x r) 5) (ty-pair (x y r nl) 6) (ty-tag (x y e r) 7) (ty-comp (x y e r once) 8)
-      (ty-markkey (x r) 9) (ty-product (ps) 10) (ty-sum (ps) 11) (ty-array (x nz r) 12)
+      (ty-markkey (x r) 9) (ty-product (ps prg) 10) (ty-sum (ps prg) 11) (ty-array (x nz r) 12)
       (ty-bloblet (fs z r) 13) (ty-link (x) 14) (ty-icell (x r) 15) (ty-place (r) 16)
       (ty-named (g ds) 17) (ty-nlist (e z r) 18) (ty-nat (z) 19)
       (ty-module (abs ds vs) 20) (ty-select (m n) 21) (ty-param (k n p) 22)

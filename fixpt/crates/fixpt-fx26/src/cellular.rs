@@ -32,6 +32,7 @@ enum Fact {
     Insts,
     Copied,
     ValueInsts,
+    ProjArgs,
 }
 
 /// One item of a word being built: a cell, a label, or a branch to one;
@@ -1029,7 +1030,11 @@ impl<'a> Compiler<'a> {
             // note, then the return.
             Exp::Proj { body, args } if self.certs.is_some() && (!tail || !matches!(self.exp_at(body), Exp::App { .. })) => {
                 self.exp(body, e, depth, code, false)?;
+                // As checking took them (`NodeFacts::proj_args`), else as
+                // written.
+                let args = self.c.facts.proj_args.get(&x).cloned().unwrap_or(args);
                 self.ops.push(("%proj".to_string(), args));
+                self.fact_of.insert((true, self.ops.len() - 1), (x, Fact::ProjArgs));
                 code.push(Item::Op(self.ops.len() - 1));
                 self.done(code, tail);
             }
@@ -1615,7 +1620,12 @@ impl<'a> Compiler<'a> {
     /// How many of `n` parser-tree nodes are left once `x`'s are counted,
     /// as `compile.fx`'s `c-inline-room` counts them: negative, and counted
     /// no further, once they run out, or at a form that makes a closure,
-    /// which an inlined body would have to capture its slots in.
+    /// which an inlined body would have to capture its slots in; or at an
+    /// expression whose value is changed as it is given (converted to a
+    /// convention, a module reshaped) or a `stage`'s code, which its form's
+    /// facts say how to make: a driver that compiles form by form (the REPL
+    /// in the native convention, `compile-note-inline!`) keeps a body to
+    /// inline into later forms, whose facts are theirs (`TODO.md` §352).
     fn inline_room(&self, x: ExpId, n: i64) -> i64 {
         self.room(x, n, false)
     }
@@ -1629,6 +1639,9 @@ impl<'a> Compiler<'a> {
             return n;
         }
         let all = |xs: &[ExpId], n: i64| xs.iter().fold(n, |n, a| if n < 0 { n } else { self.room(*a, n, withs) });
+        if self.c.facts.changed(x) || self.c.facts.staged.contains_key(&x) {
+            return -1;
+        }
         match self.exp_at(x).clone() {
             Exp::With { body, .. } if withs => self.room(body, n, withs),
             Exp::Lambda { .. } | Exp::RLambda { .. } | Exp::Letrec { .. } | Exp::Prompt { .. } | Exp::Module(_) | Exp::With { .. } => -1,
@@ -2052,9 +2065,40 @@ impl<'a> Compiler<'a> {
     /// arguments, it is a `let` of them.
     pub(crate) fn applied_lambda(&self, f: ExpId, n: usize) -> Option<(Vec<Sym>, ExpId)> {
         match self.lambda_of(f)? {
-            (ps, body, None) if ps.len() == n => Some((ps, body)),
+            (ps, body, None) if ps.len() == n && !self.dependent_lambda(f) => Some((ps, body)),
             _ => None,
         }
+    }
+
+    /// Whether lambda `f` (under forms that compile to nothing) is a
+    /// dependent procedure: a parameter's type, as written, selects from an
+    /// earlier parameter, or from a path from one (`(select o t)`,
+    /// `(select (with o m) t)`). Applied at once, it is called, not made a
+    /// `let`: its body is of the earlier parameter's types as opened, which
+    /// only a call instantiates from its arguments for the cells' verifier
+    /// (`TODO.md` §220). As the compiler written in FX-26's
+    /// `c-dependent-params?`.
+    fn dependent_lambda(&self, mut f: ExpId) -> bool {
+        let params = loop {
+            match self.exp_at(f) {
+                Exp::PLambda { body, .. } | Exp::The { exp: body, .. } | Exp::Convention { exp: body, .. } => f = *body,
+                Exp::RLambda { lambda, .. } => f = *lambda,
+                Exp::Lambda { params, .. } => break params.clone(),
+                _ => return false,
+            }
+        };
+        params.iter().enumerate().any(|(i, (_, t))| {
+            let Some(t) = t else { return false };
+            let mut found = Vec::new();
+            self.c.selects_in(*t, &mut crate::ast::TySet::default(), &mut found);
+            found.iter().any(|(m, _, _)| {
+                let mut base = *m;
+                while let Some(&(within, _)) = self.c.arena.withs.paths.get(&base) {
+                    base = within;
+                }
+                params[..i].iter().any(|(n, _)| *n == base)
+            })
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2666,6 +2710,42 @@ impl<'a> Compiler<'a> {
                 self.note_made(x, code);
                 self.prim(code, "%region-make-bloblet", n)?;
             }
+            // A field made in the heap, as its type says: as any.
+            BlobletOp::Placed | BlobletOp::PlacedField if self.c.facts.datum.get(&x) == Some(&Datum::InHeap) => {
+                self.exp(args[1], e, depth, code, false)?;
+            }
+            // `( place kind v … -- d )`: the place, then the sum or product
+            // as `%make-frozen`'s operands, made there.
+            // A pair: `rcons`'s, as the checker instantiated it.
+            BlobletOp::Placed | BlobletOp::PlacedField if let Exp::App { args: xs, .. } = self.exp_at(args[1]).clone() => {
+                self.exp(args[0], e, depth, code, false)?;
+                self.exp(xs[0], e, depth + 1, code, false)?;
+                self.exp(xs[1], e, depth + 2, code, false)?;
+                self.note_op(x, "rcons", code);
+                self.standard_on("rcons", 3, code)?;
+            }
+            BlobletOp::Placed | BlobletOp::PlacedField => {
+                self.exp(args[0], e, depth, code, false)?;
+                let n = match self.exp_at(args[1]).clone() {
+                    Exp::Sum(t, v) => {
+                        self.int(code, 36);
+                        let sym = self.heap.intern(self.c.interner.name(t));
+                        self.lit(code, sym);
+                        self.exp(v, e, depth + 3, code, false)?;
+                        4
+                    }
+                    Exp::Product(fields) => {
+                        self.int(code, 37);
+                        for (i, (_, f)) in fields.iter().enumerate() {
+                            self.exp(*f, e, depth + 2 + i, code, false)?;
+                        }
+                        2 + fields.len()
+                    }
+                    _ => return Err("a placed construction is a sum or a product".into()),
+                };
+                self.note_made(x, code);
+                self.prim(code, "%region-make-frozen", n)?;
+            }
             BlobletOp::Ref(i) => {
                 self.exps(args, e, depth, code)?;
                 self.field(code, i as i64 + 2);
@@ -2978,6 +3058,7 @@ impl<'a> Compiler<'a> {
             let found = match fact {
                 Some((x, Fact::Insts)) => m.insts.get(x).cloned(),
                 Some((x, Fact::ValueInsts)) => m.value_insts.get(x).cloned(),
+                Some((x, Fact::ProjArgs)) => m.proj_args.get(x).cloned(),
                 Some((x, Fact::Copied)) => m.insts.get(x).filter(|i| i.len() == 4).map(|i| i[..3].to_vec()),
                 _ => None,
             };
