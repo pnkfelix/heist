@@ -95,6 +95,10 @@ buffer, or one on the frame."
 
 "Set while the editor runs; C-x C-c clears it."
 (define running (ref bool @ed) (new #t))
+"The directory the editor was started in, with its last `/` (main.fx sets
+it, from `$HEIST_CWD`, bin/heist-edit's); \"\": not known. A buffer of no
+file is in it: a name typed there is a name in it."
+(define start-directory (ref string @ed) (new ""))
 
 ;;; ------------------------------------------------------------ the frame's fields
 

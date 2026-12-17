@@ -251,11 +251,18 @@ CFA's awaited (`awaited`), nor eldoc's turn due. What a process such as
            ;; A replay's file is its trace's: what the trace's first line says was opened.
            (header (if (string=? replay "") (the (sumof (#:header json) (#:bad string)) (sum #:bad "")) (trace-load! replay)))
            (file (tagcase header (#:header j (json-ref-string j "file")) (#:bad why (extract o #:file))))
+           ;; Where the editor was started (a replay: where its recording was), with its last `/`.
+           (cwd (tagcase header
+                  (#:header j (json-ref-string j "cwd"))
+                  (#:bad why (tagcase (get-environment-variable "HEIST_CWD")
+                               (#:value s (if (or (string=? s "") (string=? s "/")) s (string-append s "/")))
+                               (else z "")))))
            (real (if web (m-web::web-front-end (extract o #:port)) (m-terminal::terminal-front-end (extract o #:idle))))
            (recorded (and (string=? replay "") (not (string=? (extract o #:record) ""))
                           (trace-record! (extract o #:record)
                                          (json-object (list (json-field "t" (json-str "trace")) (json-field "v" (json-int 1))
                                                             (json-field "file" (json-str file))
+                                                            (json-field "cwd" (json-str cwd))
                                                             (json-field "front" (json-str (if web "web" "terminal")))
                                                             (json-field "heist" (json-str (tagcase (get-environment-variable "HEIST_VERSION") (#:value s s) (else z ""))))
                                                             (json-field "warning" (json-str trace-warning))))
@@ -277,6 +284,7 @@ CFA's awaited (`awaited`), nor eldoc's turn due. What a process such as
                                      (#:prefix (the keys nil)) (#:mini m-frame::no-mini) (#:painter painter)))))
       (begin
         (set-class! painter display)
+        (set m-frame::start-directory cwd)
         ;; A trace's note of each screen painted: its hash.
         (m-frame::set-painter! (lambda ((old screen) (new screen))
                                  (begin (if (or (trace-recording?) (trace-replaying?))

@@ -35,7 +35,7 @@
 (hide (import m-buffer insert-string add-buffer-attacher! own-file? runs-as subscribe attach-to-buffer set-visited-file new-buffer buffer-of with-text with-point done goto-line notify all-modified
               (type buffer command snapshot)))
 
-(hide (import m-frame frame-of running replace-text find-buffer same-actor? unique-name buffer-made find-file-buffer with-echo selected-window draw echo in-buffer show-buffer and-then
+(hide (import m-frame start-directory frame-of running replace-text find-buffer same-actor? unique-name buffer-made find-file-buffer with-echo selected-window draw echo in-buffer show-buffer and-then
  other-window-or-split show-other-window read-completing read-string
  expand-file-name file-text listing-name-column 
  listing-of listing-text save-buffer-to
@@ -486,7 +486,9 @@ file read into a new buffer -- or, if it is a directory, its listing."
                         (list (lambda ()
                                 (if (tagcase (the (sumof (#:names (listof string @pf)) (#:failed io-error)) (list-dir file))
                                       (#:names ns #t) (#:failed e #f))
-                                    (let* ((dir (simplify-directory (string-append file "/")))
+                                    (let* ((dir (let ((d (simplify-directory (string-append file "/"))))
+                                                  ;; `.` alone, where no directory is known: itself.
+                                                  (if (string=? d "") "./" d)))
                                            (name (string-append (base-name (substring dir 0 (- (string-length dir) 1))) "/"))
                                            (t (string->rope (listing-text dir)))
                                            ;; Point at the first name after `../`.
@@ -503,10 +505,10 @@ file read into a new buffer -- or, if it is a directory, its listing."
 
 (define-frame-command (find-file) (fr f)
   (let ((dir (let ((b (selected-window f)))
-               (loop dir-of spin ((bs buffer-infos (extract f #:buffers))) string
-                 (cond ((null? bs) "")
+               (loop dir-of (maxeff spin (read @ed)) ((bs buffer-infos (extract f #:buffers))) string
+                 (cond ((null? bs) (get start-directory))
                        ((same-actor? (extract (car bs) #:actor) (extract b #:buffer))
-                        (directory-of (extract (car bs) #:file)))
+                        (let ((d (directory-of (extract (car bs) #:file)))) (if (string=? d "") (get start-directory) d)))
                        (else (dir-of (cdr bs))))))))
     (read-completing f "Find file: " dir (sum #:files #u)
                  (lambda ((fr (actor frame)) (f frame) (typed string))

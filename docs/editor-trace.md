@@ -46,6 +46,10 @@ differs is where the two runs part, and is said.
   it died, `bin/heist-edit` appends `"how":"died"` with Fixpt's exit
   status and what it wrote to standard error, and puts the terminal
   back. No `end`: cut short from outside.
+- **The directory the editor was started in** is the trace's `cwd`
+  (`bin/heist-edit` gives it as `$HEIST_CWD`, since it changes to
+  `editor/`): a buffer with no file finds files and runs commands
+  there, and a replay uses the trace's.
 - **A replay** takes its file's name from the trace, gives the keys with
   no waiting (`--timed`: as recorded), and at the trace's end hands the
   keyboard to the user, or with `--check` ends: exit 0 and `replay: N
@@ -60,8 +64,7 @@ differs is where the two runs part, and is said.
   the editor killed (`died`, exit 137). The first report made with it:
   `editor/tests/traces/find-file-period.trace`.
 - **Not yet:** all the UI scenarios through `--traces` (three run:
-  agree); the directory the editor was started in, in the trace's first
-  line; a message put in the echo area by a key's own turn ("is
+  agree); a message put in the echo area by a key's own turn ("is
   undefined", "Quit") as a note, which only the screen's hash has; the
   web front end tried.
 

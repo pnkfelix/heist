@@ -47,6 +47,8 @@ for f in "$@"; do
   set -- "$@" "$f"
 done
 [ -z "$web" ] || set -- --web "$port" "$@"
+# Where it was started: a buffer of no file is there (editor/frame.fx, `start-directory`).
+export HEIST_CWD="$PWD"
 cd "$heist/editor" || exit 2
 # Where the editor's own files are, for it to know a buffer of one
 # (editor/buffer.fx, `own-file?`).

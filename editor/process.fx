@@ -30,7 +30,7 @@
 (hide (import m-buffer new-buffer buffer-of with-text with-point with-marks done say unsubscribe
               notify (type buffer)))
 
-(hide (import m-frame same-actor? frame-of with-echo selected-window draw echo in-buffer
+(hide (import m-frame start-directory same-actor? frame-of with-echo selected-window draw echo in-buffer
  new-window show-buffer split-showing read-string find-buffer find-file-buffer
  unique-name buffer-made expand-file-name file-text goto-position go-to-place
  define-command! 
@@ -284,9 +284,11 @@ editor's own)."
 (define* selected-directory (subr turn-eff (frame) string)
   (lambda (f)
     (let ((b (extract (selected-window f) #:buffer)))
-      (loop go spin ((bs buffer-infos (extract f #:buffers))) string
-        (cond ((null? bs) "")
-              ((same-actor? (extract (car bs) #:actor) b) (directory-of (extract (car bs) #:file)))
+      (loop go (maxeff spin (read @ed)) ((bs buffer-infos (extract f #:buffers))) string
+        ;; A buffer of no file is in the directory the editor was started in.
+        (cond ((null? bs) (get start-directory))
+              ((same-actor? (extract (car bs) #:actor) b)
+               (let ((d (directory-of (extract (car bs) #:file)))) (if (string=? d "") (get start-directory) d)))
               (else (go (cdr bs))))))))
 
 ;;; ------------------------------------------------------------ compiling
