@@ -1,0 +1,3 @@
+(choose (a) (b) (c))
+(:- (ok) (<= 2 (count (a) (b) (c))))
+(never (<= (count (a) (b) (c)) 0))

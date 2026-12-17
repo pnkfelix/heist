@@ -1,0 +1,4 @@
+; args: 0
+; An aggregate is one side of a comparison.
+(p 1)
+(:- (q) (count (for [x] (p x))))

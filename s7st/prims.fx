@@ -403,8 +403,8 @@ pair or vector met again, compared with what it is being compared with
 already, is taken to be alike (R7RS's `equal?`)."
 (define* s7-equal? (subr s7-eff (s7-value s7-value) bool)
   (lambda (a b)
-    (let ((seen-p (the (eqtable (ref s7-value @sc) s7-values @sc @sc) (make-eqtable (ref-identity))))
-          (seen-v (the (eqtable (arrayof s7-value @sc) s7-values @sc @sc) (make-eqtable (array-identity)))))
+    (let ((seen-p (the (mapping (ref s7-value @sc) s7-values @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+          (seen-v (the (mapping (arrayof s7-value @sc) s7-values @sc) (make-mapping (identity-of (arrayof s7-value @sc))))))
       (letrec ((assumed? (subr s7-eff (s7-value s7-values) bool)
                  (lambda (b l) (and (pair? l) (or (s7-eqv? b (car l)) (assumed? b (cdr l))))))
                (go (subr s7-eff (s7-value s7-value) bool)
@@ -412,18 +412,18 @@ already, is taken to be alike (R7RS's `equal?`)."
                    (or (s7-eqv? a b)
                        (tagcase a
                          (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (tagcase b
-                                   (#:pair q (let-fields q ((q-car #:car) (q-cdr #:cdr)) (let ((prior (eqtable-ref seen-p car nil)))
+                                   (#:pair q (let-fields q ((q-car #:car) (q-cdr #:cdr)) (let ((prior (mapping-ref seen-p car nil)))
                                              (or (assumed? b prior)
-                                                 (begin (eqtable-set! seen-p car (cons b prior))
+                                                 (begin (mapping-set! seen-p car (cons b prior))
                                                    (and (go (get car) (get q-car))
                                                         (go (get cdr) (get q-cdr))))))))
                                    (else y #f))))
                          (#:str s (tagcase b (#:str t (string=? (get s) (get t))) (else y #f)))
                          (#:vec v (tagcase b
                                   (#:vec w (and (= (array-length v) (array-length w))
-                                              (let ((prior (eqtable-ref seen-v v nil)))
+                                              (let ((prior (mapping-ref seen-v v nil)))
                                                 (or (assumed? b prior)
-                                                    (begin (eqtable-set! seen-v v (cons b prior))
+                                                    (begin (mapping-set! seen-v v (cons b prior))
                                                       (all (array->list v) (array->list w)))))))
                                   (else y #f)))
                          (#:bytes v (tagcase b

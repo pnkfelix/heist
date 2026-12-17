@@ -1,0 +1,7 @@
+(w #:a (- 3))
+(w #:b 2)
+(w #:c (- 1))
+(w #:d 4)
+(choose (for (s x) (w x _)))
+(:- (ok) (<= (- 2) (sum (for [w x] (s x) (w x w))) 2))
+(never (not (ok)))

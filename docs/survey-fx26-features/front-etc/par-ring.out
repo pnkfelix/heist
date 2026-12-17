@@ -1,0 +1,17 @@
+par 13 seq 13
+cut within 5 ms: -2
+pure : (moduleof (desc ints (listof int acyclic)) (desc link (productof (#:a int) (#:b int))) (desc links (listof link acyclic)) (desc graph (productof (#:n int) (#:edges links))) (desc placing (productof (#:x ints) (#:y ints))) (desc turned (sumof (#:placed placing) (#:none unit))) (desc arranged (productof (#:x ints) (#:y ints) (#:cost int))) (val adjacent? (subr spin (graph int int) bool)) (val such (subr spin (int (subr spin (int int) bool)) graph)) (val size (subr spin (graph) int)) (val graph-of (subr spin (int links) graph)) (val with-edges (subr spin (graph links) graph)) (val complete (subr spin (int) graph)) (val path-graph (subr spin (int) graph)) (val cycle (subr spin (int) graph)) (val circulant (subr spin (int ints) graph)) (val complete-bipartite (subr spin (int int) graph)) (val complement (subr spin (graph) graph)) (val beside (subr spin (graph graph) graph)) (val join (subr spin (graph graph) graph)) (val cartesian (subr spin (graph graph) graph)) (val direct (subr spin (graph graph) graph)) (val strong (subr spin (graph graph) graph)) (val lexicographic (subr spin (graph graph) graph)) (val cube (subr spin (int) graph)) (val line-graph (subr spin (graph) graph)) (val kneser (subr spin (int int) graph)) (val petersen (subr spin () graph)) (val on-circle (subr spin (graph) placing)) (val in-grid (subr spin (graph int) placing)) (val crossings (subr spin (graph placing) int)) (val mirror (subr spin (graph) ints)) (val turns (subr spin (graph) ints)) (val turned (subr spin (graph int) turned)) (val spread-out (subr spin (graph) placing)) (val mirrored-by (subr spin (graph ints) placing)) (val induced (subr spin (graph ints) graph)) (val cut (subr spin (graph int) ints)) (val in-parts (subr spin (graph int) placing)) (val symmetric (subr spin (graph) placing)) (val draw (subr spin (string graph placing) string))) ! (read (globals %shared:/home/pnkfelix/Dev/LangPlay/heist/ring/pure.fx))
+petersen : (subr spin () graph) ! (read (globals pure))
+cube : (subr spin (int) graph) ! (read (globals pure))
+cut : (subr spin (graph int) (select pure ints)) ! (read (globals pure))
+symmetric : (subr spin (graph) placing) ! (read (globals pure))
+crossings : (subr spin (graph placing) int) ! (read (globals pure))
+g1 : graph ! (maxeff spin (read (globals cube)))
+g2 : graph ! (maxeff spin (read (globals petersen)))
+both : (subr (maxeff (read @globals) spin nondet) () int) ! pure
+seq : (subr (maxeff (read @globals) spin) () int) ! pure
+#<sum done> : (sumof (#:done unit) (#:failed io-error)) ! (maxeff (read @globals) spin (io stdout) nondet)
+limited : (subr (maxeff (read @globals) spin nondet) (int) int) ! pure
+#<sum done> : (sumof (#:done unit) (#:failed io-error)) ! (maxeff (read @globals) spin (io stdout) nondet)
+ : (sumof (#:done unit) (#:failed io-error)) ! (maxeff (read @globals) spin (io stdout) nondet)
+! evaluation failed: evaluation step limit exceeded

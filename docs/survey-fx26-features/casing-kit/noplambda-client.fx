@@ -1,0 +1,7 @@
+(define lists (load-module "/tmp/claude-1000/-home-pnkfelix-Dev-LangPlay-heist/46ab960c-d90d-49c1-a62f-76e247c8f855/scratchpad/survey/casing-kit/noplambda-lists.fx"))
+(import lists map filter delete)
+(define n (ref int @c) (new 0))
+(map (lambda ((x int)) (begin (set n (+ (get n) x)) (* x x))) (list 1 2 3))
+(get n)
+(filter (lambda ((x int)) (> x 1)) (list 1 2 3))
+(delete "b" (list "a" "b" "c") string=?)

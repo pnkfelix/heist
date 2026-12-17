@@ -1,0 +1,7 @@
+ANSWER on_team(ada) on_team(cy) on_team(eli)
+ANSWER on_team(ada) on_team(dee) on_team(eli)
+ANSWER on_team(ben) on_team(cy) on_team(eli)
+ANSWER on_team(ben) on_team(dee) on_team(eli)
+MODELS 4
+SATISFIABLE
+[exit 30]

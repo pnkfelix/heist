@@ -1,0 +1,11 @@
+{"t":"agents","you":3,"agents":[{"id":3,"name":"a \"b\" \u00e9","chosen":0},{"id":4,"name":"x","chosen":7}]}
+{"t":"exit","how":"signal 2","running":false}
+wire : (moduleof (val hex-encode (subr pure (string) string)) (val hex-decode (subr pure (string) string)) (val sha1 (subr pure (string) string)) (val base64 (subr pure (string) string)) (val json-string (subr pure (string) string)) (val percent-decode (subr spin (string) string)) (val utf8-decode (subr spin (string) string)) (val utf8-bytes (subr pure (string) string))) ! (read (globals %shared:/home/pnkfelix/Dev/LangPlay/heist/front/wire.fx))
+json-string : (subr pure (string) string) ! (read (globals wire))
+kit-macros : (moduleof) ! (read (globals %shared:/home/pnkfelix/Dev/LangPlay/heist/kit/macros.fx))
+json : (subr (maxeff spin (read (globals json json-string))) (datum) string) ! pure
+agent-json : (subr pure (agent) datum) ! pure
+as : (listof agent acyclic) ! pure
+agents-json : (subr (maxeff spin (read (globals agent-json json json-string))) ((listof agent acyclic) int) string) ! pure
+#<sum done> : (sumof (#:done unit) (#:failed io-error)) ! (maxeff spin (io stdout) (read (globals agent-json agents-json as json json-string)))
+#<sum done> : (sumof (#:done unit) (#:failed io-error)) ! (maxeff spin (io stdout) (read (globals json json-string)))

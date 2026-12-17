@@ -1,0 +1,5 @@
+ANSWER p(1) p(2) p(3) q(1) q(3)
+ANSWER p(1) p(2) p(3) q(2) q(3)
+MODELS 2
+SATISFIABLE
+[exit 30]

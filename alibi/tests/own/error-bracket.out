@@ -1,0 +1,4 @@
+alibi version 0.1.0
+Reading from error-bracket.alibi
+*** ERROR: (alibi): error-bracket.alibi:4: a bracket is not closed
+[exit 65]

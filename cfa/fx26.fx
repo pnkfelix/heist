@@ -33,18 +33,18 @@ elements."
         ;; Kept for code not known to call: a session's module (staged
         ;; code, M-: in the editor), staged code, processes and what is
         ;; sent them, and what is stored where the model does not follow
-        ;; (arrays, eqtables, icells). Found by the standard types
+        ;; (arrays, mappings, icells). Found by the standard types
         ;; (`,apropos` at the REPL): a parameter of procedure, module,
         ;; session or process type, or of any type.
         "make-session" "%stage" "stage" "%session-check" "%session-eval-check" "%session-eval-make"
         "%processes:spawn-process" "%processes:spawn-monitored" "%processes:par2" "%processes:race2"
         "%processes:attempt1" "%processes:attempt-within1" "%processes:send"
         "%processes:icell-put!" "icell-put!" "%sched" "seal-code" "native-procedure" "stay-cellular"
-        "array-set!" "make-array" "list->array" "rmake-array" "flatarray-set!" "make-flatarray" "eqtable-set!"))
+        "array-set!" "make-array" "list->array" "rmake-array" "flatarray-set!" "make-flatarray" "mapping-set!"))
 "Standard procedures whose result is what was stored where the model does
 not follow it: anything."
 (define fx-unknown-result strings
-  (list "array-ref" "flatarray-ref" "array->list" "eqtable-ref" "icell-get" "%processes:icell-get"
+  (list "array-ref" "flatarray-ref" "array->list" "mapping-ref" "icell-get" "%processes:icell-get"
         "%processes:receive"))
 (define fx-passing strings (list "reverse" "append" "datum-list"))
 

@@ -12,6 +12,9 @@ and keeps to that rule.
 | `(loop go E ((x T init) …) R body)` | `(letrec ((go (subr E (T …) R) (lambda (x …) body))) (go init …))` |
 | `(when c e …)` | `(if c (begin e …) #u)` |
 | `(unless c e …)` | `(if c #u (begin e …))` |
+| `(match e (pattern body) ...)` (`kit/match.fx`) | a datum against patterns in order: `,x` binds, a literal is itself, `(p . p)` a pair; so `((add ,a ,b) …)`, `((-> . ,cols) …)`. Import `(only match unquote)` |
+| `(do-each E (l T list) body)` | `(loop go E ((l T list)) unit (if (null? l) #u (begin body (go (cdr l)))))`: `body` at each place of a list |
+| `(map-each E (l T list) R body)` | `(loop go E ((l T list)) R (if (null? l) nil (cons body (go (cdr l)))))`: the list of `body`'s values |
 | `(def-prim name min max (a) body)` | `(s7-prim! name min max (lambda ((a s7-values)) body))`, s7st only |
 
 `loop` is a named loop, typed: its variables, each with its type and
@@ -52,6 +55,27 @@ which is a tag of s7st's values. A name in quoted data does not count.
 `tools/macros/rewrite.py` counts a file's kit import as defining what it
 names, and adds a macro it needs to the import's `only`.
 
+## `match`
+
+`kit/match.fx` (2026-11-30) is Fixpt's typed `match` (its TODO §319: a
+syntax type for patterns, `,x` a binder the signature gives to the
+clause's body), as it came: until Fixpt 2d2d34d5 compiled `(equal? x
+'sym)` as `eq?` it compared a pattern's symbol by `symbol=?` first
+(`docs/fx26-surprises.md`, entry 38). It is in a file of its own because
+it defines `unquote` as a mark, which an importer must take with it
+(entry 37).
+
+**It does not yet meet the rule above.** Its definition is some 1,200
+characters. Its first uses, three places in `casing/model.fx` that ask
+whether a datum is headed `->` or `col`, are 6 characters shorter in all,
+and the import costs 116. It is there because it was offered and to find
+out what it costs to run (nothing: a dispatch of thirty clauses takes
+0.34 s where the chain of `string=?` takes 0.32 s). Where it would pay
+is casing's dispatches on a form's head (95 arms of `(string=? h "…")`,
+35 `(nth d N)`), written as `((if ,c ,a ,b) …)`; not done: an arm then
+checks its form's length where today `nth` fails or the rest is ignored,
+so what a malformed model is told would change, arm by arm.
+
 ## Records
 
 `kit/records.fx` copies a record with some fields changed:
@@ -68,9 +92,11 @@ refused: `docs/requests/fixpt-macro-imports-2.md`, item 1):
 ```
 
 so that `(settings-but s (count #t))` is `s` but for its `count`. A
-procedural macro costs a program about 15 ms once, when it loads
+procedural macro cost a program about 15 ms once, when it loaded
 (`docs/requests/should-work.md` §23), so these are not in `kit/macros.fx`,
-which every program loads.
+which every program loads. Since Fixpt 5926600e it is 4 ms from `.fasl`s
+(`docs/fx26-surprises.md`, entry 23), so that reason is gone; they have
+not been moved.
 
 `tools/macros/updaters.py [--write] FILE…` finds the `product`s that copy
 most of their fields from one variable, and rewrites a type's where its

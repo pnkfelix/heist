@@ -245,6 +245,56 @@ and needs z3 for the multiplying:
       VERIFICATION SUCCESSFUL
     ...
 
+## alibi: say what a solution is
+
+Put this in `seats.alibi`: three guests, two tables, and two of them who
+must not share one.
+
+```scheme
+(guest (each #:ann #:bob #:cy))
+(table (.. 1 2))
+(:- (= (choose (for (at g t) (table t))) 1) (guest g))   ; each guest at one table
+(never (at #:ann t) (at #:bob t))                        ; ann and bob apart
+(show at 2)
+```
+
+    bin/alibi seats.alibi 0
+
+`0` asks for every answer; without it you get one.
+
+    Answer: 1
+    (at #:ann 2) (at #:bob 1) (at #:cy 2)
+    ...
+    SATISFIABLE
+
+    Models       : 4
+
+Now say what is better, and it finds the best: add
+
+```scheme
+(minimize (for [1 t] (at #:cy t) (at #:bob t)))   ; cy would rather not sit with bob
+```
+
+and each answer is followed by its `Optimization:` cost, down to
+`OPTIMUM FOUND`. `bin/alibi --text seats.alibi` shows the program with
+its variables replaced (what the solver is given).
+
+The notation is clingo's language as s-expressions. As in FX-26, a bare
+name is a variable and a keyword stands for itself: `g` and `t` above
+are variables, `#:ann` a constant (leave the `#:` off and alibi warns
+that the name is in the rule only once). `(:- head body ...)` is a rule, `(never ...)` a constraint, `(for A B ...)`
+"A, where B". [docs/alibi.md](docs/alibi.md) has a table of it beside
+clingo's, and `bin/alibi --from-clingo FILE.lp` writes a clingo program
+in it.
+
+`alibi/tests/examples/` is a course in the language, ratso's: nineteen
+programs from facts and rules to planning in a blocks world, each
+explained in its comments, then five puzzles; each `.lp` is ratso's
+file and the `.alibi` beside it the same in alibi's notation (the
+comments are ratso's, and speak of clingo's spelling). Try
+`bin/alibi alibi/tests/examples/06_n_queens.alibi -c n=8 0` (the `-c`
+overrides the program's `(const n 8)`).
+
 ## The CFA: who calls whom
 
 `cfa/tests/basic.scm` passes procedures around:
@@ -421,6 +471,51 @@ editor; click the text to give the keys back to the editor after
 clicking in one. `M-x literals-as-images` goes back. (`literals-cleaned`
 and `literals-direct` put them in the editor's own page, without their
 scripts or with them: [front](docs/front.md) says what each risks.)
+
+## vault: boxes in boxes, in space
+
+    $ bin/vault --web --open things.world
+
+A world of boxes in boxes. `+ box` adds one; click a box's name to
+choose it, drag it to move it (into another box, if you let go inside
+one), drag the ball at its corner for its size, double click to shut
+it to a token or open it. `enter` steps into the box chosen: its space
+is now all round, with no walls; `leave` steps out. `alias` makes a
+portal onto the box chosen: through its dashed outline you see that
+box's space, and `enter` on it steps through (`back`, or the browser's
+Back, returns you). `portal...` makes the box chosen a door to an
+address you type: `/notes/plans` (a box by its names), or the address
+another `bin/vault --web` printed, for a door into that other world.
+`rename` and `text` give a box words.
+
+A box is told how to be by its children's names: put a box in it named
+`scale` with the text `0.25` and what is in it is a miniature; one
+named `arrows` with the text `shown` and its children's order is drawn;
+one named `turn` with the text `free` and boxes there can be turned.
+A child named `backgroundColor` with the text `deep blue` colours it;
+`view` with `list` shows its children as a stack of cards; `render`
+with `graph` draws its own text (`a-b b-c c-a`) as a graph in it, and
+with `model` shows a 3D model a Heist program wrote (`#Lglb"…"`).
+
+Ctrl-click chooses several; `group` puts them in a box, `collapse`
+undoes one. A box with a child named `script` is a script: give it the
+text `nudge`, put a box named `dx` with the text `50` in it or above
+it, choose something, and press the script's green knob.
+
+Open the same address in a second window: both are in one world, and
+each sees what the other has chosen. The world is kept in
+`things.world` (`bin/vault things.world` prints it as an outline).
+
+From a headset on your network:
+
+    $ bin/vault --web --listen 0.0.0.0 things.world
+
+Open the address there and press `Enter VR`. Reach into a box and pinch
+to take it; a panel of buttons floats low in front. There is no
+keyboard in there: on the desk's page choose `follow: headset`, and
+`rename` and `text` there give words to whatever the headset has
+chosen. This has been run against an emulated headset only, so say
+what a real one does ([vault](docs/vault.md)).
 
 ## When something is slow or odd
 

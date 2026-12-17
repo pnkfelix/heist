@@ -1,0 +1,56 @@
+at-term|p(@f(1)).
+optN|{a;b}. #minimize{1:a;1:b}. :- not a, not b.|--opt-mode=optN
+sum-head|p(1..3). 2 #sum { X,X : q(X) : p(X) } 4.
+min-head|p(1..3). 1 #min { X : q(X) : p(X) } 2.
+rec-count|p(1). q :- 1 #count { X : p(X) }. p(2) :- q.
+rec-sum-neg|p(1). q :- #sum { X : p(X) } >= 1. p(-2) :- q.
+rec-min|p(3). q :- #min { X : p(X) } <= 3. p(1) :- q.
+external|#external e(1). a :- e(1). b :- not e(1).
+heuristic|{a}. #heuristic a. [1,true]
+edge|{a}. #edge (1,2) : a.
+script|#script (python) def f(): return 1 #end. p(1).
+defined|#defined q/1. p :- q(1). r.
+project|{a;b}. #project a/0.|--project
+theory|#theory t { }. p.
+show-cond|p(1..3). #show big(X) : p(X), X > 1.
+show-term|p(1..2). #show X+10 : p(X).
+const-expr|#const n = 2*3+1. p(n).
+string|p("a b"). q(X) :- p(X).
+priorities|{a;b;c}. :- not a, not b. #minimize{2@2:a; 1@1:b; 3@1:c}.
+weak|{a;b}. :- not a, not b. :~ a. [3@1] :~ b. [1@1,x]
+maximize|{a;b}. #maximize{2:a; 1:b}.
+interval-head|p(1..3). q(X..X+1) :- p(X).
+arith|p(X) :- X = (7 \ 3) + |-2| + 2**3 + (6 & 3) + (6 ? 1) + (6 ^ 3) + ~1.
+infsup|p(#inf). p(#sup). p(1). q(X) :- p(X), X < 5.
+notnot|{a}. b :- not not a.
+truefalse|a :- #true. b :- #false. c :- not #false.
+chain|p(1..5). q(X) :- p(X), 1 < X < 5 != 9.
+anon|p(1,2). p(2,3). q(X) :- p(X,_).
+bind-interval|q(X) :- X = 1..3.
+multi-guard|p(1..4). {q(X)} :- p(X). ok :- 1 < #count { X : q(X) } < 4.
+neq-guard|p(1..3). {q(X)} :- p(X). odd :- #count { X : q(X) } != 2.
+agg-eq-var-sum|p(1..3). {q(X)} :- p(X). s(S) :- S = #sum { X : q(X) }.
+cond-nested|p(1..2). r(1..2). {q(X)} :- p(X). ok :- q(X) : p(X), r(X).
+disj-pool|a(1;2) ; b.
+disj|a ; b ; c. :- a.
+neg-head|-a :- b. {b}. a :- not b.
+not-head|not a :- b. {a;b}.
+choice-body|{a;b}. c :- 1 { a ; b } 1.
+body-brace-count|p(1..3). {q(X)} :- p(X). two :- 2 { q(X) }.
+tuple|p((1,2)). q(X,Y) :- p((X,Y)).
+empty-tuple|p(()). q :- p(()).
+unary-tuple|p((1,)). q(X) :- p((X,)).
+func-nest|p(f(g(1),h(a,"s"))). q(X) :- p(f(g(X),_)).
+neg-number-arg|p(-1). q(X) :- p(X), X < 0. r(-X) :- p(X).
+classical-neg-fun|-p(f(1)). q(X) :- -p(X).
+include-missing|#include "nope.lp".
+unsafe-body|p(X) :- not q(X).
+div-zero|p(1). q(X) :- p(Y), X = Y / 0.
+big-number|p(2147483647). q(X) :- p(Y), X = Y + 1.
+show-sig-neg|-a. b. #show -a/0.
+program-parts|#program base. p. #program other. q.
+minimize-cond|p(1..3). {q(X)} :- p(X). :- not q(1), not q(2). #minimize { X,X : q(X), X > 1 }.
+count-tuple-dup|p(1..2). c(N) :- N = #count { 1 : p(X) }.
+sum-plus|p(-1). p(2). s(S) :- S = #sum+ { X : p(X) }.
+max-empty|m(M) :- M = #max { X : p(X) }. 
+min-empty|m(M) :- M = #min { X : p(X) }. 

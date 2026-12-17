@@ -1,0 +1,5 @@
+ANSWER backup_on_call reach(a) reach(b) reach(c) reach(start)
+ANSWER on_call reach(a) reach(b) reach(c) reach(start)
+MODELS 2
+SATISFIABLE
+[exit 30]

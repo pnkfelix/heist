@@ -1,0 +1,4 @@
+ANSWER d(a,-3) d(b,-1) d(c,-3) d(d,1) d(e,-9) d(f,2) d(g,2)
+MODELS 1
+SATISFIABLE
+[exit 30]

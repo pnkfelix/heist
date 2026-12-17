@@ -1,0 +1,41 @@
+;; casing's records with sums and unions in place of strings and dummies.
+;; 1. A multiplicity: a sum, read once from the keyword the model wrote.
+(define-type mult (sumof (#:one unit) (#:lone unit) (#:some unit) (#:set unit)))
+(define-type said-mult (oneof false mult))          ; "" today: none said
+(define mult-of (subr pure (datum) said-mult)
+  (lambda (d) (if (keyword? d)
+                  (case (keyword->symbol d)
+                    ((one) (the mult (sum #:one #u))) ((lone) (the mult (sum #:lone #u)))
+                    ((some) (the mult (sum #:some #u))) ((set) (the mult (sum #:set #u)))
+                    (else #f))
+                  #f)))
+(define mult-holds (subr pure (mult int) string)
+  (lambda (m v) (tagcase m (#:one u "exactly one") (#:lone u "at most one") (#:some u "at least one") (#:set u "any"))))
+;; the default where none is said: `one` for a set, `set` for a relation
+(define decided (subr pure (said-mult int) mult)
+  (lambda (m arity) (if (bool? m) (if (= arity 1) (sum #:one #u) (sum #:set #u)) m)))
+(mult-holds (decided (mult-of '#:lone) 2) 0)
+(mult-holds (decided (mult-of '#:var) 2) 0)
+;; 2. A sig's parent and region: a name or none, not "".
+(define-type sig-info (productof (#:name string) (#:parent (oneof false string)) (#:region (oneof false string))))
+(define top? (subr pure (sig-info) bool) (lambda (s) (bool? (extract s #:parent))))
+(define parent-name (subr pure (sig-info) string)
+  (lambda (s) (let ((p (extract s #:parent))) (if (string? p) (string-append "extends " p) "top"))))
+(parent-name (product (#:name "B") (#:parent "A") (#:region #f)))
+(parent-name (product (#:name "A") (#:parent #f) (#:region #f)))
+;; 3. A binding: a value now, or code and its scope; no dummy matrix, no dummy code.
+(define-type matrix (productof (#:arity int)))
+(define-type binding (productof (#:name string) (#:is (sumof (#:now matrix) (#:later (productof (#:code datum) (#:scope env)))))))
+(define-type env (listof binding acyclic))
+(define bind-now (subr pure (string matrix env) env)
+  (lambda (n v e) (cons (product (#:name n) (#:is (sum #:now v))) e)))
+(define bind-later (subr pure (string datum env) env)
+  (lambda (n d e) (cons (product (#:name n) (#:is (sum #:later (product (#:code d) (#:scope e))))) e)))
+(define what (subr pure (env) string)
+  (lambda (e) (tagcase (extract (car e) #:is) (#:now v "a value") (#:later l (if (null? (extract l #:scope)) "code at the top" "code in a scope")))))
+(what (bind-now "x" (product (#:arity 1)) nil))
+(what (bind-later "y" '(join x r) (bind-now "x" (product (#:arity 1)) nil)))
+;; 4. A solve's answer, three ways (combo's sat-sat / sat-unsat / sat-unknown are ints 10, 20, 0).
+(define-type solved (sumof (#:found unit) (#:none unit) (#:gave-up unit)))
+(define solved-of (subr pure (int) solved) (lambda (st) (cond ((= st 10) (sum #:found #u)) ((= st 20) (sum #:none #u)) (else (sum #:gave-up #u)))))
+(tagcase (solved-of 0) (#:found u "instance found") (#:none u "no instance found") (#:gave-up u "no answer in the time given"))

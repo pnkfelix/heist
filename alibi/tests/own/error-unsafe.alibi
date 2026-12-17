@@ -1,0 +1,4 @@
+; args: 0
+; A variable that nothing gives a value.
+(p 1)
+(:- (q x y) (p x))

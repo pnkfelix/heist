@@ -1,0 +1,35 @@
+; 06: N-Queens -- combinatorial search in two dimensions
+;
+; Corresponds to book §3.10 (Search in Two Dimensions).
+;
+; Place N queens on an N x N board so that no two attack each other.
+; This is *the* standard demonstration of declarative search: the
+; program below is close to a direct transcription of the English
+; rules of the puzzle, with no board-scanning algorithm anywhere in
+; sight. Compare it to how you would write this with nested loops and
+; backtracking in an imperative language.
+
+(const n 8)
+(row (.. 1 n))
+(col (.. 1 n))
+; interval facts (03): n rows, n columns
+
+; GENERATE: exactly one queen per row, in some column.
+(:- (<= 1 (choose (for (queen r c) (col c))) 1) (row r))
+
+; TEST: no two queens share a column...
+(never (queen r1 c) (queen r2 c) (!= r1 r2))
+; ...or a diagonal (same "R - C" or same "R + C").
+(never (queen r1 c1) (queen r2 c2) (!= r1 r2) (= (- r1 c1) (- r2 c2)))
+(never (queen r1 c1) (queen r2 c2) (!= r1 r2) (= (+ r1 c1) (+ r2 c2)))
+
+(show queen 2)
+
+; Try it:
+;   ratso 1 examples/06_n_queens.lp        (one solution)
+;   ratso -c n=4 0 examples/06_n_queens.lp  (all solutions for a 4x4 board)
+;
+; Rows never need a "no two in the same row" constraint: the choice
+; rule's "1 { } 1" already forces exactly one queen per row, so that
+; requirement is generated, not tested. Try relaxing it to `{ } 1` and
+; see how many more (partial) placements show up.

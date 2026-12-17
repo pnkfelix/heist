@@ -1,0 +1,4 @@
+alibi version 0.1.0
+Reading from error-aggregate.alibi
+*** ERROR: (alibi): error-aggregate.alibi:4: an aggregate is compared with something: (>= (count ...) 2)
+[exit 65]

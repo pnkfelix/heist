@@ -135,11 +135,11 @@ exports, each by the name importers see and its own."
 (define-type s7-library (productof (#:name string) (#:ns s7-ns) (#:exports (listof s7-export acyclic))))
 "A hash table (table.fx): its kind, its entries in order, and their index."
 (define-type s7-ids
-  (productof (#:pairs (eqtable (ref s7-value @sc) int @sc @sc))
-             (#:cells (eqtable (ref string @sc) int @sc @sc))
-             (#:arrays (eqtable (arrayof s7-value @sc) int @sc @sc))
-             (#:bytes (eqtable (arrayof int @sc) int @sc @sc))
-             (#:units (eqtable (ref unit @sc) int @sc @sc))))
+  (productof (#:pairs (mapping (ref s7-value @sc) int @sc))
+             (#:cells (mapping (ref string @sc) int @sc))
+             (#:arrays (mapping (arrayof s7-value @sc) int @sc))
+             (#:bytes (mapping (arrayof int @sc) int @sc))
+             (#:units (mapping (ref unit @sc) int @sc))))
 (define-type s7-table
   (productof (#:id (ref unit @sc))
              (#:kind symbol)                                         ; eqv, equal, string or string-ci

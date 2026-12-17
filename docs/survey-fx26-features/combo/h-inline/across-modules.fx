@@ -1,0 +1,6 @@
+;; the loop in one file, the procedures another module's (as blast.fx calling sat.fx's lit-neg)
+(define m (load-module "lits.fx"))
+(import m lit-var lit-neg lit-negative?)
+(define run (subr (maxeff spin (read @globals)) (int int int) int)
+  (lambda (i l acc) (if (= i 100000000) acc (run (+ i 1) (lit-neg (+ l 2)) (+ acc (if (lit-negative? l) (lit-var l) 1))))))
+(define main (subr (maxeff spin (read @globals)) () int) (lambda () (modulo (run 0 8 0) 100)))

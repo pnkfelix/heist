@@ -1,0 +1,23 @@
+;; A turn (cancellable: reads, allocates, spins) given a time limit by attempt-within.
+(define-effect turn-eff (maxeff spin nondet (read @globals) (read @ed) (alloc @ed)))
+(define-type outcome (sumof (#:ok int) (#:lost string) (#:slow unit)))
+(define state (ref int @ed) (new 7))
+(define forever (subr turn-eff (int) int)
+  (lambda (st) (letrec ((go (subr turn-eff (int) int) (lambda (n) (go (+ n (get state)))))) (go st))))
+(define quick (subr turn-eff (int) int) (lambda (st) (+ st (get state))))
+(define run-turn (subr (maxeff turn-eff) ((subr turn-eff (int) int) int) outcome)
+  (lambda (m st)
+    (attempt-within 50
+      (the outcome (sum #:ok (m st)))
+      (lambda ((why string)) (the outcome (sum #:lost why)))
+      (lambda () (the outcome (sum #:slow #u))))))
+(define show (subr pure (outcome) string)
+  (lambda (o) (tagcase o (#:ok n (string-append "ok " (int->string n)))
+                         (#:lost w (string-append "lost: " w))
+                         (#:slow u "stopped: over its time"))))
+(define main (subr (maxeff turn-eff (io stdout)) () int)
+  (lambda () (begin
+(write-out (show (run-turn quick 1))) (write-out "\n")
+(write-out (show (run-turn forever 1))) (write-out "\n")
+(write-out (show (run-turn (lambda ((st int)) (car (the (listof int acyclic) nil))) 1))) (write-out "\n")
+(write-out (show (run-turn quick 2))) (write-out "\n") 0)))

@@ -1,0 +1,3 @@
+(choose (in (.. 1 4)))
+(never (!= (count (for [x] (in x))) 2))
+(never (in 1) (in 2))

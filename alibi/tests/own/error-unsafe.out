@@ -1,0 +1,5 @@
+alibi version 0.1.0
+Reading from error-unsafe.alibi
+*** warning: (alibi): `y` is in (:- (q x y) (p x)) once: a variable (a constant is #:y; `_` if any value will do)
+*** ERROR: (alibi): a head has a variable that its rule's body gives no value (it is unsafe)
+[exit 65]

@@ -1,0 +1,5 @@
+(choose (a) (b) (c))
+(never (not (a)) (not (b)) (not (c)))
+(minimize (for [(@ 3 1)] (a)))
+(minimize (for [(@ 2 1)] (b)))
+(minimize (for [(@ 1 2)] (c)))

@@ -1,0 +1,7 @@
+(define t (subr cb-eff (datum) int) (lambda (d) (ival 0 d 0 nil)))
+(t '(+ 1 (* 2 3)))
+(t '(- 5))
+(t '(- 5 2))
+(t '(mod (- 7) 3))
+(t '(if (- 1 1) 10 (let ((y 4)) (+% y 13))))
+(t '(neg% (size 3)))

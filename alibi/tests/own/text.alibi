@@ -1,0 +1,12 @@
+; args: --text
+; The ground program, written: a choice with bounds, an aggregate that is decided and one that is not,
+; a conditional literal, a disjunction, a cost, a term shown.
+(item #:a 3) (item #:b 5)
+(<= 1 (choose (for (pick i) (item i _))) 2)
+(:- (heavy) (>= (sum (for [w i] (pick i) (item i w))) 6))
+(:- (two) (= (count (for [i] (item i _))) 2))
+(:- (all) (for (pick i) (item i _)))
+(or (left) (right))
+(never (left) (not (heavy)))
+(minimize (for [(@ w 1) i] (pick i) (item i w)))
+(show-term (chosen i) (pick i))

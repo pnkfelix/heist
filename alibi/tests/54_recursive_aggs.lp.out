@@ -1,0 +1,15 @@
+ANSWER ability(1) ability(2) ability(3) ability(4) alive(1) alive(2) alive(3) alive(4) kill_ok n_alive(4) player(1) player(2) player(3) player(4)
+ANSWER ability(1) ability(2) ability(3) alive(1) alive(2) alive(3) dead(4) kill_ok n_alive(3) player(1) player(2) player(3) player(4)
+ANSWER ability(1) ability(2) ability(4) alive(1) alive(2) alive(4) dead(3) kill_ok n_alive(3) player(1) player(2) player(3) player(4)
+ANSWER ability(1) ability(3) ability(4) alive(1) alive(3) alive(4) dead(2) kill_ok n_alive(3) player(1) player(2) player(3) player(4)
+ANSWER ability(2) ability(3) ability(4) alive(2) alive(3) alive(4) dead(1) extra_dead kill_ok n_alive(3) player(1) player(2) player(3) player(4)
+ANSWER alive(1) alive(2) dead(3) dead(4) n_alive(2) player(1) player(2) player(3) player(4)
+ANSWER alive(1) alive(3) dead(2) dead(4) n_alive(2) player(1) player(2) player(3) player(4)
+ANSWER alive(1) alive(4) dead(2) dead(3) n_alive(2) player(1) player(2) player(3) player(4)
+ANSWER alive(2) alive(3) dead(1) dead(4) n_alive(2) player(1) player(2) player(3) player(4)
+ANSWER alive(2) alive(4) dead(1) dead(3) n_alive(2) player(1) player(2) player(3) player(4)
+ANSWER alive(3) alive(4) dead(1) dead(2) n_alive(2) player(1) player(2) player(3) player(4)
+ANSWER alive(4) dead(1) dead(2) dead(3) few n_alive(1) player(1) player(2) player(3) player(4)
+MODELS 12
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,4 @@
+ANSWER at(bird,1) at(blue,2) at(cat,4) at(coffee,2) at(dog,2) at(fish,3) at(green,3) at(juice,3) at(milk,4) at(red,1) at(tea,1) at(white,4)
+MODELS 1
+SATISFIABLE
+[exit 30]

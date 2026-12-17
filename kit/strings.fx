@@ -39,33 +39,29 @@
 "The strings of `ss`, one after another."
 (define string-concatenate
   (poly ((p place)) (subr (read (acyclic p)) ((listof string (acyclic p))) string))
-  (plambda ((p place))
-    (lambda (ss) (apply string-append ss))))
+  (lambda (ss) (apply string-append ss)))
 
 "The characters of `l`, last first, as a string (SRFI 13's
 reverse-list->string): for a string built a character at a time on a list."
 (define reverse-list->string
   (poly ((p place)) (subr (read (acyclic p)) ((listof char (acyclic p))) string))
-  (plambda ((p place))
-    (lambda (l) (list->string (the (listof char acyclic) (reverse l))))))
+  (lambda (l) (list->string (the (listof char acyclic) (reverse l)))))
 
 "The strings of `ss` with `sep` between each two (SRFI 130's string-join,
 its default grammar)."
 (define string-join
   (poly ((p place)) (subr (read (acyclic p)) ((listof string (acyclic p)) string) string))
-  (plambda ((p place))
-    (lambda (ss sep)
+  (lambda (ss sep)
       (letrec ((go (subr (read (acyclic p)) ((listof string (acyclic p))) (listof string acyclic))
                  (lambda (ss) (if (null? ss) nil
                                   (the (listof string acyclic) (cons sep (the (listof string acyclic) (cons (car ss) (go (cdr ss))))))))))
-        (if (null? ss) "" (apply string-append (the (listof string acyclic) (cons (car ss) (go (cdr ss))))))))))
+        (if (null? ss) "" (apply string-append (the (listof string acyclic) (cons (car ss) (go (cdr ss)))))))))
 
 "The fields of `s` between the `c`s, empty ones too: \"a,,b\" is \"a\", \"\"
 and \"b\"; \"\" is one empty field."
 (define string-split
   (poly ((r region)) (subr (alloc r) (string char) (listof string r)))
-  (plambda ((r region))
-    (lambda (s c)
+  (lambda (s c)
       (let ((n (string-length s)))
         (letrec ((go (subr (alloc r) (int int) (listof string r))
                    ;; The fields from `start`, which `i` is scanning.
@@ -73,14 +69,13 @@ and \"b\"; \"\" is one empty field."
                      (cond ((>= i n) (cons (substring s start n) nil))
                            ((char=? (string-ref s i) c) (cons (substring s start i) (go (+ i 1) (+ i 1))))
                            (else (go start (+ i 1)))))))
-          (go 0 0))))))
+          (go 0 0)))))
 
 "The words of `s`: its runs of what is not whitespace (SRFI 13's
 string-tokenize, of whitespace)."
 (define string-tokenize
   (poly ((r region)) (subr (alloc r) (string) (listof string r)))
-  (plambda ((r region))
-    (lambda (s)
+  (lambda (s)
       (let ((n (string-length s)))
         (letrec ((go (subr (alloc r) (int int) (listof string r))
                    ;; A word begins at `start` if start < i.
@@ -89,7 +84,7 @@ string-tokenize, of whitespace)."
                            ((char-whitespace? (string-ref s i))
                             (if (< start i) (cons (substring s start i) (go (+ i 1) (+ i 1))) (go (+ i 1) (+ i 1))))
                            (else (go start (+ i 1)))))))
-          (go 0 0))))))
+          (go 0 0)))))
 
 "`s` made `n` long (SRFI 13's string-pad-right): `c`s added at its right,
 or its first `n` characters kept."

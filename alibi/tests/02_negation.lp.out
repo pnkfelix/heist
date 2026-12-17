@@ -1,0 +1,5 @@
+ANSWER a c
+ANSWER b
+MODELS 2
+SATISFIABLE
+[exit 30]

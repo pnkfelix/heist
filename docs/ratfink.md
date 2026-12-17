@@ -61,6 +61,12 @@ Like combo (`docs/combo.md`), it is used two ways:
   aliases or temporaries in a `let`'s inits, ratfink makes them in the
   order Twobit does (right to left), as combo does, so that term ids,
   constant names and playback text are shakedown's.
+- **The tables of terms are kit's** (`kit/tables.fx`, `htable`;
+  2026-12-02): terms by operator and arguments, and the two tables of
+  equalities pushed into an `ite`'s arms, whose keys are compared by
+  walking them, with an effect. Until then `core.fx` had a table of its
+  own for them (73 lines). The tables by a term's id are Fixpt's
+  (`fx26:table.fx`), whose hash and equality are pure.
 
 ## The solver in this process (`ratfink/solver-combo.fx`)
 

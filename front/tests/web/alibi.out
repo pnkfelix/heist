@@ -1,0 +1,35 @@
+opened: 101
+hello alibi | seats.alibi 0 | True
+start | seats.alibi 0
+alibi version 0.1.0
+Reading from seats.alibi
+Solving...
+Answer: 1
+(at #:ann 2) (at #:bob 1) (at #:cy 2)
+Answer: 2
+(at #:ann 1) (at #:bob 2) (at #:cy 2)
+Answer: 3
+(at #:ann 1) (at #:bob 2) (at #:cy 1)
+Answer: 4
+(at #:ann 2) (at #:bob 1) (at #:cy 1)
+SATISFIABLE
+
+Models       : 4
+Calls        : 1
+exit exit 30
+start | seats.alibi prefer.alibi
+alibi version 0.1.0
+Reading from seats.alibi prefer.alibi
+Solving...
+Answer: 1
+(at #:ann 2) (at #:bob 1) (at #:cy 2)
+Optimization: 0
+OPTIMUM FOUND
+
+Models       : 1
+  Optimum    : yes
+Optimization : 0
+Calls        : 1
+exit exit 30
+ended: 0
+[exit 0]

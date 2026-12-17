@@ -1,0 +1,6 @@
+(each (p 1) (p 2 3))
+(q (each #:a #:b))
+(:- (r x) (p x))
+(:- (s x y) (p x y))
+(u (each (f 1) (f 2)))
+(:- (v x) (u (f x)))

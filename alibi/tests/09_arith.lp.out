@@ -1,0 +1,4 @@
+ANSWER abs(2) half(1,0) half(2,1) half(3,1) half(4,2) half(5,2) m(0) m(1) m(2) n(1) n(2) n(3) n(4) n(5) p(1) p(2) pow(8) sq(1,1) sq(2,4) sq(3,9) sq(4,16) sq(5,25)
+MODELS 1
+SATISFIABLE
+[exit 30]

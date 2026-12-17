@@ -1,0 +1,10 @@
+ANSWER big(2) d(1) d(2) d(3) in(1) in(2) mn(-2) mx(4) n(2) p(2) q s(2) w(1,4) w(2,-2) w(3,5)
+ANSWER big(2) d(1) d(2) d(3) in(1) in(3) mn(4) mx(5) n(2) p(2) q s(9) w(1,4) w(2,-2) w(3,5)
+ANSWER big(2) d(1) d(2) d(3) in(2) in(3) mn(-2) mx(5) n(2) p(0) s(3) w(1,4) w(2,-2) w(3,5)
+ANSWER big(3) d(1) d(2) d(3) in(1) in(2) in(3) mn(-2) mx(5) n(3) p(3) q s(7) w(1,4) w(2,-2) w(3,5)
+ANSWER d(1) d(2) d(3) in(1) mn(4) mx(4) n(1) p(1) q s(4) w(1,4) w(2,-2) w(3,5)
+ANSWER d(1) d(2) d(3) in(3) mn(5) mx(5) n(1) p(0) s(5) w(1,4) w(2,-2) w(3,5)
+ANSWER d(1) d(2) d(3) mn(#sup) mx(#inf) n(0) p(0) s(0) w(1,4) w(2,-2) w(3,5)
+MODELS 7
+SATISFIABLE
+[exit 30]

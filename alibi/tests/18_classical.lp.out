@@ -1,0 +1,4 @@
+ANSWER -b -p(2) a p(1) q
+MODELS 1
+SATISFIABLE
+[exit 30]

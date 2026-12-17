@@ -1,0 +1,25 @@
+== fails.fx
+check:          fixpt: the FX-26 front end: fails.fx:1:1: error: cellular word: car or cdr of a non-pair
+check --module: fixpt: the FX-26 front end: fails.fx:1:1: error: cellular word: car or cdr of a non-pair
+compile-file:   ; compiled `fails.fx` to `fails.fasl`
+== fails-module.fx
+check:          fixpt: the FX-26 front end: fails-module.fx:1:1: error: cellular word: car or cdr of a non-pair
+check --module: fixpt: the FX-26 front end: fails-module.fx:1:1: error: cellular word: car or cdr of a non-pair
+compile-file:   fixpt compile-file: error: cellular word: car or cdr of a non-pair
+compile-file:     and as a program's file: in `fails-module.fx`: unbound variable `module-parameters`
+== passes-no-empty-list.fx
+check:          ; both checkers agree
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-no-empty-list.fx` to `passes-no-empty-list.fasl`
+== passes-module.fx
+check:          ; both checkers agree
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-module.fx` to `passes-module.fasl`
+== passes-same-file.fx
+check:          ; both checkers agree
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-same-file.fx` to `passes-same-file.fasl`
+== passes-quoted.fx
+check:          ; both checkers agree
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-quoted.fx` to `passes-quoted.fasl`

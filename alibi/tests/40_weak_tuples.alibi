@@ -1,0 +1,4 @@
+(choose (a) (b))
+(minimize (for [(@ 1 0) #:t] (a)))
+(minimize (for [(@ 1 0) #:t] (b)))
+(minimize (for [(@ 2 0) #:u] (a)))

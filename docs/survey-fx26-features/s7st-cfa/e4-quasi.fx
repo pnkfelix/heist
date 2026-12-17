@@ -1,0 +1,12 @@
+;; lower.fx's builders as quasiquote
+(define kl (load-module "/home/pnkfelix/Dev/LangPlay/heist/kit/lists.fx")) (import kl map)
+(define* rt-op (subr pure (symbol) datum) (lambda (name) (the datum `(extract T ,name))))
+(define* if-datum (subr pure (datum datum datum) datum)
+  (lambda (t a b) (the datum `(if (,(rt-op 'true?) ,t) ,a ,b))))
+(define* call-datum (subr pure (datum (listof datum acyclic)) datum)
+  (lambda (op args) (the datum `(,(rt-op 'calln) ,op (list ,@args)))))
+(define* lam-datum (subr pure ((listof symbol acyclic) datum) datum)
+  (lambda (ps body) (the datum `(lambda ,(map (lambda ((p symbol)) (the datum `(,p rt-value))) ps) (begin (,(rt-op 'tick)) ,body)))))
+(if-datum 'x 1 2)
+(call-datum 'f (list 1 2 3))
+(lam-datum (list 'p0 'p1) 'p0)

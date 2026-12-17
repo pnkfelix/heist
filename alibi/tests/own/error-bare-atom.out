@@ -1,0 +1,4 @@
+alibi version 0.1.0
+Reading from error-bare-atom.alibi
+*** ERROR: (alibi): error-bare-atom.alibi:3: an atom was expected: `rain` is a variable (the atom of no arguments is (rain))
+[exit 65]

@@ -1,0 +1,21 @@
+ANSWER a(1) a(2) c p r(1) r(2)
+ANSWER a(1) a(2) c q r(1) r(2)
+ANSWER a(1) a(2) d p r(1) r(2)
+ANSWER a(1) a(2) d q r(1) r(2)
+ANSWER a(1) a(2) e p r(1) r(2)
+ANSWER a(1) a(2) e q r(1) r(2)
+ANSWER a(2) b(1) c p r(1) r(2)
+ANSWER a(2) b(1) c q r(1) r(2)
+ANSWER a(2) b(1) d p r(1) r(2)
+ANSWER a(2) b(1) d q r(1) r(2)
+ANSWER a(2) b(1) e p r(1) r(2)
+ANSWER a(2) b(1) e q r(1) r(2)
+ANSWER b(1) b(2) c p r(1) r(2)
+ANSWER b(1) b(2) c q r(1) r(2)
+ANSWER b(1) b(2) d p r(1) r(2)
+ANSWER b(1) b(2) d q r(1) r(2)
+ANSWER b(1) b(2) e p r(1) r(2)
+ANSWER b(1) b(2) e q r(1) r(2)
+MODELS 18
+SATISFIABLE
+[exit 30]

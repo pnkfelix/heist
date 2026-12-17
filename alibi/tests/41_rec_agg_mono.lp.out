@@ -1,0 +1,4 @@
+ANSWER p q(1) q(2) r
+MODELS 1
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,5 @@
+(define-generative lam int #:seal as-lam #:unseal lam-number)
+(define-generative contour int #:seal as-contour #:unseal contour-number)
+(define-generative call int #:seal as-call #:unseal call-number)
+(define* push (subr pure (call contour lam) contour) (lambda (call c l) c))
+(push (as-call 3) (as-lam 5) (as-contour 0))

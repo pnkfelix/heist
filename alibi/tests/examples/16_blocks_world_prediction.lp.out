@@ -1,0 +1,4 @@
+ANSWER holds(on(a,table),0) holds(on(a,table),1) holds(on(a,table),2) holds(on(a,table),3) holds(on(b,a),0) holds(on(b,c),3) holds(on(b,table),1) holds(on(b,table),2) holds(on(c,a),2) holds(on(c,a),3) holds(on(c,table),0) holds(on(c,table),1)
+MODELS 1
+SATISFIABLE
+[exit 30]

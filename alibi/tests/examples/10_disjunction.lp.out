@@ -1,0 +1,9 @@
+ANSWER approve(1) approve(2) approve(3)
+ANSWER approve(1) approve(3) escalate(2)
+ANSWER approve(1) approve(3) reject(2)
+ANSWER approve(2) approve(3) reject(1)
+ANSWER approve(3) escalate(2) reject(1)
+ANSWER approve(3) reject(1) reject(2)
+MODELS 6
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,6 @@
+(item #:a 3)
+(item #:b 5)
+(item #:c 7)
+(choose (for (pick i) (item i _)))
+(never (> (sum (for [w i] (pick i) (item i w))) 10))
+(:- (ok) (>= (sum (for [w i] (pick i) (item i w))) 8))

@@ -1,0 +1,21 @@
+;; As d-fail-abort.fx, the control masked: the tag is made in a region of the command's own (letregion) and
+;; given to the parser, which is polymorphic in that region.
+(define-effect st-eff (maxeff spin (read @globals) (read @cb) (write @cb) (alloc @cb)))
+(define count (ref int @cb) (new 0))
+(define make-term (subr st-eff (int) int) (lambda (x) (begin (set count (+ (get count) 1)) (+ x (get count)))))
+(define-type result (sumof (#:term int) (#:error string)))
+(define-type ints (listof int acyclic))
+(define parse-term (poly ((f region)) (subr (maxeff st-eff (goto f)) ((prompt-tag result string st-eff f) ints) int))
+  (plambda ((f region))
+    (lambda (failed xs)
+      (cond ((null? xs) (make-term 0))
+            ((< (car xs) 0) (abort-current-continuation failed "unknown constant"))
+            (else (+ (make-term (car xs)) ((proj parse-term f) failed (cdr xs))))))))
+(define run-command (subr st-eff (ints) result)
+  (lambda (xs)
+    (letregion f
+      (let ((failed (the (prompt-tag result string st-eff f) (make-continuation-prompt-tag))))
+        (prompt failed (sum #:term ((proj parse-term f) failed xs)) (lambda ((m string)) (sum #:error m)))))))
+(run-command (list 1 2 3))
+(run-command (list 1 -2 3))
+(get count)

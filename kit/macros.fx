@@ -50,3 +50,25 @@ the fields read in order, `(let ((x (extract p k)) ...) body)` of it."
   (syntax-rules
     ((_ e ((x k) ...) body)
      (let ((p e)) (let ((x (extract p k)) ...) body)))))
+
+"`(do-each E (l T list) body)`: `body` for each place in `list`, in order: `l` is the list from that place
+on (`(car l)` its element), of type T, a list's. `body` is of effect E and is done for what it does. It is
+`(loop go E ((l T list)) unit (if (null? l) #u (begin body (go (cdr l)))))`, the commonest loop of all,
+with nothing to name and no way to forget the step. (One body: a macro's signature cannot yet say that a
+binder is in scope of each of several, Fixpt's TODO §289; write `(begin ...)`.)"
+(define-syntax do-each
+  (macro (_ desc (l @ bvar desc expr) body @ expr) expr
+    (bind l in body))
+  (syntax-rules
+    ((_ eff (l t init) body)
+     (letrec ((go (subr eff (t) unit) (lambda (l) (if (null? l) #u (begin body (go (cdr l))))))) (go init)))))
+
+"`(map-each E (l T list) R body)`: the list, of type R, of `body`'s values for each place in `list`, in
+order; `l` as in `do-each`. It is `(loop go E ((l T list)) R (if (null? l) nil (cons body (go (cdr
+l)))))`."
+(define-syntax map-each
+  (macro (_ desc (l @ bvar desc expr) desc body @ expr) expr
+    (bind l in body))
+  (syntax-rules
+    ((_ eff (l t init) r body)
+     (letrec ((go (subr eff (t) r) (lambda (l) (if (null? l) nil (cons body (go (cdr l))))))) (go init)))))

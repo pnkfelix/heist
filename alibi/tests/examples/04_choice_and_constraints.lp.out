@@ -1,0 +1,8 @@
+ANSWER on_team(riley) on_team(tam)
+ANSWER on_team(riley) on_team(uma)
+ANSWER on_team(sam) on_team(tam)
+ANSWER on_team(sam) on_team(uma)
+ANSWER on_team(tam) on_team(uma)
+MODELS 5
+SATISFIABLE
+[exit 30]

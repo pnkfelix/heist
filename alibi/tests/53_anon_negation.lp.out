@@ -1,0 +1,7 @@
+ANSWER died(1) died(2) mistaken(r1,r9) p(1,a) p(3,b) q(2) role(r1) role(r2) thinks(r2,r2)
+ANSWER died(1) mistaken(r1,r9) p(1,a) p(3,b) q(2) role(r1) role(r2) thinks(r2,r2)
+ANSWER died(2) mistaken(r1,r9) p(1,a) p(3,b) q(2) role(r1) role(r2) thinks(r2,r2)
+ANSWER mistaken(r1,r9) none_died p(1,a) p(3,b) q(2) role(r1) role(r2) thinks(r2,r2)
+MODELS 4
+SATISFIABLE
+[exit 30]

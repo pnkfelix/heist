@@ -1,0 +1,3 @@
+(p (.. 1 3))
+(= (count (for [x] (q x) (p x))) 2)
+(never (q 1) (q 2))

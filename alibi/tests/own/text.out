@@ -1,0 +1,19 @@
+alibi version 0.1.0
+Reading from text.alibi
+(<=> (#card0 1 2) (>= (count (for [(pick #:b)] (pick #:b)) (for [(pick #:a)] (pick #:a))) 1) (<= (count (for [(pick #:b)] (pick #:b)) (for [(pick #:a)] (pick #:a))) 2))
+(<=> (#agg1 6) (>= (sum (for [3 #:a] (pick #:a)) (for [5 #:b] (pick #:b))) 6))
+(item #:a 3)
+(item #:b 5)
+(choose (pick #:b))
+(choose (pick #:a))
+(never (not (#card0 1 2)))
+(:- (heavy) (#agg1 6))
+(two)
+(:- (all) (pick #:b) (pick #:a))
+(or (left) (right))
+(never (not (heavy)) (left))
+(minimize (for [(@ 3 1) #:a] (pick #:a)))
+(minimize (for [(@ 5 1) #:b] (pick #:b)))
+(show-term (chosen #:a) (pick #:a))
+(show-term (chosen #:b) (pick #:b))
+[exit 0]

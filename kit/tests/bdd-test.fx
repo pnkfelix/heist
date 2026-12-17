@@ -1,0 +1,107 @@
+;;; kit/bdd.fx: the laws of the operations on small diagrams (a diagram
+;;; is its function: two are `=` when the functions are); counting;
+;;; quantifiers and a relation's image; growing from a small room; the
+;;; eight queens' 92 answers.
+
+(define bdd-lib (load-module "../bdd.fx"))
+(import bdd-lib make-bdds-of bdd-true bdd-false bdd-var bdd-nvar bdd-not bdd-and bdd-or bdd-xor bdd-iff bdd-implies bdd-ite
+        bdd-cube bdd-exists bdd-forall bdd-and-exists bdd-shift bdd-count bdd-size bdd-eval bdd-top bdds-count
+        (type bdds) (type bdd))
+
+(define-effect ef (maxeff spin (read @globals) (read @t) (write @t) (alloc @t)))
+(define m (the (bdds @t) (make-bdds-of 16)))
+
+(define* queens (subr ef (int) bdd)
+  (lambda (n)
+    (letrec ((x (subr ef (int int) bdd) (lambda (i j) (bdd-var m (+ (* i n) j))))
+             (row (subr ef (int int bdd) bdd)
+               (lambda (i j acc) (if (>= j n) acc (row i (+ j 1) (bdd-or m acc (x i j))))))
+             (attack (subr ef (int int int int bdd) bdd)
+               (lambda (i j k l acc)
+                 (cond ((>= k n) acc)
+                       ((>= l n) (attack i j (+ k 1) 0 acc))
+                       ((and (= k i) (= l j)) (attack i j k (+ l 1) acc))
+                       ((or (= k i) (= l j) (= (- k i) (- l j)) (= (- k i) (- j l)))
+                        (attack i j k (+ l 1) (bdd-and m acc (bdd-not (x k l)))))
+                       (else (attack i j k (+ l 1) acc)))))
+             (cells (subr ef (int int bdd) bdd)
+               (lambda (i j acc)
+                 (cond ((>= i n) acc)
+                       ((>= j n) (cells (+ i 1) 0 acc))
+                       (else (cells i (+ j 1) (bdd-and m acc (bdd-implies m (x i j) (attack i j 0 0 bdd-true))))))))
+             (rows (subr ef (int bdd) bdd)
+               (lambda (i acc) (if (>= i n) acc (rows (+ i 1) (bdd-and m acc (row i 0 bdd-false)))))))
+      (cells 0 0 (rows 0 bdd-true)))))
+
+(define* check (subr ef () unit)
+  (lambda ()
+    (let* ((a (bdd-var m 0)) (b (bdd-var m 1)) (c (bdd-var m 2)) (d (bdd-var m 3))
+           (ab (bdd-and m a b)) (big (bdd-xor m (bdd-var m 250) (bdd-xor m (bdd-var m 251) (bdd-var m 252)))) (maj (bdd-or m ab (bdd-or m (bdd-and m a c) (bdd-and m b c)))))
+      (begin
+        ;; one edge a function
+        (assert (= (bdd-and m a b) (bdd-and m b a)))
+        (assert (= (bdd-nvar m 0) (bdd-not a)))
+        (assert (= (bdd-not (bdd-or m a b)) (bdd-and m (bdd-not a) (bdd-not b))))
+        (assert (= (bdd-and m a (bdd-not a)) bdd-false))
+        (assert (= (bdd-or m a (bdd-not a)) bdd-true))
+        (assert (= (bdd-xor m a b) (bdd-or m (bdd-and m a (bdd-not b)) (bdd-and m (bdd-not a) b))))
+        (assert (= (bdd-xor m (bdd-not a) b) (bdd-iff m a b)))
+        (assert (= (bdd-xor m a a) bdd-false))
+        (assert (= (bdd-xor m a bdd-true) (bdd-not a)))
+        (assert (= (bdd-xor m (bdd-xor m a b) (bdd-xor m c d)) (bdd-xor m a (bdd-xor m b (bdd-xor m c d)))))
+        (assert (= (bdd-ite m a b c) (bdd-or m (bdd-and m a b) (bdd-and m (bdd-not a) c))))
+        (assert (= (bdd-implies m ab a) bdd-true))
+        (assert (= (bdd-top m maj) 0))
+        (assert (= (bdd-size m maj) 4))
+        ;; counting, exact
+        (assert (= (bdd-count m maj 3) 4))
+        (assert (= (bdd-count m maj 5) 16))
+        (assert (= (bdd-count m bdd-true 70) 1180591620717411303424))
+        (assert (= (bdd-count m bdd-false 9) 0))
+        (assert (= (bdd-count m (bdd-not d) 4) 8))
+        (assert (= (bdd-count m (bdd-xor m a (bdd-xor m b (bdd-xor m c d))) 4) 8))
+        ;; evaluation
+        (assert (bdd-eval m maj (lambda ((v int)) (> v 0))))
+        (assert (not (bdd-eval m maj (lambda ((v int)) (= v 1)))))
+        ;; quantifiers
+        (assert (= (bdd-exists m ab (bdd-cube m (list 1))) a))
+        (assert (= (bdd-exists m ab (bdd-cube m (list 1 0))) bdd-true))
+        (assert (= (bdd-forall m (bdd-or m a b) (bdd-cube m (list 1))) a))
+        (assert (= (bdd-exists m maj (bdd-cube m (list 0))) (bdd-or m b c)))
+        (assert (= (bdd-exists m maj (bdd-cube m (list 3))) maj))
+        (assert (= (bdd-and-exists m (bdd-or m a c) (bdd-or m b d) (bdd-cube m (list 2 1)))
+                   (bdd-exists m (bdd-and m (bdd-or m a c) (bdd-or m b d)) (bdd-cube m (list 1 2)))))
+        (assert (= (bdd-and-exists m maj (bdd-xor m a d) (bdd-cube m (list 0 3)))
+                   (bdd-exists m (bdd-and m maj (bdd-xor m a d)) (bdd-cube m (list 0 3)))))
+        ;; renaming
+        (assert (= (bdd-shift m ab 2) (bdd-and m c d)))
+        (assert (= (bdd-shift m (bdd-shift m (bdd-not maj) 5) -5) (bdd-not maj)))
+        ;; a counter of two bits, x1 x0 at variables 2 and 0, the next state's at 3 and 1:
+        ;; the states reached from 0 by adding 1 are all four
+        (let* ((x0 a) (y0 b) (x1 c) (y1 d)
+               (step (bdd-and m (bdd-iff m y0 (bdd-not x0)) (bdd-iff m y1 (bdd-xor m x1 x0))))
+               (now (bdd-cube m (list 0 2))))
+          (letrec ((reach (subr ef (bdd int) int)
+                     (lambda (s rounds)
+                       (let ((next (bdd-or m s (bdd-shift m (bdd-and-exists m s step now) -1))))
+                         (if (= next s) rounds (reach next (+ rounds 1)))))))
+            (let ((zero (bdd-and m (bdd-not x0) (bdd-not x1))))
+              (begin (assert (= (reach zero 0) 3))
+                     (assert (= (bdd-or m zero (bdd-shift m (bdd-and-exists m zero step now) -1)) (bdd-not x1)))))))
+        ;; many nodes of one greater child (their slots in the table run together): each still one
+        (letrec ((pow (subr ef (int) int) (lambda (k) (if (= k 0) 1 (* 2 (pow (- k 1))))))
+                 (fan (subr ef (int bdd) bool)
+                   (lambda (i before)
+                     (or (>= i 200)
+                         (let ((x (bdd-ite m (bdd-var m 10) big (bdd-var m (+ 11 i)))))
+                           (and (= x (bdd-ite m (bdd-var m 10) big (bdd-var m (+ 11 i))))
+                                (not (= x before))
+                                (= (bdd-count m x 253) (pow 252))
+                                (fan (+ i 1) x)))))))
+          (assert (fan 0 bdd-true)))
+        ;; growing: from a room of 16 nodes
+        (assert (= (bdd-count m (queens 8) 64) 92))
+        (assert (> (bdds-count m) 16))
+        (assert (= (bdd-and m a b) ab))))))
+(check)
+(write-out "bdd: ok\n")

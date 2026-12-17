@@ -1,0 +1,10 @@
+ANSWER -q(1) p(1) p(2) p(3) q(2) q(3)
+ANSWER -q(1) -q(2) p(1) p(2) p(3) q(3) r
+ANSWER -q(1) -q(2) -q(3) p(1) p(2) p(3) r
+ANSWER -q(1) -q(3) p(1) p(2) p(3) q(2)
+ANSWER -q(2) p(1) p(2) p(3) q(1) q(3) r
+ANSWER -q(2) -q(3) p(1) p(2) p(3) q(1) r
+ANSWER -q(3) p(1) p(2) p(3) q(1) q(2)
+MODELS 7
+SATISFIABLE
+[exit 30]

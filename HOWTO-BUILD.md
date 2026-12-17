@@ -14,7 +14,7 @@ cargo nextest run                                  # 4. the tests      13 s
 ```
 
 The last should end with a line like
-`Summary [ 13.280s] 288 tests run: 288 passed, 2 skipped`.
+`Summary [ 13.855s] 415 tests run: 415 passed, 2 skipped`.
 
 ## What you need first
 
@@ -71,9 +71,9 @@ Now try things: [HOWTO-PLAY.md](HOWTO-PLAY.md).
 
 | You changed | Run |
 | --- | --- |
-| A program's `.fx` files | `bin/heist-compile PROGRAM` (`editor`, `s7st`, `cfa`, `combo`, `ratfink`, `casing`, `front`) |
+| A program's `.fx` files | `bin/heist-compile PROGRAM` (`editor`, `s7st`, `cfa`, `combo`, `ratfink`, `casing`, `alibi`, `front`) |
 | s7st's files | `bin/heist-compile s7st cfa` (the CFA loads s7st's files) |
-| combo's files | `bin/heist-compile combo ratfink casing` (ratfink and casing load combo's solver) |
+| combo's files | `bin/heist-compile combo ratfink casing alibi` (ratfink, casing and alibi load combo's solver) |
 | `front/` | `bin/heist-compile front editor` (the editor loads front's server) |
 | `kit/` | `bin/heist-compile all` (everything loads kit) |
 | `fixpt/` | steps 1 to 3 again, all of them |
@@ -127,8 +127,9 @@ show them.
    ```
 
    Then ratfink against shakedown (`docs/ratfink.md`), and each repro of
-   `docs/requests/should-work.md`, to see which of Heist's requests the
-   new Fixpt has answered.
+   `docs/fx26-surprises.md` (in `docs/requests/bench/should-work/` and
+   `docs/fx26-surprises/`), to see which of its entries the new Fixpt
+   has answered; mark each there.
 
 4. Record it at the top of `FIXPT-CHANGES.md`, under "Base": the Fixpt
    commit and its date, what it brought, whether Heist had to change, and

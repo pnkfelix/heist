@@ -1,0 +1,5 @@
+ANSWER on_team(sam) on_team(tam)
+ANSWER on_team(sam) on_team(uma)
+MODELS 2
+SATISFIABLE
+[exit 30]

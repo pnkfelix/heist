@@ -1,8 +1,8 @@
 # Heist
 
 Heist is a set of programmer's tools, all written in one new programming
-language, FX-26: a text editor, a Scheme, a solver, two program checkers
-and a program analyser. It exists to find out whether FX-26 holds up
+language, FX-26: a text editor, a Scheme, a solver, an answer set
+programming system, two program checkers and a program analyser. It exists to find out whether FX-26 holds up
 when real programs are written in it, and what the language still
 lacks.
 
@@ -56,11 +56,13 @@ has a launcher in `bin/` and a design note in `docs/`.
 | combo | `bin/combo` | A SAT and SMT solver | [combo](docs/combo.md) |
 | casing | `bin/casing` | A model finder with Alloy's semantics | [casing](docs/casing.md) |
 | ratfink | `bin/ratfink` | A bounded model checker for Scheme and FX-26 programs | [ratfink](docs/ratfink.md) |
+| alibi | `bin/alibi` | Answer set programming: clingo's language as s-expressions, grounded and solved | [alibi](docs/alibi.md) |
 | the CFA | `bin/cfa` | A control-flow analysis of Scheme and FX-26 programs | [cfa](docs/cfa.md) |
 | kit | (a library) | List, string, character and number procedures the others share | [kit](docs/kit.md) |
 | front | `bin/heist-web`, each launcher's `--web` | A web server library, and each program above used from a browser | [front](docs/front.md) |
 | blueprint | (a library) | Diagrams as SVG: message sequence charts, an algorithm's steps; a macro language for the charts | [blueprint](docs/blueprint.md) |
 | ring | (a library) | Graphs as SVG, laid out in rows, as a tree or by distance, under constraints (`above`, `left-of`, `same-row`, differences of coordinates), with groups; and pure graphs (Knuth's families and products) drawn to show a symmetry, or in space, as a 3D model to orbit in a browser | [ring](docs/ring.md) |
+| vault | `bin/vault --web` | A world of boxes in boxes, in space, kept by a server and changed from browsers (a headset's too): consender in 3D | [vault](docs/vault.md) |
 
 ### The editor
 
@@ -119,6 +121,22 @@ something about the result. ratfink follows every path through the
 program, up to a bound on loops, and asks a solver whether any input
 makes the assertion fail. If one does, it prints that input.
 
+### alibi, answer set programming
+
+In **answer set programming** you write down what a solution is, not how
+to find one: facts, rules ("a route is fine if it has no closed road"),
+choices ("each guest sits at one table") and constraints ("no two rivals
+at the same table"). The system finds every set of facts that satisfies
+all of it, each an *answer set*; or the best one, if you say what costs.
+alibi takes the language of clingo, the standard system, written as
+s-expressions (and converts a clingo program to them). It first
+*grounds* the program (replaces variables by every value that could
+matter), then hands the result to combo's SAT solver, with a check of
+its own that nothing is true merely because it supports itself. It is a
+port of ratso, a Rust version of clingo. Another FX-26 program can use
+it as a library, grounding and solving in steps of its own
+(`alibi/control.fx`).
+
 ### The CFA, a control-flow analysis
 
 In a language where procedures are values, `(f x)` does not say which
@@ -138,7 +156,7 @@ The editor asks it which procedures a call under the cursor may reach.
 | Path | What |
 | --- | --- |
 | `bin/` | A launcher for each program, and the build scripts `heist-compile` and `heist-dump` |
-| `editor/`, `s7st/`, `combo/`, `casing/`, `ratfink/`, `cfa/`, `kit/`, `front/`, `blueprint/`, `ring/` | The programs' source (`.fx` files) and their tests |
+| `editor/`, `s7st/`, `combo/`, `casing/`, `ratfink/`, `alibi/`, `cfa/`, `kit/`, `front/`, `blueprint/`, `ring/`, `vault/` | The programs' source (`.fx` files) and their tests |
 | `tools/heist-image/` | The one program in Rust: an image as the bytes that show it in a terminal |
 | `fixpt/` | A copy of Fixpt, the FX-26 implementation |
 | `docs/` | Design notes, one or more a program |
@@ -153,6 +171,9 @@ The editor asks it which procedures a call under the cursor may reach.
   from. cahoots is Yank rebuilt from actors.
 - **lockpick** and **shakedown**: the Scheme programs combo and ratfink
   were ported from.
+- **ratso**: the Rust program alibi was ported from, itself a port of
+  **clingo** (Potassco's answer set system: gringo grounds, clasp
+  solves).
 - **Larceny**: the Scheme implementation those four run on.
 - **Kayak** and **KFX**: a second implementation of FX-26, under way,
   which Heist is meant to move to. KFX is the smaller language Kayak is

@@ -178,20 +178,20 @@ its datum is read, and then that datum."
 each visited once (it may have cycles already)."
 (define* s7-patch-label! (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value s7-value s7-value) unit)
   (lambda (v old new)
-    (let ((pairs (the (eqtable (ref s7-value @sc) bool @sc @sc) (make-eqtable (ref-identity))))
-          (vecs (the (eqtable (arrayof s7-value @sc) bool @sc @sc) (make-eqtable (array-identity)))))
+    (let ((pairs (the (mapping (ref s7-value @sc) bool @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+          (vecs (the (mapping (arrayof s7-value @sc) bool @sc) (make-mapping (identity-of (arrayof s7-value @sc))))))
       (letrec ((fix (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value) s7-value)
                  ;; `x`, or `new` if it is the placeholder; what it holds patched.
                  (lambda (x)
                    (if (s7-same-pair? x old) new
                        (begin
                          (tagcase x
-                           (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (unless (eqtable-has? pairs car)
-                                     (eqtable-set! pairs car #t)
+                           (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (unless (mapping-has? pairs car)
+                                     (mapping-set! pairs car #t)
                                 (set car (fix (get car)))
                                 (set cdr (fix (get cdr))))))
-                           (#:vec a (unless (eqtable-has? vecs a)
-                                    (eqtable-set! vecs a #t)
+                           (#:vec a (unless (mapping-has? vecs a)
+                                    (mapping-set! vecs a #t)
                                (iterate each (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((i int 0)) unit
                                  (unless (>= i (array-length a))
                                    (array-set! a i (fix (array-ref a i))) (each (+ i 1))))))

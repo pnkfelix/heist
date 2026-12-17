@@ -1,0 +1,3 @@
+; args: 0
+; A bare name is a variable, not an atom.
+(:- (wet) rain)

@@ -12,6 +12,9 @@ FX-26 has no standard library beyond Fixpt's primitives (`fixpt/TODO.md`
 `iterate`, `when`, `unless` (`docs/macros.md`, "Where they are defined");
 and `let-fields`, reading several fields of a product into names
 (`docs/macros.md`, "Records"; Fixpt's suggestion, 2026-11-27).
+`kit/match.fx` holds `match`, a datum against patterns (`docs/macros.md`,
+"`match`"); import it `(only match unquote)`.
+
 `kit/records.fx` holds `product-with` and `define-updater`, for copying a
 record with some fields changed (`docs/macros.md`, "Records").
 
@@ -135,6 +138,54 @@ picture.
 | `svg-literal` | s7st's `write`, the editor's `insert-image` |
 | `text->bytes`, `bytes->text` | UTF-8 both ways: s7st and the editor, for an SVG's text |
 
+### `kit/tables.fx`
+
+A hash table whose hash and equality are given as procedures and kept
+in it (2026-12-02; an experiment that Fixpt's notes and Heist's both
+proposed: the hand-written table as a library, nothing of the key's
+type in it).
+
+| procedure | |
+| --- | --- |
+| `(make-htable hash same k0 v0)` | a `(htable k v e r)`: keys `k`, values `v`, `hash` and `same` of effect `e`, at region `r`; `k0` and `v0` fill the places not yet used and are never given back |
+| `htable-ref` (with a default), `htable-has?`, `htable-set!`, `htable-count` | |
+| `htable-fold` | `(f key value acc)` in the order the entries were made |
+| `htable-clear!` | its room kept |
+| `hash-mix`, `ints-hash` | a hash carried on by an int; a list of ints' |
+
+Laid out as casing's `circuit.fx` and combo's own tables: entries dense
+in arrays, chained from buckets by number. Every operation says `spin`.
+No delete yet. Seen in: casing (`circuit.fx`), combo, ratfink
+(`term.fx`'s tables of terms, which had a table of their own in
+`core.fx`). Named `htable` because `table` is Fixpt's own library
+table (`fx26:table.fx`, buckets of association lists, a pure hash and
+equality), which combo, ratfink and the CFA use beside it.
+
+**Measured** (Fixpt b92fccc7; 3,000,000 asks of 500,000 lists of three
+ints, `docs/requests/fixpt-style-costs/4-structured-keys/`, five runs
+each, interleaved):
+
+| | time | lines the program writes for its table |
+| --- | --- | --- |
+| the table written out in the program (casing's) | 0.26 to 0.27 s | 45 |
+| `kit/tables.fx`, from its `.fasl` | 0.28 to 0.29 s | 5 (an equality of 3 lines, and the making) |
+| Fixpt's `mapping` | 0.42 to 0.44 s | 1 |
+
+So the library costs 0.02 s at most, within what placement moves: the two calls
+of procedures kept in the table (a hash, an equality) are not what a
+lookup spends its time on. Two things learned on the way:
+`ints-hash` as a `loop` inside its procedure cost 0.06 s of the 0.28
+(a closure made at each call), and is a member calling itself; and a
+program must have the library's `.fasl`, or it runs at 0.29 to 0.37 s
+(`docs/fx26-surprises.md`, entries 49 and 48).
+
+### `kit/bdd.fx`
+
+Binary decision diagrams (2026-12-03): a store of nodes in the caller's
+region, complement edges, `and`/`or`/`xor`/`ite`, quantifiers, a
+relation's image, exact counting. Its design and measurements are in
+`docs/bdd.md`. No program uses it yet.
+
 ## Where kit differs from the versions it replaces
 
 - `integer-length` is SRFI 151's: of a negative `n`, that of `-n-1`.
@@ -184,6 +235,11 @@ picture.
   s7st's `value.fx` binds the modules as `s7-kit-lists` and so on, as all
   its names begin `s7-`; the CFA imports the few more it uses from those
   (`core.fx`).
+
+- **No `plambda`s** (2026-12-02): kit's 44 polymorphic procedures are
+  `(define f (poly (…) (subr …)) (lambda …))`; the `poly`'s binders are
+  in scope in the body, and a caller's types are found as before. 31
+  wrappers in `lists.fx` and `strings.fx` and 13 in `tables.fx` went.
 
 ## Tests
 

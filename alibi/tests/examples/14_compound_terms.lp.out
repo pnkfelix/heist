@@ -1,0 +1,4 @@
+ANSWER dist_sq((0,0),(3,4),25) dist_sq((0,0),(6,8),100) dist_sq((3,4),(6,8),25) in_mm(bolt,12) in_mm(desk,1500) in_mm(room,4000) longer(desk,bolt) longer(room,bolt) longer(room,desk)
+MODELS 1
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,21 @@
+; args: 0
+; Forms that --from-clingo never writes, or writes rarely.
+#| a block comment,
+   #| with one inside it |# and more |#
+(const n 3)
+(v (+ 1 2 n (* 2 2 2)))            ; several terms: 14
+(v (- 10 1 2))                     ; 7
+(v (- n))                          ; -3
+(v (mod 7 n)) (v (** 2 n)) (v (abs (- 2 9))) (v (bitand 6 3)) (v (bitor 6 3)) (v (bitxor 6 3)) (v (bitnot 0))
+(s "a \"quoted\" word\nand a line")
+(t [1 #:a [2]]) (t []) (t #inf) (t #sup)
+(call each 1 2)                    ; a predicate of a reserved name
+(w (call abs #:x))                 ; and a function of one
+(- (p 1))                          ; classical negation
+(:- (in x) (v x) (chain 0 < x <= 7))
+(:- (out x) (v x) (not (chain 0 < x <= 7)))
+(:- (none) (not (not (rain))))
+(:- (same x) (v x) (= x (+ 6 1) 7))
+(:- (pair [x y]) (v x) (v y) (= (+ x y) 0))
+#true
+(never #false)

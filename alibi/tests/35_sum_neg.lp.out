@@ -1,0 +1,12 @@
+ANSWER ok s(a) s(b) s(c) s(d) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(a) s(b) s(c) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(a) s(b) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(a) s(c) s(d) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(a) s(d) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(b) s(c) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(b) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok s(c) w(a,-3) w(b,2) w(c,-1) w(d,4)
+ANSWER ok w(a,-3) w(b,2) w(c,-1) w(d,4)
+MODELS 9
+SATISFIABLE
+[exit 30]

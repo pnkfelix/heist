@@ -134,7 +134,7 @@ slots-vectors it allows writes to, and its check's label and kind."
 (define-type allowance (sumof (#:allocated unit) (#:named (productof (#:whole rf-value) (#:slots (listof (productof (#:i int) (#:g rf-value)) acyclic))))))
 (hide (define no-allowance (productof (#:whole rf-value) (#:slots (listof (productof (#:i int) (#:g rf-value)) acyclic)))
   (product (#:whole rf-false) (#:slots nil))))
-(define-type watch-table (eqtable rf-slots allowance @rf @rf))
+(define-type watch-table (mapping rf-slots allowance @rf))
 (define-type a-watch (productof (#:table watch-table) (#:label string) (#:kind symbol)))
 (define watch (ref (listof a-watch acyclic) @rf) (new nil))
 
@@ -289,7 +289,7 @@ source, path or model."
 "Note a new frame, vector or record's fields."
 (define note-allocation! (subr rf-st (rf-slots) rf-slots)
   (lambda (vec)
-    (begin (for-each (lambda ((w a-watch)) (eqtable-set! (extract w #:table) vec (sum #:allocated #u))) (get watch))
+    (begin (for-each (lambda ((w a-watch)) (mapping-set! (extract w #:table) vec (sum #:allocated #u))) (get watch))
            vec)))
 
 "A write by the program: checked, if writes are watched."
@@ -297,11 +297,11 @@ source, path or model."
   (lambda (ctx vec i v)
     (begin
       (for-each (lambda ((w a-watch))
-                  (let-fields w ((table #:table) (kind #:kind) (label #:label)) (let ((allowed (eqtable-ref table vec (sum #:named no-allowance))))
+                  (let-fields w ((table #:table) (kind #:kind) (label #:label)) (let ((allowed (mapping-ref table vec (sum #:named no-allowance))))
                     (tagcase allowed
                       (#:allocated u #u)
                       (#:named n
-                        (let-fields n ((whole #:whole) (slots #:slots)) (if (not (eqtable-has? table vec))
+                        (let-fields n ((whole #:whole) (slots #:slots)) (if (not (mapping-has? table vec))
                             (check! ctx kind label rf-false)
                             (check! ctx kind label
                                     (t-or whole (slot-cond i slots))))))))))
@@ -321,13 +321,13 @@ is a list of (guard . target) that may be written to as well."
 (define watching-writes (subr rf-eff (symbol string (listof allowed-target acyclic) (subr rf-eff () rf-value)) rf-value)
   (lambda (kind label allowed thunk)
     (let ((outer (get watch))
-          (table (the watch-table (make-eqtable (array-identity)))))
+          (table (the watch-table (make-mapping (identity-of rf-slots)))))
       (begin
         (for-each (lambda ((a allowed-target))
                     (let-fields a ((g #:g) (t #:t)) (let* ((vec (tagcase t (#:whole v v) (#:field f (extract f #:object))))
-                           (entry (tagcase (eqtable-ref table vec (sum #:named no-allowance))
+                           (entry (tagcase (mapping-ref table vec (sum #:named no-allowance))
                                     (#:named n n) (#:allocated u no-allowance))))
-                      (let-fields entry ((whole #:whole) (slots #:slots)) (eqtable-set! table vec
+                      (let-fields entry ((whole #:whole) (slots #:slots)) (mapping-set! table vec
                         (tagcase t
                           (#:field f
                             (let* ((i (extract f #:index))

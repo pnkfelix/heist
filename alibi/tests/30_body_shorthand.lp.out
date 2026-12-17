@@ -1,0 +1,10 @@
+ANSWER a
+ANSWER a b c ok
+ANSWER a b ok
+ANSWER a c ok
+ANSWER b
+ANSWER b c ok
+ANSWER c
+MODELS 7
+SATISFIABLE
+[exit 30]

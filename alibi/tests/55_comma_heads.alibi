@@ -1,0 +1,6 @@
+; `,` separates unconditional disjuncts, `;` any disjuncts
+(or (p) (q))
+(r (.. 1 2))
+(:- (or (a x) (b x)) (r x))
+(:- (or (c) (d) (e)) (r 1))
+(never (a 1) (b 2))

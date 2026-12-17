@@ -1,0 +1,9 @@
+ANSWER assign(1,b) assign(2,g) assign(3,r) assign(4,g) color(b) color(g) color(r) edge(1,2) edge(1,3) edge(2,3) edge(3,4) edge(4,1) node(1) node(2) node(3) node(4)
+ANSWER assign(1,b) assign(2,r) assign(3,g) assign(4,r) color(b) color(g) color(r) edge(1,2) edge(1,3) edge(2,3) edge(3,4) edge(4,1) node(1) node(2) node(3) node(4)
+ANSWER assign(1,g) assign(2,b) assign(3,r) assign(4,b) color(b) color(g) color(r) edge(1,2) edge(1,3) edge(2,3) edge(3,4) edge(4,1) node(1) node(2) node(3) node(4)
+ANSWER assign(1,g) assign(2,r) assign(3,b) assign(4,r) color(b) color(g) color(r) edge(1,2) edge(1,3) edge(2,3) edge(3,4) edge(4,1) node(1) node(2) node(3) node(4)
+ANSWER assign(1,r) assign(2,b) assign(3,g) assign(4,b) color(b) color(g) color(r) edge(1,2) edge(1,3) edge(2,3) edge(3,4) edge(4,1) node(1) node(2) node(3) node(4)
+ANSWER assign(1,r) assign(2,g) assign(3,b) assign(4,g) color(b) color(g) color(r) edge(1,2) edge(1,3) edge(2,3) edge(3,4) edge(4,1) node(1) node(2) node(3) node(4)
+MODELS 6
+SATISFIABLE
+[exit 30]

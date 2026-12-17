@@ -1,0 +1,3 @@
+(name "hello")
+(name "world")
+(:- (pair x y) (name x) (name y) (< x y))

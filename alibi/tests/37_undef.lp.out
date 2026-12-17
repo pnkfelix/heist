@@ -1,0 +1,4 @@
+ANSWER n(1) n(2) n(3) p(1,-6) p(3,6) r(1)
+MODELS 1
+SATISFIABLE
+[exit 30]

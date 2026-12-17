@@ -1,0 +1,7 @@
+(define server-m (load-module "/home/pnkfelix/Dev/LangPlay/heist/front/server.fx"))
+(import server-m poll (type server event events) (effect front-eff))
+(define http-m server-m::http)
+(import http-m (type request))
+(define allowed (ref int @host) (new 1))
+(define f (subr (maxeff front-eff (read @host) (read @globals)) (server) int)
+  (lambda (sv) (length (extract (poll sv (lambda ((r request)) (= (get allowed) 1))) #:events))))

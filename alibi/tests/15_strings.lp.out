@@ -1,0 +1,4 @@
+ANSWER name("hello") name("world") pair("hello","world")
+MODELS 1
+SATISFIABLE
+[exit 30]

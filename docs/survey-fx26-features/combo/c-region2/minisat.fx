@@ -1,0 +1,18 @@
+;;; As c-region/minisat.fx, and the clock: the solver's deadline is a procedure of the caller's, of an effect
+;;; `world` that is the module's second parameter ((io clock-read) for the program, pure in a race).
+(module-parameters ((cb region) (world effect)))
+(define-effect cb-eff (maxeff spin (read @globals) (read cb) (write cb) (alloc cb) world))
+(define-type ivec (arrayof int cb))
+(define-type stopper (subr (maxeff world (read @globals)) () bool))
+(define-type sat-solver (productof (#:vals (ref ivec cb)) (#:conflicts (ref int cb)) (#:stop? (ref stopper cb))))
+(define make-solver (subr cb-eff () sat-solver)
+  (lambda () (product (#:vals (new (the ivec (make-array 64 0)))) (#:conflicts (new 0)) (#:stop? (new (the stopper (lambda () #f)))))))
+(define sat-set-stop! (subr cb-eff (sat-solver stopper) unit) (lambda (s f) (set (extract s #:stop?) f)))
+(define sat-solve (subr cb-eff (sat-solver int int) int)
+  (lambda (s n seed)
+    (let ((vals (get (extract s #:vals))) (conflicts (extract s #:conflicts)))
+      (cond ((>= (get conflicts) n) (+ 10 seed))
+            ((and (= 0 (modulo (get conflicts) 1024)) ((get (extract s #:stop?)))) 0)
+            (else (begin (array-set! vals (modulo (get conflicts) 64) seed)
+                         (set conflicts (+ (get conflicts) 1))
+                         (sat-solve s n seed)))))))

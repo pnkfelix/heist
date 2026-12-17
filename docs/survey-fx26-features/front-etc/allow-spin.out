@@ -1,0 +1,4 @@
+! allow-spin.fx:7:42: argument 2 is a (subr (maxeff (read (globals allowed)) (read @host)) (request) bool), where a (subr spin (request) bool) is expected
+  beyond what is expected, it has (maxeff (read (globals allowed)) (read @host))
+; both checkers agree
+; checked as a program, whose globals a later definition may change: `fixpt check --module allow-spin.fx` checks it as a module file

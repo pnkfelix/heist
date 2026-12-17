@@ -1,0 +1,10 @@
+;; A term's key with its operator a datatype and its sort a sum: is that a key by value?
+(define-datatype op (op-and) (op-or) (op-extract int int) (op-var int))
+(define-type sort (sumof (#:bool unit) (#:int unit) (#:real unit) (#:bv int)))
+(define-type ints (listof int acyclic))
+(define-type key (productof (#:op op) (#:args ints) (#:sort sort)))
+(define ids (the (eqtable key int @k @t) (make-eqtable (identity-of key))))
+(eqtable-set! ids (product (#:op (op-extract 7 0)) (#:args (list 3)) (#:sort (the sort (sum #:bv 8)))) 11)
+(eqtable-ref ids (product (#:op (op-extract 7 0)) (#:args (list 3)) (#:sort (the sort (sum #:bv 8)))) -1)
+(eqtable-ref ids (product (#:op (op-extract 7 1)) (#:args (list 3)) (#:sort (the sort (sum #:bv 8)))) -1)
+(eqtable-ref ids (product (#:op (op-extract 7 0)) (#:args (list 3)) (#:sort (the sort (sum #:bv 9)))) -1)

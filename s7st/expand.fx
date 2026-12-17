@@ -107,16 +107,16 @@ its namespace, and each name its symbol, for good."
 at once, so a cyclic datum (a quoted `#0=(a . #0#)`) is no trouble."
 (define* s7-has-renamed? (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value) bool)
   (lambda (v)
-    (let ((pairs (the (eqtable (ref s7-value @sc) bool @sc @sc) (make-eqtable (ref-identity))))
-          (vecs (the (eqtable (arrayof s7-value @sc) bool @sc @sc) (make-eqtable (array-identity)))))
+    (let ((pairs (the (mapping (ref s7-value @sc) bool @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+          (vecs (the (mapping (arrayof s7-value @sc) bool @sc) (make-mapping (identity-of (arrayof s7-value @sc))))))
       (iterate go (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((v s7-value v)) bool
         (tagcase v
           (#:sym s (s7-renamed? s))
-          (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (eqtable-has? pairs car) #f
-                      (begin (eqtable-set! pairs car #t)
+          (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (mapping-has? pairs car) #f
+                      (begin (mapping-set! pairs car #t)
                         (or (go (get car)) (go (get cdr)))))))
-          (#:vec a (if (eqtable-has? vecs a) #f
-                     (begin (eqtable-set! vecs a #t)
+          (#:vec a (if (mapping-has? vecs a) #f
+                     (begin (mapping-set! vecs a #t)
                        (iterate each (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((l s7-values (array->list a))) bool
                          (and (pair? l) (or (go (car l)) (each (cdr l))))))))
           (else y #f))))))
@@ -125,24 +125,24 @@ means. Copied only if it holds one; a cycle copied as a cycle."
 (define* s7-strip (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value) s7-value)
   (lambda (v)
     (if (not (s7-has-renamed? v)) v
-        (let ((pairs (the (eqtable (ref s7-value @sc) s7-value @sc @sc) (make-eqtable (ref-identity))))
-              (vecs (the (eqtable (arrayof s7-value @sc) s7-value @sc @sc) (make-eqtable (array-identity)))))
+        (let ((pairs (the (mapping (ref s7-value @sc) s7-value @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+              (vecs (the (mapping (arrayof s7-value @sc) s7-value @sc) (make-mapping (identity-of (arrayof s7-value @sc))))))
           (iterate go (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((v s7-value v)) s7-value
             (tagcase v
               (#:sym s (sum #:sym (string->symbol (s7-symbol-name s))))
-              (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (eqtable-has? pairs car) (eqtable-ref pairs car v)
+              (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (mapping-has? pairs car) (mapping-ref pairs car v)
                           ;; The copy made first, and noted, so that a way back to it finds it.
                           (let ((c (s7-cons s7-nil s7-nil)))
-                            (begin (eqtable-set! pairs car c)
+                            (begin (mapping-set! pairs car c)
                               (tagcase c
                                 (#:pair q (let-fields q ((q-car #:car) (q-cdr #:cdr)) (begin (set q-car (go (get car)))
                                           (set q-cdr (go (get cdr))))))
                                 (else y #u))
                               c)))))
-              (#:vec a (if (eqtable-has? vecs a) (eqtable-ref vecs a v)
+              (#:vec a (if (mapping-has? vecs a) (mapping-ref vecs a v)
                          (let* ((b (the (arrayof s7-value @sc) (make-array (array-length a) s7-nil)))
                                 (c (sum #:vec b)))
-                           (begin (eqtable-set! vecs a c)
+                           (begin (mapping-set! vecs a c)
                              (iterate each (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((i int 0)) unit
                                (unless (>= i (array-length a)) (array-set! b i (go (array-ref a i))) (each (+ i 1))))
                              c))))

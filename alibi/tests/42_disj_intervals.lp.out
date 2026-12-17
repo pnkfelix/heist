@@ -1,0 +1,9 @@
+ANSWER p(1) p(2) t(1) t(2)
+ANSWER p(1) p(2) u
+ANSWER q r(1) r(2) t(1) t(2)
+ANSWER q r(1) r(2) u
+ANSWER q s(3) s(4) t(1) t(2)
+ANSWER q s(3) s(4) u
+MODELS 6
+SATISFIABLE
+[exit 30]

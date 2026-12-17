@@ -1,0 +1,11 @@
+alibi version 0.1.0
+Reading from once.alibi
+*** warning: (alibi): `cy` is in (:- (friend g) (guest g) (knows g cy)) once: a variable (a constant is #:cy; `_` if any value will do)
+Solving...
+Answer: 1
+(also) (seen) (friend #:ann) (friend #:bob) (guest #:ann) (guest #:bob) (knows #:ann #:cy) (knows #:bob #:dee)
+SATISFIABLE
+
+Models       : 1
+Calls        : 1
+[exit 30]

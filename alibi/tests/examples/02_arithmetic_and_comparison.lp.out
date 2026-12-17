@@ -1,0 +1,4 @@
+ANSWER curved(ada,91) curved(bly,73) curved(cid,79) curved(deb,60) curved(evo,88) grade(ada,"A") grade(bly,"D") grade(cid,"C") grade(deb,"F") grade(evo,"B")
+MODELS 1
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,7 @@
+ANSWER a b c d e ok s(1) s(2) w(1) w(2) w(3)
+ANSWER a b c d e ok s(1) w(1) w(2) w(3)
+ANSWER a b c d e ok s(2) w(1) w(2) w(3)
+ANSWER a b c d e ok s(3) w(1) w(2) w(3)
+MODELS 4
+SATISFIABLE
+[exit 30]

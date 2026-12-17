@@ -1,0 +1,7 @@
+(const n 6)
+(row (.. 1 n))
+(col (.. 1 n))
+(:- (<= 1 (choose (for (q r c) (col c))) 1) (row r))
+(never (q r1 c) (q r2 c) (< r1 r2))
+(never (q r1 c1) (q r2 c2) (< r1 r2) (= (- r1 c1) (- r2 c2)))
+(never (q r1 c1) (q r2 c2) (< r1 r2) (= (+ r1 c1) (+ r2 c2)))

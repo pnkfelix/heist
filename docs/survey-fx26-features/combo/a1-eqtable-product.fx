@@ -1,0 +1,11 @@
+;; A table keyed by a frozen product of three ints, by value (the blaster's ite gates: "c x y" -> literal).
+(define-type key3 (productof (#:c int) (#:x int) (#:y int)))
+(define t (the (eqtable key3 int @k @t) (make-eqtable (identity-of key3))))
+(eqtable-set! t (product (#:c 4) (#:x 6) (#:y 8)) 42)
+(eqtable-ref t (product (#:c 4) (#:x 6) (#:y 8)) -1)
+(eqtable-ref t (product (#:c 4) (#:x 6) (#:y 9)) -1)
+;; and by a list of ints (smtlib's cache of a defined function's body by argument ids)
+(define u (the (eqtable (listof int acyclic) int @k @t) (make-eqtable (identity-of (listof int acyclic)))))
+(eqtable-set! u (list 1 2 3) 7)
+(eqtable-ref u (list 1 2 3) -1)
+(eqtable-ref u (list 1 2) -1)

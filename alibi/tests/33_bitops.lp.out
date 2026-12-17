@@ -1,0 +1,4 @@
+ANSWER b(1) c(7) d(6) e(-6) f(1024)
+MODELS 1
+SATISFIABLE
+[exit 30]

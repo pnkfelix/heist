@@ -1,0 +1,20 @@
+#!/bin/sh
+# alibi: answer set programming in FX-26 (a port of ratso), run on Heist's
+# own Fixpt. alibi/main.fx says its options. File names are relative to
+# where it is started.
+heist=$(cd "$(dirname "$0")/.." && pwd)
+# --web: used from a browser, not this terminal (bin/heist-web).
+[ "$1" = --web ] && { shift; exec "$heist/bin/heist-web" alibi "$@"; }
+fixpt="$heist/fixpt/target/release/fixpt"
+[ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
+for a in "$@"; do
+  shift
+  case "$a" in -*|/*) ;; *) [ -e "$a" ] && a="$PWD/$a" ;; esac
+  set -- "$@" "$a"
+done
+cd "$heist/alibi" || exit 2
+# Its heap dump resumed while fresh (bin/heist-dump), else loaded.
+if [ -z "$HEIST_NO_DUMP" ] && "$heist/bin/heist-dump" --fresh alibi; then
+  exec "$fixpt" resume "$heist/target/dumps/alibi.img" -- "$@"
+fi
+exec "$fixpt" run alibi.fx -- "$@"

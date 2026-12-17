@@ -1,0 +1,6 @@
+(v #:a 1)
+(v #:b 5)
+(v #:c 3)
+(choose (for (s x) (v x _)))
+(:- (low) (< (min (for [w x] (s x) (v x w))) 2))
+(never (> (max (for [w x] (s x) (v x w))) 4))

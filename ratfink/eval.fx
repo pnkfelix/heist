@@ -479,16 +479,16 @@ definitions, assigned in order, as letrec* does."
                    (src (if (get tracing?) (traced-test (rf-cadr x)) rf-false))
                    (test (compile0 (rf-cadr x) cenv))
                    (then (compile (rf-caddr x) cenv hint tail))
-                   (else (if (rf-pair? (rf-cdddr x)) (compile (rf-cadddr x) cenv hint tail) (constant rf-unspecified))))
+                   (otherwise (if (rf-pair? (rf-cdddr x)) (compile (rf-cadddr x) cenv hint tail) (constant rf-unspecified))))
               (lambda ((env rf-slots) (ctx rf-ctx))
                 (let ((c (truth (test env ctx))))
                   (cond ((rf-true? c) (then env ctx))
-                        ((rf-false? c) (else env ctx))
+                        ((rf-false? c) (otherwise env ctx))
                         (else
                          (begin
                            (unless (rf-false? src) (note-branch! ctx c src))
                            (join ctx (list (make-arm c (lambda ((ctx rf-ctx)) (then env ctx)))
-                                           (make-arm (t-not c) (lambda ((ctx rf-ctx)) (else env ctx))))
+                                           (make-arm (t-not c) (lambda ((ctx rf-ctx)) (otherwise env ctx))))
                                  #t))))))))))
       (define-special! 'lambda compile-lambda)
       (define-special! 'begin

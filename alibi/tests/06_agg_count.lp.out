@@ -1,0 +1,8 @@
+ANSWER in(1) in(3)
+ANSWER in(1) in(4)
+ANSWER in(2) in(3)
+ANSWER in(2) in(4)
+ANSWER in(3) in(4)
+MODELS 5
+SATISFIABLE
+[exit 30]

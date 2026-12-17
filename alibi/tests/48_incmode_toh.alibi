@@ -1,0 +1,27 @@
+(include incmode)
+
+(program base)
+(:- (on d p 0) (init_on d p))
+
+(program step t)
+(<= 1 (choose (for (move d p t) (disk d) (peg p))) 1)
+
+(:- (move d t) (move d p t))
+(:- (on d p t) (move d p t))
+(:- (on d p t) (on d p (- t 1)) (not (move d t)))
+(:- (blocked (- d 1) p t) (on d p (- t 1)))
+(:- (blocked (- d 1) p t) (blocked d p t) (disk d))
+
+(never (move d p t) (blocked (- d 1) p t))
+(never (move d t) (on d p (- t 1)) (blocked d p t))
+(never (not (<= 1 (count (on d p t)) 1)) (disk d))
+
+(program check t)
+(never (query t) (goal_on d p) (not (on d p t)))
+
+(show move 3)
+(program base)
+(peg (each #:a #:b #:c))
+(disk (.. 1 4))
+(init_on (.. 1 4) #:a)
+(goal_on (.. 1 4) #:c)

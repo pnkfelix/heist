@@ -1,0 +1,4 @@
+ANSWER candidate(riley) candidate(sam) candidate(tam) candidate(uma) clashes(riley,sam)
+MODELS 1
+SATISFIABLE
+[exit 30]

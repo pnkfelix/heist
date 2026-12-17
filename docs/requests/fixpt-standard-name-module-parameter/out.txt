@@ -1,0 +1,17 @@
+== fails.fx
+check --module: Rust:  ! fails.fx:1:1: in `fails.fx`, 3:67: unbound variable `self`
+check --module: ; the checkers disagree
+compile-file:   fixpt compile-file: in `fails.fx`, 3:67: unbound variable `self`
+compile-file:     and as a program's file: in `fails.fx`: unbound variable `module-parameters`
+== passes-region.fx
+check --module: (poly ((r region)) (subr pure () (moduleof (val g (subr pure ((inbox int @p)) (addr int @p)))))) ! (read (globals %shared:passes-region.fx))
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-region.fx` to `passes-region.fasl`
+== passes-none.fx
+check --module: (moduleof (val g (subr pure ((inbox int @p)) (addr int @p)))) ! (read (globals %shared:passes-none.fx))
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-none.fx` to `passes-none.fasl`
+== passes-other-name.fx
+check --module: (subr pure ((moduleof (val one int))) (moduleof (val g (subr pure (int) int)))) ! (read (globals %shared:input:passes-other-name.fx))
+check --module: ; both checkers agree
+compile-file:   ; compiled `passes-other-name.fx` to `passes-other-name.fasl`

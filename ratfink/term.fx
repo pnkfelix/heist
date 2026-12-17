@@ -27,6 +27,13 @@
 
 (hide (define kit-numbers (load-module "../kit/numbers.fx"))
       (import kit-numbers abs))
+;; Tables of keys compared by walking them (kit/tables.fx).
+(hide (define kit-tables (load-module "../kit/tables.fx"))
+      (import kit-tables make-htable htable-ref htable-set! (type htable)))
+;; A table here: its hash and equality of `rf-st`, written out, since an
+;; effect named in a module given as a parameter is not taken where a type
+;; asks for an effect (docs/fx26-surprises.md, entry 50).
+(define-type (keyed (k type) (v type)) (htable k v (maxeff spin (read @globals) (read @rf) (write @rf) (alloc @rf) (io stderr)) @rf))
 
 (hide (define op-const int 0))
 (hide (define op-not int 1))
@@ -110,8 +117,8 @@
 (hide (define key-same? (subr rf-st (term-key term-key) bool)
   (lambda (a b) (let-fields b ((b-op #:op) (b-args #:args)) (let-fields a ((op #:op) (args #:args)) (and (= op b-op) (same-args? args b-args)))))))
 
-(define-type term-table (htable term-key rf-term))
-(hide (define new-term-table (subr rf-st () term-table) (lambda () ((proj ht-make term-key rf-term) key-hash key-same?))))
+(define-type term-table (keyed term-key rf-term))
+(hide (define new-term-table (subr rf-st () term-table) (lambda () (the term-table (make-htable key-hash key-same? (product (#:op 0) (#:args nil)) no-term)))))
 (hide (define the-terms (ref term-table @rf) (new (new-term-table))))
 
 "Whether to write each term made to the standard error (--trace-terms), to
@@ -131,11 +138,11 @@ find where ratfink's terms part from shakedown's."
 (define mk (subr rf-st (int int rf-vals) rf-value)
   (lambda (op sort args)
     (let* ((key (product (#:op op) (#:args args)))
-           (t ((proj ht-ref term-key rf-term) (get the-terms) key no-term)))
+           (t (htable-ref (get the-terms) key no-term)))
       (if (>= (extract t #:id) 0)
           (sum #:term t)
           (let ((t (product (#:id (fresh-term-id!)) (#:op op) (#:args args) (#:sort sort))))
-            (begin ((proj ht-set! term-key rf-term) (get the-terms) key t) (trace-term! (extract t #:id) (op-name op) args) (sum #:term t)))))))
+            (begin (htable-set! (get the-terms) key t) (trace-term! (extract t #:id) (op-name op) args) (sum #:term t)))))))
 
 "Tables keyed by terms' ids."
 (define-type (by-id (v type)) (table int v @rf))
@@ -304,16 +311,16 @@ ite are often shared (a DAG)."
   (lambda (k) (let-fields k ((id #:id) (v #:v)) (modulo (+ (* 1000003 id) (arg-hash v)) 4294967291)))))
 (hide (define pushed-same? (subr rf-st (pushed-key pushed-key) bool)
   (lambda (a b) (let-fields b ((b-id #:id) (b-v #:v)) (let-fields a ((id #:id) (v #:v)) (and (= id b-id) (same-arg? v b-v)))))))
-(hide (define new-pushed-table (subr rf-st () (htable pushed-key rf-value))
-  (lambda () ((proj ht-make pushed-key rf-value) pushed-hash pushed-same?))))
-(hide (define pushed-table (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table))))
+(hide (define new-pushed-table (subr rf-st () (keyed pushed-key rf-value))
+  (lambda () (the (keyed pushed-key rf-value) (make-htable pushed-hash pushed-same? (product (#:id 0) (#:v rf-unbound)) rf-unbound)))))
+(hide (define pushed-table (ref (keyed pushed-key rf-value) @rf) (new (new-pushed-table))))
 (hide (define push-= (subr rf-st (rf-value rf-value) rf-value)
   (lambda (a b)
     (let* ((key (product (#:id (tid a)) (#:v b)))
-           (known ((proj ht-ref pushed-key rf-value) (get pushed-table) key rf-unbound)))
+           (known (htable-ref (get pushed-table) key rf-unbound)))
       (if (rf-unbound? known)
           (let ((r (t-ite (targ1 a) (t-= (targ2 a) b) (t-= (targ3 a) b))))
-            (begin ((proj ht-set! pushed-key rf-value) (get pushed-table) key r) r))
+            (begin (htable-set! (get pushed-table) key r) r))
           known)))))
 
 ;;; ------------------------------------------------------------ integers
@@ -428,20 +435,20 @@ however many."
 
 "(* c b) for a choice c, as its ites and sums of products, each of a choice
 among few integers and b. Memoized: c is a DAG."
-(hide (define distributed (ref (htable pushed-key rf-value) @rf) (new (new-pushed-table))))
+(hide (define distributed (ref (keyed pushed-key rf-value) @rf) (new (new-pushed-table))))
 (hide (define distribute (subr rf-st (rf-value rf-value) rf-value)
   (lambda (c b)
     (if (or (rf-exact-integer? c) (tagcase (integer-cases c) (#:some cs #t) (#:none u #f)))
         (t-* c b)
         (let* ((key (product (#:id (tid c)) (#:v b)))
-               (known ((proj ht-ref pushed-key rf-value) (get distributed) key rf-unbound)))
+               (known (htable-ref (get distributed) key rf-unbound)))
           (if (not (rf-unbound? known)) known
               (let* ((args (targs c))
                      (p (cond ((op? op-ite c) (t-ite (car args) (distribute (targ2 c) b) (distribute (targ3 c) b)))
                               ((op? op-add c) (t-+ (distribute (car args) b) (distribute (targ2 c) b)))
                               ((null? (cdr args)) (t-neg (distribute (car args) b)))
                               (else (t-- (distribute (car args) b) (distribute (targ2 c) b))))))
-                (begin ((proj ht-set! pushed-key rf-value) (get distributed) key p) p))))))))
+                (begin (htable-set! (get distributed) key p) p))))))))
 
 ;;; ------------------------------------------------------------ choices among a few integers
 ;;;

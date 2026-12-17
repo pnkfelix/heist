@@ -12,6 +12,8 @@
 ;; Macros: kit's (docs/macros.md).
 (hide (define kit-macros (load-module "../kit/macros.fx"))
       (import-with-syntax kit-macros (only iterate unless let-fields)))
+(hide (define kit-match (load-module "../kit/match.fx"))
+      (import-with-syntax kit-match (only match unquote)))
 (hide (define kit-records (load-module "../kit/records.fx"))
       (import-with-syntax kit-records (only define-updater)))
 (define-updater ctx-but (c n k u loops rels model universe pol bw ibase top witnesses))
@@ -91,11 +93,12 @@ when none is said (`one`, or `set` for an arrow, as in Alloy) and its
 columns."
 (hide (define field-type (subr ro (datum) (productof (#:mult string) (#:cols datums)))
   (lambda (t)
-    (cond ((string=? (head t) "->") (product (#:mult "set") (#:cols (cdr (items t)))))
-          ((and (mult-name? (head t)) (= (len t) 2))
-           (error (string-append "casing: a field's multiplicity is an option: write #:" (head t))))
-          ((string=? (head t) "col") (error (string-append "casing: a col is an arrow's operand: " (shown t))))
-          (else (product (#:mult "one") (#:cols (list t))))))))
+    (match t
+      ((-> . ,cols) (product (#:mult "set") (#:cols (items cols))))
+      ((col . ,r) (error (string-append "casing: a col is an arrow's operand: " (shown t))))
+      (,z (if (and (mult-name? (head t)) (= (len t) 2))
+              (error (string-append "casing: a field's multiplicity is an option: write #:" (head t)))
+              (product (#:mult "one") (#:cols (list t)))))))))
 
 "An arrow's operand's multiplicity, `(col X #:m)` (Alloy's `X m -> …`), or
 \"\" if it says none. `X`'s columns are one group: a multiplicity on an
@@ -119,15 +122,16 @@ operand of several columns, `(col (-> B C) #:lone)`, counts its tuples."
 "Whether `d` is an arrow with a multiplicity on some operand, or within
 one: `(-> (col A #:one) (col B #:lone))`, Alloy's `A one -> lone B`."
 (hide (define marked-arrow? (subr ro (datum) bool)
-  (lambda (d) (and (string=? (head d) "->")
-                   (iterate any ro ((l datums (cdr (items d)))) bool
-                     (and (pair? l) (or (not (string=? (mark-of (car l)) "")) (marked-arrow? (car l)) (any (cdr l)))))))))
+  (lambda (d) (match d
+                ((-> . ,ops) (iterate any ro ((l datums (items ops))) bool
+                               (and (pair? l) (or (not (string=? (mark-of (car l)) "")) (marked-arrow? (car l)) (any (cdr l))))))
+                (,z #f)))))
 "An arrow's columns, one for each column of the relation: nested arrows
 flattened, multiplicities dropped."
 (hide (define flat-cols (subr ro (datums) datums)
   (lambda (l) (if (null? l) nil
                   (let ((d (unmarked (car l))))
-                    (append (if (string=? (head d) "->") (flat-cols (cdr (items d))) (list d)) (flat-cols (cdr l))))))))
+                    (append (match d ((-> . ,ops) (flat-cols (items ops))) (,z (list d))) (flat-cols (cdr l))))))))
 
 "Whether `k` names a multiplicity."
 (hide (define mult-name? (subr ro (string) bool)

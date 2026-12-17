@@ -1,0 +1,3 @@
+(choose (p (.. 1 3)))
+(:- (ok) (not (> (count (for [x] (p x))) 1)))
+(never (not (ok)))

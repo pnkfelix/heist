@@ -1,0 +1,4 @@
+ANSWER guests_out(27) missing(1) position(bellhop,2) position(guests,-27) position(hotel,25) riddle_sum(29) where_it_went(25,2)
+MODELS 1
+SATISFIABLE
+[exit 30]

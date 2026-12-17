@@ -3,6 +3,8 @@
 //! its runner exits 0 and the runners stay what one runs by hand.
 //!   editor::NAME       editor/tests/run.sh NAME-test.fx
 //!   ui::NAME           editor/tests/ui.sh NAME
+//!   ui-trace::NAME     editor/tests/traces.sh NAME (traces/NAME.trace: a session
+//!                      recorded, replayed with `--check`)
 //!   claude::NAME       editor/tests/claude.sh NAME (claude/NAME/, answers replayed)
 //!   s7st::NAME         s7st/tests/run.sh NAME
 //!   s7st::prelude      s7st/gen-prelude.py --check
@@ -10,6 +12,11 @@
 //!   combo::FILE        combo/tests/run.sh FILE (NAME.smt2, .cnf, .icnf, .serve or .fx)
 //!   kit::NAME          kit/tests/run.sh NAME (NAME-test.fx)
 //!   casing::FILE       casing/tests/run.sh FILE (NAME.cs or NAME.fx)
+//!   alibi::FILE        alibi/tests/run.sh FILE (NAME.lp, examples/NAME.lp, or a run of
+//!                      several files or with options, examples/engineering/NAME,
+//!                      options/NAME): alibi against what ratso wrote; own/NAME.alibi:
+//!                      alibi against what it wrote before; control/NAME.fx: an FX-26
+//!                      program that uses alibi as a library
 //!   ratfink::FILE      ratfink/tests/run.sh FILE (NAME.scm or fx26/NAME.fx), with
 //!                      combo its solver: no z3 is needed
 //!   blueprint::NAME    blueprint/tests/run.sh NAME (examples/NAME.fx: a diagram's SVG)
@@ -90,6 +97,10 @@ fn main() {
         let sh = editor.join("ui.sh");
         trials.push(Trial::test(format!("ui::{n}"), move || run(script(&sh, &[&n])).map(drop)));
     }
+    for n in names(&editor.join("traces"), ".trace") {
+        let sh = editor.join("traces.sh");
+        trials.push(Trial::test(format!("ui-trace::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
     let mut chats: Vec<String> = std::fs::read_dir(editor.join("claude"))
         .unwrap_or_else(|e| panic!("editor/tests/claude: {e}"))
         .filter_map(|e| { let e = e.ok()?; e.file_type().ok()?.is_dir().then(|| e.file_name().into_string().ok())? })
@@ -139,6 +150,21 @@ fn main() {
     for n in casing_tests {
         let sh = casing.join("run.sh");
         trials.push(Trial::test(format!("casing::{n}"), move || run(script(&sh, &[&n])).map(drop)));
+    }
+
+    let alibi = h.join("alibi/tests");
+    let mut alibi_tests: Vec<String> = names(&alibi, ".lp").into_iter().map(|n| n + ".lp")
+        .chain(names(&alibi.join("examples"), ".lp").into_iter().map(|n| format!("examples/{n}.lp")))
+        .chain(names(&alibi.join("examples/puzzles"), ".lp").into_iter().map(|n| format!("examples/puzzles/{n}.lp")))
+        .chain(names(&alibi.join("examples/engineering"), ".args").into_iter().map(|n| format!("examples/engineering/{n}")))
+        .chain(names(&alibi.join("options"), ".args").into_iter().map(|n| format!("options/{n}")))
+        .chain(names(&alibi.join("own"), ".alibi").into_iter().map(|n| format!("own/{n}.alibi")))
+        .chain(names(&alibi.join("control"), ".fx").into_iter().map(|n| format!("control/{n}.fx")))
+        .collect();
+    alibi_tests.sort();
+    for n in alibi_tests {
+        let sh = alibi.join("run.sh");
+        trials.push(Trial::test(format!("alibi::{n}"), move || run(script(&sh, &[&n])).map(drop)));
     }
 
     let ratfink = h.join("ratfink/tests");

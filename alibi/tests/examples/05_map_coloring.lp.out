@@ -1,0 +1,15 @@
+ANSWER assign(mid,blue) assign(ne,green) assign(nw,red) assign(se,green) assign(sw,red)
+ANSWER assign(mid,blue) assign(ne,green) assign(nw,red) assign(se,red) assign(sw,green)
+ANSWER assign(mid,blue) assign(ne,red) assign(nw,green) assign(se,green) assign(sw,red)
+ANSWER assign(mid,blue) assign(ne,red) assign(nw,green) assign(se,red) assign(sw,green)
+ANSWER assign(mid,green) assign(ne,blue) assign(nw,red) assign(se,blue) assign(sw,red)
+ANSWER assign(mid,green) assign(ne,blue) assign(nw,red) assign(se,red) assign(sw,blue)
+ANSWER assign(mid,green) assign(ne,red) assign(nw,blue) assign(se,blue) assign(sw,red)
+ANSWER assign(mid,green) assign(ne,red) assign(nw,blue) assign(se,red) assign(sw,blue)
+ANSWER assign(mid,red) assign(ne,blue) assign(nw,green) assign(se,blue) assign(sw,green)
+ANSWER assign(mid,red) assign(ne,blue) assign(nw,green) assign(se,green) assign(sw,blue)
+ANSWER assign(mid,red) assign(ne,green) assign(nw,blue) assign(se,blue) assign(sw,green)
+ANSWER assign(mid,red) assign(ne,green) assign(nw,blue) assign(se,green) assign(sw,blue)
+MODELS 12
+SATISFIABLE
+[exit 30]

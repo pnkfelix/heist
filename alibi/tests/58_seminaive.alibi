@@ -1,0 +1,36 @@
+; Recursive components that the grounder's pass-1 fixpoint evaluates
+; semi-naively: rules with several recursive positive literals, mutual
+; recursion, atoms that turn certain in a later round, a negated literal
+; whose atom turns certain only after its rule first fires, and rules that
+; must still be re-joined in full (recursive `not not`, aggregates,
+; conditional choice elements).
+
+(node (.. 1 6))
+(edge 1 2)
+(edge 2 3)
+(edge 3 4)
+(edge 4 5)
+(edge 5 6)
+(edge 6 1)
+(:- (choose (cut x y)) (edge x y) (> x 4))
+
+; two recursive literals in one body
+(:- (path x y) (edge x y) (not (cut x y)))
+(:- (path x z) (path x y) (path y z))
+
+; mutual recursion through classical negation
+(:- (- (far x y)) (path x y) (= (+ x 1) y))
+(:- (near x y) (- (far x y)) (path y x))
+(:- (- (far x z)) (near x y) (edge y z))
+
+; certain late: reach(5) is only certain after a few rounds, and blocks
+; hop(5) once it is; hop must not stay derivable from an earlier round
+(reach 1)
+(:- (reach y) (reach x) (edge x y) (< x 5))
+(:- (hop x) (node x) (not (reach x)))
+(:- (hop y) (hop x) (edge x y) (not (reach y)))
+
+; must be re-joined in full each round
+(:- (twice x) (reach x) (not (not (path x x))))
+(:- (big n) (= n (count (for [x] (reach x)))) (> n 2))
+(:- (choose (for (pick x) (reach x) (> x 3))) (big _))

@@ -1,0 +1,4 @@
+; Answers told apart by what is shown, when nothing says what to project on.
+(choose (a (.. 1 2)))
+(choose (b (.. 1 2)))
+(show a 1)

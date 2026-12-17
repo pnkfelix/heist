@@ -1,0 +1,10 @@
+6
+(left-of a b): cannot hold, at 4
+6
+step : (poly ((r region)) (subr (maxeff (read @globals) (goto r) spin) ((prompt-tag laid string (maxeff (read @globals) (goto r) spin) r) int) int)) ! pure
+lay-out : (subr (maxeff (read @globals) spin) (int) laid) ! pure
+say : (subr (maxeff (read @globals) spin (io stdout)) (int) unit) ! pure
+#u : unit ! (maxeff (read @globals) spin (io stdout))
+#u : unit ! (maxeff (read @globals) spin (io stdout))
+two : (subr (maxeff (read @globals) spin nondet) () int) ! pure
+#<sum done> : (sumof (#:done unit) (#:failed io-error)) ! (maxeff (read @globals) spin (io stdout) nondet)

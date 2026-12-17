@@ -1,0 +1,7 @@
+(choose (a) (b) (c) (d))
+(never (not (a)) (not (b)))
+(minimize (for [(@ 1 2)] (a)))
+(minimize (for [(@ 2 2)] (b)))
+(minimize (for [(@ 1 1)] (c)))
+(minimize (for [(@ 5 1)] (a) (c)))
+(maximize (for [(@ 1 0) x] (d) (= x #:d)))

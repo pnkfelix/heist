@@ -1,0 +1,56 @@
+#!/bin/sh
+# vault: a world of boxes in boxes, in space (consender in three
+# dimensions), kept by a server and shown and changed in web browsers.
+#   bin/vault --web [--port N] [--listen ADDR] [--open] [FILE]
+#   bin/vault FILE                  the world in FILE, as an outline
+# --web: it serves the world and says an address to open, which has a
+#   token the page must bring back. Every page open is in the one world
+#   and sees each change. FILE, if named, is read at the start and
+#   written after each change; with none the world is forgotten at the
+#   end. Ctrl-C here ends it.
+# --listen ADDR: on that address of this machine, not 127.0.0.1 alone
+#   (0.0.0.0: every address), for a browser on another machine: a
+#   headset. Only the token keeps others out, and nothing is encrypted:
+#   for a network you trust.
+# Needs python3 (front/relay.py carries the bytes).
+heist=$(cd "$(dirname "$0")/.." && pwd)
+fixpt="$heist/fixpt/target/release/fixpt"
+[ -x "$fixpt" ] || { echo "build fixpt first: (cd $heist/fixpt && cargo build --release -p fixpt-cli)" >&2; exit 2; }
+web= port=0 open= listen=
+if [ "$1" = --web ]; then
+  web=1; shift
+  while :; do
+    case "$1" in
+      --port) port=$2; shift 2;;
+      --listen) listen=$2; shift 2;;
+      --open) open=1; shift;;
+      *) break;;
+    esac
+  done
+fi
+case "$1" in -h|--help) sed -n '2,/^heist=/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0;; esac
+file=$1
+case "$file" in ""|/*) ;; *) file="$PWD/$file";; esac
+cd "$heist/vault" || exit 2
+if [ -z "$web" ]; then
+  [ -n "$file" ] || { echo "usage: vault --web [--port N] [--listen ADDR] [--open] [FILE]   or   vault FILE   (--help)" >&2; exit 2; }
+  exec "$fixpt" run vault.fx -- --outline "$file"
+fi
+command -v python3 >/dev/null || { echo "vault: python3 is needed (front/relay.py)" >&2; exit 2; }
+[ -z "$listen" ] || export HEIST_LISTEN="$listen"
+case "${HEIST_LISTEN:-127.0.0.1}" in
+  127.0.0.1|localhost) host=127.0.0.1;;
+  0.0.0.0) host=${HEIST_HOST:-$(hostname)}
+           echo "vault: listening on every address of this machine. Whoever reaches it with the token can change the world; nothing is encrypted." >&2;;
+  *) host=${HEIST_HOST:-$HEIST_LISTEN}
+     echo "vault: listening on $HEIST_LISTEN. Whoever reaches it with the token can change the world; nothing is encrypted." >&2;;
+esac
+# Under front/supervise.py, so that Ctrl-C ends the server and its relay.
+run() { exec python3 "$heist/front/supervise.py" "$fixpt" run vault.fx -- --port "$port" --host "$host" --relay "$heist/front/relay.py" --page "$heist/vault/vault.html" ${file:+"$file"}; }
+if [ -n "$open" ]; then
+  run | { IFS= read -r url; echo "$url"
+          { command -v xdg-open >/dev/null && xdg-open "$url"; } || { command -v open >/dev/null && open "$url"; } || true
+          cat; }
+else
+  run
+fi

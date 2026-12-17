@@ -1,0 +1,7 @@
+; args: 0
+; A constant without its #: is a variable: said, since here it makes bob a friend of ann's friend, silently.
+(guest (each #:ann #:bob))
+(knows #:ann #:cy) (knows #:bob #:dee)
+(:- (friend g) (guest g) (knows g cy))
+(:- (seen) (guest _))
+(:- (also) (guest _one))

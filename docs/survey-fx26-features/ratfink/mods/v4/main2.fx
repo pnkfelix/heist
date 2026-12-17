@@ -1,0 +1,5 @@
+(define base ((load-module "base.fx")))
+(define high ((load-module "high.fx")))
+(define m-e ((load-module "e.fx") high))
+(m-e::four)
+(extract (base::all::make-thing) #:n)

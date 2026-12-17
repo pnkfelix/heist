@@ -59,31 +59,31 @@ read as a number, or has a character a symbol read cannot."
 `write` marks them: those a cycle comes back to; or, if `shared`, those met
 more than once. Each mapped to -1 (not yet numbered). A list's tail is
 walked in a loop, not by recursion."
-(define-type s7-marks (productof (#:pairs (eqtable (ref s7-value @sc) int @sc @sc)) (#:vecs (eqtable (arrayof s7-value @sc) int @sc @sc))))
+(define-type s7-marks (productof (#:pairs (mapping (ref s7-value @sc) int @sc)) (#:vecs (mapping (arrayof s7-value @sc) int @sc))))
 (define* s7-label-marks (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value bool) s7-marks)
   (lambda (v shared)
-    (let ((need (product (#:pairs (the (eqtable (ref s7-value @sc) int @sc @sc) (make-eqtable (ref-identity))))
-                         (#:vecs (the (eqtable (arrayof s7-value @sc) int @sc @sc) (make-eqtable (array-identity))))))
+    (let ((need (product (#:pairs (the (mapping (ref s7-value @sc) int @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+                         (#:vecs (the (mapping (arrayof s7-value @sc) int @sc) (make-mapping (identity-of (arrayof s7-value @sc)))))))
           ;; 1: being walked (on the stack); 2: walked.
-          (pstate (the (eqtable (ref s7-value @sc) int @sc @sc) (make-eqtable (ref-identity))))
-          (vstate (the (eqtable (arrayof s7-value @sc) int @sc @sc) (make-eqtable (array-identity)))))
+          (pstate (the (mapping (ref s7-value @sc) int @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+          (vstate (the (mapping (arrayof s7-value @sc) int @sc) (make-mapping (identity-of (arrayof s7-value @sc))))))
       (let-fields need ((pairs #:pairs) (vecs #:vecs)) (letrec ((seen-pair (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((ref s7-value @sc)) bool)
                  ;; Whether pair (cell) `c` has been met: if so, marked if it must be.
                  (lambda (c)
-                   (let ((st (eqtable-ref pstate c 0)))
+                   (let ((st (mapping-ref pstate c 0)))
                      (cond ((= st 0) #f)
-                           ((or (= st 1) shared) (begin (eqtable-set! pairs c -1) #t))
+                           ((or (= st 1) shared) (begin (mapping-set! pairs c -1) #t))
                            (else #t)))))
                (visit (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value) unit)
                  (lambda (x)
                    (tagcase x
                      (#:pair p (unless (seen-pair (extract p #:car)) (chain x nil)))
-                     (#:vec a (let ((st (eqtable-ref vstate a 0)))
-                              (cond ((= st 0) (begin (eqtable-set! vstate a 1)
+                     (#:vec a (let ((st (mapping-ref vstate a 0)))
+                              (cond ((= st 0) (begin (mapping-set! vstate a 1)
                                                 (iterate each (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((l s7-values (array->list a))) unit
                                                   (unless (null? l) (visit (car l)) (each (cdr l))))
-                                                (eqtable-set! vstate a 2)))
-                                    ((or (= st 1) shared) (eqtable-set! vecs a -1))
+                                                (mapping-set! vstate a 2)))
+                                    ((or (= st 1) shared) (mapping-set! vecs a -1))
                                     (else #u))))
                      (else y #u))))
                ;; A list's pairs from `x` (not met yet), each on the stack while its tail is walked.
@@ -91,12 +91,12 @@ walked in a loop, not by recursion."
                  (lambda (x walked)
                    (tagcase x
                      (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (seen-pair car) (done walked)
-                                 (begin (eqtable-set! pstate car 1)
+                                 (begin (mapping-set! pstate car 1)
                                    (visit (get car))
                                    (chain (get cdr) (cons car walked))))))
                      (else y (begin (visit y) (done walked))))))
                (done (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) ((listof (ref s7-value @sc) acyclic)) unit)
-                 (lambda (l) (unless (null? l) (eqtable-set! pstate (car l) 2) (done (cdr l))))))
+                 (lambda (l) (unless (null? l) (mapping-set! pstate (car l) 2) (done (cdr l))))))
         (begin (visit v) need))))))
 
 "Value `v` shown, its datum labels as `labels` says: 0, none (`write-simple`:
@@ -106,8 +106,8 @@ back (`write`, `display`); 2, wherever a pair or vector is met twice
 (define* s7-show-with (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value bool int) string)
   (lambda (v write? labels)
    (let* ((marks (if (= labels 0)
-                     (product (#:pairs (the (eqtable (ref s7-value @sc) int @sc @sc) (make-eqtable (ref-identity))))
-                              (#:vecs (the (eqtable (arrayof s7-value @sc) int @sc @sc) (make-eqtable (array-identity)))))
+                     (product (#:pairs (the (mapping (ref s7-value @sc) int @sc) (make-mapping (identity-of (ref s7-value @sc)))))
+                              (#:vecs (the (mapping (arrayof s7-value @sc) int @sc) (make-mapping (identity-of (arrayof s7-value @sc))))))
                      (s7-label-marks v (= labels 2))))
           (next (the (ref int @sc) (new 0)))
           ;; The label `x` has, if it must have one: "#n=" the first time, "#n#" after; else "".
@@ -117,10 +117,10 @@ back (`write`, `display`); 2, wherever a pair or vector is met twice
                                        (let ((k (get next)))
                                          (begin (set next (+ k 1)) (fresh k) (string-append "#" (int->string k) "=")))))))
                      (tagcase x
-                       (#:pair p (let-fields p ((car #:car)) (let ((n (eqtable-ref (extract marks #:pairs) car -2)))
-                                 (if (= n -2) "" (number n (lambda ((k int)) (eqtable-set! (extract marks #:pairs) car k)))))))
-                       (#:vec a (let ((n (eqtable-ref (extract marks #:vecs) a -2)))
-                                (if (= n -2) "" (number n (lambda ((k int)) (eqtable-set! (extract marks #:vecs) a k))))))
+                       (#:pair p (let-fields p ((car #:car)) (let ((n (mapping-ref (extract marks #:pairs) car -2)))
+                                 (if (= n -2) "" (number n (lambda ((k int)) (mapping-set! (extract marks #:pairs) car k)))))))
+                       (#:vec a (let ((n (mapping-ref (extract marks #:vecs) a -2)))
+                                (if (= n -2) "" (number n (lambda ((k int)) (mapping-set! (extract marks #:vecs) a k))))))
                        (else y ""))))))
     (letrec ((go (subr (maxeff spin (read @sc) (write @sc) (alloc @sc)) (s7-value (listof string acyclic) int)
                        (productof (#:out (listof string acyclic)) (#:left int)))
@@ -182,7 +182,7 @@ back (`write`, `display`); 2, wherever a pair or vector is met twice
                (lambda (v acc left first)
                  (tagcase v
                    (#:null u (product (#:out (s7-push ")" acc)) (#:left left)))
-                   (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (and (not first) (not (= (eqtable-ref (extract marks #:pairs) car -2) -2)))
+                   (#:pair p (let-fields p ((car #:car) (cdr #:cdr)) (if (and (not first) (not (= (mapping-ref (extract marks #:pairs) car -2) -2)))
                                ;; A tail a label marks: written after a dot.
                                (let ((r (go v (s7-push " . " acc) left)))
                                  (let-fields r ((out #:out) (left #:left)) (product (#:out (s7-push ")" out)) (#:left left))))

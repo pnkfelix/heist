@@ -1,0 +1,4 @@
+ANSWER cheapest(4) cheapest_backorder(#sup) heavy_order n_backordered(0) n_items(4) price_as_set(41) priciest(60) priciest_backorder(#inf) total_price(45) total_weight(7)
+MODELS 1
+SATISFIABLE
+[exit 30]

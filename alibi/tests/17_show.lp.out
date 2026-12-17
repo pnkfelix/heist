@@ -1,0 +1,4 @@
+ANSWER b(1) b(2) foo(1) foo(2)
+MODELS 1
+SATISFIABLE
+[exit 30]

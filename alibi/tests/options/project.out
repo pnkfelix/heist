@@ -1,0 +1,11 @@
+ANSWER 
+ANSWER a(1)
+ANSWER a(1) a(2)
+ANSWER a(1) a(2) c d
+ANSWER a(1) c d
+ANSWER a(2)
+ANSWER a(2) c
+ANSWER c
+MODELS 8
+SATISFIABLE
+[exit 30]

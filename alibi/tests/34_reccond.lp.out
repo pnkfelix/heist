@@ -1,0 +1,4 @@
+ANSWER outedge(1,3) outedge(2,3) outedge(3,5) outedge(3,7) outedge(3,8) outvertex(1) outvertex(2) outvertex(3) outvertex(5) outvertex(7) outvertex(8)
+MODELS 1
+SATISFIABLE
+[exit 30]

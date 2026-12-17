@@ -1,0 +1,9 @@
+; A loop formula raised on a total assignment can be violated since a
+; lower decision level than the current one (regression: batsat's
+; conflict analysis asserted on such conflicts in debug builds).
+(edge 1 2)
+(edge 2 3)
+(edge 3 1)
+(:- (choose (cut x y)) (edge x y))
+(:- (path x y) (edge x y) (not (cut x y)))
+(:- (path x z) (path x y) (path y z))

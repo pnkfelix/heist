@@ -1,0 +1,4 @@
+ANSWER p(1) p(2,3) q(a) q(b) r(1) s(2,3) u(f(1)) u(f(2)) v(1) v(2)
+MODELS 1
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,9 @@
+ANSWER item(a,3) item(b,5) item(c,7)
+ANSWER item(a,3) item(b,5) item(c,7) ok pick(a) pick(b)
+ANSWER item(a,3) item(b,5) item(c,7) ok pick(a) pick(c)
+ANSWER item(a,3) item(b,5) item(c,7) pick(a)
+ANSWER item(a,3) item(b,5) item(c,7) pick(b)
+ANSWER item(a,3) item(b,5) item(c,7) pick(c)
+MODELS 6
+SATISFIABLE
+[exit 30]

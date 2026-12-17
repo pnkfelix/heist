@@ -1,0 +1,4 @@
+ANSWER controls(a,b) controls(a,c)
+MODELS 1
+SATISFIABLE
+[exit 30]

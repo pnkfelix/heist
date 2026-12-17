@@ -1,0 +1,5 @@
+(define base ((load-module "base.fx")))
+(define m-c ((load-module "c.fx") base))
+(define m-d ((load-module "d.fx") base m-c))
+(m-c::twice)
+(m-d::thrice)

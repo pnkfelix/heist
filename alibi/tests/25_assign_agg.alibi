@@ -1,0 +1,4 @@
+(d (.. 1 4))
+(:- (cnt n) (= n (count (for [x] (d x)))))
+(:- (mx m) (= m (max (for [x] (d x)))))
+(:- (sm s) (= s (sum (for [x] (d x)))))

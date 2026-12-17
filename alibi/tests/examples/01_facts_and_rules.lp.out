@@ -1,0 +1,4 @@
+ANSWER grandparent(ann,dana) grandparent(ann,eli) grandparent(ann,finn) sibling(bob,cara) sibling(cara,bob) sibling(dana,eli) sibling(eli,dana)
+MODELS 1
+SATISFIABLE
+[exit 30]

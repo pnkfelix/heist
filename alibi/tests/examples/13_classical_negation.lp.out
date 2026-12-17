@@ -1,0 +1,4 @@
+ANSWER -delayed(af22) -delayed(ba117) -guilty(mars) delayed(lh400) guilty(cleo) released(bern) released(mars)
+MODELS 1
+SATISFIABLE
+[exit 30]

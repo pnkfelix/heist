@@ -461,6 +461,8 @@ a model can say:
    - **Unbounded traces** (`1..` steps). With its nuXmv or NuSMV back end,
      Alloy 6 checks temporal properties of traces of any length. That is
      another decision procedure, not a missing piece of the translation.
+     Planned for models of a first state and a step:
+     `docs/casing-exhaustive.md`.
 5. **Sugar.** The implicit `this.f` in sig facts and field types, and
    `@f`; the box join `e[x]`; the negated comparisons `!in` and `!<`;
    `else` after `=>`. casing has an equivalent of each (`(join this f)`

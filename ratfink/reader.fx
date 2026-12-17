@@ -26,14 +26,14 @@
 ;;; ------------------------------------------------------------ places
 
 "Pairs to \"file:line\"."
-(hide (define locations (ref (eqtable rf-slots string @rf @rf) @rf)
-  (new (the (eqtable rf-slots string @rf @rf) (make-eqtable (array-identity))))))
+(hide (define locations (ref (mapping rf-slots string @rf) @rf)
+  (new (the (mapping rf-slots string @rf) (make-mapping (identity-of rf-slots))))))
 (hide (define reset-locations! (subr rf-st () unit)
-  (lambda () (set locations (the (eqtable rf-slots string @rf @rf) (make-eqtable (array-identity)))))))
+  (lambda () (set locations (the (mapping rf-slots string @rf) (make-mapping (identity-of rf-slots)))))))
 
 "Where a list was read, \"file:line\", or \"\"."
 (define source-location (subr rf-st (rf-value) string)
-  (lambda (x) (tagcase x (#:pair p (eqtable-ref (get locations) p "")) (else y ""))))
+  (lambda (x) (tagcase x (#:pair p (mapping-ref (get locations) p "")) (else y ""))))
 "The file x was read from, or \"\"."
 (define source-file (subr rf-st (rf-value) string)
   (lambda (x)
@@ -253,7 +253,7 @@ not yet read, the file (for places and messages), and fold-case."
 (hide (define note! (subr rf-st (rf-value int reader) rf-value)
   (lambda (x at r)
     (let-fields r ((note? #:note?) (file #:file)) (tagcase x
-      (#:pair p (begin (if note? (eqtable-set! (get locations) p (string-append file ":" (int->string at))) #u) x))
+      (#:pair p (begin (if note? (mapping-set! (get locations) p (string-append file ":" (int->string at))) #u) x))
       (else y x))))))
 (define is? (subr rf-st (int char) bool) (lambda (c ch) (= c (char->integer ch))))
 (hide (define whitespace? (subr rf-st (int) bool) (lambda (c) (and (>= c 0) (char-whitespace? (integer->char c))))))

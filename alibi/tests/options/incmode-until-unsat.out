@@ -1,0 +1,6 @@
+ANSWER p(1) p(2) query(2)
+ANSWER p(1) query(1)
+ANSWER query(0)
+MODELS 3
+UNSATISFIABLE
+[exit 20]

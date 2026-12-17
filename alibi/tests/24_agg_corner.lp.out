@@ -1,0 +1,11 @@
+ANSWER p(1) p(2) p(3) r s
+ANSWER p(1) p(2) r s t
+ANSWER p(1) p(3) r t
+ANSWER p(1) r t
+ANSWER p(2) p(3) r t
+ANSWER p(2) r t
+ANSWER p(3) r t
+ANSWER q r
+MODELS 8
+SATISFIABLE
+[exit 30]

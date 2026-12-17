@@ -14,11 +14,12 @@
 #   in the order ratfink/program lists them (it loads combo's solver, for
 #   `--solver combo`: compile combo first); `casing`: casing's module
 #   files, in the order casing/program lists them (it loads combo's
-#   sat.fx: compile combo first); `kit`: kit's module files, which the
-#   others load; `front`: front's module files (the web server the editor
+#   sat.fx: compile combo first); `alibi`: alibi's module files, in the
+#   order alibi/program lists them (it too loads combo's sat.fx);
+#   `kit`: kit's module files, which the others load; `front`: front's module files (the web server the editor
 #   and bin/heist-web load); `blueprint`: blueprint's module files (the
 #   diagrams); `ring`: ring's (graphs; it loads blueprint's svg.fx:
-#   compile blueprint first); `all`: the ten, kit first, then front,
+#   compile blueprint first); `all`: the eleven, kit first, then front,
 #   blueprint and ring.
 # MODE:
 #   --force        compile every file (the default, until Fixpt can say
@@ -54,8 +55,8 @@ for a in "$@"; do
     --clean) mode=clean;;
     --dry-run|-n) dry=1;;
     --no-dump) nodump=1;;
-    kit|front|blueprint|ring|editor|s7st|cfa|combo|ratfink|casing) targets="$targets $a";;
-    all) targets="kit front blueprint ring editor s7st cfa combo ratfink casing";;
+    kit|front|blueprint|ring|editor|s7st|cfa|combo|ratfink|casing|alibi) targets="$targets $a";;
+    all) targets="kit front blueprint ring editor s7st cfa combo ratfink casing alibi";;
     -h|--help) sed -n '2,/^heist=/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0;;
     *) echo "heist-compile: unknown argument \`$a' (--help)" >&2; exit 2;;
   esac
@@ -69,13 +70,14 @@ files_of() {
       sed -n 's/.*(load-module "\([^":]*\.fx\)").*/\1/p' "$heist/editor/base.fx"
       cat "$heist/editor/program" | tr ' ' '\n' | sed '/^$/d';;
     s7st) cat "$heist/s7st/program" | tr ' ' '\n' | sed '/^$/d'; echo main.fx;;
-    kit) echo macros.fx; echo records.fx; echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx; echo literals.fx; echo images.fx; echo scene.fx; echo glb.fx;;
+    kit) echo macros.fx; echo match.fx; echo records.fx; echo lists.fx; echo numbers.fx; echo chars.fx; echo strings.fx; echo literals.fx; echo images.fx; echo scene.fx; echo glb.fx; echo tables.fx; echo bdd.fx;;
     front) echo wire.fx; echo http.fx; echo server.fx;;
     blueprint) echo svg.fx; echo sequence.fx; echo trace.fx;;
     ring) echo solve.fx; echo stress.fx; echo ring.fx; echo pure.fx; echo space.fx;;
     combo) cat "$heist/combo/program" | tr ' ' '\n' | sed '/^$/d';;
     ratfink) cat "$heist/ratfink/program" | tr ' ' '\n' | sed '/^$/d';;
     casing) cat "$heist/casing/program" | tr ' ' '\n' | sed '/^$/d';;
+    alibi) cat "$heist/alibi/program" | tr ' ' '\n' | sed '/^$/d';;
     # Paths from Heist's directory: the program is of two directories.
     cfa) for d in s7st cfa; do
            cat "$heist/$d/program" | tr ' ' '\n' | sed "/^\$/d; s|^|$d/|"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # A program of Heist's used from a web browser, not a terminal.
 #   bin/heist-web [--port N] [--listen ADDR] [--open] PROGRAM [ARG…]
-# PROGRAM: combo, casing, ratfink, s7st or cfa, or `run FILE.fx` (any
+# PROGRAM: combo, casing, ratfink, alibi, s7st or cfa, or `run FILE.fx` (any
 #   FX-26 program: bin/heist-run): its page is a console
 #   (front/console.fx): what the program writes, a line to type to it, and
 #   buttons to interrupt it, end its input, and run it again with other
@@ -35,10 +35,10 @@ while :; do
 done
 case "$1" in
   edit) shift; exec "$heist/bin/heist-edit" --web --port "$port" ${listen:+--listen "$listen"} ${open:+--open} "$@";;
-  combo|casing|ratfink|s7st|cfa) program=$1; shift;;
+  combo|casing|ratfink|alibi|s7st|cfa) program=$1; shift;;
   run) program=heist-run; shift;;
   "") echo "usage: heist-web [--port N] [--open] PROGRAM [ARG...]   (--help)" >&2; exit 2;;
-  *) echo "heist-web: no program \`$1' (combo, casing, ratfink, s7st, cfa, run, edit)" >&2; exit 2;;
+  *) echo "heist-web: no program \`$1' (combo, casing, ratfink, alibi, s7st, cfa, run, edit)" >&2; exit 2;;
 esac
 # --listen ADDR (or HEIST_LISTEN in the environment): the address listened on, and the host in the address said.
 [ -z "$listen" ] || export HEIST_LISTEN="$listen"

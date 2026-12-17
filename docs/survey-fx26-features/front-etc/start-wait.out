@@ -1,0 +1,7 @@
+line: L 8080 abc after 203 ms
+said nothing after 302 ms
+kit-macros : (moduleof) ! (read (globals %shared:/home/pnkfelix/Dev/LangPlay/heist/kit/macros.fx))
+first-line : (subr (maxeff (read @globals) spin (io clock) (io process) nondet) ((listof string acyclic) int) (sumof (#:line string) (#:silent unit) (#:failed unit))) ! pure
+say : (subr (maxeff (read @globals) spin (io stdout) (io clock) (io process) nondet) ((listof string acyclic) int) unit) ! pure
+#u : unit ! (maxeff (read @globals) spin (io stdout) (io clock) (io process) nondet)
+#u : unit ! (maxeff (read @globals) spin (io stdout) (io clock) (io process) nondet)

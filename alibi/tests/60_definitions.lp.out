@@ -1,0 +1,9 @@
+ANSWER b c(3) d4 f fact h m n(0) q
+ANSWER b f fact n(0) q
+ANSWER -k a c(1) c(3) d1 d2 d3 f fact h m n(2) q
+ANSWER -k a c(1) d1 d2 d3 f fact m n(1) q
+ANSWER -k b c(1) c(3) d1 d2 d3 f fact h m n(2) q
+ANSWER -k b c(1) d1 d2 d3 f fact m n(1) q
+MODELS 6
+SATISFIABLE
+[exit 30]

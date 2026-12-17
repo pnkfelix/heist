@@ -8,7 +8,160 @@ do it, and what it cost. Kayak will need the same changes later
 
 ## Base
 
-- Fixpt `main` at 9025322f (2026-11-27), pulled from GitHub: one commit,
+- Fixpt `main` at 8c7cc5cc (pulled 2026-12-16, from GitHub; Fixpt's
+  `TODO.md` §356: an imported macro's expansion may hold `()`, Heist's
+  report of the same day). Heist builds again. Two changes to Heist's
+  `.fx`, for what changed at c25e269b: `editor/eval.fx` names
+  `session-commit!` as `(with #%fx session-commit!)`
+  (`docs/requests/fixpt-standard-name-module-parameter.md`; surprises,
+  entry 53), and `ratfink/eval.fx`'s local `else` is `otherwise` (entry
+  54). `fixpt/` stays Fixpt's tree. After `fixpt prewarm` and
+  `bin/heist-compile --force all` twice, 418 of 418 pass (2 skipped),
+  with dumps (14.9 s) and without (59.1 s). Surprises 30, 43, 50 and 52
+  run again: fixed. Fixpt's own suite not run. Not run: ratfink against
+  shakedown, the benchmarks, and the other repros.
+- Before: Fixpt `main` at c25e269b (pulled 2026-12-16, from GitHub; 81 commits:
+  kernel words bindable and `#%fx::w`, modules' own macros and frames,
+  `placing-in`, flat arrays' raw elements, multi-byte reads of bytes,
+  pinned bytevectors, `mmap-file`, mappings in files and stores,
+  sockets, data as bytes, a runtime's own barrier and heap pointer in
+  registers). **Heist does not build on it:** a use of an imported
+  macro whose expansion holds `()` ends the FX-26 front end
+  (`docs/requests/fixpt-imported-macro-empty-list.md`;
+  `docs/fx26-surprises.md`, entry 52), so `bin/heist-compile --force
+  all` fails for the editor, combo, ratfink, casing and alibi, and
+  Heist's suite was not run. `fixpt/` stays Fixpt's tree (two guards
+  tried in `macros-walk.fx` did not mend it and were taken out).
+  Fixpt's own suite not run.
+- Before: Fixpt `main` at ad3fd59d (pulled 2026-12-02, from GitHub; Fixpt's
+  `TODO.md` §326, 3: `eqv?` runs as its witness says, `eq?`, `=`,
+  `string=?`, `utf8=?` or `bytevector=?`, and a table's key comparison
+  compares strings a word at a time). Heist's `.fx` needed no change,
+  and `fixpt/` stays Fixpt's tree. After `fixpt prewarm` and
+  `bin/heist-compile --force all` twice, 417 of 417 pass (2 skipped),
+  with dumps (14.0 s) and without (44.5 s). The style-cost benchmarks
+  as before, on a machine with a load average of 15 to 20: the table
+  keyed by a list of ints 0.46 s (`mapping`), 0.27 s by hand, 0.28 s
+  kit's `htable`; dispatch by strings 0.22 s. Fixpt's own suite not
+  run. Not run: ratfink against shakedown, and the other repros.
+- Before: Fixpt `main` at b7396c3a (pulled 2026-12-02, from GitHub; Fixpt's
+  `TODO.md` §331, §325 step 3, raw strings `#r"…"` and `#utf8r"…"`,
+  symbols between bars written and read with a string's escapes):
+  Heist's `docs/requests/fixpt-inlined-member-extract.md` is answered
+  (its runner writes nothing), and `kit/tables.fx`'s hidden `top` is
+  removed. `fixpt/` stays Fixpt's tree, with no change of Heist's.
+  After `fixpt prewarm` and `bin/heist-compile --force all` twice, 417
+  of 417 pass (2 skipped), with dumps (14.0 s) and without (44.1 s),
+  before and after removing `top`. The table benchmark: `mapping`
+  0.45 s, by hand 0.27 s, kit's `htable` 0.27 s. Fixpt's own suite not
+  run, there being no change of Heist's to test. Not run: ratfink
+  against shakedown, and the other repros.
+- Before: Fixpt `main` at b92fccc7 (pulled 2026-12-02, from GitHub; Fixpt's
+  `TODO.md` §329, §330 and §325's designs): both faults of Heist's
+  `docs/requests/fixpt-mapping-in-dump.md` fixed there (an image's
+  read-only half takes no object whose suffix may be written; a
+  table's stamp counts a heap's moves; image version 17). **F10 is
+  dropped:** `fixpt/` is Fixpt's tree again, with no change of Heist's.
+  Heist's `.fx` needed no change. After `fixpt prewarm` and
+  `bin/heist-compile --force all` twice, 416 of 416 pass (2 skipped),
+  with dumps (14.0 s) and without (44.4 s); `fixpt-mapping-in-dump/run.sh`
+  gives 0 for both; the table benchmark 0.43 s against 0.27 s by hand.
+  Fixpt's own suite not run, there being no change of Heist's to test.
+  Not run: ratfink against shakedown, and the other repros.
+- Before: Fixpt `main` at bd090a49 (pulled 2026-12-02, from GitHub; Fixpt's
+  `TODO.md` §325, steps 1 and 2, and §328): a table's hash is 32 bits,
+  an index slot a word holding its entry's number and kept hash, lists
+  and products of values hashed by loops of their own; image versions
+  15 and 16. Heist's `.fx` needed no change. **F10 conflicted** (the
+  index's code was written again, still a bytevector) and was made
+  again on the new code; without it `fixpt resume` still faults
+  (`fixpt-mapping-in-dump/run.sh`: 139; with it 0; its second fault is
+  still there). After `fixpt prewarm` and `bin/heist-compile --force
+  all` twice, 416 of 416 pass (2 skipped), with dumps (15.2 s) and
+  without (50.4 s); Fixpt's own suite with F10, 1385 of 1385 (41
+  skipped; a first run failed for a full disk, `No space left on
+  device`, and was run again after `fixpt/target/debug` and
+  `fixpt/target/tmp` were deleted). The table benchmark, on a machine
+  busy with another suite (so not settled): 0.49 to 0.58 s against 0.30
+  to 0.34 s by hand; Fixpt measured 0.44 s against 0.27 s. Not run:
+  ratfink against shakedown, and the other repros.
+- Before: Fixpt `main` at 5926600e (pulled 2026-12-02, from GitHub; Fixpt's
+  `TODO.md` §326, its fifth part): a start with a procedural macro
+  profiled, and the phase-1 namespace made ahead and kept in the native
+  front end's image (81.2 MB to 85.1 MB). Heist needed no change; F10
+  applies as it was. After `fixpt prewarm` and `bin/heist-compile
+  --force all` twice, 416 of 416 pass (2 skipped), with dumps (13.8 s)
+  and without (43.8 s); Fixpt's own suite with F10, 1385 of 1385 (41
+  skipped). Run again: `fixpt-style-costs/run.sh` (entry 23 of
+  `docs/fx26-surprises.md`: 4.3 ms from `.fasl`s, 18.6 before; 115 ms
+  from source, 157 before) and `fixpt-mapping-in-dump/run.sh` (its
+  second fault is still there); not run: ratfink against shakedown, and
+  the other repros.
+- Before: Fixpt `main` at 2d2d34d5 (pulled 2026-12-02, from GitHub; Fixpt's
+  `TODO.md` §326 carried on): a module file calling another file's
+  small member has it inlined; `(string->symbol "name")` of a literal
+  compiled as `'name`; `(equal? x 'sym)` compiled as `eq?`, and `equal?`
+  by its operands' types (`=` of `int`s, `string=?` of strings). Heist
+  needed no change; F10 applies as it was. After `fixpt prewarm` and
+  `bin/heist-compile --force all` twice, 416 of 416 pass (2 skipped),
+  with dumps (13.9 s) and without (44.3 s); Fixpt's own suite with F10,
+  1384 of 1384 (41 skipped). Run again: `fixpt-style-costs/run.sh`
+  (entry 38 of `docs/fx26-surprises.md` fixed) and
+  `fixpt-mapping-in-dump/run.sh` (its second fault is still there); not
+  run: ratfink against shakedown, and the other repros.
+- Before: Fixpt `main` at 3d3fb596 (pulled 2026-12-01, from GitHub; Fixpt's
+  `TODO.md` §326 and §327): its answer to Heist's
+  `docs/requests/fixpt-style-costs.md` (a module's small members inlined
+  where another member calls them and behind a re-export, also from a
+  `.fasl`; `equal?` of two atoms answered at once; and the finding that
+  the report's quoted-symbol benchmark was wrong, which it was), and
+  `flush` for kayak's I-cells (a standard procedure and an effect atom;
+  nothing of Heist's uses it). Heist needed no change; F10 applies as it
+  was (`eqtable.rs` is unchanged there). After `fixpt prewarm` and
+  `bin/heist-compile --force all` twice, 416 of 416 pass (2 skipped),
+  with dumps (13.9 s) and without (44.5 s); Fixpt's own suite with F10,
+  1377 of 1377 (41 skipped). Run again: `fixpt-style-costs/run.sh`
+  (entries 35 and 38 of `docs/fx26-surprises.md` fixed where measured,
+  42 withdrawn) and `fixpt-mapping-in-dump/run.sh` (its second fault is
+  still there); not run: ratfink against shakedown, and the other
+  repros.
+- Before: Fixpt `main` at 4fbd1a81 (pulled 2026-11-30, from GitHub; Fixpt's
+  `TODO.md` §323 to §325): the table interface made again, in answer to
+  Heist's `docs/requests/fixpt-tables.md` (§324). `eqtable` is now
+  `(mapping k v r)`, the keys' region gone, made by `(make-mapping
+  (identity-of T))`; a lookup is `(read r)`, so allowed in an `attempt`;
+  `mapping-lookup` (a sum), `mapping-update!`, `mapping-clear!`, walks
+  (`fx26:mappings.fx`: fold, for-each, keys, values) and
+  `ordered-mapping`; `#:identity-via-rep` on a generative type makes it
+  a key; structured keys hashed by a plan compiled once, entries dense
+  in the order made. `pair-identity`, `ref-identity` and
+  `array-identity` are gone. **Heist had to change:** s7st, ratfink and
+  the CFA's model of FX-26 to the new names (`(identity-of T)` for each
+  witness); and since making a witness of keys by identity now writes
+  their region, `s7-new-ids` and `s7-new-table` (`s7st/table.fx`) say
+  `(write @sc)`. **And Fixpt:** ratfink crashed at every start from its
+  dump; F10, below. After `fixpt prewarm` and `bin/heist-compile --force
+  all` twice, 416 of 416 pass (2 skipped), with dumps (13.9 s) and
+  without (44.5 s); Fixpt's own suite with F10, 1371 of 1371 (41
+  skipped). Run again: the repros of `docs/requests/fixpt-tables/`
+  (entries 39 and 40 fixed, 41 in part) and of
+  `docs/requests/fixpt-style-costs/`; not run: ratfink against
+  shakedown, and the repros of entries 1 to 38.
+- Before: Fixpt `main` at 799d0ed5 (pulled 2026-11-30, from GitHub; Fixpt's
+  `TODO.md` §316 to §322): tables keyed by more than identity
+  (`(make-eqtable (identity-of T))`: by value for `int`, floats, `char`,
+  `bool`, `symbol`, `keyword`; frozen data by structure), asked for from
+  alibi's table of predicates (`docs/fx26-surprises.md`, entry 26);
+  `equal?` of data at any region and `eqv-by?` (entry 32, in part);
+  syntax types for literals and a `match` whose binders are `,x`
+  (§319). Heist needed no change for the pull; `fixpt/` is Fixpt's tree
+  exactly. After `fixpt prewarm` and `bin/heist-compile --force all`
+  twice (the first reported stale `.fasl`s; no dump stale after), 415 of
+  415 pass (2 skipped), with dumps (13.8 s) and without (44.4 s). The
+  repros of entries 25 to 36 run again (the list says each); not run:
+  ratfink against shakedown, and the repros of entries 1 to 24. Heist
+  uses none of the new forms yet.
+- Before: Fixpt `main` at 9025322f (2026-11-27), pulled from GitHub: one commit,
   Heist's request of the day answered (`fixpt-tagged-literals.md`):
   `#Ltag"text"` is read as `(literal:tag #utf8"text")`, a use of the name
   `literal:tag`, in FX-26's profile; every writer writes it back as read.
@@ -1029,6 +1182,38 @@ Dropped on pulling a0f2bfa2: Fixpt's e5acbb77 fixes it its own way
   lldb_shows_the_frames_values` (lldb's `fixpt_debug_show` ambiguous) and
   `direct crossings_too_deep_for_the_rust_stack_overflow`. Not looked
   into further. Upstream's request: `docs/requests/fixpt-native-cache-across-heaps.md`.
+
+### F10. A mapping's index is a flat array, so that a table from a heap dump can be written (bug fix)
+
+**Dropped** at Fixpt b92fccc7 (2026-12-02), which mends the image's rule
+instead (its `TODO.md` §329). Kept here for the record.
+
+- **Needed for:** ratfink started from its heap dump, on Fixpt 4fbd1a81.
+  `ratfink/reader.fx` keeps a global table by identity; the first
+  `mapping-set!` after `fixpt resume` was a segmentation fault (6 of
+  Heist's 416 tests, signal 11; from source all passed).
+- **What changed:** `crates/fixpt-runtime/src/eqtable.rs`, `make_index`
+  and the index's four accessors. The index was a bytevector
+  (`heap.alloc(ObjType::Bytevector, …)`, read and written by
+  `raw_word`); an image made static puts a bytevector in the half that
+  `resume` maps read-only (`image_split_static`: a kind no reference is
+  written in is immutable). It is now a flat array of `FLAT_U64`
+  (`make_flat_array`, `flat_bits`, `set_flat_bits`), a settable kind
+  whose suffix is not traced; its words are laid out as before. Made
+  again on Fixpt bd090a49, whose index slots are a word each: the same
+  change, to `make_index`, `slots`, `slot`, `set_slot` and `reindex`'s
+  clearing.
+- **Why not a library:** the table is Fixpt's runtime.
+- **Machines covered:** all; the runtime is one.
+- **Cost:** Heist's table benchmark
+  (`docs/requests/fixpt-style-costs/4-structured-keys/hashcons-eqtable-big.fx`),
+  five runs each: 0.52 s without, 0.53 to 0.55 s with (each access now
+  reads the array's element size first).
+- **Kayak will need:** nothing of this.
+- **Fixpt's suite** with it: 1371 passed, 41 skipped.
+- **Upstream:** `docs/requests/fixpt-mapping-in-dump.md`, with a second
+  fault of the same tables that is not patched (a key set before a dump
+  is not found after the resume).
 
 Each entry takes this form:
 

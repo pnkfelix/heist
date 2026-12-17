@@ -1,0 +1,4 @@
+ANSWER move(1,c,8) move(2,b,4) move(2,c,12) move(3,a,10) move(3,b,6) move(3,c,14) move(3,c,2) move(4,a,11) move(4,a,5) move(4,b,1) move(4,b,13) move(4,b,7) move(4,c,15) move(4,c,3) move(4,c,9)
+MODELS 1
+SATISFIABLE
+[exit 30]

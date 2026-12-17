@@ -1,0 +1,5 @@
+;; the same with the effect as sat.fx writes it, (io clock)
+(define now-ns (subr (io clock) () int) (lambda () (i64->int (clock))))
+(define spin-until (subr (maxeff spin (read @globals) (io clock)) (int) int)
+  (lambda (d) (if (>= (now-ns) d) 1 (spin-until d))))
+(attempt-within 50 (spin-until (+ (now-ns) 10000000)) (lambda ((m string)) -1) (lambda () -2))

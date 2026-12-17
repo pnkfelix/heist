@@ -145,8 +145,8 @@ On the editor's own 20 files as one FX-26 world, there are 9,855 notes.
      when it reached any.
    - Standard procedures that keep or call what they are given, found
      from their types at the REPL, let it escape (`fx-higher-order`):
-     `make-session`, staging, processes, arrays, eqtables and icells;
-     what is read back from an array, eqtable or icell is `?`. Not yet:
+     `make-session`, staging, processes, arrays, mappings and icells;
+     what is read back from an array, mapping or icell is `?`. Not yet:
      kit's procedures (outside an editor/ world) are still taken as
      keeping nothing.
    - The editor's 26 files: 0.77 s for `bin/cfa --stats editor/*.fx`.

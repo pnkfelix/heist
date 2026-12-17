@@ -1138,7 +1138,7 @@ clock (`now-ns`; -1: none)."
 (define* sat-trail-size (subr (read @cb) (sat-solver) int) (lambda (s) (s-trail-size s)))
 (define* sat-trail-lit (subr (read @cb) (sat-solver int) int) (lambda (s i) (array-ref (s-trail s) i)))
 (hide (define* sat-lit-level (subr (read @cb) (sat-solver int) int) (lambda (s l) (level-of s l))))
-(hide (define* sat-lit-true? (subr (read @cb) (sat-solver int) bool) (lambda (s l) (= (array-ref (s-vals s) l) T))))
+(define* sat-lit-true? (subr (read @cb) (sat-solver int) bool) (lambda (s l) (= (array-ref (s-vals s) l) T)))
 (hide (define* sat-lit-assigned? (subr (read @cb) (sat-solver int) bool) (lambda (s l) (not (= (array-ref (s-vals s) l) U)))))
 (hide (define* sat-decision-level (subr (read @cb) (sat-solver) int) (lambda (s) (s-nlevels s))))
 "The value variable `v` is decided to first (until phase saving changes it)."

@@ -1,0 +1,4 @@
+ANSWER busy(tue) busy(wed) late(16) late(17) quiet_day(fri) quiet_day(mon) quiet_day(thu)
+MODELS 1
+SATISFIABLE
+[exit 30]

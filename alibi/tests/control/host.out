@@ -1,0 +1,25 @@
+ok   parts: base
+ok   parts: step 1
+ok   parts: steps 2 and 3 (t < 3 drops the last)
+ok   parts: asked again, the same
+ok   external: assigned nothing
+ok   external: so
+ok   external: either
+ok   external: not so
+ok   external: released, whatever it is assigned
+ok   query: solved between the parts
+ok   query: after two steps
+ok   not again: base
+ok   not again: more (r's rule has been instantiated)
+ok   constants: the one given
+ok   text: wrong
+ok   each answer: counted here
+ok   each answer: at most three
+ok   each answer: left at the fifth
+ok   each answer: and all are there after
+ok   two programs: the first
+ok   two programs: the second
+ok   two programs: the first, grown
+ok   two programs: the second, as it was
+all as expected
+[exit 0]

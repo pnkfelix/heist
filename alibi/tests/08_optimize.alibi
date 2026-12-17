@@ -1,0 +1,7 @@
+(item #:a 3)
+(item #:b 5)
+(item #:c 7)
+(item #:d 2)
+(<= 1 (choose (for (pick i) (item i _))) 3)
+(never (pick #:a) (pick #:b))
+(minimize (for [w i] (pick i) (item i w)))

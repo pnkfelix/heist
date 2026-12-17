@@ -1,0 +1,41 @@
+; 02: Arithmetic and comparison
+;
+; Corresponds to book §2.3 (Arithmetic).
+;
+; Terms can be built with +, -, *, /, \ (integer remainder), ** (power),
+; and the interval notation lo..hi, which stands for every integer from
+; lo to hi. Comparisons (<, <=, >, >=, =, !=) can be CHAINED: a <= b < c
+; is the conjunction of a <= b and b < c, exactly as in ordinary math
+; notation.
+
+(score #:ada 91)
+(score #:bly 68)
+(score #:cid 74)
+(score #:deb 55)
+(score #:evo 83)
+
+; Classify each score using chained comparisons. Because these rule
+; "bodies" partition the range 0..100, exactly one grade rule fires per
+; student.
+(:- (grade s "A") (score s n) (<= 90 n 100))
+(:- (grade s "B") (score s n) (chain 80 <= n < 90))
+(:- (grade s "C") (score s n) (chain 70 <= n < 80))
+(:- (grade s "D") (score s n) (chain 60 <= n < 70))
+(:- (grade s "F") (score s n) (chain 0 <= n < 60))
+
+; Arithmetic in the head: compute a curved score directly as a term.
+(:- (curved s (+ n 5)) (score s n) (< n 90))
+(:- (curved s n) (score s n) (>= n 90))
+
+; Interval notation generates a fact for every value in a range.
+(:- (century y) (= y (.. 1900 1999)))
+
+(show grade 2)
+(show curved 2)
+
+; Try it:
+;   ratso 0 examples/02_arithmetic_and_comparison.lp
+;
+; Exercise: what would `not 90 <= N <= 100` mean in a rule body? (It is
+; the negation of the *whole* chain -- true exactly when N is outside
+; [90, 100].)

@@ -1,0 +1,5 @@
+(module-parameters ())
+(define-type thing (productof (#:n int)))
+(define counter (ref int @a) (new 0))
+(define make-thing (subr (maxeff (read @a) (write @a)) () thing)
+  (lambda () (begin (set counter (+ 1 (get counter))) (product (#:n (get counter))))))

@@ -1,0 +1,4 @@
+ANSWER grandparent(daughter,boy) grandparent(daughter,daughter) grandparent(father,boy) grandparent(father,daughter) grandparent(me,me) grandparent(me,son2) grandparent(widow,me) grandparent(widow,son2) own_grandpa(daughter) own_grandpa(me) stepparent(daughter,me) stepparent(me,daughter) uncle(boy,me) uncle(boy,son2) uncle(son2,boy) uncle(son2,daughter)
+MODELS 1
+SATISFIABLE
+[exit 30]

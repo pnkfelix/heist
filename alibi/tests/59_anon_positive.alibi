@@ -1,0 +1,27 @@
+; Anonymous variables in positive body literals: projected away when the
+; literal shares its body with others (the rule is then grounded once per
+; binding of the named variables), left alone when it stands alone.
+
+(item (.. 1 3))
+(tag (each #:a #:b))
+(:- (choose (for (has i t) (tag t))) (item i))
+(has 3 #:c)
+
+; alone in the body: not projected
+(:- (tagged i) (has i _))
+
+; beside another literal or an aggregate: projected
+(never (has i _) (> (count (for [t] (has i t))) 1) (< i 3))
+(:- (pair i j) (has i _) (has j _) (< i j))
+(:- (- (lonely i)) (item i) (has i _) (not (has _ #:a)))
+
+; several anonymous positions, and nested ones
+(:- (rel i (f t i)) (has i t))
+(:- (deep i) (rel i (f _ _)) (item i))
+
+; in #show conditions
+(show tagged 1)
+(show pair 2)
+(show (- lonely) 1)
+(show deep 1)
+(show-term (seen i) (has i _) (item i))

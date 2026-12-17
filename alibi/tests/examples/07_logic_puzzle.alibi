@@ -1,0 +1,53 @@
+; 07: A pure-deduction puzzle
+;
+; Corresponds to book §3.2 (Who Owns the Jackal?).
+;
+; A third flavor of search, after the graph problem in 05 and the
+; spatial one in 06: the "logic grid" puzzle. Nothing is optimized or
+; packed; the clues are just facts about a hidden arrangement, and the
+; job is to find the one arrangement consistent with all of them. The
+; encoding is generate-and-test at its purest: a couple of choice rules
+; say what an arrangement IS (every house has one color, every color
+; has one house, ...), and then each clue becomes one constraint -- a
+; near word-for-word translation of the English.
+
+(house (.. 1 4))
+(each (value #:color #:red) (value #:color #:blue) (value #:color #:green) (value #:color #:white))
+(each (value #:pet #:cat) (value #:pet #:dog) (value #:pet #:fish) (value #:pet #:bird))
+(each (value #:drink #:tea) (value #:drink #:coffee) (value #:drink #:milk) (value #:drink #:juice))
+(:- (kind k) (value k _))
+
+; GENERATE: every value sits at exactly one house, and every house has
+; exactly one value of each kind.
+(:- (<= 1 (choose (for (at v h) (house h))) 1) (value _ v))
+(:- (<= 1 (choose (for (at v h) (value k v))) 1) (house h) (kind k))
+
+; TEST: the clues.
+; 1. The red house is at one end of the street.
+(never (at #:red h) (!= h 1) (!= h 4))
+; 2. The dog lives next door to the green house.
+(never (at #:dog h1) (at #:green h2) (!= (abs (- h1 h2)) 1))
+; 3. Coffee is drunk in the blue house.
+(never (at #:coffee h) (not (at #:blue h)))
+; 4. The cat's owner drinks milk.
+(never (at #:cat h) (not (at #:milk h)))
+; 5. The white house is immediately to the right of the green one.
+;    (For H = 1 there is no house 0, so at(green, 0) can never hold and
+;    the constraint rules white out of house 1 -- as it should.)
+(never (at #:white h) (not (at #:green (- h 1))))
+; 6. The fish lives in house 3.
+(never (not (at #:fish 3)))
+; 7. Tea is drunk in house 1.
+(never (not (at #:tea 1)))
+; 8. The bird lives in the red house.
+(never (at #:bird h) (not (at #:red h)))
+
+(show at 2)
+
+; Try it:
+;   ratso 0 examples/07_logic_puzzle.lp
+;
+; Exactly one answer set: the puzzle has a unique solution. Delete
+; clue 8 and run again: three arrangements survive. That is how a
+; puzzle setter checks a clue list -- too few solutions (none) means
+; the clues contradict each other, too many means a clue is missing.

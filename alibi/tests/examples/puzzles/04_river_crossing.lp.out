@@ -1,0 +1,5 @@
+ANSWER cross(alone,1) cross(alone,5) cross(cabbage,2) cross(goat,0) cross(goat,3) cross(goat,6) cross(wolf,4)
+ANSWER cross(alone,1) cross(alone,5) cross(cabbage,4) cross(goat,0) cross(goat,3) cross(goat,6) cross(wolf,2)
+MODELS 2
+SATISFIABLE
+[exit 30]

@@ -1,0 +1,7 @@
+(n (.. 1 5))
+(:- (sq x (* x x)) (n x))
+(:- (half x (/ x 2)) (n x))
+(:- (m (mod x 3)) (n x))
+(:- (p x) (n x) (< (+ x 1) 4))
+(call abs (abs (- 3 5)))
+(pow (** 2 3))

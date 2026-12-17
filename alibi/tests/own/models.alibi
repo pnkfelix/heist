@@ -1,0 +1,3 @@
+; args: -n 2
+; Two answers of eight, and a `+`: there are more.
+(choose (a (.. 1 3)))

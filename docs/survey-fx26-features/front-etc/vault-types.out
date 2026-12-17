@@ -1,0 +1,30 @@
+m 0 5 6 7 => world at 5 open
+m 0 5 six 7 => not a command
+n 0 vault => vault at 0 open
+o 0 0 => world at 0 shut
+m 9 1 1 1 => nothing
+zz => not a command
+kit-macros : (moduleof) ! (read (globals %shared:/home/pnkfelix/Dev/LangPlay/heist/kit/macros.fx))
+kit-records : (moduleof) ! (read (globals %shared:/tmp/claude-1000/-home-pnkfelix-Dev-LangPlay-heist/46ab960c-d90d-49c1-a62f-76e247c8f855/scratchpad/survey/front-etc/records-kw.fx))
+kit-numbers : (moduleof (val abs (subr pure (int) int)) (val bit-bound (subr pure (int) int)) (val gcd (subr pure (int int) int)) (val lcm (subr pure (int int) int)) (val floor-quotient (subr pure (int int) int)) (val floor-remainder (subr pure (int int) int)) (val truncate-quotient (subr pure (int int) int)) (val truncate-remainder (subr pure (int int) int)) (val expt (subr pure (int int) int)) (val integer-length (subr pure (int) int)) (val exact-integer-sqrt (subr pure (int) (productof (#:s int) (#:rest int)))) (val digit-chars string) (val number->string (subr pure (int int) string)) (val radix-digit (subr pure (char int) (oneof false nat))) (val string->integer (subr pure (string int) (oneof false int))) (val two-to (subr pure (int) f64)) (val ratio->f64 (subr pure (int int) f64))) ! (read (globals %shared:/home/pnkfelix/Dev/LangPlay/heist/kit/numbers.fx))
+string->integer : (subr pure (string int) (oneof false int)) ! (read (globals kit-numbers))
+ids : (moduleof (abs box-id type) (abs conn-id type) (val as-box (subr pure (int) box-id)) (val box-number (subr pure (box-id) int)) (val as-conn (subr pure (int) conn-id)) (val conn-number (subr pure (conn-id) int))) ! pure
+as-box : (subr pure (int) ids..box-id) ! (read (globals ids))
+box-number : (subr pure (ids..box-id) int) ! (read (globals ids))
+as-conn : (subr pure (int) ids..conn-id) ! (read (globals ids))
+conn-number : (subr pure (ids..conn-id) int) ! (read (globals ids))
+b0 : box ! (read (globals as-box))
+find : (subr (maxeff spin (read (globals box-number find))) (boxes ids..box-id) (oneof false box)) ! pure
+number : (subr (read (globals string->integer)) (string) (oneof false int)) ! pure
+words : (subr spin (string) strings) ! pure
+parse : (subr (maxeff spin (read (globals as-box number string->integer words))) (string) (oneof false command)) ! pure
+change : (subr (maxeff spin (read (globals box-number change))) (boxes box) boxes) ! pure
+apply-command : (subr (maxeff spin (read (globals box-number change find))) (boxes command) (oneof false boxes)) ! pure
+show : (subr spin ((oneof false boxes)) string) ! pure
+try : (subr (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer words))) (string) unit) ! pure
+#u : unit ! (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer try words)))
+#u : unit ! (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer try words)))
+#u : unit ! (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer try words)))
+#u : unit ! (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer try words)))
+#u : unit ! (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer try words)))
+#u : unit ! (maxeff spin (io stdout) (read (globals apply-command as-box b0 box-number change find number parse show string->integer try words)))

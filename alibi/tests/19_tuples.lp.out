@@ -1,0 +1,4 @@
+ANSWER p(()) p((1,2)) p((a,)) q(1) r(f(g(1))) s(g(1))
+MODELS 1
+SATISFIABLE
+[exit 30]

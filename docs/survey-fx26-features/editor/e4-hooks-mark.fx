@@ -1,0 +1,20 @@
+;; A hook set later: (oneof false SUBR) in a ref, in place of a list of none or one.
+(define-type matcher (subr spin (string int) (oneof false int)))
+(define paren-matcher (ref (oneof false matcher) @ed) (new #f))
+(define set-paren-matcher! (subr (maxeff spin (read @globals) (write @ed)) (matcher) unit) (lambda (m) (set paren-matcher m)))
+(define matching-paren (subr (maxeff (read @globals) (read @ed) spin) (string int) (oneof false int))
+  (lambda (t p) (let ((m (get paren-matcher))) (if (procedure? m) (m t p) #f))))
+;; The mark: a position or none; the region from point to it.
+(define-type buffer (productof (#:point int) (#:mark (oneof false int))))
+(define region-size (subr pure (buffer) int)
+  (lambda (b) (let ((m (extract b #:mark)))
+                (if (int? m) (- (extract b #:point) m) 0))))
+(define show (subr pure ((oneof false int)) string) (lambda (x) (if (int? x) (int->string x) "none")))
+(define main (subr (maxeff (read @globals) (read @ed) (write @ed) spin (io stdout)) () int)
+  (lambda () (begin
+    (write-out (show (matching-paren "(a)" 0))) (write-out "\n")
+    (set-paren-matcher! (lambda ((t string) (p int)) (if (= p 0) 2 #f)))
+    (write-out (show (matching-paren "(a)" 0))) (write-out "\n")
+    (write-out (show (matching-paren "(a)" 1))) (write-out "\n")
+    (write-out (int->string (region-size (product (#:point 9) (#:mark 4))))) (write-out "\n")
+    (write-out (int->string (region-size (product (#:point 9) (#:mark #f))))) (write-out "\n") 0)))

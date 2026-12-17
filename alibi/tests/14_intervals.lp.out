@@ -1,0 +1,4 @@
+ANSWER p(1,a) p(2,a) q(1) q(2) r(1) r(2) r(5) r(6) s(5) s(6)
+MODELS 1
+SATISFIABLE
+[exit 30]

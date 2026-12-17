@@ -1,0 +1,201 @@
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+; INNER VERTICES WITHOUT SELF-LOOP ARE REDUCIBLE %
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(:- (inner v) (edge _ v) (edge v _) (not (edge v v)))
+
+(:- (link u v) (edge u v) (<= 1 (count (inner u) (inner v))))
+
+(:- (linked u v) (link u v))
+(:- (linked u v) (link u w) (linked w v) (inner w) (<= 1 (count (inner u) (inner v))))
+
+(:- (inlink v n) (inner v) (= n (count (for (linked u v) (!= u v)))))
+(:- (oulink v n) (inner v) (= n (count (for (linked v w) (!= v w)))))
+
+(:- (prefer v n) (inner v) (= n (count (inner (.. 1 (- v 1))))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+; ITERATIVELY REDUCE INNER VERTICES AS LONG AS SOME HAS ONE PREDECESSOR/SUCCESSOR %
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(:- (unreduced v 1) (inner v))
+(:- (unreduced v (+ i 1)) (unreduced v i) (reduced w i) (!= v w))
+
+(:- (linked u v 1) (link u v))
+(:- (linked u v (+ i 1)) (linked u w i) (linked w v i) (reduced w i))
+(:- (linked u v (+ i 1)) (linked u v i) (reduced i) (<= 2 (count (unreduced u (+ i 1)) (unreduced v (+ i 1)) (not (inner u)) (not (inner v)))))
+
+(:- (irreducible v i) (unreduced v i) (linked v v i))
+(:- (irreducible v i) (unreduced v i) (<= 2 (count (for (linked u v i) (!= u v)))) (<= 2 (count (for (linked v w i) (!= v w)))))
+
+(:- (unlinked u v 1) (linked u v) (not (link u v)))
+(:- (unlinked u v (+ i 1)) (linked u v i) (reduced u i) (inner v))
+(:- (unlinked u v (+ i 1)) (linked u v i) (reduced v i) (inner u))
+(:- (unlinked u v (+ i 1)) (unlinked u v i) (reduced u j) (<= j i) (unreduced v (+ i 1)))
+(:- (unlinked u v (+ i 1)) (unlinked u v i) (reduced v j) (<= j i) (unreduced u (+ i 1)))
+(:- (unlinked u v (+ i 1)) (unlinked u v i) (reduced w i) (!= u w) (!= v w) (<= 1 (count (unlinked u w i) (unlinked w v i) (not (linked u w)) (not (linked w v)))))
+
+(:- (reducible v i) (unreduced v i) (inlink v n) (<= (- n 1) (count (for (unlinked u v i) (!= u v)))) (<= 1 (count (unlinked v v i) (not (linked v v)))))
+(:- (reducible v i) (unreduced v i) (oulink v n) (<= (- n 1) (count (for (unlinked v w i) (!= v w)))) (<= 1 (count (unlinked v v i) (not (linked v v)))))
+
+(:- (reduced v i) (reducible v i) (prefer v n) (<= n (count (irreducible (.. 1 (- v 1)) i) (for (reduced w j) (< w v) (< j i)))))
+(:- (reduced i) (reduced _ i))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+; FINAL RESULT OF ITERATIVE REDUCTION %
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(:- (outvertex v) (vertex v) (not (inner v)))
+(:- (outvertex v) (unreduced v i) (not (reduced i)))
+
+(:- (outedge u v) (edge u v) (not (link u v)))
+(:- (outedge u v) (linked u v i) (not (reduced i)))
+
+(show outvertex 1)
+(show outedge 2)
+;;;;;;;;;;;;;;;;;;;;
+; INPUT PREDICATES %
+;;;;;;;;;;;;;;;;;;;;
+
+(vertex 1)
+(vertex 2)
+(vertex 3)
+(vertex 4)
+(vertex 5)
+(vertex 6)
+(vertex 7)
+(vertex 8)
+(edge 1 3)
+(edge 2 3)
+(edge 3 4)
+(edge 3 6)
+(edge 4 5)
+(edge 4 6)
+(edge 6 7)
+(edge 6 8)
+
+; 1-+ 4-+-5
+;   | | |
+;   3-+-6-+-7
+;   |     |
+; 2-+     8
+
+;;;;;;;;;;;;;;;;;;;;
+; Intended Result: %
+;;;;;;;;;;;;;;;;;;;;
+
+#|
+outvertex(1) outvertex(2) outvertex(3) outvertex(5) outvertex(7) outvertex(8)
+outedge(1,3) outedge(2,3) outedge(3,5) outedge(3,7) outedge(3,8)
+|#
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;
+; Intended Instantiation: %
+;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+#|
+inner(6).
+inner(4).
+inner(3).
+link(6,8).
+link(6,7).
+link(4,6).
+link(4,5).
+link(3,6).
+link(3,4).
+link(2,3).
+link(1,3).
+linked(1,3).
+linked(2,3).
+linked(3,4).
+linked(3,6).
+linked(4,5).
+linked(4,6).
+linked(6,7).
+linked(6,8).
+linked(1,6).
+linked(1,4).
+linked(2,6).
+linked(2,4).
+linked(3,5).
+linked(3,8).
+linked(3,7).
+linked(4,8).
+linked(4,7).
+inlink(3,2).
+inlink(4,3).
+inlink(6,4).
+oulink(3,5).
+oulink(4,4).
+oulink(6,2).
+prefer(3,0).
+prefer(4,1).
+prefer(6,2).
+
+unreduced(3,1).
+unreduced(4,1).
+unreduced(6,1).
+linked(6,8,1).
+linked(6,7,1).
+linked(4,6,1).
+linked(4,5,1).
+linked(3,6,1).
+linked(3,4,1).
+linked(2,3,1).
+linked(1,3,1).
+irreducible(3,1).
+irreducible(6,1).
+unlinked(1,6,1).
+unlinked(1,4,1).
+unlinked(2,6,1).
+unlinked(2,4,1).
+unlinked(3,5,1).
+unlinked(3,8,1).
+unlinked(3,7,1).
+unlinked(4,8,1).
+unlinked(4,7,1).
+reducible(4,1).
+reduced(4,1).
+reduced(1).
+
+unreduced(3,2).
+unreduced(6,2).
+linked(3,5,2).
+linked(3,6,2).
+linked(6,8,2).
+linked(6,7,2).
+linked(2,3,2).
+linked(1,3,2).
+irreducible(3,2).
+unlinked(4,6,2).
+unlinked(3,4,2).
+unlinked(1,6,2).
+unlinked(2,6,2).
+unlinked(3,8,2).
+unlinked(3,7,2).
+reducible(6,2).
+reduced(6,2).
+reduced(2).
+
+unreduced(3,3).
+linked(3,7,3).
+linked(3,8,3).
+linked(3,5,3).
+linked(2,3,3).
+linked(1,3,3).
+irreducible(3,3).
+unlinked(3,6,3).
+unlinked(3,4,3).
+
+outvertex(1).
+outvertex(2).
+outvertex(3).
+outvertex(5).
+outvertex(7).
+outvertex(8).
+outedge(3,7).
+outedge(3,8).
+outedge(3,5).
+outedge(2,3).
+outedge(1,3).
+|#

@@ -1,0 +1,7 @@
+(:- (a) (not (b)))
+(:- (b) (not (a)))
+(:- (p 1) (a))
+(:- (ok) (<= (count (for [x] (p x))) 0))
+(never (a) (ok))
+(:- (q 1) (not (r 0)))
+(:- (r n) (= n (count (for [x] (q x)))))

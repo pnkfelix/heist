@@ -1,0 +1,4 @@
+ANSWER lt("s",#sup) lt("s",(1,2)) lt("s",f(1)) lt(#inf,"s") lt(#inf,#sup) lt(#inf,(1,2)) lt(#inf,-3) lt(#inf,-a) lt(#inf,3) lt(#inf,a) lt(#inf,f(1)) lt((1,2),#sup) lt(-3,"s") lt(-3,#sup) lt(-3,(1,2)) lt(-3,-a) lt(-3,3) lt(-3,a) lt(-3,f(1)) lt(-a,"s") lt(-a,#sup) lt(-a,(1,2)) lt(-a,f(1)) lt(3,"s") lt(3,#sup) lt(3,(1,2)) lt(3,-a) lt(3,a) lt(3,f(1)) lt(a,"s") lt(a,#sup) lt(a,(1,2)) lt(a,-a) lt(a,f(1)) lt(f(1),#sup) lt(f(1),(1,2)) v("s") v(#inf) v(#sup) v((1,2)) v(-3) v(-a) v(3) v(a) v(f(1))
+MODELS 1
+SATISFIABLE
+[exit 30]

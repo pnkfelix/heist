@@ -1,0 +1,7 @@
+ANSWER low s(a) s(c) v(a,1) v(b,5) v(c,3)
+ANSWER low s(a) v(a,1) v(b,5) v(c,3)
+ANSWER s(c) v(a,1) v(b,5) v(c,3)
+ANSWER v(a,1) v(b,5) v(c,3)
+MODELS 4
+SATISFIABLE
+[exit 30]

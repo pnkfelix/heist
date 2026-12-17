@@ -1,0 +1,17 @@
+;; A form's head as the symbol it is, or none; dispatch by `case`, not a chain of string=? on symbol->string.
+(define head-of (subr pure (datum) (oneof false symbol))
+  (lambda (x) (if (pair? x) (let ((h (car x))) (if (symbol? h) h #f)) #f)))
+(define binds (subr (maxeff spin (read @globals)) (datum) string)
+  (lambda (x)
+    (let ((h (head-of x)))
+      (if (symbol? h)
+          (case h
+            ((lambda vlambda plambda) "parameters")
+            ((let let* letrec) "bindings")
+            ((letregion letrena letreap letfreeze) "a region")
+            ((quote quasiquote) "nothing: data")
+            (else "nothing"))
+          "not a form"))))
+(define main (subr (maxeff spin (read @globals) (io stdout)) () int)
+  (lambda () (begin (write-out (binds '(letrena r 1))) (write-out "\n") (write-out (binds '(let* () 1))) (write-out "\n")
+                    (write-out (binds '("s" 1))) (write-out "\n") (write-out (binds '(car x))) (write-out "\n") 0)))

@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<!-- vault's page (vault.fx serves it): a world of boxes in boxes, in space, shown with three.js (front/viewer/three,
+     kept in the repository) and changed with the pointer, or in a headset with the hands. The world is the
+     server's; this page shows what it is sent and asks for changes (vault.fx's header has the messages).
+     docs/vault.md says what a box is here and why. ASCII only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>vault</title>
+<style>
+  :root { --bg: #15171c; --panel: #1d2027; --line: #343844; --text: #e6e8ee; --dim: #8b91a1; --accent: #7aa2ff; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+               font: 14px/20px "DejaVu Sans Mono", Menlo, Consolas, monospace; }
+  header { position: absolute; left: 0; right: 0; top: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+           padding: 8px 10px; background: rgba(29, 32, 39, 0.92); border-bottom: 1px solid var(--line); z-index: 2; }
+  header b { color: var(--accent); margin-right: 4px; }
+  #path { color: var(--dim); margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+           padding: 6px 12px; cursor: pointer; min-height: 36px; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { color: var(--dim); cursor: default; border-color: var(--line); }
+  select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-height: 36px; }
+  #status { color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  #status.lost { color: #ff8f8f; }
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #help { position: absolute; left: 10px; right: 10px; bottom: 8px; color: var(--dim); font-size: 12px; pointer-events: none; z-index: 2; }
+  #ask { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); width: min(520px, calc(100% - 32px)); background: var(--panel);
+         border: 1px solid var(--line); border-radius: 12px; padding: 14px; z-index: 3; display: none; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #ask.open { display: block; }
+  #ask label { display: block; color: var(--dim); margin-bottom: 6px; }
+  #ask input, #ask textarea { width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--bg);
+                              border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  #ask textarea { height: 140px; resize: vertical; }
+  #ask div { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+</style>
+<script type="importmap">{"imports":{"three":"/viewer/three/build/three.module.js","three/addons/":"/viewer/three/addons/"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header>
+  <b>vault</b><span id="path">world</span>
+  <button id="add" title="A new box, in the space you are in (or in the open box chosen)">+ box</button>
+  <button id="alias" title="A portal onto the box chosen, put in the space you are in">alias</button>
+  <button id="portal" title="The box chosen made a portal to an address: a box by its names, or another vault">portal...</button>
+  <button id="select" title="Clicks add to those chosen, or take from them (Ctrl-click does the same)">select</button>
+  <button id="group" title="Those chosen put in a new box round them">group</button>
+  <button id="collapse" title="The box chosen done away with: what is in it is its parent's, and its text">collapse</button>
+  <button id="run" title="The box chosen is a script: its words done">run</button>
+  <button id="open" title="Its inside shown, or a token">shut</button>
+  <button id="name" title="Its name">rename</button>
+  <button id="text" title="Its text">text</button>
+  <button id="sooner" title="Earlier among its parent's children">&lt;</button>
+  <button id="later" title="Later among its parent's children">&gt;</button>
+  <button id="del" title="Taken away, with all in it">delete</button>
+  <button id="enter" title="Into the box chosen: its space becomes the surroundings">enter</button>
+  <button id="leave" title="Out, to the space this one is in">leave</button>
+  <button id="back" title="Back to where you were before (the browser's Back does the same)">back</button>
+  <button id="undo" title="Undo">undo</button>
+  <button id="redo" title="Redo">redo</button>
+  <button id="fit" title="All of this space in view">fit</button>
+  <select id="follow" title="Have chosen whatever another agent has chosen: to give a headset's box its words from here"><option value="">follow: no one</option></select>
+  <button id="vr" title="In the headset, round you" style="display:none">Enter VR</button>
+  <span id="status">connecting</span>
+</header>
+<div id="ask"><label id="askl"></label><input id="aski"><textarea id="askt"></textarea><div><button id="askno">Cancel</button><button id="askok">OK</button></div></div>
+<div id="help">click a box's name (or a token): choose it | drag it: move, into another box too | drag its corner ball: size | double click: open or shut | enter: its space round you | drag elsewhere: orbit; right or shift drag: pan; wheel: zoom</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const token = params.get("t") || "";
+const canvas = $("c");
+let ws = null, boxes = [], byId = new Map(), version = -1, undos = 0, redos = 0, latest = null;
+let here = 0;            // the box whose space is round us (this page's own: another page may be elsewhere)
+let chosen = 0;          // the box chosen (0: none)
+let agents = [], me = -1, follow = "";
+const TOKEN = 90;        // a shut box: a cube of this size, whatever is in it
+const DEEP = 4;          // how many boxes deep an inside is drawn
+
+// ---- what a box is told by its children, by their names (as consender's are): a child named `colour` whose
+// text is a colour, `arrows` (shown), `turn` (free), `grab` (ray) -- each for the box and all inside it, the
+// nearest said winning; and `scale`, a number, for the box's own inside only.
+const kids = (id) => boxes.filter((b) => b.parent === id);
+function own(b, name) {
+  const c = boxes.find((x) => x.parent === b.id && x.title.trim().toLowerCase() === name);
+  return c ? c.text.trim() : null;
+}
+function said(b, name) {
+  for (let q = b; q; q = byId.get(q.parent)) { const v = own(q, name); if (v !== null && v !== "") return v; }
+  return null;
+}
+const yes = (v) => v !== null && /^(shown|show|yes|on|true|free|1)$/i.test(v);
+
+// ---- worlds. The one this page came from, and any other it has a portal onto or has gone into: each a link,
+// a connection of its own to that world's server, with the world as last sent. `cur` is the one we are in:
+// its boxes are `boxes` and `byId`, and what we ask is asked of it. `W` is the one being drawn from (another,
+// while what is seen through a portal onto it is drawn).
+const links = new Map();
+let cur = null, W = null;
+function inWorld(link, f) {
+  const was = [boxes, byId, W]; boxes = link.boxes; byId = link.byId; W = link;
+  try { return f(); } finally { [boxes, byId, W] = was; }
+}
+// A door: a box that is a portal. An alias (the server's: it names a box of its own world by number), or a
+// box with a child named `portal`, whose own text is then an address:
+//   /name/name            a box of this world, by names from the world down (each its parent's name for it)
+//   http://HOST:PORT/?t=TOKEN#/name/name     a box of another vault's world (the address that vault says,
+//                         and a path there; none: its world). Whoever can read this box can go there.
+const isDoor = (b) => b.to >= 0 || own(b, "portal") !== null;
+function byPath(path) {
+  let b = byId.get(0);
+  for (const part of path.split("/").map((x) => decodeURIComponent(x).trim()).filter((x) => x)) b = b && boxes.find((x) => x.parent === b.id && x.title.trim() === part);
+  return b || null;
+}
+// Where door `b` leads: { link, box } (box null: not there, or its world not yet come).
+function dest(b) {
+  if (b.to >= 0) return { link: W, box: byId.get(b.to) || null };
+  const a = b.text.trim();
+  if (/^https?:\/\//i.test(a)) {
+    let u; try { u = new URL(a); } catch (e) { return { link: null, box: null }; }
+    const link = linkTo((u.protocol === "https:" ? "wss://" : "ws://") + u.host + "/ws?t=" + encodeURIComponent(u.searchParams.get("t") || ""), u.host);
+    return { link, box: link.version < 0 ? null : inWorld(link, () => byPath(u.hash.replace(/^#/, ""))) };
+  }
+  return { link: W, box: byPath(a) };
+}
+function scaleOf(b) { const v = parseFloat(own(b, "scale")); return Number.isFinite(v) && v > 0.001 && v < 1000 ? v : 1; }
+
+// ---- the scene. `rig` holds the space we are in: at the page's own measure on a desk; in a headset, made
+// room-sized and put before the eyes.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
+renderer.autoClear = false;      // a picture is several drawings, one over another: `paint`
+renderer.setClearColor(0x15171c, 1);
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 5, 400000);
+camera.position.set(900, 700, 2600);
+const sky = new THREE.HemisphereLight(0xffffff, 0x556070, 1.3); scene.add(sky);
+const lamp = new THREE.DirectionalLight(0xffffff, 1.2); lamp.position.set(1, 2, 3); camera.add(lamp); scene.add(camera);
+sky.layers.enableAll(); lamp.layers.enableAll();      // they light what is seen through a portal too (drawn apart: `paint`)
+
+// ---- portals. An alias is a doorway onto the space of the box it names: through its outline that space is
+// seen from where one stands, going on past the alias's far walls, and nothing of this room behind it. Each is
+// drawn after the room, in four steps: its outline marked (where the room does not hide it); what is behind
+// the outline wiped; the other space drawn there, only what is past the walls the eye looks in through; the
+// outline's depth put back, so what is drawn after knows the doorway is there. Up to four at once; more are
+// drawn the old way, as what the other box holds within the alias's own walls.
+const MOST_PORTALS = 4, FIRST = 3, MASKS = 20, WIPE = 10;      // layers: 1 and 2 are a headset's two eyes
+let portals = [], inPortal = -1, wallsOf = new Map();
+const wipe = new THREE.Mesh(
+  new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 1, 3, -1, 1, -1, 3, 1]), 3)),
+  new THREE.ShaderMaterial({ vertexShader: "void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }",
+                             fragmentShader: "void main() { gl_FragColor = vec4(0.035, 0.05, 0.085, 1.0); }",
+                             depthFunc: THREE.AlwaysDepth, depthWrite: true, stencilWrite: true, stencilFunc: THREE.EqualStencilFunc }));
+wipe.frustumCulled = false; wipe.layers.set(WIPE); scene.add(wipe);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.dampingFactor = 0.12; controls.zoomToCursor = true; controls.screenSpacePanning = true;
+const rig = new THREE.Group(); scene.add(rig);
+let shown = new Map();   // a box's id -> what is drawn of it where it stands (not through an alias)
+let drawn = [];          // every box drawn, an alias's insides too: {box, frame, inner, clip, level}
+let dirty = true;
+controls.addEventListener("change", () => { dirty = true; });
+
+const hues = [215, 160, 35, 285, 0, 190, 100];
+function colourOf(b, level, l) {
+  // The colour said for it, lighter or darker as the part drawn is (an edge, a pane, a token); else by how deep it is.
+  const v = colourSaid(b, BG);
+  if (v) { const h = {}; v.getHSL(h); return new THREE.Color().setHSL(h.h, h.s, Math.max(0.05, Math.min(0.95, h.l + (l - 0.5) * 0.8))); }
+  return new THREE.Color().setHSL(hues[level % hues.length] / 360, 0.55, l);
+}
+function label(text, size, fg, bg) {
+  // Text as a picture that always faces the reader; `size` is a line's height in the space it is put in.
+  const c = document.createElement("canvas"), g = c.getContext("2d"), px = 44;
+  g.font = "600 " + px + "px DejaVu Sans Mono, Menlo, Consolas, monospace";
+  const lines = String(text).split("\n").slice(0, 8).map((l) => (l.length > 46 ? l.slice(0, 45) + "..." : l));
+  const w = Math.max(40, ...lines.map((l) => g.measureText(l).width)) + 28, h = lines.length * (px + 10) + 18;
+  c.width = Math.ceil(w); c.height = Math.ceil(h);
+  if (bg) { g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, c.width, c.height, 14); g.fill(); }
+  g.font = "600 " + px + "px DejaVu Sans Mono, Menlo, Consolas, monospace"; g.fillStyle = fg; g.textBaseline = "top";
+  lines.forEach((l, i) => g.fillText(l, 14, 10 + i * (px + 10)));
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  const k = size / (px + 28); s.scale.set(c.width * k, c.height * k, 1); s.renderOrder = 10;
+  s.userData.w = c.width * k; s.userData.h = c.height * k;
+  return s;
+}
+function pathOf(b) { const parts = []; while (b) { parts.unshift(b.title || "(no name)"); b = byId.get(b.parent); } return parts.join(" > "); }
+function within(id, top) { for (let q = byId.get(id); q; q = byId.get(q.parent)) if (q.id === top) return true; return false; }
+
+// One box drawn in `into` (its parent's inside): a frame at its middle, turned as it is; in it, what is seen.
+// ---- colours, as consender has them (its color.ts, by the same author, carried over): a child named
+// `backgroundColor` (or `colour`) is the box's colour and `textColor` its words', for the box and all inside it,
+// the nearest said winning. Its text is colour words ("deep blue", "pale pink", "bluish green": a base, blended
+// with any others, then changed by each modifier), or a colour as CSS writes one; or it has a child named
+// `oklch` with children `l`, `c`, `h`, numbers. Several of one name on one box are blended.
+function oklchToLinear({ L, C, H }) {
+  const hr = (H * Math.PI) / 180, a = C * Math.cos(hr), b = C * Math.sin(hr);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return { r: 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, g: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, b: -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s };
+}
+const inGamut = ({ r, g, b }) => [r, g, b].every((v) => v >= -1e-4 && v <= 1 + 1e-4);
+const gammaEncode = (c) => { const x = Math.min(1, Math.max(0, c)); return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055; };
+function maxChroma(L, H) { let lo = 0, hi = 0.5; for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (inGamut(oklchToLinear({ L, C: mid, H }))) lo = mid; else hi = mid; } return lo; }
+function oklchToCss(color) {
+  let c = { L: Math.min(1, Math.max(0, color.L)), C: Math.max(0, color.C), H: color.H };
+  if (!inGamut(oklchToLinear(c))) c = { L: c.L, C: maxChroma(c.L, c.H), H: c.H };
+  const lin = oklchToLinear(c), hex = (v) => Math.round(gammaEncode(v) * 255).toString(16).padStart(2, "0");
+  return "#" + hex(lin.r) + hex(lin.g) + hex(lin.b);
+}
+const BASE_L = 0.65, HUES = { red: 29, orange: 70, yellow: 100, green: 145, blue: 260, purple: 320 };
+const SHARED_C = Math.min(...Object.values(HUES).map((h) => maxChroma(BASE_L, h)));
+const MODIFIERS = {
+  light: (c) => ({ ...c, L: c.L + 0.12 }), dark: (c) => ({ ...c, L: c.L - 0.12 }),
+  pale: (c) => ({ ...c, L: c.L + 0.08, C: c.C * 0.5 }), deep: (c) => ({ ...c, L: c.L - 0.08, C: c.C * 1.4 }),
+  vivid: (c) => ({ ...c, C: c.C * 1.4 }), bright: (c) => ({ ...c, C: c.C * 1.4 }),
+  dull: (c) => ({ ...c, C: c.C * 0.55 }), muted: (c) => ({ ...c, C: c.C * 0.55 }), grayish: (c) => ({ ...c, C: c.C * 0.55 }),
+};
+const chromatic = (hue) => ({ L: BASE_L, C: SHARED_C, H: hue });
+function baseAnchor(name) {
+  if (name in HUES) return chromatic(HUES[name]);
+  if (name === "black") return { L: 0, C: 0, H: 0 };
+  if (name === "gray") return { L: 0.6, C: 0, H: 0 };
+  if (name === "white") return { L: 1, C: 0, H: 0 };
+  if (name === "pink") return MODIFIERS.light(chromatic(HUES.red));
+  if (name === "brown") return MODIFIERS.dull(MODIFIERS.dark(chromatic(HUES.orange)));
+  return null;
+}
+function ishBase(tok) {
+  if (!tok.endsWith("ish")) return null;
+  const stem = tok.slice(0, -3), tries = [stem, stem + "e"];
+  if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) tries.push(stem.slice(0, -1));
+  return tries.find((s) => baseAnchor(s)) || null;
+}
+function blend(parts) {
+  let L = 0, a = 0, b = 0, w = 0;
+  for (const p of parts) { const hr = (p.c.H * Math.PI) / 180; L += p.c.L * p.w; a += p.c.C * Math.cos(hr) * p.w; b += p.c.C * Math.sin(hr) * p.w; w += p.w; }
+  return { L: L / w, C: Math.hypot(a / w, b / w), H: (Math.atan2(b / w, a / w) * 180) / Math.PI };
+}
+function parseColorWords(text) {
+  const toks = text.trim().toLowerCase().split(/[\s-]+/).filter(Boolean).map((t) => (t === "grey" ? "gray" : t));
+  const mods = [], bases = [];
+  for (const tok of toks) {
+    if (tok === "grayish" || tok === "greyish") { mods.push(MODIFIERS.grayish); continue; }
+    if (tok in MODIFIERS) { mods.push(MODIFIERS[tok]); continue; }
+    const ish = ishBase(tok);
+    if (ish) { bases.push({ c: baseAnchor(ish), w: 0.5 }); continue; }
+    const anchor = baseAnchor(tok);
+    if (anchor) bases.push({ c: anchor, w: 1 });
+  }
+  if (!bases.length) return null;
+  let color = bases.length === 1 ? bases[0].c : blend(bases);
+  for (const m of mods) color = m(color);
+  return color;
+}
+// The colour a colour box says: OKLCH (words, or its `oklch` child), or a CSS colour as three.js has it; null if none.
+function colourValue(c) {
+  const num = (p, name) => { const k = boxes.find((x) => x.parent === p.id && x.title.trim().toLowerCase() === name); const v = k ? parseFloat(k.text) : NaN; return Number.isFinite(v) ? v : null; };
+  const ok = boxes.find((x) => x.parent === c.id && x.title.trim().toLowerCase() === "oklch");
+  if (ok) { const L = num(ok, "l"), C = num(ok, "c"), H = num(ok, "h"); return L !== null && C !== null && H !== null ? { L, C, H } : null; }
+  const words = parseColorWords(c.text);
+  if (words) return words;
+  const t = c.text.trim();
+  return t && typeof CSS !== "undefined" && CSS.supports("color", t) && !/^(oklch|oklab|lab|lch|color)\(/i.test(t) ? new THREE.Color().setStyle(t) : null;
+}
+// The colour said for box `b` by children named one of `names`: its own or the nearest above; a THREE.Color or null.
+function colourSaid(b, names) {
+  for (let q = b; q; q = byId.get(q.parent)) {
+    const vals = [], css = [];
+    for (const c of boxes) if (c.parent === q.id && names.includes(c.title.trim())) { const v = colourValue(c); if (v) (v.isColor ? css : vals).push(v); }
+    if (vals.length) return new THREE.Color(oklchToCss(vals.length === 1 ? vals[0] : blend(vals.map((c) => ({ c, w: 1 })))));
+    if (css.length) return css[0];
+  }
+  return null;
+}
+const BG = ["backgroundColor", "colour", "color"];
+
+// ---- several chosen. `picked` is every box chosen; `chosen` the last of them (the one with the handles, the one
+// the others are told of). Ctrl-click (or the `select` switch, for a hand) adds one or takes it away.
+let picked = new Set(), selecting = false;
+
+// ---- scripts, as consender has them: a box with a child named `script` is a script, its own text the words
+// to run, one after another. A word is one of the commands below, or the name of another script in scope: a
+// child, by that name, of this box or of the nearest box above that has one (so a subroutine is a script in
+// another box, and scope is nesting). A box whose own name is a command is a script of that one word.
+// `nudge` is told how far by numbers in boxes named dx, dy, dz, dwidth, dheight, ddepth, dturn, dorder, each
+// looked for the same way, from the script up. Commands ask the server, which answers later: `nudge` changes
+// the page's own copy as it asks, so a script that nudges twice goes twice as far; what makes or removes boxes
+// (group, link, help) is not seen by the script's later words.
+function param(caller, name) {
+  for (let q = caller; q; q = byId.get(q.parent)) {
+    const c = boxes.find((x) => x.parent === q.id && x.title.trim() === name);
+    if (c) { const v = parseFloat(c.text); if (Number.isFinite(v)) return v; }
+  }
+  return 0;
+}
+const WORDS = {
+  iconify: () => { for (const id of picked) { const b = byId.get(id); if (b && b.open) send("o " + id + " 0"); } },
+  windowify: () => { for (const id of picked) { const b = byId.get(id); if (b && !b.open) send("o " + id + " 1"); } },
+  "clear-selection": () => { picked = new Set(); chosen = 0; send("c 0"); },
+  nudge: (caller) => {
+    const [dx, dy, dz, dw, dh, dd, dt, dorder] = ["dx", "dy", "dz", "dwidth", "dheight", "ddepth", "dturn", "dorder"].map((n) => param(caller, n));
+    for (const id of picked) {
+      const b = byId.get(id); if (!b) continue;
+      // (The page's own copy is changed as it asks, so that a later word of the script starts from here.)
+      if (dx || dy || dz) { b.x = Math.round(b.x + dx); b.y = Math.round(b.y + dy); b.z = Math.round(b.z + dz); send("m " + id + " " + b.x + " " + b.y + " " + b.z); }
+      if (dw || dh || dd) { b.w = Math.max(40, Math.round(b.w + dw)); b.h = Math.max(40, Math.round(b.h + dh)); b.d = Math.max(40, Math.round(b.d + dd)); send("s " + id + " " + b.w + " " + b.h + " " + b.d); }
+      if (dt) { b.ry = Math.round(b.ry + dt) % 360; send("e " + id + " " + b.rx + " " + b.ry + " " + b.rz); }
+      if (dorder) send("k " + id + " " + Math.max(0, kids(b.parent).indexOf(b) + Math.round(dorder)));
+    }
+  },
+  group: () => acts.group(), collapse: () => acts.collapse(), link: () => { for (const id of Array.from(picked)) { chosen = id; acts.alias(); } },
+  enter: () => acts.enter(), leave: () => acts.leave(), back: () => acts.back(), fit: () => acts.fit(), undo: () => send("u"), redo: () => send("r"),
+  help: () => {
+    make(here, "help", "vault: boxes in boxes, in space. A box is told how to be by its children's names (see builtinLabels); a script is a box with a child named script (see builtinCommands).", 60, 60, 600);
+    make(here, "builtinLabels", "scale colour backgroundColor textColor oklch arrows turn grab view render script portal dx dy dz dwidth dheight ddepth dturn dorder", 460, 60, 600);
+    make(here, "builtinCommands", Object.keys(WORDS).join(" "), 860, 60, 600);
+  },
+};
+WORDS.nudgeBox = WORDS.nudge;
+const isScript = (b) => own(b, "script") !== null || Object.prototype.hasOwnProperty.call(WORDS, b.title.trim());
+function run(b, depth) {
+  const words = (own(b, "script") !== null ? b.text : b.title).trim().split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    if (Object.prototype.hasOwnProperty.call(WORDS, word)) { WORDS[word](b); continue; }
+    for (let q = b; q; q = byId.get(q.parent)) {
+      const s = boxes.find((x) => x.parent === q.id && x.title.trim() === word && x.id !== b.id && isScript(x));
+      if (s) { if ((depth || 0) < 8) run(s, (depth || 0) + 1); break; }
+    }
+  }
+  build();
+}
+// A box asked for, to be named and given its words when the server has made it (it says its number only then).
+let making = [];
+function make(parent, name, text, x, y, z) { making.push({ parent, name, text }); send("a " + parent + " " + x + " " + y + " " + z); }
+
+// ---- how a box's own text is shown: a child named `render` says. `model`: the text is a 3D model (a .glb as
+// base64, or the literal #Lglb"..." a Heist program writes), shown in the box. `graph`: the text is edges
+// ("a-b b-c", or a line "a b" each), laid out in the box by distance. `svg`: an SVG picture, on a pane in it.
+const renders = new Map();
+function modelFor(text) {
+  let e = renders.get(text);
+  if (e) return e;
+  e = { state: "loading", object: null }; renders.set(text, e);
+  const m = /#Lglb"([^"]*)"/.exec(text), b64 = (m ? m[1] : text).replace(/\s+/g, "");
+  import("three/addons/loaders/GLTFLoader.js").then(({ GLTFLoader }) => {
+    const raw = atob(b64), bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    new GLTFLoader().parse(bytes.buffer, "", (g) => { e.object = g.scene; e.state = "ready"; build(); }, () => { e.state = "not a model"; build(); });
+  }).catch(() => { e.state = "not a model"; build(); });
+  return e;
+}
+function pictureFor(text) {
+  let e = renders.get("svg:" + text);
+  if (e) return e;
+  e = { state: "loading", image: null }; renders.set("svg:" + text, e);
+  const img = new Image();
+  img.onload = () => { e.image = img; e.state = "ready"; build(); }; img.onerror = () => { e.state = "not a picture"; build(); };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text);
+  return e;
+}
+function graphFor(text) {
+  let e = renders.get("graph:" + text);
+  if (e) return e;
+  const names = [], edges = [], at = (n) => { let i = names.indexOf(n); if (i < 0) { i = names.length; names.push(n); } return i; };
+  for (const line of text.split("\n")) {
+    const parts = line.trim().split(/\s+/).filter(Boolean);
+    if (parts.every((p) => p.includes("-"))) for (const p of parts) { const [a, b] = p.split("-"); if (a && b) edges.push([at(a), at(b)]); }
+    else if (parts.length >= 2) for (let i = 0; i + 1 < parts.length; i++) edges.push([at(parts[i]), at(parts[i + 1])]);
+    else if (parts.length === 1) at(parts[0]);
+  }
+  // Put in space by distance (as ring's space.fx does): how far apart in the graph, so far apart here.
+  const n = names.length, far = n + 1, d = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : far)));
+  for (const [a, b] of edges) if (a !== b) d[a][b] = d[b][a] = 1;
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+  const p = names.map((_, i) => { const a = i * 2.399963, y = n > 1 ? 1 - (2 * i) / (n - 1) : 0, r = Math.sqrt(Math.max(0, 1 - y * y)); return [Math.cos(a) * r * n / 3, y * n / 3, Math.sin(a) * r * n / 3]; });
+  for (let round = 0; round < 200; round++) for (let i = 0; i < n; i++) {
+    let sx = 0, sy = 0, sz = 0, sw = 0;
+    for (let j = 0; j < n; j++) if (j !== i) {
+      const want = d[i][j], w = 1 / (want * want), dx = p[i][0] - p[j][0], dy = p[i][1] - p[j][1], dz = p[i][2] - p[j][2], h = Math.hypot(dx, dy, dz) || 1e-9;
+      sx += w * (p[j][0] + (want * dx) / h); sy += w * (p[j][1] + (want * dy) / h); sz += w * (p[j][2] + (want * dz) / h); sw += w;
+    }
+    if (sw) p[i] = [sx / sw, sy / sw, sz / sw];
+  }
+  e = { names, edges, p }; renders.set("graph:" + text, e);
+  return e;
+}
+
+// ---- not in space: a box's children as a stack of cards, in their order, one under another, whatever their
+// places (consender's stack). Dragging a card up or down changes its order, not its place. When: a child named
+// `view` says, for the box and all inside it: `list` always; `space` never; `many`: when it has more than eight
+// children; `narrow` (as it is unless said): when the page is narrow (under 700 pixels across), not in a headset.
+const CARD_H = 70, CARD_GAP = 14;
+function listed(b) {
+  const v = (said(b, "view") || "narrow").toLowerCase();
+  if (v === "list") return true;
+  if (v === "space") return false;
+  if (v === "many") return kids(b.id).length > 8;
+  return !renderer.xr.isPresenting && window.innerWidth < 700;
+}
+
+// One box drawn in `into`; `card`, if it is one of a stack (not in space): which, and where the stack is.
+function draw(b, into, level, clip, viaAlias, card) {
+  const open = b.open && !card, w = card ? card.w : open ? b.w : TOKEN, h = card ? CARD_H : open ? b.h : TOKEN, d = card ? 30 : open ? b.d : TOKEN;
+  const mine = !viaAlias && picked.has(b.id), first = !viaAlias && b.id === chosen, alias = isDoor(b), to = alias ? dest(b) : null;
+  const frame = new THREE.Group();
+  if (card) frame.position.set(card.x + w / 2, card.top - card.i * (CARD_H + CARD_GAP), card.z);
+  else frame.position.set(b.x + w / 2, b.y + h / 2, b.z + d / 2);
+  if (!card && yes(said(b, "turn"))) frame.rotation.set(THREE.MathUtils.degToRad(b.rx), THREE.MathUtils.degToRad(b.ry), THREE.MathUtils.degToRad(b.rz));
+  into.add(frame);
+  const geo = new THREE.BoxGeometry(w, h, d), mats = [];
+  const mat = (m) => { mats.push(m); return m; };
+  const others = agents.filter((a) => a.id !== me && a.chosen === b.id && !viaAlias);
+  const edge = mine ? 0xffffff : others.length ? 0xffd166 : colourOf(b, level, 0.62);
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo), mat(alias ? new THREE.LineDashedMaterial({ color: edge, dashSize: 26, gapSize: 16 }) : new THREE.LineBasicMaterial({ color: edge })));
+  if (alias) lines.computeLineDistances();
+  frame.add(lines);
+  const size = Math.max(44, Math.min(84, Math.min(w, h) / 4));
+  const name = (alias ? "-> " : "") + (b.title || "(no name)") + (to && !to.box ? (to.link && to.link.version < 0 ? "  (" + to.link.state + ")" : "  (nothing there)") : "");
+  let grab, handle = null, turner = null, inner = null, rendered = "";
+  const said2 = colourSaid(b, ["textColor"]), inkOf = said2 ? "#" + said2.getHexString() : null;
+  if (open) {
+    const glass = new THREE.Mesh(geo, mat(new THREE.MeshBasicMaterial({ color: colourOf(b, level, 0.5), transparent: true, opacity: mine ? 0.13 : 0.06, depthWrite: false, side: THREE.DoubleSide })));
+    glass.renderOrder = 1; frame.add(glass);
+    grab = label(name, size, "#10131a", "#" + colourOf(b, level, mine ? 0.86 : 0.7).getHexString());
+    grab.center.set(0, 0); grab.position.set(-w / 2, h / 2 + 6, d / 2); mats.push(grab.material); frame.add(grab);
+    // Its text: as its child named `render` says (a model, a graph, a picture), else as words.
+    // (A door's text is where it leads, which may have another vault's token in it: not written on it.)
+    const how = alias ? "" : (own(b, "render") || "").toLowerCase(), fit = Math.min(w, h, d);
+    const note = (words) => { const t = label(words, Math.max(34, size * 0.8), inkOf || "#dfe3ee", null); t.center.set(0, 1); t.position.set(-w / 2 + 14, h / 2 - 14, 0); mats.push(t.material); frame.add(t); };
+    if (how === "model" && b.text.trim()) {
+      const e = modelFor(b.text);
+      if (e.state !== "ready") note("(" + e.state + ")");
+      else {
+        const o = e.object.clone(true), box3 = new THREE.Box3().setFromObject(o), sz = box3.getSize(new THREE.Vector3()), mid = box3.getCenter(new THREE.Vector3());
+        const k = (0.8 * fit) / Math.max(sz.x, sz.y, sz.z, 1e-9), holder = new THREE.Group();
+        o.position.sub(mid); holder.scale.setScalar(k); holder.add(o); frame.add(holder);
+        o.traverse((x) => { if (x.isMesh) { x.material = x.material.clone(); mats.push(x.material); } });
+        rendered = "model";
+      }
+    } else if (how === "graph" && b.text.trim()) {
+      const e = graphFor(b.text), far = Math.max(1e-9, ...e.p.map((q) => Math.hypot(q[0], q[1], q[2]))), k = (0.4 * fit) / far, r = Math.max(8, fit * 0.03);
+      const dot = mat(new THREE.MeshStandardMaterial({ color: 0x7aa2ff, roughness: 0.6 })), ballGeo = new THREE.SphereGeometry(r, 14, 10);
+      e.p.forEach((q, i) => { const m = new THREE.Mesh(ballGeo, dot); m.position.set(q[0] * k, q[1] * k, q[2] * k); frame.add(m);
+                              const t = label(e.names[i], Math.max(18, r * 1.6), "#e6e8ee", null); t.center.set(0.5, -0.4); t.position.copy(m.position); mats.push(t.material); frame.add(t); });
+      const pts = []; for (const [a, z] of e.edges) pts.push(new THREE.Vector3(...e.p[a]).multiplyScalar(k), new THREE.Vector3(...e.p[z]).multiplyScalar(k));
+      frame.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat(new THREE.LineBasicMaterial({ color: 0x9aa3b8 }))));
+      rendered = "graph";
+    } else if (how === "svg" && b.text.trim()) {
+      const e = pictureFor(b.text);
+      if (e.state !== "ready") note("(" + e.state + ")");
+      else {
+        const tex = new THREE.Texture(e.image); tex.needsUpdate = true; tex.colorSpace = THREE.SRGBColorSpace;
+        const iw = e.image.width || 300, ih = e.image.height || 150, k = Math.min((w * 0.9) / iw, (h * 0.9) / ih);
+        const pane = new THREE.Mesh(new THREE.PlaneGeometry(iw * k, ih * k), mat(new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide })));
+        frame.add(pane); rendered = "svg";
+      }
+    } else if (b.text && !alias) note(b.text);
+    // Its inside: a space of its own, its least corner at this box's, at its own scale.
+    inner = new THREE.Group(); inner.position.set(-w / 2, -h / 2, -d / 2); inner.scale.setScalar(to ? (to.box ? inWorld(to.link, () => scaleOf(to.box)) : 1) : scaleOf(b)); frame.add(inner);
+  } else {
+    grab = new THREE.Mesh(geo, mat(new THREE.MeshStandardMaterial({ color: colourOf(b, level, mine ? 0.6 : 0.42), roughness: 0.7 })));
+    frame.add(grab);
+    // A token says its name, and its value if its text is one word and it holds nothing (`scale: 0.5`). A card
+    // says its name, the start of its text, and how many it holds.
+    const held = kids(b.id).length, one = b.text.trim();
+    if (card) {
+      // (What its text is shown as, if a child named `render` says, and not the text: a model's is not for reading.)
+      const as = alias ? "" : (own(b, "render") || "").toLowerCase();
+      const t = label(name + (as ? "   (" + as + ")" : one ? "   " + one.split("\n")[0].slice(0, 28) : "") + (held ? "   (" + held + ")" : ""), 34, inkOf || "#ffffff", null);
+      t.center.set(0, 0.5); t.position.set(-w / 2 + 12, 0, d / 2 + 2); mats.push(t.material); frame.add(t);
+    } else {
+      const t = label(name + (!alias && !held && /^\S+$/.test(one) ? ": " + one : ""), 30, inkOf || "#ffffff", null); t.center.set(0.5, 0); t.position.set(0, h / 2 + 4, d / 2); mats.push(t.material); frame.add(t);
+    }
+  }
+  for (const a of others) { const t = label(a.name, 26, "#10131a", "#ffd166"); t.center.set(1, 0); t.position.set(w / 2, h / 2 + 6, d / 2); mats.push(t.material); frame.add(t); }
+  if (first) {
+    if (open) {
+      handle = new THREE.Mesh(new THREE.SphereGeometry(Math.max(16, size * 0.4), 16, 12), mat(new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })));
+      handle.position.set(w / 2, h / 2, d / 2); handle.renderOrder = 11; frame.add(handle);
+    }
+    if (yes(said(b, "turn"))) {
+      // A dial at its near low corner: dragged across, the box turns about its upright.
+      turner = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(20, size * 0.45), Math.max(20, size * 0.45), 10, 24), mat(new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false })));
+      turner.position.set(w / 2, -h / 2, d / 2); turner.renderOrder = 11; frame.add(turner);
+    }
+  }
+  // A script has a knob at its near top corner: pressed, its words are done (and what is chosen stays chosen:
+  // a script does things to what is chosen).
+  let runner = null;
+  if (!viaAlias && isScript(b)) {
+    runner = new THREE.Mesh(new THREE.ConeGeometry(Math.max(14, size * 0.3), Math.max(26, size * 0.55), 12), mat(new THREE.MeshBasicMaterial({ color: 0x6ee7a0, depthTest: false })));
+    runner.rotation.z = -Math.PI / 2; runner.position.set(w / 2 + 4, h / 2 - (card ? h / 2 : 0), d / 2); runner.renderOrder = 11; runner.userData.run = b.id; frame.add(runner);
+  }
+  const rec = { box: b, frame, inner, grab, handle, turner, runner, mats, clip, level, w, h, d, viaAlias, portal: inPortal, door: -1, card: card || null, rendered };
+  drawn.push(rec);
+  if (!viaAlias) { grab.userData.box = b.id; shown.set(b.id, rec); }
+  if (open && level < DEEP) {
+    // What is in it, seen through its walls and cut by them. An alias: the space of the box it names, as a
+    // portal (if it is not itself seen through one, and there are not too many).
+    if (!alias) inside(b, inner, level + 1, clip.concat([rec]), viaAlias);
+    else if (to.box && !(to.link === W && within(b.id, to.box.id))) {
+      // The space it leads to: of this world or of another's (drawn from that world's boxes).
+      const through = () => inWorld(to.link, () => inside(to.box, inner, level + 1, clip.concat([rec]), true));
+      if (!viaAlias && portals.length < MOST_PORTALS) {
+        const k = portals.length, ref = k + 1;
+        const mark = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilRef: ref, stencilZPass: THREE.ReplaceStencilOp });
+        const seal = new THREE.MeshBasicMaterial({ colorWrite: false, depthFunc: THREE.AlwaysDepth, stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: ref });
+        const mask = new THREE.Mesh(geo, mark); mask.layers.set(MASKS + k); frame.add(mask);
+        mats.push(mark, seal); rec.door = k;
+        portals.push({ k, ref, rec, mask, mark, seal });
+        inPortal = k; through(); inPortal = -1;
+      } else through();
+    }
+  }
+  return rec;
+}
+function inside(b, into, level, clip, viaAlias) {
+  const list = kids(b.id);
+  if (listed(b)) {
+    // Not in space: a stack of cards, in their order, from the top of the box down.
+    const w = Math.max(260, Math.min(520, b.w - 80));
+    list.forEach((k, i) => draw(k, into, level, clip, viaAlias, { i, n: list.length, w, x: 40, top: b.h - 40 - CARD_H / 2, z: b.d / 2 }));
+    return;
+  }
+  for (const k of list) draw(k, into, level, clip, viaAlias);
+  if (yes(said(b, "arrows"))) {
+    // Their order shown: an arrow from each to the next.
+    const mid = (k) => { const s = k.open ? [k.w, k.h, k.d] : [TOKEN, TOKEN, TOKEN]; return new THREE.Vector3(k.x + s[0] / 2, k.y + s[1] / 2, k.z + s[2] / 2); };
+    for (let i = 0; i + 1 < list.length; i++) {
+      const a = mid(list[i]), z = mid(list[i + 1]), dir = z.clone().sub(a), len = dir.length();
+      if (len < 1) continue;
+      const arrow = new THREE.ArrowHelper(dir.normalize(), a, len, 0xffd166, Math.min(60, len * 0.3), Math.min(28, len * 0.15));
+      arrow.line.material.depthTest = false; arrow.cone.material.depthTest = false; arrow.renderOrder = 9;
+      into.add(arrow);
+      drawn.push({ box: null, frame: arrow, mats: [arrow.line.material, arrow.cone.material], clip, level, portal: inPortal, door: -1 });
+    }
+  }
+}
+
+// The walls that cut what is inside each open box: six planes for each box above a thing, in the room's
+// measure (so they are made again when anything is moved).
+function reclip() {
+  scene.updateMatrixWorld(true);
+  wallsOf = new Map();
+  for (const r of drawn) {
+    if (!r.inner) continue;
+    const m = r.frame.matrixWorld, n = new THREE.Matrix3().getNormalMatrix(m), list = [];
+    for (const [nx, ny, nz, c] of [[1, 0, 0, r.w / 2], [-1, 0, 0, r.w / 2], [0, 1, 0, r.h / 2], [0, -1, 0, r.h / 2], [0, 0, 1, r.d / 2], [0, 0, -1, r.d / 2]])
+      list.push(new THREE.Plane(new THREE.Vector3(nx, ny, nz), c).applyMatrix4(m, n));
+    wallsOf.set(r, list);
+  }
+  for (const r of drawn) {
+    if (r.portal >= 0) continue;                 // what is seen through a portal: cut afresh at every picture (`portalClip`)
+    const cut = [].concat(...r.clip.slice(-3).map((c) => wallsOf.get(c) || []));
+    for (const m of r.mats) { m.clippingPlanes = cut; m.clipShadows = false; }
+  }
+  dirty = true;
+}
+// What is seen through a portal is cut by the walls the eye looks in through (so that nothing of the other space
+// stands out in front of the doorway), and by no others: it goes on past the far walls. From inside the alias's
+// own volume: by none.
+function portalClip(eye) {
+  const front = (r) => (wallsOf.get(r) || []).filter((pl) => pl.distanceToPoint(eye) < 0);
+  for (const r of drawn) {
+    if (r.portal < 0) continue;
+    const cut = [].concat(...r.clip.slice(-3).map((c) => (c.door >= 0 ? front(c) : wallsOf.get(c) || [])));
+    for (const m of r.mats) m.clippingPlanes = cut;
+  }
+  for (const p of portals) { const inside = front(p.rec).length === 0; p.mark.side = p.seal.side = inside ? THREE.BackSide : THREE.FrontSide; }
+}
+// One picture: the room; then each portal, the furthest first.
+function paint() {
+  const eye = (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(new THREE.Vector3());
+  renderer.clear(true, true, true);
+  camera.layers.set(0); renderer.render(scene, camera);
+  if (portals.length) {
+    portalClip(eye);
+    const far = (p) => p.rec.frame.getWorldPosition(new THREE.Vector3()).distanceTo(eye);
+    for (const p of portals.slice().sort((a, b) => far(b) - far(a))) {
+      p.mask.material = p.mark; camera.layers.set(MASKS + p.k); renderer.render(scene, camera);
+      wipe.material.stencilRef = p.ref; camera.layers.set(WIPE); renderer.render(scene, camera);
+      camera.layers.set(FIRST + p.k); renderer.render(scene, camera);
+      p.mask.material = p.seal; camera.layers.set(MASKS + p.k); renderer.render(scene, camera);
+    }
+    camera.layers.set(0);
+  }
+}
+
+function build() {
+  for (const r of drawn) r.frame.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+  rig.clear(); shown = new Map(); drawn = []; portals = []; inPortal = -1;
+  if (!byId.has(here) || isDoor(byId.get(here))) here = 0;
+  const h = byId.get(here);
+  if (h) {
+    // The space we are in has no walls: what is in it, as it is, with a floor of lines to stand over.
+    const grid = new THREE.GridHelper(4000, 20, 0x39404f, 0x262b36); grid.position.set(h.w / 2, 0, h.d / 2); rig.add(grid);
+    drawn.push({ box: null, frame: grid, mats: [].concat(grid.material), clip: [], level: 0 });
+    const space = new THREE.Group(); space.scale.setScalar(scaleOf(h)); rig.add(space);
+    inside(h, space, 1, [], false);
+  }
+  picked = new Set(Array.from(picked).filter((id) => shown.has(id)));
+  if (!picked.has(chosen)) chosen = picked.size ? Array.from(picked).pop() : 0;
+  // What is seen through portal k is drawn apart (its own layer), and only where that portal's outline was marked.
+  for (const r of drawn) {
+    if (r.portal < 0) continue;
+    r.frame.traverse((o) => o.layers.set(FIRST + r.portal));
+    for (const m of r.mats) { m.stencilWrite = true; m.stencilFunc = THREE.EqualStencilFunc; m.stencilRef = r.portal + 1; }
+  }
+  reclip();
+  const b = chosen ? byId.get(chosen) : null;
+  $("path").textContent = (h ? pathOf(h) : "") + (b ? "  [" + (b.title || "(no name)") + "]" : "");
+  $("open").textContent = b && b.open ? "shut" : "open";
+  for (const id of ["open", "del", "name", "text", "sooner", "later", "alias", "enter", "portal"]) $(id).disabled = !b;
+  $("leave").disabled = here === 0; $("back").disabled = trail.length < 2;
+  $("group").disabled = picked.size === 0; $("collapse").disabled = !b || b.to >= 0; $("run").disabled = !b || !isScript(b);
+  $("select").textContent = selecting ? "selecting (" + picked.size + ")" : "select";
+  $("undo").disabled = undos === 0; $("redo").disabled = redos === 0;
+  if (panel) panel.refresh();
+}
+
+function linkTo(address, label) {
+  if (links.has(address)) return links.get(address);
+  const link = { key: address, label, ws: null, boxes: [], byId: new Map(), version: -1, undos: 0, redos: 0, agents: [], me: -1, state: "connecting" };
+  links.set(address, link);
+  const open = () => {
+    const ws = (link.ws = new WebSocket(address));
+    ws.onopen = () => { link.state = "connected"; ws.send("i " + encodeURIComponent(nameIn(link))); status(); };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.t === "world") {
+        if (link === cur && drag) { latest = m; return; }
+        took(link, m);
+      } else if (m.t === "agents") {
+        link.agents = m.agents; link.me = m.you;
+        if (link === cur) heard();
+      } else if (m.t === "bye") { link.state = "ended"; ws.onclose = null; status(); }
+    };
+    ws.onclose = () => { if (link.state !== "ended") link.state = "disconnected"; status(); setTimeout(open, 1500); };
+    ws.onerror = () => { link.state = "unreachable"; };
+  };
+  open();
+  return link;
+}
+// Our name in a world: as we are, in the one we are in; marked, in one we only look into.
+const nameIn = (link) => myName() + (link === cur || !cur ? "" : " (looking in)");
+function status() {
+  const st = cur ? cur.state : "connecting";
+  $("status").textContent = st + (cur && cur !== home ? " to " + cur.label : ""); $("status").className = st === "connected" || st === "connecting" ? "" : "lost";
+}
+// The world we are in from now on: its boxes are the ones shown and changed.
+function use(link) {
+  const was = cur; cur = link; W = link;
+  boxes = link.boxes; byId = link.byId; version = link.version; undos = link.undos; redos = link.redos; agents = link.agents; me = link.me;
+  for (const l of [was, link]) if (l && l.ws && l.ws.readyState === 1) l.ws.send("i " + encodeURIComponent(nameIn(l)));
+  status();
+}
+function took(link, m) {
+  // A world was sent: the one we are in, or one seen through a portal (which is then drawn again).
+  const first = link.version < 0;
+  link.boxes = m.boxes; link.byId = new Map(m.boxes.map((b) => [b.id, b])); link.undos = m.undo; link.redos = m.redo; link.version = m.version;
+  if (link !== cur) { if (!drag) build(); return; }
+  boxes = link.boxes; byId = link.byId; undos = link.undos; redos = link.redos; version = link.version;
+  if (first && link === home) {
+    const at = /at=([0-9.]+)/.exec(location.hash);
+    if (at) { const ids = at[1].split(".").map(Number).filter((id) => byId.has(id)); trail = (ids.length ? ids : [0]).map((id) => ({ k: home.key, id })); here = trail[trail.length - 1].id; }
+    history.replaceState({ trail }, "", hashOf());
+  }
+  // (A box being made a door: its new child, when it comes, is named `portal`.)
+  if (making.length) {
+    const m = making[0], kid = kids(m.parent).filter((k) => /^box [0-9]+$/.test(k.title)).pop();
+    if (kid) { making.shift(); send("n " + kid.id + " " + encodeURIComponent(m.name)); if (m.text) send("t " + kid.id + " " + encodeURIComponent(m.text)); }
+  }
+  build();
+  if (first) fit();
+}
+function take(m) { took(cur, m); }
+function heard() {
+  agents = cur.agents; me = cur.me;
+  const sel = $("follow"), was = follow;
+  sel.textContent = ""; sel.add(new Option("follow: no one", ""));
+  for (const a of agents) if (a.id !== me) sel.add(new Option("follow: " + a.name, String(a.id)));
+  sel.value = agents.some((a) => String(a.id) === was) ? was : ""; follow = sel.value;
+  const lead = agents.find((a) => String(a.id) === follow);
+  // Following: whatever they have chosen is chosen here, and their space is ours if it is elsewhere.
+  if (lead && lead.chosen !== chosen) { const b = byId.get(lead.chosen); if (b && !shown.has(b.id)) here = b.parent < 0 ? 0 : b.parent; chosen = lead.chosen; picked = new Set(chosen ? [chosen] : []); }
+  if (!drag) build();
+}
+function choose(id, toggle) {
+  // Chosen alone; or (`toggle`, or while selecting) added to those chosen, or taken from them.
+  if (toggle || selecting) {
+    if (!id) return;
+    if (picked.has(id)) picked.delete(id); else picked.add(id);
+    chosen = picked.has(id) ? id : picked.size ? Array.from(picked).pop() : 0;
+  } else {
+    if (id === chosen && picked.size <= 1) return;
+    picked = new Set(id ? [id] : []); chosen = id;
+  }
+  if (!follow) send("c " + chosen); build();
+}
+// Where this page has been: the spaces it came through to the one it is in, each a box of some world. Kept
+// as the browser's history has it: so Back and Forward go back and forth, and a page opened twice is in two
+// places. In its address too (`#at=0.5.12`) while it has not left the world it came from: an address copied
+// is then a place. (Each is a point one may come back to more than once: what the writers on web servers and
+// continuations say a page is.)
+let trail = [], home = null;
+const hashOf = () => (trail.every((x) => x.k === home.key) ? "#at=" + trail.map((x) => x.id).join(".") : "#elsewhere");
+function arrive(list, record) {
+  list = list.filter((x) => links.has(x.k) && links.get(x.k).byId.has(x.id) && !inWorld(links.get(x.k), () => isDoor(byId.get(x.id))));
+  if (!list.length) list = [{ k: home.key, id: 0 }];
+  trail = list;
+  const last = trail[trail.length - 1];
+  if (links.get(last.k) !== cur) use(links.get(last.k));
+  here = last.id; chosen = 0; picked = new Set(); send("c 0");
+  if (record) history.pushState({ trail }, "", hashOf());
+  build(); fit(); place();
+}
+window.addEventListener("popstate", (e) => {
+  const at = /at=([0-9.]+)/.exec(location.hash);
+  arrive(e.state && e.state.trail ? e.state.trail : (at ? at[1].split(".").map(Number) : [0]).map((id) => ({ k: home.key, id })), false);
+});
+function back() { if (trail.length > 1) history.back(); }
+function go(id) {
+  // Into box `id` (through it, if it is a door: into the box it leads to, of this world or another): its space
+  // is the surroundings from now on, for this page; where we were is behind us (`back`).
+  const b = byId.get(id); if (!b) return;
+  const to = isDoor(b) ? dest(b) : { link: cur, box: b };
+  if (!to.box || (to.link === cur && to.box.id === here)) return;
+  arrive(trail.concat([{ k: to.link.key, id: to.box.id }]), true);
+}
+
+// ---- asking
+function send(text) { if (cur && cur.ws && cur.ws.readyState === 1) cur.ws.send(text); }
+function connect() {
+  home = linkTo((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?t=" + encodeURIComponent(token), location.host);
+  trail = [{ k: home.key, id: 0 }];
+  use(home);
+}
+let inVR = false;
+function myName() { return params.get("name") || (inVR ? "headset" : "desk"); }
+
+// ---- taking hold: what is at a ray or at a point, and a drag of a box, of its corner, or of its turning ring
+const ray = new THREE.Raycaster();
+function aim(e) {
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+}
+function under() {
+  // By a ray: the corner or the ring of the box chosen, else the nearest thing a box is taken by.
+  const g = shown.get(chosen);
+  if (g && g.handle) { const h = ray.intersectObject(g.handle, false); if (h.length) return { box: chosen, part: "size", point: h[0].point }; }
+  if (g && g.turner) { const h = ray.intersectObject(g.turner, false); if (h.length) return { box: chosen, part: "turn", point: h[0].point }; }
+  const knobs = ray.intersectObjects(Array.from(shown.values()).filter((x) => x.runner).map((x) => x.runner), false);
+  if (knobs.length) return { box: knobs[0].object.userData.run, part: "run", point: knobs[0].point };
+  const hits = ray.intersectObjects(Array.from(shown.values()).map((x) => x.grab), false);
+  return hits.length ? { box: hits[0].object.userData.box, part: "move", point: hits[0].point } : null;
+}
+function holds(r, p, slack) {
+  // Whether box `r` (as drawn) has the room's point `p` in it.
+  const q = r.frame.worldToLocal(p.clone()), s = slack || 0;
+  return Math.abs(q.x) <= r.w / 2 + s && Math.abs(q.y) <= r.h / 2 + s && Math.abs(q.z) <= r.d / 2 + s;
+}
+function at(p) {
+  // By a point (a hand reaching in): the corner of the box chosen if it is near; else the innermost box the point is in.
+  const g = shown.get(chosen), near = (o) => o && o.getWorldPosition(new THREE.Vector3()).distanceTo(p) < 0.05 / Math.max(1e-9, unit());
+  if (g && near(g.handle)) return { box: chosen, part: "size", point: p.clone() };
+  if (g && near(g.turner)) return { box: chosen, part: "turn", point: p.clone() };
+  for (const r of shown.values()) if (near(r.runner)) return { box: r.box.id, part: "run", point: p.clone() };
+  // (Of two side by side that both hold it, the smaller: the one harder to reach otherwise.)
+  let best = null;
+  const vol = (r) => r.w * r.h * r.d;
+  for (const r of shown.values()) if (holds(r, p, 0) && (!best || r.level > best.level || (r.level === best.level && vol(r) < vol(best)))) best = r;
+  return best ? { box: best.box.id, part: "move", point: p.clone() } : null;
+}
+// How long a metre of the room is in the scene's measure (on a desk the scene has no metres: 1).
+function unit() { return renderer.xr.isPresenting ? 1 : 0.001; }
+// The innermost open box (not `id`, nor in it, nor an alias) that has the point in it; else the space we are in.
+function holder(id, p) {
+  let best = null;
+  for (const r of shown.values()) {
+    if (!r.inner || r.box.to >= 0 || within(r.box.id, id)) continue;
+    if (holds(r, p, 0) && (!best || r.level > best.level)) best = r;
+  }
+  return best ? best.box.id : here;
+}
+const spaceOf = (id) => (id === here ? rig.children[1] : shown.get(id).inner);
+let drag = null;
+function begin(hit) {
+  const b = byId.get(hit.box), r = shown.get(hit.box);
+  // (One of several chosen stays one of them: it is only made the first.)
+  if (picked.has(hit.box) && picked.size > 1) { chosen = hit.box; build(); } else choose(hit.box);
+  const now = shown.get(hit.box);
+  return { id: b.id, part: hit.part, from: hit.point.clone(), was: { x: b.x, y: b.y, z: b.z, w: b.w, h: b.h, d: b.d, rx: b.rx, ry: b.ry, rz: b.rz }, moved: false,
+           parent: now.frame.parent, turnFrom: null };
+}
+function follow_(d, point, quat) {
+  // The box moved, sized or turned by as far as the hand has gone since it took hold: shown here until it lets go.
+  const b = byId.get(d.id), r = shown.get(d.id); if (!r) return;
+  if (d.part === "move" && r.card) {
+    // A card: up or down its stack only, to another place in the order.
+    const a = d.parent.worldToLocal(d.from.clone()), z = d.parent.worldToLocal(point.clone()), dy = z.y - a.y;
+    if (Math.abs(dy) > 2) d.moved = true;
+    if (d.cardFrom === undefined) d.cardFrom = r.frame.position.y;
+    r.frame.position.y = d.cardFrom + dy; d.cardNow = r.frame.position.y; dirty = true;
+  } else if (d.part === "move") {
+    const a = d.parent.worldToLocal(d.from.clone()), z = d.parent.worldToLocal(point.clone()), delta = z.sub(a);
+    if (delta.length() > 2) d.moved = true;
+    b.x = Math.round(d.was.x + delta.x); b.y = Math.round(d.was.y + delta.y); b.z = Math.round(d.was.z + delta.z);
+    r.frame.position.set(b.x + r.w / 2, b.y + r.h / 2, b.z + r.d / 2);
+    if (quat && yes(said(b, "turn"))) {
+      // Turned as the hand turns (in a headset), from how it was when taken.
+      if (!d.turnFrom) d.turnFrom = { hand: quat.clone().invert(), box: r.frame.quaternion.clone() };
+      r.frame.quaternion.copy(quat.clone().multiply(d.turnFrom.hand).multiply(d.turnFrom.box));
+      const e = new THREE.Euler().setFromQuaternion(r.frame.quaternion);
+      b.rx = Math.round(THREE.MathUtils.radToDeg(e.x)); b.ry = Math.round(THREE.MathUtils.radToDeg(e.y)); b.rz = Math.round(THREE.MathUtils.radToDeg(e.z));
+      d.turned = true;
+    }
+    reclip();
+  } else if (d.part === "size") {
+    const a = r.frame.worldToLocal(d.from.clone()), z = r.frame.worldToLocal(point.clone()), delta = z.sub(a);
+    if (delta.length() > 2) d.moved = true;
+    // (its frame is at its middle, and moves as it grows: measured from where it was first)
+    d.grown = d.grown || new THREE.Vector3(); d.grown.add(delta); d.from = point.clone();
+    b.w = Math.max(40, Math.round(d.was.w + d.grown.x)); b.h = Math.max(40, Math.round(d.was.h + d.grown.y)); b.d = Math.max(40, Math.round(d.was.d + d.grown.z));
+    build();
+  } else {
+    // The ring: turned about its upright by how far the hand has gone across.
+    const a = d.parent.worldToLocal(d.from.clone()), z = d.parent.worldToLocal(point.clone());
+    const across = z.x - a.x; if (Math.abs(across) > 2) d.moved = true;
+    b.ry = Math.round(d.was.ry + across * 0.4) % 360; r.frame.rotation.y = THREE.MathUtils.degToRad(b.ry); reclip();
+  }
+}
+function finish(d) {
+  const b = byId.get(d.id), r = shown.get(d.id);
+  if (d.moved && r) {
+    if (r.card) { const at = Math.max(0, Math.min(r.card.n - 1, Math.round((r.card.top - d.cardNow) / (CARD_H + CARD_GAP)))); if (at !== r.card.i) send("k " + d.id + " " + at); else build(); }
+    else if (d.part === "size") send("s " + d.id + " " + b.w + " " + b.h + " " + b.d);
+    else if (d.part === "turn") send("e " + d.id + " " + b.rx + " " + b.ry + " " + b.rz);
+    else {
+      if (d.turned) send("e " + d.id + " " + b.rx + " " + b.ry + " " + b.rz);
+      // Let go with its middle in another open box: put in that box, where it is in the room.
+      const mid = r.frame.getWorldPosition(new THREE.Vector3()), to = holder(d.id, mid);
+      if (to !== b.parent) {
+        const q = spaceOf(to).worldToLocal(mid.clone());
+        send("p " + d.id + " " + to + " " + Math.round(q.x - r.w / 2) + " " + Math.round(q.y - r.h / 2) + " " + Math.round(q.z - r.d / 2));
+      } else send("m " + d.id + " " + b.x + " " + b.y + " " + b.z);
+    }
+  }
+  if (latest) { const m = latest; latest = null; take(m); }
+}
+let plane = null;
+canvas.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || e.shiftKey) return;
+  aim(e); const hit = under();
+  if (!hit) { if (!selecting) choose(0); return; }
+  if (hit.part === "run") { run(byId.get(hit.box), 0); return; }
+  if (e.ctrlKey || e.metaKey || selecting) { choose(hit.box, true); return; }
+  // The plane through what was taken, facing the reader: the pointer's ray is followed on it.
+  plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), hit.point);
+  drag = begin(hit);
+  controls.enabled = false; canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  aim(e); const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
+  if (p) follow_(drag, p, null);
+});
+function release() {
+  controls.enabled = true;
+  if (!drag) return;
+  const d = drag; drag = null;
+  // One of several chosen, pressed and let go where it was: chosen alone. (Dragged, the several stay chosen.)
+  if (!d.moved && picked.size > 1) { picked = new Set([d.id]); chosen = d.id; send("c " + chosen); }
+  finish(d); if (!d.moved) build();
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+// Twice: open or shut; a card (which shows nothing of its inside): into it.
+canvas.addEventListener("dblclick", (e) => { aim(e); const hit = under(); if (hit && hit.part === "move") { const b = byId.get(hit.box); if (shown.get(b.id).card) go(b.id); else send("o " + b.id + " " + (b.open ? 0 : 1)); } });
+// The page made narrower or wider: the space we are in may become a stack, or a space again; seen whole then.
+let stacked = false;
+window.addEventListener("resize", () => { if (drag || !cur) return; build(); const now = !!byId.get(here) && listed(byId.get(here)); if (now !== stacked) { stacked = now; fit(); } });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+// ---- what the buttons do (the page's, and the panel's in a headset)
+function bounds() {
+  const box = new THREE.Box3();
+  for (const r of shown.values()) if (r.level === 1) box.expandByObject(r.frame);
+  if (box.isEmpty()) { const h = byId.get(here) || { w: 1600, h: 1000, d: 1000 }; box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(h.w, h.h, h.d).multiplyScalar(0.6)); box.applyMatrix4(rig.matrixWorld); }
+  return box;
+}
+function fit() {
+  if (renderer.xr.isPresenting) { place(); return; }
+  const box = bounds(), ball = box.getBoundingSphere(new THREE.Sphere()), r = Math.max(ball.radius, 200);
+  const way = camera.position.clone().sub(controls.target); if (way.lengthSq() < 1) way.set(0.3, 0.25, 1);
+  const half = THREE.MathUtils.degToRad(camera.fov / 2), far = (r / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect)))) * 1.1;
+  controls.target.copy(ball.center); camera.position.copy(ball.center).add(way.normalize().multiplyScalar(far)); controls.update(); dirty = true;
+}
+function spot() {
+  // Where a new box goes in the space we are in (or in the open box chosen): a little along from the last.
+  const c = byId.get(chosen), into = c && c.open && c.to < 0 ? c : byId.get(here), k = kids(into.id).length;
+  return { into, x: 60 + (k % 4) * 380, y: 60 + (Math.floor(k / 4) % 3) * 280, z: 60 + (Math.floor(k / 12) % 3) * 280 };
+}
+const acts = {
+  add: () => { const s = spot(); send("a " + s.into.id + " " + s.x + " " + s.y + " " + s.z); },
+  alias: () => { const c = byId.get(chosen), b = c && c.to >= 0 ? byId.get(c.to) : c; if (b && own(b, "portal") === null) { const k = kids(here).length; send("l " + b.id + " " + here + " " + (60 + (k % 4) * 380) + " " + (60 + (Math.floor(k / 4) % 3) * 280) + " 60"); } },
+  open: () => { const b = byId.get(chosen); if (b) for (const id of picked) send("o " + id + " " + (b.open ? 0 : 1)); },
+  del: () => { for (const id of Array.from(picked)) send("d " + id); },
+  sooner: () => { const b = byId.get(chosen); if (b) send("k " + b.id + " " + Math.max(0, kids(b.parent).indexOf(b) - 1)); },
+  later: () => { const b = byId.get(chosen); if (b) send("k " + b.id + " " + (kids(b.parent).indexOf(b) + 1)); },
+  enter: () => { if (chosen) go(chosen); },
+  // Out, to the space this one is in (which, come through a portal, is not where we were: that is `back`).
+  leave: () => { const h = byId.get(here); if (h && h.parent >= 0) { const was = here; arrive(trail.concat([{ k: cur.key, id: h.parent }]), true); chosen = was; picked = new Set([was]); send("c " + was); build(); } },
+  // The box chosen made a door to an address (its text; a child named `portal` says its text is one).
+  portal: () => { const b = byId.get(chosen); if (!b || b.to >= 0) return;
+                  ask("Where " + pathOf(b) + " leads: /name/name in this world, or another vault's address (http://...?t=...#/name)", own(b, "portal") !== null ? b.text : "", false, (v) => {
+                    send("t " + b.id + " " + encodeURIComponent(v));
+                    if (own(b, "portal") === null) make(b.id, "portal", "", 20, 20, 20); }); },
+  // Those chosen (of one box) put in a new box round them; the box chosen collapsed into its parent.
+  group: () => { const b = byId.get(chosen); if (!b) return; const ids = Array.from(picked).filter((id) => byId.get(id) && byId.get(id).parent === b.parent); send("g " + b.parent + " " + ids.join(" ")); },
+  collapse: () => { if (chosen) send("x " + chosen); },
+  select: () => { selecting = !selecting; build(); },
+  run: () => { const b = byId.get(chosen); if (b && isScript(b)) run(b, 0); },
+  back: () => back(),
+  undo: () => send("u"), redo: () => send("r"), fit: () => fit(),
+};
+function ask(what, value, many, then) {
+  $("askl").textContent = what; const field = many ? $("askt") : $("aski");
+  $("aski").style.display = many ? "none" : ""; $("askt").style.display = many ? "" : "none";
+  field.value = value; $("ask").classList.add("open"); field.focus(); field.select();
+  const close = () => { $("ask").classList.remove("open"); $("askok").onclick = $("askno").onclick = field.onkeydown = null; canvas.focus(); };
+  $("askok").onclick = () => { close(); then(field.value); };
+  $("askno").onclick = close;
+  field.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Escape") close(); else if (e.key === "Enter" && (!many || e.ctrlKey || e.metaKey)) { close(); then(field.value); } };
+}
+for (const id of Object.keys(acts)) $(id).onclick = acts[id];
+$("name").onclick = () => { const b = byId.get(chosen); if (b) ask("The name of " + pathOf(b), b.title, false, (v) => send("n " + b.id + " " + encodeURIComponent(v))); };
+$("text").onclick = () => { const b = byId.get(chosen); if (b) ask("The text of " + pathOf(b) + "  (Ctrl-Enter: OK)", b.text, true, (v) => send("t " + b.id + " " + encodeURIComponent(v))); };
+$("follow").onchange = () => { follow = $("follow").value; const lead = agents.find((a) => String(a.id) === follow); if (lead) { chosen = lead.chosen; picked = new Set(chosen ? [chosen] : []); build(); } };
+window.addEventListener("keydown", (e) => {
+  if ($("ask").classList.contains("open")) return;
+  if ((e.ctrlKey || e.metaKey) && e.key === "z") { send(e.shiftKey ? "r" : "u"); e.preventDefault(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "y") { send("r"); e.preventDefault(); }
+  else if (e.key === "Delete" || e.key === "Backspace") { acts.del(); e.preventDefault(); }
+});
+
+// ---- drawing
+let frames = 0;
+const ticks = [];
+function frame() {
+  const xr = renderer.xr.isPresenting;
+  if (xr) for (const t of ticks) t(); else controls.update();
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!xr && (frame.w !== w || frame.h !== h)) {
+    frame.w = w; frame.h = h; renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix(); dirty = true;
+  }
+  if (dirty || xr) { dirty = false; paint(); frames++; }
+}
+renderer.setAnimationLoop(frame);
+
+// ---- in a headset (WebXR), where the browser has it. The space we are in is made to fit before the eyes (a
+// metre and a half across at most). A hand reaches in and pinches to take hold of the box its fingers are in
+// (`grab` said `ray`: or of what its ray meets, from afar; that too when the fingers are in nothing). A panel
+// of buttons floats low in front, pressed the same way. There are no keys there: a page elsewhere that
+// follows this one gives a box its words.
+let panel = null, place = () => {};
+const fingers = [];      // each hand's "where is its finger's end" (for tests)
+if (navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported("immersive-vr").then((can) => {
+    if (!can) return;
+    renderer.xr.enabled = true;
+    const button = $("vr"); button.style.display = "";
+    let session = null;
+    place = () => {
+      // The space, sized and put so that what is in it is before the eyes.
+      if (!renderer.xr.isPresenting) { rig.scale.setScalar(1); rig.position.set(0, 0, 0); reclip(); return; }
+      rig.scale.setScalar(1); rig.position.set(0, 0, 0); scene.updateMatrixWorld(true);
+      const box = bounds(), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+      const k = Math.min(0.001, 1.5 / Math.max(size.x, size.y, size.z, 1));
+      rig.scale.setScalar(k); rig.position.set(-mid.x * k, 1.15 - mid.y * k, -1.0 - mid.z * k - (size.z * k) / 2); reclip();
+    };
+    button.onclick = async () => {
+      if (session) { session.end(); return; }
+      session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] });
+      renderer.xr.setReferenceSpaceType("local-floor");
+      await renderer.xr.setSession(session);
+      // In a headset a unit is a metre: what is seen is from 2 cm off to 200 m (on a desk, from 5 of the world's units).
+      camera.near = 0.02; camera.far = 200; camera.updateProjectionMatrix();
+      inVR = true; button.textContent = "Leave VR"; send("i " + encodeURIComponent(myName())); panel.group.visible = true; place();
+      session.addEventListener("end", () => { session = null; inVR = false; camera.near = 5; camera.far = 400000; camera.updateProjectionMatrix(); frame.w = 0; button.textContent = "Enter VR"; panel.group.visible = false; send("i " + encodeURIComponent(myName())); place(); fit(); });
+    };
+    // The panel: a row of words to press, and the box chosen named over them.
+    const names = [["add", "+ box"], ["alias", "alias"], ["open", "open/shut"], ["enter", "enter"], ["leave", "leave"], ["back", "back"], ["sooner", "<"], ["later", ">"], ["select", "select"], ["group", "group"], ["collapse", "collapse"], ["run", "run"], ["del", "delete"], ["undo", "undo"], ["redo", "redo"], ["exit", "leave VR"]];
+    const group = new THREE.Group(); group.position.set(0, 0.82, -0.42); group.rotation.x = -0.6; group.visible = false; scene.add(group);
+    const keys = [];
+    names.forEach(([act, word], i) => {
+      const s = label(word, 0.028, "#10131a", "#cfd8ff"); s.center.set(0.5, 0.5);
+      s.position.set(((i % 6) - 2.5) * 0.115, -Math.floor(i / 6) * 0.05, 0); s.userData.act = act; group.add(s); keys.push(s);
+    });
+    let title = null;
+    panel = { group, keys,
+      refresh: () => { if (title) { group.remove(title); title.material.map.dispose(); title.material.dispose(); }
+                       const b = chosen ? byId.get(chosen) : null, h = byId.get(here);
+                       title = label((h ? pathOf(h) : "") + (b ? "   [" + (b.title || "(no name)") + "]" : ""), 0.022, "#e6e8ee", null);
+                       title.center.set(0.5, 0.5); title.position.set(0, 0.055, 0); group.add(title); },
+      press: (act) => { if (act === "exit") { if (session) session.end(); } else if (acts[act]) acts[act](); } };
+    panel.refresh();
+    for (const k of [0, 1]) {
+      const hand = renderer.xr.getController(k), joints = renderer.xr.getHand(k); scene.add(hand); scene.add(joints);
+      const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1.5)]), new THREE.LineBasicMaterial({ color: 0x7aa2ff, transparent: true, opacity: 0.5 }));
+      hand.add(beam);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff })); scene.add(tip);
+      let held = null, reach = 0, direct = false;
+      // Where this hand is: its finger's end if the headset tells the fingers, else the hand's own place.
+      // Where this hand takes hold: between the ends of its thumb and first finger (where a pinch closes: the
+      // finger's end alone moves as it pinches), if the headset tells the fingers; else the hand's own place.
+      const finger = () => {
+        const js = joints.joints, a = js && js["index-finger-tip"], b = js && js["thumb-tip"];
+        if (a && b && joints.visible && a.visible !== false) return a.getWorldPosition(new THREE.Vector3()).add(b.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
+        return new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld);
+      };
+      fingers.push(finger);
+      // What a thing taken is carried by: the wrist, which stays where it is as the fingers close and open (the
+      // pinch's own place does not); else the hand's own place.
+      const wrist = () => { const j = joints.joints && joints.joints["wrist"]; return j && joints.visible && j.visible !== false ? j : hand; };
+      const carry = () => new THREE.Vector3().setFromMatrixPosition(wrist().matrixWorld);
+      const beamOf = () => { const o = new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld), dir = new THREE.Vector3(0, 0, -1).transformDirection(hand.matrixWorld);
+                             // (words that face the reader are met by a ray only if it knows whose eyes they face)
+                             ray.set(o, dir); ray.camera = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; return { o, dir }; };
+      hand.addEventListener("selectstart", () => {
+        const p = finger(), { o } = beamOf();
+        // The panel first: a word the finger is on, or the ray meets.
+        const near = keys.find((s) => s.getWorldPosition(new THREE.Vector3()).distanceTo(p) < 0.03), far = ray.intersectObjects(keys, false)[0];
+        if (near || far) { panel.press((near || far.object).userData.act); return; }
+        const byRay = said(byId.get(here), "grab") === "ray";
+        let hit = byRay ? null : at(p); direct = !!hit;
+        if (!hit) { hit = under(); if (hit) reach = hit.point.distanceTo(o); }
+        if (!hit) { if (!selecting) choose(0); return; }
+        if (hit.part === "run") { run(byId.get(hit.box), 0); return; }
+        if (selecting) { choose(hit.box, true); return; }
+        if (direct) hit.point = carry();
+        held = begin(hit); drag = held;
+      });
+      // Letting go moves the hand before the headset says it has let go: the box is left where the hand was a
+      // moment before (120 ms), not where the opening fingers carried it.
+      let trail = [];
+      hand.addEventListener("selectend", () => {
+        if (!held) return;
+        const d = held, t = performance.now(), before = trail.filter((x) => x.t <= t - 120).pop() || trail[0];
+        if (before) follow_(d, before.p, before.q);
+        held = null; drag = null; trail = []; finish(d);
+      });
+      ticks.push(() => {
+        const p = finger(); tip.position.copy(p); tip.visible = renderer.xr.isPresenting;
+        if (!held) return;
+        const { o, dir } = beamOf();
+        const at = direct ? carry() : o.clone().add(dir.multiplyScalar(reach)), q = direct ? new THREE.Quaternion().setFromRotationMatrix(wrist().matrixWorld) : null;
+        trail.push({ t: performance.now(), p: at.clone(), q }); if (trail.length > 40) trail.shift();
+        follow_(held, at, q);
+      });
+    }
+  }).catch(() => {});
+}
+
+// What a test asks of the page.
+const onScreen = (v) => { const p = v.clone().project(camera), r = canvas.getBoundingClientRect(); return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height]; };
+window.vault = {
+  state: () => ({ version: cur ? cur.version : -1, here, chosen, boxes: boxes.length, shown: shown.size, drawn: drawn.filter((r) => r.box).length, frames, me, agents: agents.map((a) => [a.name, a.chosen]), xr: renderer.xr.isPresenting }),
+  box: (title) => boxes.find((x) => x.title === title) || null,
+  at: (title) => { const b = boxes.find((x) => x.title === title), r = b && shown.get(b.id); if (!r) return null;
+                   const g = r.grab, v = g.getWorldPosition(new THREE.Vector3()); if (r.inner) v.add(new THREE.Vector3(g.userData.w / 2, g.userData.h / 2, 0)); return onScreen(v); },
+  corner: (ring) => { const r = shown.get(chosen), o = r && (ring ? r.turner : r.handle); return o ? onScreen(o.getWorldPosition(new THREE.Vector3())) : null; },
+  pick: (x, y) => { aim({ clientX: x, clientY: y }); const h = under(); return h ? h.part + " " + h.box : "nothing"; },
+  room: (title) => { const b = boxes.find((x) => x.title === title), r = b && shown.get(b.id); return r ? r.frame.getWorldPosition(new THREE.Vector3()).toArray() : null; },
+  clipped: (title) => { const b = boxes.find((x) => x.title === title), r = b && drawn.find((x) => x.box === b); return r ? r.mats[0].clippingPlanes.length : -1; },
+  said: (title, name) => { const b = boxes.find((x) => x.title === title); return b ? said(b, name) : null; },
+  panel: () => (panel ? panel.keys.map((s) => [s.userData.act, s.getWorldPosition(new THREE.Vector3()).toArray()]) : null),
+  arrows: () => drawn.filter((r) => !r.box).length - 1,
+  portals: () => portals.map((p) => ({ of: p.rec.box.title, through: drawn.filter((r) => r.portal === p.k && r.box).map((r) => r.box.title), walls: (drawn.find((r) => r.portal === p.k) || { mats: [{ clippingPlanes: [] }] }).mats[0].clippingPlanes.length })),
+  trail: () => trail.map((x) => (x.k === home.key ? "" : links.get(x.k).label + ":") + x.id),
+  worlds: () => Array.from(links.values()).map((l) => [l === home ? "home" : "other", l.state, l.boxes.length, l === cur]),
+  tips: () => fingers.map((f) => f().toArray()),
+  tagRoom: (title) => { const b = boxes.find((x) => x.title === title), r = b && shown.get(b.id); if (!r) return null;
+                        const g = r.grab, v = g.getWorldPosition(new THREE.Vector3()); if (r.inner) { const sc = g.getWorldScale(new THREE.Vector3()); v.add(new THREE.Vector3(sc.x / 2, sc.y / 2, 0)); } return v.toArray(); },
+  send: (text) => send(text),
+  kidsOf: (id) => kids(id).map((b) => b.title),
+  picked: () => Array.from(picked).map((id) => byId.get(id).title),
+  knob: (title) => { const b = boxes.find((x) => x.title === title), r = b && shown.get(b.id); return r && r.runner ? onScreen(r.runner.getWorldPosition(new THREE.Vector3())) : null; },
+  cards: () => Array.from(shown.values()).filter((r) => r.card).sort((a, b) => a.card.i - b.card.i).map((r) => r.box.title),
+  look: (title) => { const b = boxes.find((x) => x.title === title), r = b && shown.get(b.id); if (!r) return null;
+                     const m = r.mats.find((x) => x.isMeshStandardMaterial || x.isMeshBasicMaterial && x.opacity < 1) || r.mats[0];
+                     return { colour: "#" + m.color.getHexString(), rendered: r.rendered, card: !!r.card, token: !r.inner && !r.card }; },
+  renders: () => Array.from(renders.entries()).map(([k, e]) => [k.slice(0, 12), e.state || "laid out"]),
+};
+connect();
+</script>
+</body>
+</html>

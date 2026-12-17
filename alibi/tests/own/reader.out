@@ -1,0 +1,10 @@
+alibi version 0.1.0
+Reading from reader.alibi
+Solving...
+Answer: 1
+(in 1) (in 2) (in 5) (in 7) (out -3) (out -1) (out 8) (out 14) (pair [-1 1]) (pair [1 -1]) (s "a \"quoted\" word\nand a line") (same 7) (t #inf) (t []) (t [1 #:a [2]]) (t #sup) (v -3) (v -1) (v 1) (v 2) (v 5) (v 7) (v 8) (v 14) (w (abs #:x)) (each 1 2) (- (p 1))
+SATISFIABLE
+
+Models       : 1
+Calls        : 1
+[exit 30]

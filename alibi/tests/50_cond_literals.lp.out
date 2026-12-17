@@ -1,0 +1,8 @@
+ANSWER all_s anon_eq(2) last(3) m(f(2,x)) n(1) n(2) n(3) p(1) p(2) q s(1) s(2) s(3) succ(1,2) succ(2,3) time(1) time(2) time(3)
+ANSWER anon_eq(2) last(3) m(f(2,x)) n(1) n(2) n(3) p(1) p(2) q s(1) s(3) succ(1,2) succ(2,3) time(1) time(2) time(3)
+ANSWER anon_eq(2) last(3) m(f(2,x)) n(1) n(2) n(3) p(1) p(2) q s(1) succ(1,2) succ(2,3) time(1) time(2) time(3)
+ANSWER anon_eq(2) last(3) m(f(2,x)) n(1) n(2) n(3) p(1) p(2) q s(3) succ(1,2) succ(2,3) time(1) time(2) time(3)
+ANSWER anon_eq(2) last(3) m(f(2,x)) n(1) n(2) n(3) p(1) p(2) q succ(1,2) succ(2,3) time(1) time(2) time(3)
+MODELS 5
+SATISFIABLE
+[exit 30]
